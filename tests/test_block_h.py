@@ -200,3 +200,23 @@ def test_inventory_rejects_duplicate_product_even_when_total_matches():
 
     diagnostic = failure.value.diagnostic
     assert (diagnostic.code, diagnostic.record, diagnostic.field) == ("DUPLICATE_INVENTORY_ITEM", "H010", "COD_ITEM")
+
+
+def test_h010_can_reference_a_product_known_only_from_a_cancelled_document():
+    from efd_fiscal.blocks.base import build_block_0
+    from efd_fiscal.blocks.inventory import build_block_h
+    from efd_fiscal.models import DocumentDirection, DocumentStatus, FiscalDocument, FiscalItem
+
+    data = _with_inventory()
+    product, = data.products
+    document = FiscalDocument(
+        "1" * 44, "1", "001", data.period_start, DocumentDirection.ENTRY,
+        status=DocumentStatus.CANCELLED,
+        items=(FiscalItem(product, Decimal(1), Decimal(1), "1102", "000"),),
+    )
+    data = replace(data, products=(), documents=(document,))
+
+    records = build_block_0(data)
+    assert [record.fields[:2] for record in records if record.code == "0200"] == [("SKU", "Mercadoria")]
+    assert [record.fields[0] for record in records if record.code == "0190"] == ["UN"]
+    assert [record.fields[:2] for record in build_block_h(data) if record.code == "H010"] == [("SKU", "UN")]

@@ -120,10 +120,14 @@ def _products(data: EfdInput) -> list[Product]:
             if reference.item_code
         )
 
-    unique = {product.code: product for product in data.products if product.code in codes}
+    unique = {product.code: product for product in data.products}
     for item in items:
         unique.setdefault(item.product.code, item.product)
-    return list(unique.values())
+    for document in data.documents:
+        if document.status is DocumentStatus.CANCELLED:
+            for item in document.items:
+                unique.setdefault(item.product.code, item.product)
+    return [product for code, product in unique.items() if code in codes]
 
 
 def _document_items(data: EfdInput) -> Iterable[FiscalItem]:
