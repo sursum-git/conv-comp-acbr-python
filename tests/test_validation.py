@@ -108,6 +108,19 @@ def test_trading_unit_without_conversion_is_diagnostic(full_input):
     assert result.content is None
 
 
+def test_use_and_consumption_item_can_use_a_different_commercial_unit(full_input):
+    from efd_fiscal import Unit
+    incoming, outgoing = full_input.documents
+    product = replace(incoming.items[0].product, code="INS", item_type="07")
+    item = replace(incoming.items[0], product=product, unit=Unit("CX", "Caixa"))
+    result = generate(replace(full_input, documents=(replace(incoming, items=(item,)), outgoing)))
+    assert result.errors == ()
+    assert b"|C170|1|INS||1|CX|" in result.content
+    assert b"|0190|CX|Caixa|" in result.content
+    assert b"|0200|INS|Mercadoria|||UN|07|" in result.content
+    assert "0220" not in result.record_counts
+
+
 @pytest.mark.parametrize("quantity, allowed", [("1.12345", True), ("1.123456", False)])
 def test_c170_quantity_decimal_places(full_input, quantity, allowed):
     incoming, outgoing = full_input.documents

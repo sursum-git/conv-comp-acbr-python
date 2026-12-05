@@ -152,7 +152,7 @@ def input_errors(data: EfdInput) -> Iterator[Diagnostic]:
             if key[6:20] != firm.cnpj:
                 if item.quantity.as_tuple().exponent < -5:
                     yield issue("INVALID_ITEM_QUANTITY", "Informe a quantidade com até cinco casas decimais.", "QTD", "C170")
-                if item.unit is not None and item.unit.code != item.product.unit.code:
+                if item.product.item_type != "07" and item.unit is not None and item.unit.code != item.product.unit.code:
                     yield issue("UNSUPPORTED_UNIT_CONVERSION", "A unidade comercial requer fator de conversão.", "FAT_CONV", "0220")
             yield from remember(products, item.product.code, item.product, "0200")
             for unit in (item.product.unit, item.unit or item.product.unit):

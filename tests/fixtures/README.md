@@ -23,7 +23,7 @@ else:
 
 `FiscalItem.total` é o valor da mercadoria. Na composição suportada, os valores de operação incluem o IPI e a ST informados à parte. Em `FiscalDocument`, informe as parcelas de IBS, CBS e IS que compõem o total da nota nos campos `ibs_in_total`, `cbs_in_total` e `selective_tax_in_total`. Essas parcelas integram o C100 e ficam excluídas do C190. A data de entrada ou saída pode ser passada em `entry_exit_date`.
 
-Os documentos devem estar normalizados sob o enfoque do declarante. A unidade comercial informada em C170 deve coincidir com a de inventário. Operações que exigem o fator de conversão 0220 recebem diagnóstico. Informe a classificação do industrial para o 0002. A conta contábil do H010 deve existir em `accounts` nos perfis A/B.
+Os documentos devem estar normalizados sob o enfoque do declarante. Operações que exigem o fator de conversão 0220 recebem diagnóstico quando a unidade comercial do C170 difere da unidade de inventário. Itens de uso e consumo (tipo 07) podem informar unidades distintas. Informe a classificação do industrial para o 0002. A conta contábil do H010 deve existir em `accounts` nos perfis A/B.
 
 Informe em `additional_required_records` as obrigações adicionais identificadas pelo ERP ou pela contabilidade, por exemplo produção, CIAP ou informações específicas da UF. A lista vazia declara que não há tais operações. Neste recorte isso corresponde aos envelopes sem movimento de B/D/G/K e às respostas negativas do 1010. Obrigações declaradas fora do recorte bloqueiam a geração. O mesmo ocorre com apuração E200/E300 e inventários diferentes de estoque próprio do fim do período, motivo 01.
 
