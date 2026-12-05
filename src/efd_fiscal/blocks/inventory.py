@@ -68,13 +68,16 @@ def build_block_h(data: EfdInput) -> list[Record]:
 
     product_units = {product.code: product.unit.code for product in _products(data)}
     account_codes = {account.code for account in data.accounts}
-    items = [
-        _item_record(
-            item, product_units=product_units, account_codes=account_codes,
-            requires_account=data.establishment.profile in {"A", "B"},
-        )
-        for item in snapshot.items
-    ]
+    seen: set[str] = set()
+    items: list[Record] = []
+    requires_account = data.establishment.profile in {"A", "B"}
+    for item in snapshot.items:
+        if item.product_code in seen:
+            raise _error("DUPLICATE_INVENTORY_ITEM", "H010", "COD_ITEM", f"O item {item.product_code} já consta no inventário.")
+        seen.add(item.product_code)
+        items.append(_item_record(
+            item, product_units=product_units, account_codes=account_codes, requires_account=requires_account,
+        ))
     if total != sum((item.total for item in snapshot.items), Decimal(0)):
         raise _error("INVENTORY_TOTAL_MISMATCH", "H005", "VL_INV", "O valor do inventário deve ser igual à soma dos itens.")
     return build_block("H", [Record("H005", (snapshot.date, total, snapshot.reason_code)), *items])

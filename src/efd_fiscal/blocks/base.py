@@ -1,12 +1,21 @@
 from collections import Counter
 from collections.abc import Iterable
+from datetime import date
 
+from ..diagnostics import Diagnostic
+from ..models import Accountant, DocumentStatus, EfdInput, FiscalItem, Participant, Product, Unit
 from ..records import Record
-from ..models import Accountant, EfdInput, Participant, Product, Unit
 
 
 _BLOCK_ORDER = "0BCDEGHK1"
 _CONTROL_CODES = ("9001", "9900", "9990", "9999")
+_ACCOUNT_NATURES = {"01", "02", "03", "04", "05", "09"}
+
+
+class RegistrationError(ValueError):
+    def __init__(self, diagnostic: Diagnostic) -> None:
+        super().__init__(diagnostic.message)
+        self.diagnostic = diagnostic
 
 
 def build_block_0(data: EfdInput) -> list[Record]:
@@ -54,13 +63,7 @@ def build_block_0(data: EfdInput) -> list[Record]:
     records.extend(_participant_record(participant) for participant in participants)
     records.extend(Record("0190", (unit.code, unit.description)) for unit in units)
     records.extend(_product_record(product) for product in products)
-    records.extend(
-        Record("0500", (
-            account.effective_date, account.nature_code, account.account_type,
-            account.level, account.code, account.name,
-        ))
-        for account in data.accounts
-    )
+    records.extend(_account_records(data))
     return [*records, Record("0990", (len(records) + 1,))]
 
 
@@ -96,22 +99,70 @@ def _participants(data: EfdInput) -> list[Participant]:
 
 
 def _products(data: EfdInput) -> list[Product]:
-    unique = {product.code: product for product in data.products}
-    for document in data.documents:
-        for item in document.items:
-            unique.setdefault(item.product.code, item.product)
+    items = tuple(_document_items(data))
+    codes = {item.product.code for item in items}
+    codes.update(
+        adjustment.item_code
+        for document in data.documents
+        if document.status is not DocumentStatus.CANCELLED
+        for adjustment in document.adjustments
+        if adjustment.item_code
+    )
+    if data.inventory is not None:
+        codes.update(item.product_code for item in data.inventory.items)
+    if data.assessment is not None:
+        ipi = data.assessment.ipi
+        ipi_adjustments = ipi.adjustments if ipi is not None else ()
+        codes.update(
+            reference.item_code
+            for adjustment in (*data.assessment.icms_adjustments, *ipi_adjustments)
+            for reference in adjustment.documents
+            if reference.item_code
+        )
+
+    unique = {product.code: product for product in data.products if product.code in codes}
+    for item in items:
+        unique.setdefault(item.product.code, item.product)
     return list(unique.values())
+
+
+def _document_items(data: EfdInput) -> Iterable[FiscalItem]:
+    for document in data.documents:
+        if document.status is not DocumentStatus.CANCELLED:
+            yield from document.items
 
 
 def _units(data: EfdInput, products: list[Product]) -> list[Unit]:
     unique: dict[str, Unit] = {}
     for product in products:
         unique.setdefault(product.unit.code, product.unit)
-    for document in data.documents:
-        for item in document.items:
-            if item.unit is not None:
-                unique.setdefault(item.unit.code, item.unit)
+    for item in _document_items(data):
+        if item.unit is not None:
+            unique.setdefault(item.unit.code, item.unit)
     return list(unique.values())
+
+
+def _account_error(code: str, field: str, message: str, account_code: str) -> RegistrationError:
+    return RegistrationError(Diagnostic(code, message, record="0500", field=field, reference=account_code))
+
+
+def _account_records(data: EfdInput) -> Iterable[Record]:
+    seen: set[tuple[date, str]] = set()
+    for account in data.accounts:
+        if account.effective_date > data.period_end:
+            raise _account_error("INVALID_ACCOUNT_DATE", "DT_ALT", "A data da conta deve ser até o fim do período.", account.code)
+        if account.nature_code not in _ACCOUNT_NATURES:
+            raise _account_error("INVALID_ACCOUNT_NATURE", "COD_NAT_CC", "Informe uma natureza de conta válida.", account.code)
+        if account.account_type not in {"A", "S"}:
+            raise _account_error("INVALID_ACCOUNT_TYPE", "IND_CTA", "Informe o tipo de conta A ou S.", account.code)
+        key = (account.effective_date, account.code)
+        if key in seen:
+            raise _account_error("DUPLICATE_ACCOUNT", "COD_CTA", "A conta já consta nesta data.", account.code)
+        seen.add(key)
+        yield Record("0500", (
+            account.effective_date, account.nature_code, account.account_type,
+            account.level, account.code, account.name,
+        ))
 
 
 def _participant_record(participant: Participant) -> Record:

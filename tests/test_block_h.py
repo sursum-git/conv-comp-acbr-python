@@ -121,3 +121,82 @@ def test_february_requires_an_inventory_snapshot():
         build_block_h(data)
 
     assert (failure.value.diagnostic.record, failure.value.diagnostic.field) == ("H005", "DT_INV")
+
+
+@pytest.mark.parametrize(
+    "field, value, expected_field",
+    [
+        ("effective_date", date(2027, 2, 1), "DT_ALT"),
+        ("nature_code", "07", "COD_NAT_CC"),
+        ("account_type", "X", "IND_CTA"),
+    ],
+)
+def test_block_0_rejects_invalid_account_before_emitting_0500(field, value, expected_field):
+    from efd_fiscal.blocks import base
+
+    data = _with_inventory()
+    with pytest.raises(ValueError) as failure:
+        base.build_block_0(replace(data, accounts=(replace(data.accounts[0], **{field: value}),)))
+
+    diagnostic = failure.value.diagnostic
+    assert (diagnostic.record, diagnostic.field) == ("0500", expected_field)
+
+
+def test_0500_rejects_duplicate_code_and_date():
+    from efd_fiscal.blocks.base import build_block_0
+
+    data = _with_inventory()
+    duplicate = replace(data.accounts[0], name="Outro nome")
+    with pytest.raises(ValueError) as failure:
+        build_block_0(replace(data, accounts=(*data.accounts, duplicate)))
+
+    assert failure.value.diagnostic.code == "DUPLICATE_ACCOUNT"
+
+
+def test_0500_keeps_account_updates_on_distinct_dates():
+    from efd_fiscal.blocks.base import build_block_0
+
+    data = _with_inventory()
+    update = replace(data.accounts[0], name="Estoques atualizados", effective_date=data.period_end)
+    records = build_block_0(replace(data, accounts=(*data.accounts, update)))
+
+    assert [record.fields[0] for record in records if record.code == "0500"] == [
+        date(2027, 1, 1), date(2027, 1, 31),
+    ]
+
+
+def test_catalog_only_emits_products_referenced_in_the_efd():
+    from efd_fiscal.blocks.base import build_block_0
+    from efd_fiscal.models import DocumentDirection, DocumentStatus, FiscalDocument, FiscalItem
+
+    data = _with_inventory()
+    product, = data.products
+    unused = replace(product, code="UNUSED", unit=Unit("KG", "Quilograma"))
+    active = replace(product, code="ACTIVE")
+    cancelled = replace(product, code="CANCELLED")
+    document = FiscalDocument(
+        "1" * 44, "1", "001", data.period_start, DocumentDirection.ENTRY,
+        items=(FiscalItem(active, Decimal(1), Decimal(1), "1102", "000"),),
+    )
+    cancelled_document = replace(
+        document, status=DocumentStatus.CANCELLED, items=(replace(document.items[0], product=cancelled, unit=unused.unit),),
+    )
+    records = build_block_0(replace(
+        data, products=(product, unused), documents=(document, cancelled_document),
+    ))
+
+    assert [record.fields[0] for record in records if record.code == "0200"] == ["SKU", "ACTIVE"]
+    assert [record.fields[0] for record in records if record.code == "0190"] == ["UN"]
+
+
+def test_inventory_rejects_duplicate_product_even_when_total_matches():
+    from efd_fiscal.blocks.inventory import InventoryError, build_block_h
+
+    data = _with_inventory()
+    item, = data.inventory.items
+    snapshot = replace(data.inventory, items=(item, item), total=Decimal("20.62"))
+    with pytest.raises(InventoryError) as failure:
+        build_block_h(replace(data, inventory=snapshot))
+
+    diagnostic = failure.value.diagnostic
+    assert (diagnostic.code, diagnostic.record, diagnostic.field) == ("DUPLICATE_INVENTORY_ITEM", "H010", "COD_ITEM")
