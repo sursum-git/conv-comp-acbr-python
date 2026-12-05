@@ -28,6 +28,32 @@ class Establishment:
     municipality_code: str
     profile: str
     is_industrial: bool = False
+    trade_name: str | None = None
+    postal_code: str | None = None
+    address: str | None = None
+    address_number: str | None = None
+    address_complement: str | None = None
+    district: str | None = None
+    phone: str | None = None
+    fax: str | None = None
+    email: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Accountant:
+    name: str
+    cpf: str
+    crc: str
+    cnpj: str | None = None
+    postal_code: str | None = None
+    address: str | None = None
+    address_number: str | None = None
+    address_complement: str | None = None
+    district: str | None = None
+    phone: str | None = None
+    fax: str | None = None
+    email: str | None = None
+    municipality_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +101,18 @@ class FiscalItem:
     ipi_base: Decimal | None = None
     ipi_rate: Decimal | None = None
     ipi_value: Decimal | None = None
+    ipi_cst: str | None = None
+    ipi_enq_code: str | None = None
+    pis_value: Decimal | None = None
+    cofins_value: Decimal | None = None
+    pis_st_value: Decimal | None = None
+    cofins_st_value: Decimal | None = None
+    fcp_own_value: Decimal | None = None
+    fcp_st_value: Decimal | None = None
+    fcp_retained_value: Decimal | None = None
+    fcp_destination_value: Decimal | None = None
+    difal_destination_value: Decimal | None = None
+    difal_origin_value: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,3 +176,4 @@ class EfdInput:
     documents: tuple[FiscalDocument, ...]
     assessment: Assessment | None
     inventory: InventorySnapshot | None = None
+    accountant: Accountant | None = None

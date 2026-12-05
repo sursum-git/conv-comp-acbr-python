@@ -2,7 +2,7 @@ from collections import Counter
 from collections.abc import Iterable
 
 from ..records import Record
-from ..models import EfdInput, Participant, Product, Unit
+from ..models import Accountant, EfdInput, Participant, Product, Unit
 
 
 _BLOCK_ORDER = "0BCDEGHK1"
@@ -35,13 +35,49 @@ def build_block_0(data: EfdInput) -> list[Record]:
                 "0",
             ),
         ),
-        Record("0005", (establishment.name, None, None, None, establishment.state)),
-        Record("0100", (establishment.name, None, None, establishment.cnpj)),
+        Record(
+            "0005",
+            (
+                establishment.trade_name or establishment.name,
+                establishment.postal_code,
+                establishment.address,
+                establishment.address_number,
+                establishment.address_complement,
+                establishment.district,
+                establishment.phone,
+                establishment.fax,
+                establishment.email,
+            ),
+        ),
+        _accountant_record(data.accountant),
     ]
     records.extend(_participant_record(participant) for participant in participants)
     records.extend(Record("0190", (unit.code, unit.description)) for unit in units)
     records.extend(_product_record(product) for product in products)
     return [*records, Record("0990", (len(records) + 1,))]
+
+
+def _accountant_record(accountant: Accountant | None) -> Record:
+    if accountant is None:
+        return Record("0100", (None,) * 13)
+    return Record(
+        "0100",
+        (
+            accountant.name,
+            accountant.cpf,
+            accountant.crc,
+            accountant.cnpj,
+            accountant.postal_code,
+            accountant.address,
+            accountant.address_number,
+            accountant.address_complement,
+            accountant.district,
+            accountant.phone,
+            accountant.fax,
+            accountant.email,
+            accountant.municipality_code,
+        ),
+    )
 
 
 def _participants(data: EfdInput) -> list[Participant]:
