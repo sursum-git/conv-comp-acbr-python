@@ -5,6 +5,7 @@ from .layout import LayoutDefinition, UnsupportedPeriodError, select_layout
 from .models import (
     Assessment,
     Accountant,
+    AccountingAccount,
     AdjustmentDocument,
     DocumentAdjustment,
     DocumentDirection,
@@ -31,6 +32,7 @@ from .models import (
 __all__ = [
     "Assessment",
     "Accountant",
+    "AccountingAccount",
     "AdjustmentDocument",
     "Diagnostic",
     "DocumentAdjustment",

@@ -246,12 +246,23 @@ class Assessment:
 
 
 @dataclass(frozen=True, slots=True)
+class AccountingAccount:
+    code: str
+    name: str
+    effective_date: date
+    nature_code: str
+    account_type: str
+    level: int
+
+
+@dataclass(frozen=True, slots=True)
 class InventoryItem:
     product_code: str
     unit_code: str
     quantity: Decimal
     unit_value: Decimal
     total: Decimal
+    account_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,3 +282,5 @@ class EfdInput:
     assessment: Assessment | None
     inventory: InventorySnapshot | None = None
     accountant: Accountant | None = None
+    products: tuple[Product, ...] = ()
+    accounts: tuple[AccountingAccount, ...] = ()

@@ -54,6 +54,13 @@ def build_block_0(data: EfdInput) -> list[Record]:
     records.extend(_participant_record(participant) for participant in participants)
     records.extend(Record("0190", (unit.code, unit.description)) for unit in units)
     records.extend(_product_record(product) for product in products)
+    records.extend(
+        Record("0500", (
+            account.effective_date, account.nature_code, account.account_type,
+            account.level, account.code, account.name,
+        ))
+        for account in data.accounts
+    )
     return [*records, Record("0990", (len(records) + 1,))]
 
 
@@ -89,7 +96,7 @@ def _participants(data: EfdInput) -> list[Participant]:
 
 
 def _products(data: EfdInput) -> list[Product]:
-    unique: dict[str, Product] = {}
+    unique = {product.code: product for product in data.products}
     for document in data.documents:
         for item in document.items:
             unique.setdefault(item.product.code, item.product)
