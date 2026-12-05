@@ -64,6 +64,28 @@ class FiscalItem:
     cfop: str
     icms_cst: str
     unit: Unit | None = None
+    icms_base: Decimal | None = None
+    icms_rate: Decimal | None = None
+    icms_value: Decimal | None = None
+    icms_st_base: Decimal | None = None
+    icms_st_rate: Decimal | None = None
+    icms_st_value: Decimal | None = None
+    fcp_value: Decimal | None = None
+    difal_value: Decimal | None = None
+    ipi_base: Decimal | None = None
+    ipi_rate: Decimal | None = None
+    ipi_value: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentAdjustment:
+    code: str
+    description: str
+    item_code: str | None = None
+    icms_base: Decimal | None = None
+    icms_rate: Decimal | None = None
+    icms_value: Decimal | None = None
+    other_value: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +100,7 @@ class FiscalDocument:
     purpose: OperationPurpose = OperationPurpose.NORMAL
     participant: Participant | None = None
     items: tuple[FiscalItem, ...] = ()
+    adjustments: tuple[DocumentAdjustment, ...] = ()
     total: Decimal | None = None
 
 

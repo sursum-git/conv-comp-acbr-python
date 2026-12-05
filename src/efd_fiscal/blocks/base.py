@@ -2,10 +2,109 @@ from collections import Counter
 from collections.abc import Iterable
 
 from ..records import Record
+from ..models import EfdInput, Participant, Product, Unit
 
 
 _BLOCK_ORDER = "0BCDEGHK1"
 _CONTROL_CODES = ("9001", "9900", "9990", "9999")
+
+
+def build_block_0(data: EfdInput) -> list[Record]:
+    """Construa os registros cadastrais mínimos do Bloco 0."""
+    establishment = data.establishment
+    participants = _participants(data)
+    products = _products(data)
+    units = _units(data, products)
+    records = [
+        Record(
+            "0000",
+            (
+                "021",
+                "0",
+                data.period_start,
+                data.period_end,
+                establishment.name,
+                establishment.cnpj,
+                None,
+                establishment.state,
+                establishment.state_registration,
+                establishment.municipality_code,
+                None,
+                None,
+                establishment.profile,
+                "0",
+            ),
+        ),
+        Record("0005", (establishment.name, None, None, None, establishment.state)),
+        Record("0100", (establishment.name, None, None, establishment.cnpj)),
+    ]
+    records.extend(_participant_record(participant) for participant in participants)
+    records.extend(Record("0190", (unit.code, unit.description)) for unit in units)
+    records.extend(_product_record(product) for product in products)
+    return [*records, Record("0990", (len(records) + 1,))]
+
+
+def _participants(data: EfdInput) -> list[Participant]:
+    unique: dict[str, Participant] = {}
+    for document in data.documents:
+        if document.participant is not None:
+            unique.setdefault(document.participant.code, document.participant)
+    return list(unique.values())
+
+
+def _products(data: EfdInput) -> list[Product]:
+    unique: dict[str, Product] = {}
+    for document in data.documents:
+        for item in document.items:
+            unique.setdefault(item.product.code, item.product)
+    return list(unique.values())
+
+
+def _units(data: EfdInput, products: list[Product]) -> list[Unit]:
+    unique: dict[str, Unit] = {}
+    for product in products:
+        unique.setdefault(product.unit.code, product.unit)
+    for document in data.documents:
+        for item in document.items:
+            if item.unit is not None:
+                unique.setdefault(item.unit.code, item.unit)
+    return list(unique.values())
+
+
+def _participant_record(participant: Participant) -> Record:
+    return Record(
+        "0150",
+        (
+            participant.code,
+            participant.name,
+            participant.country_code,
+            participant.cnpj,
+            participant.cpf,
+            participant.state_registration,
+            participant.municipality_code,
+            None,
+        ),
+    )
+
+
+def _product_record(product: Product) -> Record:
+    return Record(
+        "0200",
+        (
+            product.code,
+            product.description,
+            None,
+            None,
+            product.unit.code,
+            product.item_type,
+            product.ncm,
+            None,
+            None,
+            None,
+            None,
+            None,
+        ),
+    )
 
 
 def build_block(block: str, records: Iterable[Record]) -> list[Record]:

@@ -4,6 +4,7 @@ from .diagnostics import Diagnostic, GenerationResult
 from .layout import LayoutDefinition, UnsupportedPeriodError, select_layout
 from .models import (
     Assessment,
+    DocumentAdjustment,
     DocumentDirection,
     DocumentStatus,
     EfdInput,
@@ -21,6 +22,7 @@ from .models import (
 __all__ = [
     "Assessment",
     "Diagnostic",
+    "DocumentAdjustment",
     "DocumentDirection",
     "DocumentStatus",
     "EfdInput",
