@@ -1,0 +1,54 @@
+"""Dados de pagamentos em conta e de remessas."""
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class BankAccount:
+    bank_code: str
+    branch_number: str
+    branch_digit: str
+    account_number: str
+    account_digit: str
+    branch_account_digit: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Company:
+    name: str
+    tax_id: str
+    bank_account: BankAccount
+    agreement_code: str
+
+
+@dataclass(frozen=True, slots=True)
+class Beneficiary:
+    name: str
+    tax_id: str
+    bank_account: BankAccount
+
+
+@dataclass(frozen=True, slots=True)
+class AccountPayment:
+    """Pagamento em conta com os dados de transferência fornecidos pelo chamador."""
+
+    beneficiary: Beneficiary
+    payment_date: date
+    amount: Decimal
+    reference: str
+    clearing_house_code: str
+    transfer_method: str | None = None
+    transfer_code: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentRemittance:
+    """Remessa com um lote de pagamentos em ordem de geração."""
+
+    company: Company
+    sequence: int
+    generated_at: datetime
+    payments: tuple[AccountPayment, ...]
+    test_mode: bool = False

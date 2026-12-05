@@ -1,0 +1,186 @@
+from dataclasses import FrozenInstanceError
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+
+from pagfor import (
+    AccountPayment,
+    BankAccount,
+    Beneficiary,
+    Company,
+    Diagnostic,
+    GenerationResult,
+    PaymentRemittance,
+)
+
+
+@pytest.fixture
+def remittance() -> PaymentRemittance:
+    company_account = BankAccount(
+        bank_code="001",
+        branch_number="0123",
+        branch_digit="4",
+        account_number="00005678",
+        account_digit="9",
+        branch_account_digit="0",
+    )
+    company = Company(
+        name="Empresa Modelo",
+        tax_id="01234567000189",
+        bank_account=company_account,
+        agreement_code="000012345",
+    )
+    internal_payment = AccountPayment(
+        beneficiary=Beneficiary(
+            name="Fornecedor Local",
+            tax_id="01234567890",
+            bank_account=BankAccount(
+                bank_code="001",
+                branch_number="0020",
+                branch_digit="1",
+                account_number="00000304",
+                account_digit="5",
+            ),
+        ),
+        payment_date=date(2026, 12, 7),
+        amount=Decimal("12.34"),
+        reference="PAG-001",
+        clearing_house_code="000",
+        transfer_method=None,
+        transfer_code=None,
+    )
+    external_payment = AccountPayment(
+        beneficiary=Beneficiary(
+            name="Fornecedor Externo",
+            tax_id="11234567000199",
+            bank_account=BankAccount(
+                bank_code="237",
+                branch_number="0001",
+                branch_digit="2",
+                account_number="00000034",
+                account_digit="5",
+                branch_account_digit="6",
+            ),
+        ),
+        payment_date=date(2026, 12, 8),
+        amount=Decimal("98.70"),
+        reference="PAG-002",
+        clearing_house_code="018",
+        transfer_method="TED",
+        transfer_code="00010",
+    )
+    return PaymentRemittance(
+        company=company,
+        sequence=7,
+        generated_at=datetime(2026, 12, 5, 9, 30),
+        payments=(internal_payment, external_payment),
+        test_mode=True,
+    )
+
+
+def test_remittance_keeps_company_identifiers_and_generation_data(remittance):
+    assert remittance.company.name == "Empresa Modelo"
+    assert remittance.company.tax_id == "01234567000189"
+    assert remittance.company.agreement_code == "000012345"
+    assert remittance.company.bank_account.bank_code == "001"
+    assert remittance.company.bank_account.branch_number == "0123"
+    assert remittance.company.bank_account.account_number == "00005678"
+    assert remittance.company.bank_account.branch_account_digit == "0"
+    assert remittance.sequence == 7
+    assert remittance.generated_at == datetime(2026, 12, 5, 9, 30)
+    assert remittance.test_mode is True
+
+
+def test_remittance_keeps_internal_and_external_payments(remittance):
+    internal, external = remittance.payments
+
+    assert internal.reference == "PAG-001"
+    assert internal.beneficiary.tax_id == "01234567890"
+    assert internal.beneficiary.bank_account.bank_code == "001"
+    assert internal.beneficiary.bank_account.branch_account_digit is None
+    assert internal.payment_date == date(2026, 12, 7)
+    assert internal.amount == Decimal("12.34")
+    assert internal.clearing_house_code == "000"
+    assert internal.transfer_method is None
+    assert internal.transfer_code is None
+
+    assert external.reference == "PAG-002"
+    assert external.beneficiary.name == "Fornecedor Externo"
+    assert external.beneficiary.bank_account.bank_code == "237"
+    assert external.beneficiary.bank_account.branch_number == "0001"
+    assert external.beneficiary.bank_account.branch_digit == "2"
+    assert external.beneficiary.bank_account.account_number == "00000034"
+    assert external.beneficiary.bank_account.account_digit == "5"
+    assert external.beneficiary.bank_account.branch_account_digit == "6"
+    assert external.payment_date == date(2026, 12, 8)
+    assert external.amount == Decimal("98.70")
+    assert external.clearing_house_code == "018"
+    assert external.transfer_method == "TED"
+    assert external.transfer_code == "00010"
+
+
+def test_payment_allows_omitting_ted_and_doc_fields(remittance):
+    internal = remittance.payments[0]
+    payment = AccountPayment(
+        beneficiary=internal.beneficiary,
+        payment_date=internal.payment_date,
+        amount=internal.amount,
+        reference=internal.reference,
+        clearing_house_code=internal.clearing_house_code,
+    )
+
+    assert payment.transfer_method is None
+    assert payment.transfer_code is None
+
+
+def test_result_keeps_error_context_without_content():
+    diagnostic = Diagnostic(
+        code="missing_account",
+        message="Conta do favorecido ausente.",
+        field="account_number",
+        reference="PAG-002",
+    )
+    result = GenerationResult(errors=(diagnostic,))
+
+    assert result.content is None
+    assert result.warnings == ()
+    assert result.errors[0].code == "missing_account"
+    assert result.errors[0].message == "Conta do favorecido ausente."
+    assert result.errors[0].field == "account_number"
+    assert result.errors[0].reference == "PAG-002"
+
+
+def test_result_keeps_content_with_warnings():
+    warning = Diagnostic(code="optional_field", message="Campo opcional ausente.")
+
+    result = GenerationResult(content=b"remessa", warnings=(warning,))
+
+    assert result.content == b"remessa"
+    assert result.warnings == (warning,)
+    assert result.errors == ()
+
+
+def test_result_rejects_content_with_errors():
+    error = Diagnostic(code="invalid_account", message="Conta inválida.")
+
+    with pytest.raises(ValueError):
+        GenerationResult(content=b"remessa", errors=(error,))
+
+
+def test_public_models_are_frozen(remittance):
+    payment = remittance.payments[0]
+    diagnostic = Diagnostic(code="missing_account", message="Conta ausente.")
+    result = GenerationResult(errors=(diagnostic,))
+
+    for instance, field, value in (
+        (remittance, "sequence", 8),
+        (remittance.company, "name", "Outra Empresa"),
+        (remittance.company.bank_account, "bank_code", "237"),
+        (payment.beneficiary, "name", "Outro Fornecedor"),
+        (payment, "amount", Decimal("99.99")),
+        (diagnostic, "message", "Outro diagnóstico"),
+        (result, "errors", ()),
+    ):
+        with pytest.raises(FrozenInstanceError):
+            setattr(instance, field, value)
