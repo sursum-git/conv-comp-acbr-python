@@ -4,13 +4,16 @@ import re
 from decimal import Decimal
 
 from ..diagnostics import Diagnostic
-from ..models import AdjustmentDocument, Assessment, DocumentStatus, EfdInput, IpiAssessment
+from ..models import AdjustmentDocument, Assessment, DocumentDirection, DocumentStatus, EfdInput, FiscalDocument, IpiAssessment
+from ..nfe import matches_nfe_key
 from ..records import Record
 from .base import build_block
 
 
 _ZERO = Decimal("0")
 _PROCESS_ORIGINS = {"0", "1", "2", "9"}
+_IPI_DEBIT_ADJUSTMENTS = {"101", "102", "103", "199"}
+_IPI_CREDIT_ADJUSTMENTS = {"001", "002", "010", "011", "012", "013", "019", "098", "099"}
 
 
 class AssessmentError(ValueError):
@@ -57,14 +60,15 @@ def _adjustment_document(code: str, document: AdjustmentDocument) -> Record:
         raise _error("INVALID_ASSESSMENT_DOCUMENT", code, "NUM_DOC", "Informe um número de documento fiscal válido.")
     series = document.series
     if document.model == "55":
-        if not document.access_key or not re.fullmatch(r"[A-Z0-9]{44}", document.access_key):
-            raise _error("INVALID_ASSESSMENT_DOCUMENT", code, "CHV_NFE", "Informe a chave da NF-e com 44 caracteres.")
         if code == "E113" and not document.participant_code:
             raise _error("INVALID_ASSESSMENT_DOCUMENT", code, "COD_PART", "Informe o participante da NF-e.")
+        if series and not re.fullmatch(r"[0-9]{1,3}", series):
+            raise _error("INVALID_ASSESSMENT_DOCUMENT", code, "SER", "Informe uma série de NF-e válida.")
         if code == "E531":
-            if series and not re.fullmatch(r"[0-9]{1,3}", series):
-                raise _error("INVALID_ASSESSMENT_DOCUMENT", code, "SER", "Informe uma série de NF-e válida.")
             series = (series or "0").zfill(3)
+        if not matches_nfe_key(document.access_key, document.issue_date, document.model, document.number, series or None):
+            field = "CHV_DOCe" if code == "E113" else "CHV_NFE"
+            raise _error("INVALID_ASSESSMENT_DOCUMENT", code, field, "A chave da NF-e é inválida ou diverge dos dados do documento.")
     elif code == "E531" and document.model != "01":
         raise _error("INVALID_ASSESSMENT_DOCUMENT", code, "COD_MOD", "O E531 aceita documentos de modelo 01 ou 55.")
     return Record(code, (
@@ -73,7 +77,40 @@ def _adjustment_document(code: str, document: AdjustmentDocument) -> Record:
     ))
 
 
-def _icms_records(data: EfdInput, assessment: Assessment) -> list[Record]:
+def _check_document_icms(assessment: Assessment, documents: tuple[FiscalDocument, ...], debits: Decimal, credits: Decimal) -> None:
+    item_debits = item_credits = _ZERO
+    adjustment_debits = adjustment_credits = adjustment_deductions = adjustment_special_debits = _ZERO
+    for document in documents:
+        for item in document.items:
+            value = _ZERO if item.icms_value is None else _amount(item.icms_value, "C190", "VL_ICMS")
+            if item.cfop == "1605" or (document.direction == DocumentDirection.EXIT and item.cfop != "5605"):
+                item_debits += value
+            else:
+                item_credits += value
+        for adjustment in document.adjustments:
+            if adjustment.icms_value is None:
+                continue
+            kind = adjustment.code[2:3]
+            calculation = adjustment.code[3:4]
+            value = _amount(adjustment.icms_value, "C197", "VL_ICMS")
+            if calculation in {"0", "3", "4", "5", "6", "7", "8"} and kind in {"3", "4", "5"}:
+                adjustment_debits += value
+            elif calculation in {"0", "3", "4", "5", "6", "7", "8"} and kind in {"0", "1", "2"}:
+                adjustment_credits += value
+            elif calculation == "0" and kind == "6":
+                adjustment_deductions += value
+            elif calculation == "0" and kind == "7":
+                adjustment_special_debits += value
+
+    _expect_amount("E110", "VL_TOT_DEBITOS", debits, item_debits)
+    _expect_amount("E110", "VL_TOT_CREDITOS", credits, item_credits)
+    _expect_amount("E110", "VL_AJ_DEBITOS", assessment.icms_document_debits, adjustment_debits)
+    _expect_amount("E110", "VL_AJ_CREDITOS", assessment.icms_document_credits, adjustment_credits)
+    _expect_amount("E110", "VL_TOT_DED", assessment.icms_document_deductions, adjustment_deductions)
+    _expect_amount("E110", "DEB_ESP", assessment.icms_document_special_debits, adjustment_special_debits)
+
+
+def _icms_records(data: EfdInput, assessment: Assessment, documents: tuple[FiscalDocument, ...]) -> list[Record]:
     def core_amount(value: Decimal | None, field: str) -> Decimal:
         if value is None and assessment.no_movement:
             return _ZERO
@@ -110,6 +147,7 @@ def _icms_records(data: EfdInput, assessment: Assessment) -> list[Record]:
     prior_credit = _amount(assessment.icms_previous_credit, "E110", "VL_SLD_CREDOR_ANT")
     deductions = _amount(assessment.icms_document_deductions, "E110", "VL_TOT_DED") + totals[4]
     special_debits = _amount(assessment.icms_document_special_debits, "E110", "DEB_ESP") + totals[5]
+    _check_document_icms(assessment, documents, debits, credits)
     balance = debits + doc_debits + totals[0] + totals[1] - credits - doc_credits - totals[2] - totals[3] - prior_credit
     _expect_amount("E110", "VL_ICMS_RECOLHER", due, max(_ZERO, balance - deductions))
     _expect_amount("E110", "VL_SLD_CREDOR_TRANSPORTAR", carryforward, max(_ZERO, deductions - balance))
@@ -142,9 +180,28 @@ def _icms_records(data: EfdInput, assessment: Assessment) -> list[Record]:
     ]
 
 
-def _ipi_records(data: EfdInput, ipi: IpiAssessment) -> list[Record]:
+def _ipi_document_groups(documents: tuple[FiscalDocument, ...]) -> dict[tuple[str, str], tuple[Decimal, Decimal]]:
+    groups: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}
+    for document in documents:
+        for item in document.items:
+            if item.ipi_cst is None and not item.ipi_base and not item.ipi_value:
+                continue
+            if item.ipi_cst is None:
+                raise _error("MISSING_IPI_CONSOLIDATION", "E510", "CST_IPI", "Informe o CST da operação de IPI.")
+            key = (item.cfop, item.ipi_cst)
+            base, value = groups.get(key, (_ZERO, _ZERO))
+            if item.ipi_base is not None:
+                base += _amount(item.ipi_base, "C170", "VL_BC_IPI")
+            if item.ipi_value is not None:
+                value += _amount(item.ipi_value, "C190", "VL_IPI")
+            groups[key] = (base, value)
+    return groups
+
+
+def _ipi_records(data: EfdInput, ipi: IpiAssessment, documents: tuple[FiscalDocument, ...]) -> list[Record]:
     consolidations: list[Record] = []
     groups: set[tuple[str, str]] = set()
+    document_groups = _ipi_document_groups(documents)
     consolidated_debits = consolidated_credits = _ZERO
     for row in sorted(ipi.consolidations, key=lambda item: (item.cfop, item.cst)):
         group = (row.cfop, row.cst)
@@ -153,31 +210,37 @@ def _ipi_records(data: EfdInput, ipi: IpiAssessment) -> list[Record]:
         if group in groups:
             raise _error("DUPLICATE_IPI_CONSOLIDATION", "E510", "CFOP/CST_IPI", "Informe uma consolidação por CFOP e CST de IPI.")
         groups.add(group)
+        if group not in document_groups:
+            raise _error("INVALID_IPI_CONSOLIDATION", "E510", "CFOP/CST_IPI", "A consolidação de IPI não tem operações correspondentes.")
+        document_base, document_value = document_groups[group]
         value = _amount(row.value, "E510", "VL_IPI")
+        base = _amount(row.base, "E510", "VL_BC_IPI")
+        _expect_amount("E510", "VL_IPI", value, document_value)
+        _expect_amount("E510", "VL_BC_IPI", base, document_base)
         if row.cfop[0] in "123":
             consolidated_credits += value
         else:
             consolidated_debits += value
-        consolidations.append(Record("E510", (*group, _amount(row.accounting_value, "E510", "VL_CONT_IPI"),
-                                               _amount(row.base, "E510", "VL_BC_IPI"), value)))
+        consolidations.append(Record("E510", (*group, _amount(row.accounting_value, "E510", "VL_CONT_IPI"), base, value)))
 
-    for document in data.documents:
-        if document.status is DocumentStatus.CANCELLED:
-            continue
-        for item in document.items:
-            if (item.ipi_cst is not None or item.ipi_base or item.ipi_value) and (item.cfop, item.ipi_cst) not in groups:
-                raise _error("MISSING_IPI_CONSOLIDATION", "E510", "CFOP/CST_IPI", "Informe a consolidação da operação de IPI.")
+    if document_groups.keys() - groups:
+        raise _error("MISSING_IPI_CONSOLIDATION", "E510", "CFOP/CST_IPI", "Informe a consolidação da operação de IPI.")
 
     adjustments: list[Record] = []
     other_debits = other_credits = _ZERO
     for adjustment in ipi.adjustments:
-        if adjustment.indicator not in {"0", "1"} or not re.fullmatch(r"[0-9]{3}", adjustment.code):
-            raise _error("INVALID_ASSESSMENT_ADJUSTMENT", "E530", "IND_AJ/COD_AJ", "Informe indicador e código de ajuste de IPI válidos.")
+        if adjustment.indicator not in {"0", "1"}:
+            raise _error("INVALID_ASSESSMENT_ADJUSTMENT", "E530", "IND_AJ", "Informe um indicador de ajuste de IPI válido.")
+        allowed_codes = _IPI_DEBIT_ADJUSTMENTS if adjustment.indicator == "0" else _IPI_CREDIT_ADJUSTMENTS
+        if adjustment.code not in allowed_codes:
+            raise _error("INVALID_ASSESSMENT_ADJUSTMENT", "E530", "COD_AJ", "O código de ajuste de IPI deve corresponder à natureza do indicador.")
         if not adjustment.description:
             raise _error("INVALID_ASSESSMENT_ADJUSTMENT", "E530", "DESCR_AJ", "Informe a descrição do ajuste de IPI.")
         origin = adjustment.document_origin
         if origin not in {"0", "1", "2", "3", "9"} or (origin == "3") != bool(adjustment.documents):
             raise _error("INVALID_ASSESSMENT_ADJUSTMENT", "E530", "IND_DOC", "Indique origem fiscal (3) quando houver documentos E531.")
+        if origin == "3" and adjustment.document_number:
+            raise _error("INVALID_ASSESSMENT_ADJUSTMENT", "E530", "NUM_DOC", "Identifique os documentos fiscais somente no E531.")
         value = _amount(adjustment.value, "E530", "VL_AJ")
         if adjustment.indicator == "0":
             other_debits += value
@@ -212,7 +275,7 @@ def build_block_e(data: EfdInput) -> list[Record]:
     if assessment is None:
         raise _error("MISSING_ASSESSMENT", "E110", "assessment", "Informe a apuração ou declare o período sem movimento.")
 
-    regular = [document for document in data.documents if document.status is not DocumentStatus.CANCELLED]
+    regular = tuple(document for document in data.documents if document.status is not DocumentStatus.CANCELLED)
     if assessment.requires_icms_st_assessment or any(
         any(item.icms_st_value or item.fcp_st_value for item in document.items)
         or any(adjustment.code[3:4] == "1" for adjustment in document.adjustments)
@@ -227,12 +290,15 @@ def build_block_e(data: EfdInput) -> list[Record]:
     if regular and assessment.no_movement:
         raise _error("INCONSISTENT_MOVEMENT", "E110", "no_movement", "Há documentos fiscais regulares no período declarado sem movimento.")
 
-    records = _icms_records(data, assessment)
+    period_documents = tuple(
+        document for document in regular if data.period_start <= document.issue_date <= data.period_end
+    )
+    records = _icms_records(data, assessment, period_documents)
     ipi = assessment.ipi
     if ipi is None and data.establishment.is_industrial:
         if not assessment.no_movement:
             raise _error("MISSING_IPI_ASSESSMENT", "E500", "ipi", "Informe a apuração de IPI do estabelecimento industrial ou equiparado.")
         ipi = IpiAssessment(_ZERO, _ZERO, _ZERO, _ZERO, _ZERO)
     if ipi is not None:
-        records.extend(_ipi_records(data, ipi))
+        records.extend(_ipi_records(data, ipi, period_documents))
     return build_block("E", records)

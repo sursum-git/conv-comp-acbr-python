@@ -133,7 +133,7 @@ def _c190(item: FiscalItem) -> Record:
             item.icms_st_base,
             item.icms_st_value,
             None,
-            None,
+            item.ipi_value,
             None,
         ),
     )
