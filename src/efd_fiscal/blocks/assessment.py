@@ -14,6 +14,11 @@ _ZERO = Decimal("0")
 _PROCESS_ORIGINS = {"0", "1", "2", "9"}
 _IPI_DEBIT_ADJUSTMENTS = {"101", "102", "103", "199"}
 _IPI_CREDIT_ADJUSTMENTS = {"001", "002", "010", "011", "012", "013", "019", "098", "099"}
+# Modelos convencionais na tabela 4.1.1 da NT EFD 2026.001.
+_CONVENTIONAL_E113_MODELS = {
+    "01", "1B", "02", "2D", "2E", "04", "06", "07", "08", "8B", "09", "10",
+    "11", "13", "14", "15", "16", "18", "21", "22", "26", "27", "28", "29",
+}
 
 
 class AssessmentError(ValueError):
@@ -71,6 +76,11 @@ def _adjustment_document(code: str, document: AdjustmentDocument) -> Record:
             raise _error("INVALID_ASSESSMENT_DOCUMENT", code, field, "A chave da NF-e é inválida ou diverge dos dados do documento.")
     elif code == "E531" and document.model != "01":
         raise _error("INVALID_ASSESSMENT_DOCUMENT", code, "COD_MOD", "O E531 aceita documentos de modelo 01 ou 55.")
+    elif code == "E113" and document.model not in _CONVENTIONAL_E113_MODELS:
+        raise _error(
+            "UNSUPPORTED_ASSESSMENT_DOCUMENT_MODEL", code, "COD_MOD",
+            f"O modelo {document.model} não é suportado no E113. O modelo eletrônico suportado é o 55 (NF-e).",
+        )
     return Record(code, (
         document.participant_code, document.model, series, document.subseries, document.number,
         document.issue_date, document.item_code, _amount(document.value, code, "VL_AJ_ITEM"), document.access_key,

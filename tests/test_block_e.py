@@ -261,3 +261,40 @@ def test_adjustment_document_key_matches_nfe_format_dv_and_issue_month(key, reco
 
     assert failure.value.diagnostic.code == "INVALID_ASSESSMENT_DOCUMENT"
     assert failure.value.diagnostic.record == record
+
+
+@pytest.mark.parametrize("model, key", [("65", None), ("57", _NUMERIC_KEY), ("76", None)])
+def test_e113_rejects_other_electronic_document_models(model, key):
+    from efd_fiscal.blocks.assessment import AssessmentError, build_block_e
+    from efd_fiscal.models import AdjustmentDocument, IcmsAdjustment
+
+    zero = Decimal(0)
+    reference = AdjustmentDocument(model, "42", date(2027, 1, 7), Decimal(1), access_key=key)
+    assessment = Assessment(
+        icms_debits=zero, icms_credits=zero, icms_due=zero, icms_carryforward=Decimal(1),
+        icms_adjustments=(IcmsAdjustment("CE020001", Decimal(1), documents=(reference,)),),
+    )
+
+    with pytest.raises(AssessmentError) as failure:
+        build_block_e(input_for(assessment))
+
+    diagnostic = failure.value.diagnostic
+    assert (diagnostic.code, diagnostic.record, diagnostic.field) == (
+        "UNSUPPORTED_ASSESSMENT_DOCUMENT_MODEL", "E113", "COD_MOD",
+    )
+
+
+def test_e113_keeps_conventional_reference_without_electronic_key():
+    from efd_fiscal.blocks.assessment import build_block_e
+    from efd_fiscal.models import AdjustmentDocument, IcmsAdjustment
+
+    zero = Decimal(0)
+    reference = AdjustmentDocument("04", "42", date(2027, 1, 7), Decimal(1), participant_code="P01")
+    assessment = Assessment(
+        icms_debits=zero, icms_credits=zero, icms_due=zero, icms_carryforward=Decimal(1),
+        icms_adjustments=(IcmsAdjustment("CE020001", Decimal(1), documents=(reference,)),),
+    )
+
+    record = next(record for record in build_block_e(input_for(assessment)) if record.code == "E113")
+
+    assert record.fields == ("P01", "04", None, None, "42", date(2027, 1, 7), None, Decimal(1), None)
