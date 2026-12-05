@@ -81,3 +81,41 @@ def test_invalid_ipi_or_missing_icms_tax_details_block_integration(full_input):
     result = generate(replace(full_input, documents=(replace(doc, items=(bad,)), *full_input.documents[1:])))
     assert {e.field for e in result.errors} >= {"VL_BC_ICMS", "CST_IPI"}
     assert result.content is None
+
+
+@pytest.mark.parametrize("cpf", ["52998224724", "11111111111"])
+def test_invalid_accountant_cpf_blocks_file(full_input, cpf):
+    result = generate(replace(full_input, accountant=replace(full_input.accountant, cpf=cpf)))
+    assert any((d.record, d.field) == ("0100", "CPF") for d in result.errors)
+    assert result.sha256 is None and result.content is None
+
+
+@pytest.mark.parametrize("cst", ["030", "040", "041", "050", "060"])
+def test_no_own_icms_credit_for_exempt_or_previously_withheld_item(full_input, cst):
+    incoming, outgoing = full_input.documents
+    invalid = replace(incoming.items[0], icms_cst=cst)
+    result = generate(replace(full_input, documents=(replace(incoming, items=(invalid,)), outgoing)))
+    assert any((d.code, d.field) == ("UNSUPPORTED_TAX_COMBINATION", "CST_ICMS") for d in result.errors)
+    assert result.content is None
+
+
+def test_trading_unit_without_conversion_is_diagnostic(full_input):
+    from efd_fiscal import Unit
+    incoming, outgoing = full_input.documents
+    item = replace(incoming.items[0], unit=Unit("CX", "Caixa"))
+    result = generate(replace(full_input, documents=(replace(incoming, items=(item,)), outgoing)))
+    assert any((d.record, d.field) == ("0220", "FAT_CONV") for d in result.errors)
+    assert result.content is None
+
+
+@pytest.mark.parametrize("quantity, allowed", [("1.12345", True), ("1.123456", False)])
+def test_c170_quantity_decimal_places(full_input, quantity, allowed):
+    incoming, outgoing = full_input.documents
+    item = replace(incoming.items[0], quantity=Decimal(quantity))
+    result = generate(replace(full_input, documents=(replace(incoming, items=(item,)), outgoing)))
+    if allowed:
+        assert result.errors == ()
+        assert b"|1,12345|UN|" in result.content
+    else:
+        assert any((d.record, d.field) == ("C170", "QTD") for d in result.errors)
+        assert result.content is None

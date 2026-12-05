@@ -53,6 +53,12 @@ def operation_value(item: FiscalItem) -> Decimal:
     return item.total + (item.ipi_value or Decimal(0)) + (item.icms_st_value or Decimal(0))
 
 
+def invoice_value(document: FiscalDocument) -> Decimal:
+    """Componha VL_DOC com as parcelas da reforma informadas pela origem."""
+    operations = sum((operation_value(item) for item in document.items), Decimal(0))
+    return operations + document.ibs_in_total + document.cbs_in_total + document.selective_tax_in_total
+
+
 def _c100(document: FiscalDocument, own_issue: bool) -> Record:
     cancelled = document.status == DocumentStatus.CANCELLED
     identity = (
@@ -69,7 +75,7 @@ def _c100(document: FiscalDocument, own_issue: bool) -> Record:
         return Record("C100", (*identity, *((None,) * 20)))
     total = document.total
     if total is None:
-        total = sum((operation_value(item) for item in document.items), Decimal(0))
+        total = invoice_value(document)
     return Record(
         "C100",
         (

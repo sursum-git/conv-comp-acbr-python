@@ -9,7 +9,7 @@ from functools import cache
 from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 
-from .blocks.documents import operation_value
+from .blocks.documents import invoice_value
 from .diagnostics import Diagnostic
 from .models import DocumentDirection, DocumentStatus, EfdInput
 from .nfe import matches_nfe_key
@@ -18,6 +18,7 @@ from .nfe import matches_nfe_key
 _HINTS = cache(get_type_hints)
 _ICMS = {"00", "02", "10", "15", "20", "30", "40", "41", "50", "51", "53", "60", "61", "70", "90"}
 _MONOPHASE = {"02", "15", "53", "61"}
+_NO_OWN_ICMS = {"30", "40", "41", "50", "60"}
 _IPI_ENTRY = {"00", "01", "02", "03", "04", "05", "49"}
 _IPI_EXIT = {"50", "51", "52", "53", "54", "55", "99"}
 _STATES = set("AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split())
@@ -45,6 +46,17 @@ def type_errors(value, expected=EfdInput, path="data") -> Iterator[Diagnostic]:
             yield from type_errors(getattr(value, field.name), hints[field.name], f"{path}.{field.name}")
 
 
+def _valid_cpf(cpf: str) -> bool:
+    if not re.fullmatch(r"[0-9]{11}", cpf) or len(set(cpf)) == 1:
+        return False
+    for end in (9, 10):
+        weighted = sum(int(cpf[i]) * (end + 1 - i) for i in range(end))
+        check = (weighted * 10 % 11) % 10
+        if check != int(cpf[end]):
+            return False
+    return True
+
+
 def input_errors(data: EfdInput) -> Iterator[Diagnostic]:
     if data.period_start > data.period_end or (data.period_start.year, data.period_start.month) != (
         data.period_end.year, data.period_end.month
@@ -60,9 +72,11 @@ def input_errors(data: EfdInput) -> Iterator[Diagnostic]:
     if firm.is_industrial and not re.fullmatch(r"[0-9]{2}", firm.industrial_class or ""):
         yield Diagnostic("MISSING_INDUSTRIAL_CLASS", "Informe a classificação industrial.", "CLAS_ESTAB_IND", "0002")
     accountant = data.accountant
-    if accountant is None or not (accountant.name and accountant.crc and re.fullmatch(r"[0-9]{11}", accountant.cpf)
+    if accountant is None or not (accountant.name and accountant.crc
                                   and accountant.email and re.fullmatch(r"[0-9]{7}", accountant.municipality_code or "")):
         yield Diagnostic("MISSING_ACCOUNTANT", "Informe nome, CPF, CRC, município e e-mail do contabilista.", record="0100")
+    if accountant is not None and not _valid_cpf(accountant.cpf):
+        yield Diagnostic("INVALID_ACCOUNTANT_CPF", "Confira o CPF do contabilista.", "CPF", "0100")
     if data.additional_required_records:
         yield Diagnostic("UNSUPPORTED_OBLIGATION", "O período exige registros complementares fora do recorte.",
                          reference=", ".join(data.additional_required_records))
@@ -111,7 +125,11 @@ def input_errors(data: EfdInput) -> Iterator[Diagnostic]:
             yield issue("INVALID_PAYMENT", "Informe o indicador de pagamento.", "IND_PGTO")
         if not doc.items:
             yield issue("MISSING_ITEMS", "Informe os itens da operação.", "VL_MERC")
-        if doc.total is not None and doc.total != sum((operation_value(item) for item in doc.items), Decimal(0)):
+        if any(value.as_tuple().exponent < -2 for value in (
+            doc.ibs_in_total, doc.cbs_in_total, doc.selective_tax_in_total,
+        )):
+            yield issue("INVALID_TAX_TOTAL", "Informe os totais de IBS, CBS e IS com até duas casas decimais.", "VL_DOC")
+        if doc.total is not None and doc.total != invoice_value(doc):
             yield issue("DOCUMENT_TOTAL_MISMATCH", "Total diverge das operações no recorte suportado.", "VL_DOC")
         for item in doc.items:
             suffix = item.icms_cst[1:]
@@ -122,12 +140,20 @@ def input_errors(data: EfdInput) -> Iterator[Diagnostic]:
                             "CST_ICMS/CFOP", "C190")
             if item.icms_value and (item.icms_base is None or item.icms_rate is None):
                 yield issue("MISSING_TAX_DETAIL", "Informe base e alíquota do ICMS destacado.", "VL_BC_ICMS", "C190")
+            if suffix in _NO_OWN_ICMS and any((item.icms_base, item.icms_rate, item.icms_value)):
+                yield issue("UNSUPPORTED_TAX_COMBINATION", "O CST informado não admite destaque de ICMS próprio.",
+                            "CST_ICMS", "C190")
             ipi_codes = _IPI_ENTRY if doc.direction == DocumentDirection.ENTRY else _IPI_EXIT
             if (item.ipi_cst is not None or item.ipi_value or item.ipi_base) and item.ipi_cst not in ipi_codes:
                 yield issue("UNSUPPORTED_TAX_COMBINATION", "Confira o CST do IPI e o sentido da operação.",
                             "CST_IPI", "C170")
             if item.quantity == 0 or not item.product.description or not item.product.unit.description:
                 yield issue("INVALID_ITEM", "Informe quantidade e dados cadastrais do item.", "COD_ITEM", "C170")
+            if key[6:20] != firm.cnpj:
+                if item.quantity.as_tuple().exponent < -5:
+                    yield issue("INVALID_ITEM_QUANTITY", "Informe a quantidade com até cinco casas decimais.", "QTD", "C170")
+                if item.unit is not None and item.unit.code != item.product.unit.code:
+                    yield issue("UNSUPPORTED_UNIT_CONVERSION", "A unidade comercial requer fator de conversão.", "FAT_CONV", "0220")
             yield from remember(products, item.product.code, item.product, "0200")
             for unit in (item.product.unit, item.unit or item.product.unit):
                 yield from remember(units, unit.code, unit, "0190")

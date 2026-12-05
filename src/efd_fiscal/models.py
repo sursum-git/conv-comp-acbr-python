@@ -157,6 +157,9 @@ class FiscalDocument:
     total: Decimal | None = None
     entry_exit_date: date | None = None
     payment_indicator: str = "2"
+    ibs_in_total: Decimal = Decimal(0)
+    cbs_in_total: Decimal = Decimal(0)
+    selective_tax_in_total: Decimal = Decimal(0)
 
 
 @dataclass(frozen=True, slots=True)

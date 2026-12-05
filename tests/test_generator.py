@@ -61,3 +61,17 @@ def test_repeated_item_combination_generates_one_analytic_row(full_input):
     assert result.record_counts["C170"] == 2
     assert result.record_counts["C190"] == 2
     assert b"|C190|000|1101|18|55,0|50|9,0|0|0|0|5,0||" in result.content
+
+
+def test_c100_includes_consumption_taxes_and_c190_excludes_them(full_input):
+    from decimal import Decimal
+    incoming, outgoing = full_input.documents
+    for invoice_total in (None, Decimal("116.53")):
+        reform = replace(outgoing, total=invoice_total, ibs_in_total=Decimal("0.53"),
+                         cbs_in_total=Decimal("5"), selective_tax_in_total=Decimal("1"))
+        result = generate(replace(full_input, documents=(incoming, reform)))
+        assert result.errors == ()
+        lines = result.content.splitlines()
+        header = next(line for line in lines if line.startswith(b"|C100|1|0|"))
+        assert header.split(b"|")[12] == b"116,53"
+        assert b"|C190|000|5101|18|110|100|18|0|0|0|10||" in lines
