@@ -113,6 +113,20 @@ def test_invalid_remittance_returns_no_content(remittance, field, value):
     assert_error(replace(remittance, **{field: value}), field)
 
 
+def test_missing_remittance_returns_diagnostic():
+    assert_error(None, "remittance")
+
+
+def test_invalid_record_width_returns_diagnostic(remittance):
+    class ShortTime(datetime):
+        def strftime(self, fmt):
+            return "09"
+
+    result = PagForGenerator().generate(replace(remittance, generated_at=ShortTime(2026, 12, 5)))
+    assert result.content is None
+    assert [error.code for error in result.errors] == ["invalid_record_width"]
+
+
 @pytest.mark.parametrize("field, value", [
     ("name", " "), ("name", "Empresa\x00"), ("name", "Empresa 🧾"),
     ("tax_id", "001A4567000189"), ("tax_id", "1234"),

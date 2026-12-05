@@ -15,6 +15,10 @@ class _InvalidField(ValueError):
         self.reference: str | None = None
 
 
+class _InvalidRecordWidth(ValueError):
+    """O registro gerado não possui a largura exigida pelo CNAB 240."""
+
+
 def _text(value: str, width: int, field: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise _InvalidField(field, "Texto obrigatório ausente.")
@@ -58,7 +62,7 @@ def _cents(value: Decimal) -> int:
 def _record(*fields: str) -> str:
     line = "".join(fields)
     if len(line) != 240:
-        raise ValueError("Registro CNAB fora de 240 posições.")
+        raise _InvalidRecordWidth(f"Registro CNAB com {len(line)} posições. Esperadas 240.")
     return line
 
 
@@ -180,10 +184,14 @@ def _build(remittance: PaymentRemittance) -> bytes:
     return "\r\n".join((header, batch_header, *details, batch_trailer, trailer, "")).encode("ascii")
 
 
-def generate(remittance: PaymentRemittance) -> GenerationResult:
+def generate(remittance: PaymentRemittance | None) -> GenerationResult:
     try:
+        if not isinstance(remittance, PaymentRemittance):
+            raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
         return GenerationResult(content=_build(remittance))
     except _InvalidField as error:
         return GenerationResult(errors=(
             Diagnostic("invalid_field", str(error), error.field, error.reference),
         ))
+    except _InvalidRecordWidth as error:
+        return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))

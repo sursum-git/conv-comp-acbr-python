@@ -6,5 +6,5 @@ from .models import PaymentRemittance
 
 
 class PagForGenerator:
-    def generate(self, remittance: PaymentRemittance) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         return banco_do_brasil.generate(remittance)
