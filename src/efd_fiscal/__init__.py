@@ -1,6 +1,7 @@
 """Núcleo Python da EFD ICMS/IPI."""
 
 from .diagnostics import Diagnostic, GenerationResult
+from .generator import EfdFiscalGenerator
 from .layout import LayoutDefinition, UnsupportedPeriodError, select_layout
 from .models import (
     Assessment,
@@ -39,6 +40,7 @@ __all__ = [
     "DocumentDirection",
     "DocumentStatus",
     "EfdInput",
+    "EfdFiscalGenerator",
     "Establishment",
     "FiscalDocument",
     "FiscalItem",

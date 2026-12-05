@@ -18,7 +18,7 @@ class RegistrationError(ValueError):
         self.diagnostic = diagnostic
 
 
-def build_block_0(data: EfdInput) -> list[Record]:
+def build_block_0(data: EfdInput, layout_code: str = "021") -> list[Record]:
     """Construa os registros cadastrais mínimos do Bloco 0."""
     establishment = data.establishment
     participants = _participants(data)
@@ -28,7 +28,7 @@ def build_block_0(data: EfdInput) -> list[Record]:
         Record(
             "0000",
             (
-                "021",
+                layout_code,
                 "0",
                 data.period_start,
                 data.period_end,
@@ -41,7 +41,7 @@ def build_block_0(data: EfdInput) -> list[Record]:
                 None,
                 None,
                 establishment.profile,
-                "0",
+                "0" if establishment.is_industrial else "1",
             ),
         ),
         Record(
@@ -60,9 +60,17 @@ def build_block_0(data: EfdInput) -> list[Record]:
         ),
         _accountant_record(data.accountant),
     ]
+    if establishment.is_industrial and establishment.industrial_class is not None:
+        records.insert(1, Record("0002", (establishment.industrial_class,)))
     records.extend(_participant_record(participant) for participant in participants)
     records.extend(Record("0190", (unit.code, unit.description)) for unit in units)
     records.extend(_product_record(product) for product in products)
+    observations = {
+        adj.observation_code: adj.observation_text
+        for doc in data.documents if doc.status != DocumentStatus.CANCELLED
+        for adj in doc.adjustments if adj.observation_code
+    }
+    records.extend(Record("0460", pair) for pair in observations.items())
     records.extend(_account_records(data))
     return [*records, Record("0990", (len(records) + 1,))]
 
@@ -93,14 +101,18 @@ def _accountant_record(accountant: Accountant | None) -> Record:
 def _participants(data: EfdInput) -> list[Participant]:
     unique: dict[str, Participant] = {}
     for document in data.documents:
-        if document.participant is not None:
+        if document.status != DocumentStatus.CANCELLED and document.participant is not None:
             unique.setdefault(document.participant.code, document.participant)
     return list(unique.values())
 
 
 def _products(data: EfdInput) -> list[Product]:
     items = tuple(_document_items(data))
-    codes = {item.product.code for item in items}
+    codes = {
+        item.product.code for doc in data.documents
+        if doc.status != DocumentStatus.CANCELLED and doc.access_key[6:20] != data.establishment.cnpj
+        for item in doc.items
+    }
     codes.update(
         adjustment.item_code
         for document in data.documents
@@ -181,6 +193,10 @@ def _participant_record(participant: Participant) -> Record:
             participant.state_registration,
             participant.municipality_code,
             None,
+            participant.address,
+            participant.address_number,
+            participant.address_complement,
+            participant.district,
         ),
     )
 

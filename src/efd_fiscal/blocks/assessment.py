@@ -301,7 +301,8 @@ def build_block_e(data: EfdInput) -> list[Record]:
         raise _error("INCONSISTENT_MOVEMENT", "E110", "no_movement", "Há documentos fiscais regulares no período declarado sem movimento.")
 
     period_documents = tuple(
-        document for document in regular if data.period_start <= document.issue_date <= data.period_end
+        document for document in regular
+        if data.period_start <= (document.entry_exit_date or document.issue_date) <= data.period_end
     )
     records = _icms_records(data, assessment, period_documents)
     ipi = assessment.ipi

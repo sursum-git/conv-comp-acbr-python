@@ -1,5 +1,6 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from types import MappingProxyType
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,5 +21,6 @@ class GenerationResult:
     errors: tuple[Diagnostic, ...] = ()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "record_counts", MappingProxyType(dict(self.record_counts)))
         if self.errors and (self.content is not None or self.sha256 is not None):
             raise ValueError("Uma geração com erros não pode ter conteúdo nem hash.")

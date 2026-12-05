@@ -37,6 +37,7 @@ class Establishment:
     phone: str | None = None
     fax: str | None = None
     email: str | None = None
+    industrial_class: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +66,10 @@ class Participant:
     cpf: str | None = None
     state_registration: str | None = None
     municipality_code: str | None = None
+    address: str | None = None
+    address_number: str | None = None
+    address_complement: str | None = None
+    district: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +118,13 @@ class FiscalItem:
     fcp_destination_value: Decimal | None = None
     difal_destination_value: Decimal | None = None
     difal_origin_value: Decimal | None = None
+    pis_cst: str | None = None
+    pis_base: Decimal | None = None
+    pis_rate: Decimal | None = None
+    cofins_cst: str | None = None
+    cofins_base: Decimal | None = None
+    cofins_rate: Decimal | None = None
+    icms_base_reduction: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +136,9 @@ class DocumentAdjustment:
     icms_rate: Decimal | None = None
     icms_value: Decimal | None = None
     other_value: Decimal | None = None
+    observation_code: str | None = None
+    observation_text: str | None = None
+    benefit_indicator: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +155,8 @@ class FiscalDocument:
     items: tuple[FiscalItem, ...] = ()
     adjustments: tuple[DocumentAdjustment, ...] = ()
     total: Decimal | None = None
+    entry_exit_date: date | None = None
+    payment_indicator: str = "2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,3 +301,4 @@ class EfdInput:
     accountant: Accountant | None = None
     products: tuple[Product, ...] = ()
     accounts: tuple[AccountingAccount, ...] = ()
+    additional_required_records: tuple[str, ...] = ()
