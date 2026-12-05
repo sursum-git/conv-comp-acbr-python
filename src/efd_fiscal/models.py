@@ -143,12 +143,106 @@ class FiscalDocument:
 
 
 @dataclass(frozen=True, slots=True)
+class AdjustmentDocument:
+    model: str
+    number: str
+    issue_date: date
+    value: Decimal
+    participant_code: str | None = None
+    series: str | None = None
+    subseries: str | None = None
+    item_code: str | None = None
+    access_key: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IcmsAdjustmentDetail:
+    collection_document: str | None = None
+    process_number: str | None = None
+    process_origin: str | None = None
+    process_description: str | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IcmsAdjustment:
+    code: str
+    value: Decimal
+    description: str | None = None
+    benefit_indicator: str | None = None
+    details: tuple[IcmsAdjustmentDetail, ...] = ()
+    documents: tuple[AdjustmentDocument, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class IcmsAdditionalInfo:
+    code: str
+    value: Decimal
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IcmsObligation:
+    code: str
+    value: Decimal
+    due_date: date
+    revenue_code: str
+    reference_month: date
+    process_number: str | None = None
+    process_origin: str | None = None
+    process_description: str | None = None
+    description: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IpiConsolidation:
+    cfop: str
+    cst: str
+    accounting_value: Decimal
+    base: Decimal
+    value: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class IpiAdjustment:
+    indicator: str
+    value: Decimal
+    code: str
+    document_origin: str
+    description: str
+    document_number: str | None = None
+    documents: tuple[AdjustmentDocument, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class IpiAssessment:
+    previous_credit: Decimal
+    debits: Decimal
+    credits: Decimal
+    carryforward: Decimal
+    due: Decimal
+    consolidations: tuple[IpiConsolidation, ...] = ()
+    adjustments: tuple[IpiAdjustment, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class Assessment:
     no_movement: bool = False
     icms_debits: Decimal | None = None
     icms_credits: Decimal | None = None
     icms_due: Decimal | None = None
     icms_carryforward: Decimal | None = None
+    icms_previous_credit: Decimal = Decimal("0")
+    icms_document_debits: Decimal = Decimal("0")
+    icms_document_credits: Decimal = Decimal("0")
+    icms_document_deductions: Decimal = Decimal("0")
+    icms_document_special_debits: Decimal = Decimal("0")
+    icms_adjustments: tuple[IcmsAdjustment, ...] = ()
+    icms_additional_info: tuple[IcmsAdditionalInfo, ...] = ()
+    icms_obligations: tuple[IcmsObligation, ...] = ()
+    ipi: IpiAssessment | None = None
+    requires_icms_st_assessment: bool = False
+    requires_interstate_difal_assessment: bool = False
 
 
 @dataclass(frozen=True, slots=True)
