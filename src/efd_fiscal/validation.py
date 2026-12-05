@@ -9,6 +9,7 @@ from functools import cache
 from types import UnionType
 from typing import get_args, get_origin, get_type_hints
 
+from .blocks.assessment import IPI_WITHOUT_TAX
 from .blocks.documents import invoice_value
 from .diagnostics import Diagnostic
 from .models import DocumentDirection, DocumentStatus, EfdInput
@@ -21,6 +22,17 @@ _MONOPHASE = {"02", "15", "53", "61"}
 _NO_OWN_ICMS = {"30", "40", "41", "50", "60"}
 _IPI_ENTRY = {"00", "01", "02", "03", "04", "05", "49"}
 _IPI_EXIT = {"50", "51", "52", "53", "54", "55", "99"}
+_ITEM_MONEY = {
+    "total": ("C170", "VL_ITEM"), "icms_base": ("C190", "VL_BC_ICMS"), "icms_value": ("C190", "VL_ICMS"),
+    "icms_st_base": ("C190", "VL_BC_ICMS_ST"), "icms_st_value": ("C190", "VL_ICMS_ST"),
+    "icms_base_reduction": ("C190", "VL_RED_BC"), "ipi_base": ("C170", "VL_BC_IPI"), "ipi_value": ("C190", "VL_IPI"),
+    "pis_base": ("C170", "VL_BC_PIS"), "pis_value": ("C100", "VL_PIS"), "cofins_base": ("C170", "VL_BC_COFINS"),
+    "cofins_value": ("C100", "VL_COFINS"), "pis_st_value": ("C100", "VL_PIS_ST"), "cofins_st_value": ("C100", "VL_COFINS_ST"),
+    "fcp_value": ("C191", "VL_FCP_OP"), "fcp_own_value": ("C191", "VL_FCP_OP"), "fcp_st_value": ("C191", "VL_FCP_ST"),
+    "fcp_retained_value": ("C191", "VL_FCP_RET"), "fcp_destination_value": ("C101", "VL_FCP_UF_DEST"),
+    "difal_value": ("C101", "VL_ICMS_UF_DEST"), "difal_destination_value": ("C101", "VL_ICMS_UF_DEST"),
+    "difal_origin_value": ("C101", "VL_ICMS_UF_REM"),
+}
 _STATES = set("AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split())
 
 
@@ -131,7 +143,14 @@ def input_errors(data: EfdInput) -> Iterator[Diagnostic]:
             yield issue("INVALID_TAX_TOTAL", "Informe os totais de IBS, CBS e IS com até duas casas decimais.", "VL_DOC")
         if doc.total is not None and doc.total != invoice_value(doc):
             yield issue("DOCUMENT_TOTAL_MISMATCH", "Total diverge das operações no recorte suportado.", "VL_DOC")
+        if doc.total is not None and doc.total.as_tuple().exponent < -2:
+            yield issue("INVALID_MONETARY_PRECISION", "Informe o total da nota com até duas casas decimais.", "VL_DOC")
         for item in doc.items:
+            for attr, (record, field) in _ITEM_MONEY.items():
+                amount = getattr(item, attr)
+                if amount is not None and amount.as_tuple().exponent < -2:
+                    yield issue("INVALID_MONETARY_PRECISION", "Informe o valor monetário com até duas casas decimais.",
+                                field, record)
             suffix = item.icms_cst[1:]
             prefix = "123" if doc.direction == DocumentDirection.ENTRY else "567"
             if not (re.fullmatch(r"[0-8][0-9]{2}", item.icms_cst) and suffix in _ICMS - _MONOPHASE
@@ -146,6 +165,9 @@ def input_errors(data: EfdInput) -> Iterator[Diagnostic]:
             ipi_codes = _IPI_ENTRY if doc.direction == DocumentDirection.ENTRY else _IPI_EXIT
             if (item.ipi_cst is not None or item.ipi_value or item.ipi_base) and item.ipi_cst not in ipi_codes:
                 yield issue("UNSUPPORTED_TAX_COMBINATION", "Confira o CST do IPI e o sentido da operação.",
+                            "CST_IPI", "C170")
+            elif item.ipi_cst in IPI_WITHOUT_TAX and item.ipi_value:
+                yield issue("UNSUPPORTED_TAX_COMBINATION", "O CST informado não admite valor de IPI destacado.",
                             "CST_IPI", "C170")
             if item.quantity == 0 or not item.product.description or not item.product.unit.description:
                 yield issue("INVALID_ITEM", "Informe quantidade e dados cadastrais do item.", "COD_ITEM", "C170")

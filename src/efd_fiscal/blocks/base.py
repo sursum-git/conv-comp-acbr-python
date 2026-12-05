@@ -202,6 +202,9 @@ def _participant_record(participant: Participant) -> Record:
 
 
 def _product_record(product: Product) -> Record:
+    if product.item_type not in {"00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "99"}:
+        raise RegistrationError(Diagnostic("INVALID_ITEM_TYPE", "Informe um tipo de item válido.",
+                                           "TIPO_ITEM", "0200", product.code))
     return Record(
         "0200",
         (

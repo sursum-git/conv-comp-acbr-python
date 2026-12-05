@@ -1,6 +1,6 @@
 """Registros do inventário de fim de período para o leiaute 021."""
 
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from ..diagnostics import Diagnostic
 from ..models import EfdInput, InventoryItem
@@ -41,11 +41,15 @@ def _item_record(
         raise _error("MISSING_INVENTORY_ACCOUNT", "H010", "COD_CTA", "Informe a conta contábil do item.")
     if item.account_code and item.account_code not in account_codes:
         raise _error("UNKNOWN_INVENTORY_ACCOUNT", "H010", "COD_CTA", "A conta deve constar no cadastro 0500.")
+    quantity = _amount(item.quantity, 3, "H010", "QTD")
+    unit_value = _amount(item.unit_value, 6, "H010", "VL_UNIT")
+    total = _amount(item.total, 2, "H010", "VL_ITEM")
+    expected = (quantity * unit_value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if total != expected:
+        raise _error("INVENTORY_ITEM_TOTAL_MISMATCH", "H010", "VL_ITEM",
+                     f"O valor de {item.product_code} diverge da quantidade × valor unitário, arredondado aos centavos.")
     return Record("H010", (
-        item.product_code, item.unit_code,
-        _amount(item.quantity, 3, "H010", "QTD"),
-        _amount(item.unit_value, 6, "H010", "VL_UNIT"),
-        _amount(item.total, 2, "H010", "VL_ITEM"),
+        item.product_code, item.unit_code, quantity, unit_value, total,
         "0", None, None, item.account_code, None,
     ))
 

@@ -11,6 +11,7 @@ from .base import build_block
 
 
 _ZERO = Decimal("0")
+IPI_WITHOUT_TAX = frozenset({"01", "02", "03", "04", "05", "51", "52", "53", "54", "55"})
 _PROCESS_ORIGINS = {"0", "1", "2", "9"}
 _IPI_DEBIT_ADJUSTMENTS = {"101", "102", "103", "199"}
 _IPI_CREDIT_ADJUSTMENTS = {"001", "002", "010", "011", "012", "013", "019", "098", "099"}
@@ -224,6 +225,8 @@ def _ipi_records(data: EfdInput, ipi: IpiAssessment, documents: tuple[FiscalDocu
             raise _error("INVALID_IPI_CONSOLIDATION", "E510", "CFOP/CST_IPI", "A consolidação de IPI não tem operações correspondentes.")
         document_base, document_value = document_groups[group]
         value = _amount(row.value, "E510", "VL_IPI")
+        if value and row.cst in IPI_WITHOUT_TAX:
+            raise _error("UNSUPPORTED_TAX_COMBINATION", "E510", "CST_IPI", "O CST não admite valor de IPI destacado.")
         base = _amount(row.base, "E510", "VL_BC_IPI")
         _expect_amount("E510", "VL_IPI", value, document_value)
         _expect_amount("E510", "VL_BC_IPI", base, document_base)
