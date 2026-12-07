@@ -4,7 +4,10 @@ from decimal import Decimal, localcontext
 
 import pytest
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PagForGenerator, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
+    PagForGenerator, PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -199,3 +202,95 @@ def test_internal_credit_rejects_combined_digit(remittance):
 def test_batch_total_overflow_returns_no_content(remittance):
     payment = replace(remittance.payments[0], amount=Decimal("9999999999999.99"))
     assert_error(replace(remittance, payments=(payment,) * 1001), "total")
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        barcode="23793373700000001000500940144816060680935031", beneficiary_name="Loja Ceará",
+        due_date=date(2026, 12, 20), title_amount=Decimal("100.00"),
+        discount=Decimal("5.00"), addition=Decimal("1.23"),
+        payment_date=date(2026, 12, 18), payment_amount=Decimal("96.23"),
+        payer_reference="pedido-42", our_number="000321",
+        payer=IdentifiedParty("José Alves", "01234567890"),
+        beneficiary=IdentifiedParty("Comércio Ceará", "01234567000189"),
+    )
+
+
+def test_external_boleto_layout(remittance, boleto):
+    result = PagForGenerator().generate(replace(remittance, payments=(boleto,)))
+    assert result.errors == ()
+    lines = result.content.decode("ascii").split("\r\n")
+    header, batch, detail, parties, subtotal, trailer, terminator = lines
+    assert terminator == ""
+    assert all(len(line) == 240 for line in lines[:-1])
+    assert header[:8] == "00100000"
+    assert batch[:17] == "00100011C9831003 "
+    assert detail[:17] == "0010001300001J000"
+    assert detail[17:61] == boleto.barcode
+    assert detail[61:91] == "LOJA CEARA".ljust(30)
+    assert detail[91:99] == "20122026"
+    assert detail[99:114] == "000000000010000"
+    assert detail[114:129] == "000000000000500"
+    assert detail[129:144] == "000000000000123"
+    assert detail[144:152] == "18122026"
+    assert detail[152:182] == "000000000009623" + "0" * 15
+    assert detail[182:202] == "PEDIDO-42".ljust(20)
+    assert detail[202:222] == "000321".ljust(20)
+    assert detail[222:] == "09" + " " * 6 + "0" * 10
+    assert parties[:19] == "0010001300002J 0052"
+    assert parties[19:35] == "1000001234567890"
+    assert parties[35:75] == "JOSE ALVES".ljust(40)
+    assert parties[75:91] == "2001234567000189"
+    assert parties[91:131] == "COMERCIO CEARA".ljust(40)
+    assert parties[131:] == "0" * 16 + " " * 93
+    assert subtotal[:41] == "00100015" + " " * 9 + "000004000000000000009623"
+    assert trailer[:29] == "00199999" + " " * 9 + "000001000006"
+
+
+def test_two_boletos_use_physical_sequence_and_sum_payments(remittance, boleto):
+    second = replace(boleto, payment_amount=Decimal("7.01"), discount=Decimal("0"), addition=Decimal("0"))
+    result = PagForGenerator().generate(replace(remittance, payments=(boleto, second)))
+    assert result.errors == ()
+    _, _, _, _, detail, parties, subtotal, trailer = result.content.splitlines()
+    assert detail[8:17] == b"00003J000"
+    assert detail[114:144] == b"0" * 30
+    assert parties[8:19] == b"00004J 0052"
+    assert subtotal[17:41] == b"000006000000000000010324"
+    assert trailer[17:29] == b"000001000008"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("barcode", "237" + "0" * 40), ("barcode", "237" + "0" * 42),
+    ("barcode", "237" + "X" * 41), ("barcode", "001" + "0" * 41),
+    ("title_amount", Decimal("-1")), ("title_amount", Decimal("12.345")),
+    ("payment_amount", Decimal("-1")), ("payment_amount", Decimal("4.567")),
+    ("discount", Decimal("-0.01")), ("discount", Decimal("0.001")),
+    ("addition", Decimal("-0.01")), ("addition", Decimal("0.001")),
+    ("payment_date", None), ("due_date", None), ("payer", None), ("beneficiary", None),
+])
+def test_invalid_boleto_returns_diagnostic(remittance, boleto, field, value):
+    payment = replace(boleto, **{field: value})
+    assert_error(replace(remittance, payments=(payment,)), field, boleto.payer_reference)
+
+
+@pytest.mark.parametrize("role, field, value", [
+    ("payer", "tax_id", "123"), ("beneficiary", "tax_id", "1" * 15),
+    ("payer", "name", ""), ("beneficiary", "name", "X" * 41),
+])
+def test_invalid_boleto_party_returns_context(remittance, boleto, role, field, value):
+    party = replace(getattr(boleto, role), **{field: value})
+    payment = replace(boleto, **{role: party})
+    assert_error(replace(remittance, payments=(payment,)), f"{role}.{field}", boleto.payer_reference)
+
+
+@pytest.mark.parametrize("boleto_first", [True, False])
+def test_mixing_account_and_boleto_returns_diagnostic(remittance, boleto, boleto_first):
+    account = remittance.payments[0]
+    payments = (boleto, account) if boleto_first else (account, boleto)
+    reference = account.reference if boleto_first else boleto.payer_reference
+    assert_error(replace(remittance, payments=payments), "payments", reference)
+
+
+def test_boleto_batch_must_fit_five_digit_detail_sequence(remittance, boleto):
+    assert_error(replace(remittance, payments=(boleto,) * 50_000), "payments")

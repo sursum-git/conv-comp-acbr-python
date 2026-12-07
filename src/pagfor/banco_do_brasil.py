@@ -1,11 +1,14 @@
-"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamento em conta."""
+"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamentos em conta ou boletos."""
 
 from datetime import date, datetime
 from decimal import Decimal
 from unicodedata import combining, normalize
 
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
+    PaymentRemittance,
+)
 
 
 class _InvalidField(ValueError):
@@ -37,10 +40,10 @@ def _digits(value: str | None, width: int, field: str, *, exact: bool = False) -
     return value.zfill(width)
 
 
-def _tax_id(value: str) -> str:
-    padded = _digits(value, 14, "tax_id")
+def _tax_id(value: str, field: str = "tax_id") -> str:
+    padded = _digits(value, 14, field)
     if len(value) not in (11, 14):
-        raise _InvalidField("tax_id", "Informe os 11 dígitos do CPF ou os 14 dígitos do CNPJ.")
+        raise _InvalidField(field, "Informe os 11 dígitos do CPF ou os 14 dígitos do CNPJ.")
     return padded
 
 
@@ -50,12 +53,14 @@ def _check_digit(value: str, field: str) -> str:
     return value.upper()
 
 
-def _cents(value: Decimal) -> int:
-    if not isinstance(value, Decimal) or not value.is_finite() or not 0 < value < 10**13:
-        raise _InvalidField("amount", "Informe um Decimal positivo de até 13 posições inteiras.")
+def _cents(value: Decimal, field: str = "amount", *, allow_zero: bool = False) -> int:
+    if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 10**13:
+        raise _InvalidField(field, "Informe um Decimal não negativo de até 13 posições inteiras.")
+    if value == 0 and not allow_zero:
+        raise _InvalidField(field, "O valor deve ser positivo.")
     fixed = format(value, ".2f")
     if Decimal(fixed) != value:
-        raise _InvalidField("amount", "O valor deve ser expresso em centavos inteiros.")
+        raise _InvalidField(field, "O valor deve ser expresso em centavos inteiros.")
     return int(fixed.replace(".", ""))
 
 
@@ -119,8 +124,6 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Conta do favorecido obrigatória.")
     _tax_id(beneficiary.tax_id)
-    if not isinstance(payment.payment_date, date):
-        raise _InvalidField("payment_date", "Data de pagamento obrigatória.")
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     if destination == "001" and account.branch_account_digit is not None:
         raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
@@ -131,15 +134,49 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
         "00100013", f"{index:05d}", "A000", clearing_house,
         destination, _account(account, account.branch_account_digit),
         _text(beneficiary.name, 30, "name"), _text(payment.reference, 20, "reference"),
-        _date_field(payment.payment_date), "BRL", "0" * 15, f"{cents:015d}",
+        _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
         " " * 20, "0" * 23, " " * 40, doc, ted,
         " " * 5, "0" * 11,
     )
     return line, cents, method
 
 
-def _date_field(value: date) -> str:
+def _date_field(value: date, field: str) -> str:
+    if not isinstance(value, date):
+        raise _InvalidField(field, "Informe uma data válida.")
     return f"{value.day:02d}{value.month:02d}{value.year:04d}"
+
+
+def _identified_party(party: IdentifiedParty, field: str) -> str:
+    if not isinstance(party, IdentifiedParty):
+        raise _InvalidField(field, "Informe o nome e o CPF ou CNPJ.")
+    document = _tax_id(party.tax_id, f"{field}.tax_id")
+    kind = "1" if len(party.tax_id) == 11 else "2"
+    return kind + document.zfill(15) + _text(party.name, 40, f"{field}.name")
+
+
+def _boleto_segments(payment: BoletoPayment, index: int) -> tuple[str, str, int]:
+    barcode = _digits(payment.barcode, 44, "barcode", exact=True)
+    if barcode.startswith("001"):
+        raise _InvalidField("barcode", "A forma 31 exige um boleto emitido por outro banco.")
+    title = _cents(payment.title_amount, "title_amount")
+    discount = _cents(payment.discount, "discount", allow_zero=True)
+    addition = _cents(payment.addition, "addition", allow_zero=True)
+    paid = _cents(payment.payment_amount, "payment_amount")
+    detail = _record(
+        "00100013", f"{index:05d}", "J000", barcode,
+        _text(payment.beneficiary_name, 30, "beneficiary_name"),
+        _date_field(payment.due_date, "due_date"), f"{title:015d}", f"{discount:015d}", f"{addition:015d}",
+        _date_field(payment.payment_date, "payment_date"), f"{paid:015d}", "0" * 15,
+        _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"),
+        "09", " " * 6, "0" * 10,
+    )
+    parties = _record(
+        "00100013", f"{index + 1:05d}", "J 0052",
+        _identified_party(payment.payer, "payer"), _identified_party(payment.beneficiary, "beneficiary"),
+        "0" * 16, " " * 93,
+    )
+    return detail, parties, paid
 
 
 def _build(remittance: PaymentRemittance) -> bytes:
@@ -154,30 +191,41 @@ def _build(remittance: PaymentRemittance) -> bytes:
     company_fields = _company_fields(remittance)
     header = _record(
         "00100000", " " * 9, company_fields, "BANCO DO BRASIL".ljust(30),
-        " " * 10, "1", _date_field(remittance.generated_at), remittance.generated_at.strftime("%H%M%S"),
+        " " * 10, "1", _date_field(remittance.generated_at, "generated_at"), remittance.generated_at.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "003", "0" * 5, " " * 54, "0" * 15,
     )
+    boleto_batch = isinstance(remittance.payments[0], BoletoPayment)
+    if boleto_batch and len(remittance.payments) * 2 > 99999:
+        raise _InvalidField("payments", "O lote de boletos excede 99999 registros de detalhe.")
     details = []
     total = 0
     batch_method = ""
     for index, payment in enumerate(remittance.payments, start=1):
-        if not isinstance(payment, AccountPayment):
+        if not isinstance(payment, (AccountPayment, BoletoPayment)):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
+        reference = payment.payer_reference if isinstance(payment, BoletoPayment) else payment.reference
         try:
-            detail, cents, method = _segment(payment, index)
-            if batch_method and method != batch_method:
-                raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
+            if isinstance(payment, BoletoPayment) != boleto_batch:
+                raise _InvalidField("payments", "Boletos e pagamentos em conta exigem lotes distintos.")
+            if isinstance(payment, BoletoPayment):
+                detail, parties, cents = _boleto_segments(payment, len(details) + 1)
+                details.extend((detail, parties))
+                batch_method = "31"
+            else:
+                detail, cents, method = _segment(payment, index)
+                if batch_method and method != batch_method:
+                    raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
+                batch_method = method
+                details.append(detail)
         except _InvalidField as error:
-            error.reference = payment.reference
+            error.reference = reference
             raise
-        batch_method = method
-        details.append(detail)
         total += cents
     if total >= 10**18:
         raise _InvalidField("total", "Total do lote excede 18 posições em centavos.")
     count = len(details)
     batch_header = _record(
-        "00100011C20", batch_method, "003 ", company_fields,
+        "00100011C", "98" if boleto_batch else "20", batch_method, "003 ", company_fields,
         " " * 70, "0" * 5, " " * 35, "0" * 8, " " * 10, "0" * 10,
     )
     batch_trailer = _record(
