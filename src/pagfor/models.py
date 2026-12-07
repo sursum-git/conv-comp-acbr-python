@@ -53,7 +53,7 @@ class IdentifiedParty:
 
 @dataclass(frozen=True, slots=True)
 class BoletoPayment:
-    """Pagamento de boleto convencional com os dados do pagador e do beneficiário."""
+    """Pagamento de boleto com identificação das partes e dados PIX opcionais."""
 
     barcode: str
     beneficiary_name: str
@@ -67,6 +67,8 @@ class BoletoPayment:
     our_number: str
     payer: IdentifiedParty
     beneficiary: IdentifiedParty
+    pix_key: str | None = None
+    pix_txid: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

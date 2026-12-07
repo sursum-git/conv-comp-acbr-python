@@ -209,6 +209,8 @@ def boleto_payment() -> BoletoPayment:
 
 
 def test_boleto_payment_keeps_conventional_boleto_fields(boleto_payment):
+    assert boleto_payment.pix_key is None
+    assert boleto_payment.pix_txid is None
     assert boleto_payment.barcode == "00193373700000001000500940144816060680935031"
     assert boleto_payment.beneficiary_name == "Fornecedor do Boleto"
     assert boleto_payment.due_date == date(2026, 12, 10)

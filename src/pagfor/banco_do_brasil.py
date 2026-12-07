@@ -155,6 +155,14 @@ def _identified_party(party: IdentifiedParty, field: str) -> str:
     return kind + document.zfill(15) + _text(party.name, 40, f"{field}.name")
 
 
+def _pix_field(value: str | None, width: int, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _InvalidField(field, "Informe a chave PIX e o TXID juntos.")
+    if not value.isascii() or not value.isprintable() or len(value) > width:
+        raise _InvalidField(field, f"Informe texto ASCII imprimível de até {width} posições.")
+    return value.ljust(width)
+
+
 def _boleto_segments(payment: BoletoPayment, index: int) -> tuple[str, str, int]:
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if barcode.startswith("001"):
@@ -171,10 +179,14 @@ def _boleto_segments(payment: BoletoPayment, index: int) -> tuple[str, str, int]
         _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"),
         "09", " " * 6, "0" * 10,
     )
+    if payment.pix_key is None and payment.pix_txid is None:
+        complement = "0" * 16 + " " * 93
+    else:
+        complement = _pix_field(payment.pix_key, 79, "pix_key") + _pix_field(payment.pix_txid, 30, "pix_txid")
     parties = _record(
         "00100013", f"{index + 1:05d}", "J 0052",
         _identified_party(payment.payer, "payer"), _identified_party(payment.beneficiary, "beneficiary"),
-        "0" * 16, " " * 93,
+        complement,
     )
     return detail, parties, paid
 

@@ -260,6 +260,39 @@ def test_two_boletos_use_physical_sequence_and_sum_payments(remittance, boleto):
     assert trailer[17:29] == b"000001000008"
 
 
+@pytest.mark.parametrize("key, txid", [
+    ("Cobranca@example.com", "PedidoaB123"),
+    ("K" * 79, "t" * 30),
+])
+def test_pix_boleto_changes_only_j52_final_fields(remittance, boleto, key, txid):
+    generator = PagForGenerator()
+    conventional = generator.generate(replace(remittance, payments=(boleto,)))
+    payment = replace(boleto, pix_key=key, pix_txid=txid)
+    result = generator.generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    lines = result.content.split(b"\r\n")
+    original = conventional.content.split(b"\r\n")
+    assert len(lines) == 7 and lines[-1] == b""
+    assert all(len(line) == 240 for line in lines[:-1])
+    assert lines[:3] == original[:3]
+    assert lines[4:] == original[4:]
+    assert lines[3][:131] == original[3][:131]
+    assert lines[3][131:210] == key.encode("ascii").ljust(79)
+    assert lines[3][210:240] == txid.encode("ascii").ljust(30)
+
+
+@pytest.mark.parametrize("key, txid, field", [
+    (None, "Tx1", "pix_key"), ("Chave", None, "pix_txid"),
+    ("", "Tx1", "pix_key"), ("Chave", "  ", "pix_txid"),
+    ("K" * 80, "Tx1", "pix_key"), ("Chave", "t" * 31, "pix_txid"),
+    ("chavé", "Tx1", "pix_key"), ("Chave", "transação", "pix_txid"),
+    ("a\nb", "Tx1", "pix_key"), ("Chave", "Tx\t1", "pix_txid"),
+])
+def test_invalid_pix_boleto_discards_entire_remittance(remittance, boleto, key, txid, field):
+    payment = replace(boleto, pix_key=key, pix_txid=txid, payer_reference="pedido-pix")
+    assert_error(replace(remittance, payments=(boleto, payment)), field, payment.payer_reference)
+
+
 @pytest.mark.parametrize("field, value", [
     ("barcode", "237" + "0" * 40), ("barcode", "237" + "0" * 42),
     ("barcode", "237" + "X" * 41), ("barcode", "001" + "0" * 41),
