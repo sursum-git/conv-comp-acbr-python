@@ -3,9 +3,10 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "efd-fiscal"
+name = "componentes-fiscais"
 version = "0.1.0"
-description = "Núcleo Python para geração de EFD ICMS/IPI"
+description = "Componentes Python para geração de EFD ICMS/IPI e remessas PagFor"
+readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
 
