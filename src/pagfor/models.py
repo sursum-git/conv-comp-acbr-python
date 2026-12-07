@@ -1,4 +1,4 @@
-"""Dados de pagamentos em conta e de remessas."""
+"""Dados de pagamentos a fornecedores e de remessas."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -44,11 +44,37 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class IdentifiedParty:
+    """Pessoa física ou jurídica identificada por nome e CPF ou CNPJ."""
+
+    name: str
+    tax_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class BoletoPayment:
+    """Pagamento de boleto convencional com os dados do pagador e do beneficiário."""
+
+    barcode: str
+    beneficiary_name: str
+    due_date: date
+    title_amount: Decimal
+    discount: Decimal
+    addition: Decimal
+    payment_date: date
+    payment_amount: Decimal
+    payer_reference: str
+    our_number: str
+    payer: IdentifiedParty
+    beneficiary: IdentifiedParty
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentRemittance:
     """Remessa com um lote de pagamentos em ordem de geração."""
 
     company: Company
     sequence: int
     generated_at: datetime
-    payments: tuple[AccountPayment, ...]
+    payments: tuple[AccountPayment | BoletoPayment, ...]
     test_mode: bool = False

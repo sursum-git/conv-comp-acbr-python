@@ -8,9 +8,11 @@ from pagfor import (
     AccountPayment,
     BankAccount,
     Beneficiary,
+    BoletoPayment,
     Company,
     Diagnostic,
     GenerationResult,
+    IdentifiedParty,
     PaymentRemittance,
 )
 
@@ -184,3 +186,51 @@ def test_public_models_are_frozen(remittance):
     ):
         with pytest.raises(FrozenInstanceError):
             setattr(instance, field, value)
+
+
+@pytest.fixture
+def boleto_payment() -> BoletoPayment:
+    return BoletoPayment(
+        barcode="00193373700000001000500940144816060680935031",
+        beneficiary_name="Fornecedor do Boleto",
+        due_date=date(2026, 12, 10),
+        title_amount=Decimal("10.00"),
+        discount=Decimal("0.00"),
+        addition=Decimal("0.00"),
+        payment_date=date(2026, 12, 7),
+        payment_amount=Decimal("10.00"),
+        payer_reference="PAG-BOLETO-01",
+        our_number="0000000123",
+        payer=IdentifiedParty(name="Pagador", tax_id="01234567890"),
+        beneficiary=IdentifiedParty(
+            name="Fornecedor do Boleto", tax_id="01234567000189"
+        ),
+    )
+
+
+def test_boleto_payment_keeps_conventional_boleto_fields(boleto_payment):
+    assert boleto_payment.barcode == "00193373700000001000500940144816060680935031"
+    assert boleto_payment.beneficiary_name == "Fornecedor do Boleto"
+    assert boleto_payment.due_date == date(2026, 12, 10)
+    assert boleto_payment.title_amount == Decimal("10.00")
+    assert boleto_payment.discount == Decimal("0.00")
+    assert boleto_payment.addition == Decimal("0.00")
+    assert boleto_payment.payment_date == date(2026, 12, 7)
+    assert boleto_payment.payment_amount == Decimal("10.00")
+    assert boleto_payment.payer_reference == "PAG-BOLETO-01"
+    assert boleto_payment.our_number == "0000000123"
+
+
+def test_boleto_payment_keeps_party_names_and_tax_ids(boleto_payment):
+    assert boleto_payment.payer.name == "Pagador"
+    assert boleto_payment.payer.tax_id == "01234567890"
+    assert boleto_payment.beneficiary.name == "Fornecedor do Boleto"
+    assert boleto_payment.beneficiary.tax_id == "01234567000189"
+
+
+def test_boleto_models_are_frozen(boleto_payment):
+    with pytest.raises(FrozenInstanceError):
+        boleto_payment.payment_amount = Decimal("20.00")
+
+    with pytest.raises(FrozenInstanceError):
+        boleto_payment.payer.tax_id = "12345678901"
