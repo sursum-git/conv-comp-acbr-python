@@ -101,8 +101,12 @@ def _transfer(payment: AccountPayment, destination: str) -> tuple[str, str, str]
             raise _InvalidField("transfer_code", "Crédito interno não admite finalidade TED/DOC.")
         return "01", "  ", "     "
     if payment.transfer_method == "DOC":
+        if payment.clearing_house_code != "700":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 700 para DOC.")
         return "03", _digits(payment.transfer_code, 2, "transfer_code", exact=True), "     "
     if payment.transfer_method == "TED":
+        if payment.clearing_house_code != "018":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED.")
         return "03", "  ", _digits(payment.transfer_code, 5, "transfer_code", exact=True)
     raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
 
@@ -118,6 +122,8 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
     if not isinstance(payment.payment_date, date):
         raise _InvalidField("payment_date", "Data de pagamento obrigatória.")
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
+    if destination == "001" and account.branch_account_digit is not None:
+        raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
     method, doc, ted = _transfer(payment, destination)
     cents = _cents(payment.amount)
     clearing_house = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)

@@ -25,11 +25,13 @@ def remittance():
 
 
 @pytest.mark.parametrize(
-    "method, code, purposes, test_mode",
-    [("TED", "00010", "  00010", True), ("DOC", "07", "07     ", False)],
+    "method, chamber, code, purposes, test_mode",
+    [("TED", "018", "00010", "  00010", True), ("DOC", "700", "07", "07     ", False)],
 )
-def test_external_payment_layout(remittance, method, code, purposes, test_mode):
-    payment = replace(remittance.payments[0], transfer_method=method, transfer_code=code)
+def test_external_payment_layout(remittance, method, chamber, code, purposes, test_mode):
+    payment = replace(
+        remittance.payments[0], transfer_method=method, clearing_house_code=chamber, transfer_code=code,
+    )
     remittance = replace(remittance, payments=(payment,), test_mode=test_mode)
     generator = PagForGenerator()
     result = generator.generate(remittance)
@@ -47,8 +49,11 @@ def test_external_payment_layout(remittance, method, code, purposes, test_mode):
         assert line[72:102] == "SERVICOS SAO JOSE".ljust(30)
     assert header[102:132] == "BANCO DO BRASIL".ljust(30)
     assert header[142:166] == "105122026090302000007003"
-    assert detail[:23] == "0010001300001A000018237"
-    assert detail[23:43] == "000123000000000456X7"
+    assert detail[:17] == "0010001300001A000"
+    assert detail[17:20] == chamber
+    assert detail[20:23] == "237"
+    assert detail[23:42] == "000123000000000456X"
+    assert detail[42] == "7"
     assert detail[43:73] == "COMERCIO CEARA".ljust(30)
     assert detail[73:93] == "FATURA-01".ljust(20)
     assert detail[93:119] == "08122026BRL" + "0" * 15
@@ -174,6 +179,21 @@ def test_internal_credit_does_not_silently_discard_transfer_code(remittance):
 def test_internal_credit_requires_no_external_method(remittance):
     payment = replace(internal_payment(remittance.payments[0]), transfer_method="TED", transfer_code="00010")
     assert_error(replace(remittance, payments=(payment,)), "transfer_method", payment.reference)
+
+
+@pytest.mark.parametrize("method, chamber, code", [("TED", "700", "00010"), ("DOC", "018", "07")])
+def test_transfer_rejects_wrong_chamber(remittance, method, chamber, code):
+    payment = replace(
+        remittance.payments[0], transfer_method=method, clearing_house_code=chamber, transfer_code=code,
+    )
+    assert_error(replace(remittance, payments=(payment,)), "clearing_house_code", payment.reference)
+
+
+def test_internal_credit_rejects_combined_digit(remittance):
+    payment = internal_payment(remittance.payments[0])
+    account = replace(payment.beneficiary.bank_account, branch_account_digit="7")
+    payment = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+    assert_error(replace(remittance, payments=(payment,)), "branch_account_digit", payment.reference)
 
 
 def test_batch_total_overflow_returns_no_content(remittance):
