@@ -289,3 +289,34 @@ def test_public_gps_payment_model_is_accepted_in_remittance(remittance):
     assert not hasattr(payment, "__dict__")
     with pytest.raises(FrozenInstanceError):
         payment.competence = "122026"
+
+
+def test_public_darf_simples_payment_model_is_accepted_in_remittance(remittance):
+    assert "DarfSimplesPayment" in pagfor.__all__
+    payment = pagfor.DarfSimplesPayment(
+        taxpayer_tax_id="01234567000189",
+        taxpayer_name="Empresa X",
+        period=date(2026, 11, 30),
+        gross_revenue=Decimal("2000.00"),
+        percentage=Decimal("5.25"),
+        principal_amount=Decimal("105.00"),
+        penalty_amount=Decimal("1.25"),
+        interest_amount=Decimal("0.50"),
+        payment_date=date(2026, 12, 18),
+        payer_reference="darf-simples-1",
+        our_number="nosso-1",
+    )
+    darf_remittance = PaymentRemittance(
+        company=remittance.company,
+        sequence=remittance.sequence,
+        generated_at=remittance.generated_at,
+        payments=(payment,),
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert pagfor.DarfSimplesPayment in get_args(payment_types)
+    assert darf_remittance.payments[0].gross_revenue == Decimal("2000.00")
+    assert darf_remittance.payments[0].percentage == Decimal("5.25")
+    assert not hasattr(payment, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        payment.percentage = Decimal("10.00")

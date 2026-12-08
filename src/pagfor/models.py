@@ -90,6 +90,23 @@ class DarfPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class DarfSimplesPayment:
+    """Pagamento de DARF Simples com os valores informados pelo chamador."""
+
+    taxpayer_tax_id: str
+    taxpayer_name: str
+    period: date
+    gross_revenue: Decimal
+    percentage: Decimal
+    principal_amount: Decimal
+    penalty_amount: Decimal
+    interest_amount: Decimal
+    payment_date: date
+    payer_reference: str
+    our_number: str
+
+
+@dataclass(frozen=True, slots=True)
 class GpsPayment:
     """Pagamento de GPS com os dados informados pelo chamador."""
 
@@ -113,5 +130,8 @@ class PaymentRemittance:
     company: Company
     sequence: int
     generated_at: datetime
-    payments: tuple[AccountPayment | BoletoPayment | DarfPayment | GpsPayment, ...]
+    payments: tuple[
+        AccountPayment | BoletoPayment | DarfPayment | DarfSimplesPayment | GpsPayment,
+        ...,
+    ]
     test_mode: bool = False
