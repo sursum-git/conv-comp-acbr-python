@@ -1,6 +1,7 @@
 from dataclasses import FrozenInstanceError
 from datetime import date, datetime
 from decimal import Decimal
+from typing import get_args, get_type_hints
 
 import pytest
 
@@ -257,3 +258,34 @@ def test_public_darf_payment_model_preserves_revenue_code():
 
     assert payment.revenue_code == "0561"
     assert "DarfPayment" in pagfor.__all__
+
+
+def test_public_gps_payment_model_is_accepted_in_remittance(remittance):
+    assert "GpsPayment" in pagfor.__all__
+    payment = pagfor.GpsPayment(
+        revenue_code="0100",
+        contributor_type="2",
+        contributor_id="01234567000189",
+        contributor_name="Empresa X",
+        competence="112026",
+        tax_amount=Decimal("100.00"),
+        other_entities_amount=Decimal("20.00"),
+        monetary_update_amount=Decimal("2.50"),
+        payment_date=date(2026, 12, 18),
+        payer_reference="gps-1",
+        our_number="nosso-1",
+    )
+    gps_remittance = PaymentRemittance(
+        company=remittance.company,
+        sequence=remittance.sequence,
+        generated_at=remittance.generated_at,
+        payments=(payment,),
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert pagfor.GpsPayment in get_args(payment_types)
+    assert gps_remittance.payments[0].revenue_code == "0100"
+    assert gps_remittance.payments[0].tax_amount == Decimal("100.00")
+    assert not hasattr(payment, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        payment.competence = "122026"
