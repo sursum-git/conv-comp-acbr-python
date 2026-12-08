@@ -1,4 +1,4 @@
-"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamentos em conta, boletos e DARFs."""
+"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamentos em conta, boletos, DARFs e GPS."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -6,9 +6,21 @@ from unicodedata import combining, normalize
 
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, IdentifiedParty,
-    PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, GpsPayment,
+    IdentifiedParty, PaymentRemittance,
 )
+
+
+_GPS_CONTRIBUTOR_CODES = {
+    "CNPJ": "01",
+    "CPF": "02",
+    "NIT_PIS_PASEP": "03",
+    "CEI": "04",
+    "NB": "06",
+    "TITLE": "07",
+    "DEBCAD": "08",
+    "REFERENCE": "09",
+}
 
 
 class _InvalidField(ValueError):
@@ -215,6 +227,34 @@ def _darf_segment(payment: DarfPayment, index: int) -> tuple[str, int]:
     return detail, total
 
 
+def _gps_segment(payment: GpsPayment, index: int) -> tuple[str, int]:
+    revenue = _digits(payment.revenue_code, 6, "revenue_code")
+    contributor_type = payment.contributor_type
+    if not isinstance(contributor_type, str) or contributor_type not in _GPS_CONTRIBUTOR_CODES:
+        raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para GPS.")
+    contributor_code = _GPS_CONTRIBUTOR_CODES[contributor_type]
+    contributor_id = _digits(payment.contributor_id, 14, "contributor_id")
+    competence = _digits(payment.competence, 6, "competence", exact=True)
+    if not "01" <= competence[:2] <= "12":
+        raise _InvalidField("competence", "Informe a competência MMAAAA com mês de 01 a 12.")
+    tax = _cents(payment.tax_amount, "tax_amount")
+    other_entities = _cents(payment.other_entities_amount, "other_entities_amount", allow_zero=True)
+    monetary_update = _cents(payment.monetary_update_amount, "monetary_update_amount", allow_zero=True)
+    total = tax + other_entities + monetary_update
+    if total >= 10**15:
+        raise _InvalidField("total", "Total da GPS excede 15 posições em centavos.")
+    detail = _record(
+        "00100013", f"{index:05d}", "N000",
+        _text(payment.payer_reference, 20, "payer_reference"),
+        _text(payment.our_number, 20, "our_number"),
+        _text(payment.contributor_name, 30, "contributor_name"),
+        _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
+        revenue, contributor_code, contributor_id, "17", competence,
+        f"{tax:015d}", f"{other_entities:015d}", f"{monetary_update:015d}", " " * 45, "0" * 10,
+    )
+    return detail, total
+
+
 def _build(remittance: PaymentRemittance) -> bytes:
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
         raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
@@ -237,16 +277,20 @@ def _build(remittance: PaymentRemittance) -> bytes:
         batch_type, batch_service, batch_method = BoletoPayment, "98", "31"
     elif isinstance(first_payment, DarfPayment):
         batch_type, batch_service, batch_method = DarfPayment, "98", "16"
+    elif isinstance(first_payment, GpsPayment):
+        batch_type, batch_service, batch_method = GpsPayment, "98", "17"
     else:
         batch_type, batch_service, batch_method = AccountPayment, "20", ""
     details = []
     total = 0
     for index, payment in enumerate(remittance.payments, start=1):
-        if not isinstance(payment, (AccountPayment, BoletoPayment, DarfPayment)):
+        if not isinstance(payment, (AccountPayment, BoletoPayment, DarfPayment, GpsPayment)):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
         reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
             if not isinstance(payment, batch_type):
+                if isinstance(payment, GpsPayment) or batch_type is GpsPayment:
+                    raise _InvalidField("payments", "Guias GPS exigem um lote exclusivo.")
                 if isinstance(payment, DarfPayment) or batch_type is DarfPayment:
                     raise _InvalidField("payments", "DARFs exigem um lote exclusivo.")
                 raise _InvalidField("payments", "Boletos e pagamentos em conta exigem lotes distintos.")
@@ -255,6 +299,9 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 details.extend((detail, parties))
             elif isinstance(payment, DarfPayment):
                 detail, cents = _darf_segment(payment, index)
+                details.append(detail)
+            elif isinstance(payment, GpsPayment):
+                detail, cents = _gps_segment(payment, index)
                 details.append(detail)
             else:
                 detail, cents, method = _segment(payment, index)

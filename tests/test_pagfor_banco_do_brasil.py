@@ -5,8 +5,8 @@ from decimal import Decimal, localcontext
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, IdentifiedParty,
-    PagForGenerator, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, GpsPayment,
+    IdentifiedParty, PagForGenerator, PaymentRemittance,
 )
 
 
@@ -426,4 +426,116 @@ def test_mixing_darf_with_other_payment_types_returns_diagnostic(
         other_reference = other.payer_reference
     payments = (darf, other) if darf_first else (other, darf)
     rejected_reference = other_reference if darf_first else darf.payer_reference
+    assert_error(replace(remittance, payments=payments), "payments", rejected_reference)
+
+
+@pytest.fixture
+def gps():
+    return GpsPayment(
+        revenue_code="2100", contributor_type="CNPJ", contributor_id="01234567000189",
+        contributor_name="Contribuições Ceará", competence="112026", tax_amount=Decimal("100.11"),
+        other_entities_amount=Decimal("2.22"), monetary_update_amount=Decimal("3.33"),
+        payment_date=date(2026, 12, 18), payer_reference="gps-01", our_number="123456",
+    )
+
+
+def test_gps_complement_is_part_of_one_cnab_n_record(remittance, gps):
+    result = PagForGenerator().generate(replace(remittance, payments=(gps,)))
+    assert result.errors == ()
+    header, batch, segment_n, subtotal, trailer, terminator = result.content.split(b"\r\n")
+    assert terminator == b""
+    assert all(len(line) == 240 and line.isascii() for line in (header, batch, segment_n, subtotal, trailer))
+    assert header[:8] == b"00100000"
+    assert batch[:17] == b"00100011C9817003 "
+    assert segment_n[:17] == b"0010001300001N000"
+    assert segment_n[17:37] == b"GPS-01".ljust(20)
+    assert segment_n[37:57] == b"123456".ljust(20)
+    assert segment_n[57:87] == b"CONTRIBUICOES CEARA".ljust(30)
+    assert segment_n[87:95] == b"18122026"
+    assert segment_n[95:110] == b"000000000010566"
+    assert segment_n[110:116] == b"002100"
+    assert segment_n[116:118] == b"01"
+    assert segment_n[118:132] == b"01234567000189"
+    assert segment_n[132:134] == b"17"
+    assert segment_n[134:140] == b"112026"
+    assert segment_n[140:155] == b"000000000010011"
+    assert segment_n[155:170] == b"000000000000222"
+    assert segment_n[170:185] == b"000000000000333"
+    assert segment_n[185:230] == b" " * 45
+    assert segment_n[230:240] == b"0" * 10
+    assert subtotal[:41] == b"00100015" + b" " * 9 + b"000003000000000000010566"
+    assert trailer[:29] == b"00199999" + b" " * 9 + b"000001000005"
+
+
+def test_two_gps_payments_count_physical_records_and_sum_cents(remittance, gps):
+    second = replace(
+        gps, contributor_type="CPF", contributor_id="01234567890", competence="012027",
+        tax_amount=Decimal("0.990"), other_entities_amount=Decimal("0"), monetary_update_amount=Decimal("0"),
+        payer_reference="gps-02",
+    )
+    with localcontext() as context:
+        context.prec = 3
+        result = PagForGenerator().generate(replace(remittance, payments=(gps, second)))
+    assert result.errors == ()
+    _, _, first_line, second_line, subtotal, trailer = result.content.splitlines()
+    assert first_line[8:17] == b"00001N000"
+    assert second_line[8:17] == b"00002N000"
+    assert second_line[95:110] == b"000000000000099"
+    assert second_line[116:140] == b"020000123456789017012027"
+    assert second_line[155:185] == b"0" * 30
+    assert subtotal[17:41] == b"000004000000000000010665"
+    assert trailer[17:29] == b"000001000006"
+
+
+@pytest.mark.parametrize("kind, code", [
+    ("CNPJ", b"01"), ("CPF", b"02"), ("NIT_PIS_PASEP", b"03"), ("CEI", b"04"),
+    ("NB", b"06"), ("TITLE", b"07"), ("DEBCAD", b"08"), ("REFERENCE", b"09"),
+])
+def test_gps_maps_each_contributor_type(remittance, gps, kind, code):
+    payment = replace(gps, contributor_type=kind, contributor_id="42")
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    assert result.content.splitlines()[2][116:132] == code + b"00000000000042"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("revenue_code", "21A0"), ("revenue_code", "1234567"),
+    ("contributor_type", "05"), ("contributor_type", "cpf"), ("contributor_type", ["CPF"]),
+    ("contributor_id", ""), ("contributor_id", "42A"), ("contributor_id", "４２"),
+    ("contributor_id", "1" * 15),
+    ("contributor_name", "X" * 31), ("our_number", ""), ("payment_date", None),
+    ("competence", "002026"), ("competence", "132026"), ("competence", "12202"),
+    ("competence", "18122026"), ("competence", "12/2026"), ("competence", "１２２０２６"),
+    ("tax_amount", Decimal("0")), ("tax_amount", Decimal("-0.01")),
+    ("tax_amount", Decimal("100.111")), ("tax_amount", Decimal("10000000000000")),
+    ("other_entities_amount", Decimal("-0.01")), ("other_entities_amount", Decimal("2.221")),
+    ("other_entities_amount", Decimal("NaN")),
+    ("monetary_update_amount", Decimal("-0.01")), ("monetary_update_amount", Decimal("3.331")),
+    ("monetary_update_amount", Decimal("Infinity")),
+])
+def test_invalid_gps_returns_field_and_payer_reference(remittance, gps, field, value):
+    payment = replace(gps, **{field: value}, payer_reference="gps-invalida")
+    assert_error(replace(remittance, payments=(gps, payment)), field, payment.payer_reference)
+
+
+def test_gps_total_must_fit_amount_field(remittance, gps):
+    payment = replace(gps, tax_amount=Decimal("9999999999999.99"))
+    assert_error(replace(remittance, payments=(payment,)), "total", payment.payer_reference)
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "darf"])
+@pytest.mark.parametrize("gps_first", [True, False])
+def test_mixing_gps_with_other_payment_types_returns_diagnostic(
+    remittance, gps, boleto, darf, other_kind, gps_first,
+):
+    others = {
+        "account": remittance.payments[0],
+        "boleto": boleto,
+        "pix": replace(boleto, pix_key="chave@example.com", pix_txid="TXID"),
+        "darf": darf,
+    }
+    other = others[other_kind]
+    payments = (gps, other) if gps_first else (other, gps)
+    other_reference = other.reference if isinstance(other, AccountPayment) else other.payer_reference
+    rejected_reference = other_reference if gps_first else gps.payer_reference
     assert_error(replace(remittance, payments=payments), "payments", rejected_reference)
