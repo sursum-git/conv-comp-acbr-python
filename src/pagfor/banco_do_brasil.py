@@ -194,7 +194,7 @@ def _boleto_segments(payment: BoletoPayment, index: int) -> tuple[str, str, int]
 def _darf_segment(payment: DarfPayment, index: int) -> tuple[str, int]:
     revenue = _digits(payment.revenue_code, 6, "revenue_code")
     document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    document_type = "01" if len(payment.taxpayer_tax_id) == 11 else "02"
+    document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     reference = _digits(payment.reference, 17, "reference")
     principal = _cents(payment.principal_amount, "principal_amount")
     penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True)
@@ -236,7 +236,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
             raise _InvalidField("payments", "O lote de boletos excede 99999 registros de detalhe.")
         batch_type, batch_service, batch_method = BoletoPayment, "98", "31"
     elif isinstance(first_payment, DarfPayment):
-        batch_type, batch_service, batch_method = DarfPayment, "22", "16"
+        batch_type, batch_service, batch_method = DarfPayment, "98", "16"
     else:
         batch_type, batch_service, batch_method = AccountPayment, "20", ""
     details = []

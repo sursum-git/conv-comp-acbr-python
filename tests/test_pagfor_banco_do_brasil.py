@@ -346,7 +346,6 @@ def test_darf_complement_is_part_of_one_cnab_n_record(remittance, darf):
     header, batch, segment_n, subtotal, trailer, terminator = result.content.split(b"\r\n")
     assert terminator == b""
     assert all(len(line) == 240 for line in (header, batch, segment_n, subtotal, trailer))
-    assert batch[:17] == b"00100011C2216003 "
     assert segment_n[:13] == b"0010001300001"
     assert segment_n[13:14] == b"N"
     assert segment_n[14:17] == b"000"
@@ -356,7 +355,7 @@ def test_darf_complement_is_part_of_one_cnab_n_record(remittance, darf):
     assert segment_n[87:95] == b"18122026"
     assert segment_n[95:110] == b"000000000010500"
     assert segment_n[110:116] == b"000561"
-    assert segment_n[116:132] == b"01" + b"00001234567890"
+    assert segment_n[116:132] == b"02" + b"00001234567890"
     assert segment_n[132:142] == b"1630112026"
     assert segment_n[142:159] == b"00000000000000042"
     assert segment_n[159:174] == b"000000000010000"
@@ -367,6 +366,7 @@ def test_darf_complement_is_part_of_one_cnab_n_record(remittance, darf):
     assert subtotal[17:23] == b"000003"
     assert subtotal[23:41] == b"000000000000010500"
     assert trailer[17:29] == b"000001000005"
+    assert batch[:17] == b"00100011C9816003 "
 
 
 def test_two_darfs_count_physical_records_and_sum_cents(remittance, darf):
@@ -382,7 +382,7 @@ def test_two_darfs_count_physical_records_and_sum_cents(remittance, darf):
     assert first_line[8:17] == b"00001N000"
     assert second_line[8:17] == b"00002N000"
     assert second_line[95:110] == b"000000000000701"
-    assert second_line[116:132] == b"02" + b"01234567000189"
+    assert second_line[116:132] == b"01" + b"01234567000189"
     assert second_line[174:204] == b"0" * 30
     assert subtotal[17:41] == b"000004000000000000011201"
     assert trailer[17:29] == b"000001000006"

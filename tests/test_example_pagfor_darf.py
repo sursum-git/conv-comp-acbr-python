@@ -30,6 +30,7 @@ def test_pagfor_darf_example_writes_cnab_240(tmp_path, arguments, filename):
     assert terminator == b""
     assert [len(record) for record in records] == [240] * 5
     assert [record[7:8] for record in records] == [b"0", b"1", b"3", b"5", b"9"]
-    assert records[1][9:13] == b"2216"
+    assert records[1][9:13] == b"9816"
     assert records[2][13:14] == b"N"
+    assert records[2][116:132] == b"0112345678000195"
     assert records[2][132:134] == b"16"

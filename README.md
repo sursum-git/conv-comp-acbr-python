@@ -3,11 +3,11 @@
 Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de pagamento PagFor.
 
 - `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
-- `pagfor` gera remessas CNAB 240 no leiaute do Banco do Brasil, com um único lote por arquivo. O lote pode conter pagamentos por crédito em conta (Segmento A), boletos de outros bancos (serviço 98, forma 31, Segmentos J e J52) ou DARF comum (serviço 22, forma 16, Segmento N com complemento N2).
+- `pagfor` gera remessas CNAB 240 no leiaute do Banco do Brasil, com um único lote por arquivo. O lote pode conter pagamentos por crédito em conta (Segmento A), boletos de outros bancos (serviço 98, forma 31, Segmentos J e J52) ou DARF comum (serviço 98, forma 16, um registro N com complemento N2 por pagamento).
 
 Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno estão fora do escopo.
 
-O suporte a tributos cobre a geração de remessas para DARF comum em lote exclusivo de DARFs. Informe o código de receita, o CPF ou CNPJ do contribuinte, o período, a referência, as datas de vencimento e pagamento e os valores de principal, multa e juros no `DarfPayment`. O gerador soma os três valores informados para compor o total do pagamento.
+O suporte a tributos cobre a geração de remessas para DARF comum em lote exclusivo de DARFs. Informe o código de receita, o CPF ou CNPJ do contribuinte, o período, a referência, as datas de vencimento e pagamento e os valores de principal, multa e juros no `DarfPayment`. O complemento N2 registra `01` para CNPJ ou `02` para CPF. O gerador soma os três valores no detalhe e acumula o total financeiro no trailer do lote. O trailer do arquivo informa as contagens de lotes e registros.
 
 ## Executar os exemplos
 
