@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 
+import pagfor
 from pagfor import (
     AccountPayment,
     BankAccount,
@@ -236,3 +237,23 @@ def test_boleto_models_are_frozen(boleto_payment):
 
     with pytest.raises(FrozenInstanceError):
         boleto_payment.payer.tax_id = "12345678901"
+
+
+def test_public_darf_payment_model_preserves_revenue_code():
+    payment = pagfor.DarfPayment(
+        "0561",
+        "01234567890",
+        "Empresa X",
+        date(2026, 11, 30),
+        "1",
+        Decimal("100.00"),
+        Decimal("0"),
+        Decimal("0"),
+        date(2026, 12, 20),
+        date(2026, 12, 20),
+        "darf-1",
+        "nosso-1",
+    )
+
+    assert payment.revenue_code == "0561"
+    assert "DarfPayment" in pagfor.__all__

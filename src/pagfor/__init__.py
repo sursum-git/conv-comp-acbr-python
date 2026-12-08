@@ -8,6 +8,7 @@ from .models import (
     Beneficiary,
     BoletoPayment,
     Company,
+    DarfPayment,
     IdentifiedParty,
     PaymentRemittance,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "Beneficiary",
     "BoletoPayment",
     "Company",
+    "DarfPayment",
     "Diagnostic",
     "GenerationResult",
     "IdentifiedParty",

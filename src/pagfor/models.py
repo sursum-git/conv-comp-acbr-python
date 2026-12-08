@@ -72,11 +72,29 @@ class BoletoPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class DarfPayment:
+    """Pagamento de DARF com os valores informados pelo chamador."""
+
+    revenue_code: str
+    taxpayer_tax_id: str
+    taxpayer_name: str
+    period: date
+    reference: str
+    principal_amount: Decimal
+    penalty_amount: Decimal
+    interest_amount: Decimal
+    due_date: date
+    payment_date: date
+    payer_reference: str
+    our_number: str
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentRemittance:
     """Remessa com um lote de pagamentos em ordem de geração."""
 
     company: Company
     sequence: int
     generated_at: datetime
-    payments: tuple[AccountPayment | BoletoPayment, ...]
+    payments: tuple[AccountPayment | BoletoPayment | DarfPayment, ...]
     test_mode: bool = False
