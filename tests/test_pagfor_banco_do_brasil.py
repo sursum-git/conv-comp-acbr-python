@@ -5,7 +5,7 @@ from decimal import Decimal, localcontext
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, GpsPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GpsPayment,
     IdentifiedParty, PagForGenerator, PaymentRemittance,
 )
 
@@ -538,4 +538,119 @@ def test_mixing_gps_with_other_payment_types_returns_diagnostic(
     payments = (gps, other) if gps_first else (other, gps)
     other_reference = other.reference if isinstance(other, AccountPayment) else other.payer_reference
     rejected_reference = other_reference if gps_first else gps.payer_reference
+    assert_error(replace(remittance, payments=payments), "payments", rejected_reference)
+
+
+@pytest.fixture
+def darf_simples():
+    return DarfSimplesPayment(
+        taxpayer_tax_id="01234567000189", taxpayer_name="Comércio Ceará", period=date(2026, 11, 30),
+        gross_revenue=Decimal("123456.78"), percentage=Decimal("7.25"), principal_amount=Decimal("4321.09"),
+        penalty_amount=Decimal("12.30"), interest_amount=Decimal("0.61"), payment_date=date(2026, 12, 18),
+        payer_reference="simples-01", our_number="123456",
+    )
+
+
+def test_darf_simples_complement_is_part_of_one_cnab_n_record(remittance, darf_simples):
+    result = PagForGenerator().generate(replace(remittance, payments=(darf_simples,)))
+    assert result.errors == ()
+    header, batch, segment_n, subtotal, trailer, terminator = result.content.split(b"\r\n")
+    assert terminator == b""
+    assert all(len(line) == 240 and line.isascii() for line in (header, batch, segment_n, subtotal, trailer))
+    assert header[:8] == b"00100000"
+    assert batch[:17] == b"00100011C9818003 "
+    assert segment_n[:17] == b"0010001300001N000"
+    assert segment_n[17:37] == b"SIMPLES-01".ljust(20)
+    assert segment_n[37:57] == b"123456".ljust(20)
+    assert segment_n[57:87] == b"COMERCIO CEARA".ljust(30)
+    assert segment_n[87:95] == b"18122026"
+    assert segment_n[95:110] == b"000000000433400"
+    assert segment_n[110:116] == b"006106"
+    assert segment_n[116:118] == b"01"
+    assert segment_n[118:132] == b"01234567000189"
+    assert segment_n[132:134] == b"18"
+    assert segment_n[134:142] == b"30112026"
+    assert segment_n[142:157] == b"000000012345678"
+    assert segment_n[157:164] == b"0000725"
+    assert segment_n[164:179] == b"000000000432109"
+    assert segment_n[179:194] == b"000000000001230"
+    assert segment_n[194:209] == b"000000000000061"
+    assert segment_n[209:230] == b" " * 21
+    assert segment_n[230:240] == b"0" * 10
+    assert subtotal[:41] == b"00100015" + b" " * 9 + b"000003000000000000433400"
+    assert trailer[:29] == b"00199999" + b" " * 9 + b"000001000005"
+
+
+def test_two_darf_simples_payments_count_physical_records_and_sum_cents(remittance, darf_simples):
+    second = replace(
+        darf_simples, taxpayer_tax_id="01234567890", payer_reference="simples-02", gross_revenue=Decimal("0"),
+        percentage=Decimal("99999.990"), principal_amount=Decimal("0.95"),
+        penalty_amount=Decimal("0"), interest_amount=Decimal("0"),
+    )
+    with localcontext() as context:
+        context.prec = 3
+        result = PagForGenerator().generate(replace(remittance, payments=(darf_simples, second)))
+    assert result.errors == ()
+    _, _, first_line, second_line, subtotal, trailer = result.content.splitlines()
+    assert first_line[8:17] == b"00001N000"
+    assert second_line[8:17] == b"00002N000"
+    assert second_line[95:110] == b"000000000000095"
+    assert second_line[116:132] == b"0200001234567890"
+    assert second_line[142:157] == b"0" * 15
+    assert second_line[157:164] == b"9999999"
+    assert second_line[179:209] == b"0" * 30
+    assert subtotal[17:41] == b"000004000000000000433495"
+    assert trailer[17:29] == b"000001000006"
+
+
+def test_darf_simples_encodes_a_zero_percentage(remittance, darf_simples):
+    payment = replace(darf_simples, percentage=Decimal("0"))
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    assert result.content.splitlines()[2][157:164] == b"0000000"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("taxpayer_tax_id", "0123456789"), ("taxpayer_tax_id", "012345678901234"),
+    ("taxpayer_tax_id", "012.345.678-90"), ("taxpayer_tax_id", "０1234567890"),
+    ("taxpayer_name", "X" * 31), ("payer_reference", "X" * 21), ("our_number", ""),
+    ("period", "30112026"), ("payment_date", None),
+    ("percentage", "7.25"), ("percentage", Decimal("-0.01")), ("percentage", Decimal("7.251")),
+    ("percentage", Decimal("100000")), ("percentage", Decimal("sNaN")), ("percentage", Decimal("Infinity")),
+    ("gross_revenue", Decimal("-0.01")), ("gross_revenue", Decimal("0.001")),
+    ("gross_revenue", Decimal("10000000000000")), ("gross_revenue", Decimal("Infinity")),
+    ("principal_amount", Decimal("0")), ("principal_amount", Decimal("-0.01")),
+    ("principal_amount", Decimal("4321.091")), ("principal_amount", Decimal("10000000000000")),
+    ("penalty_amount", Decimal("-0.01")), ("penalty_amount", Decimal("12.301")),
+    ("penalty_amount", Decimal("10000000000000")), ("penalty_amount", Decimal("NaN")),
+    ("interest_amount", Decimal("-0.01")), ("interest_amount", Decimal("0.611")),
+    ("interest_amount", Decimal("10000000000000")), ("interest_amount", Decimal("Infinity")),
+])
+def test_invalid_darf_simples_returns_field_and_payer_reference(remittance, darf_simples, field, value):
+    changes = {"payer_reference": "simples-invalida", field: value}
+    payment = replace(darf_simples, **changes)
+    assert_error(replace(remittance, payments=(darf_simples, payment)), field, payment.payer_reference)
+
+
+def test_darf_simples_total_must_fit_amount_field(remittance, darf_simples):
+    payment = replace(darf_simples, principal_amount=Decimal("9999999999999.99"))
+    assert_error(replace(remittance, payments=(payment,)), "total", payment.payer_reference)
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "darf", "gps"])
+@pytest.mark.parametrize("simples_first", [True, False])
+def test_mixing_darf_simples_with_other_payment_types_returns_diagnostic(
+    remittance, darf_simples, boleto, darf, gps, other_kind, simples_first,
+):
+    others = {
+        "account": remittance.payments[0],
+        "boleto": boleto,
+        "pix": replace(boleto, pix_key="chave@example.com", pix_txid="TXID"),
+        "darf": darf,
+        "gps": gps,
+    }
+    other = others[other_kind]
+    payments = (darf_simples, other) if simples_first else (other, darf_simples)
+    other_reference = other.reference if isinstance(other, AccountPayment) else other.payer_reference
+    rejected_reference = other_reference if simples_first else darf_simples.payer_reference
     assert_error(replace(remittance, payments=payments), "payments", rejected_reference)
