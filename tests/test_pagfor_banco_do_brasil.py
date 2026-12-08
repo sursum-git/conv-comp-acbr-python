@@ -5,7 +5,7 @@ from decimal import Decimal, localcontext
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, IdentifiedParty,
     PagForGenerator, PaymentRemittance,
 )
 
@@ -327,3 +327,103 @@ def test_mixing_account_and_boleto_returns_diagnostic(remittance, boleto, boleto
 
 def test_boleto_batch_must_fit_five_digit_detail_sequence(remittance, boleto):
     assert_error(replace(remittance, payments=(boleto,) * 50_000), "payments")
+
+
+@pytest.fixture
+def darf():
+    return DarfPayment(
+        revenue_code="0561", taxpayer_tax_id="01234567890", taxpayer_name="José Ceará",
+        period=date(2026, 11, 30), reference="42", principal_amount=Decimal("100.00"),
+        penalty_amount=Decimal("2.00"), interest_amount=Decimal("3.00"),
+        due_date=date(2026, 12, 20), payment_date=date(2026, 12, 18),
+        payer_reference="darf-01", our_number="123456",
+    )
+
+
+def test_darf_complement_is_part_of_one_cnab_n_record(remittance, darf):
+    result = PagForGenerator().generate(replace(remittance, payments=(darf,)))
+    assert result.errors == ()
+    header, batch, segment_n, subtotal, trailer, terminator = result.content.split(b"\r\n")
+    assert terminator == b""
+    assert all(len(line) == 240 for line in (header, batch, segment_n, subtotal, trailer))
+    assert batch[:17] == b"00100011C2216003 "
+    assert segment_n[:13] == b"0010001300001"
+    assert segment_n[13:14] == b"N"
+    assert segment_n[14:17] == b"000"
+    assert segment_n[17:37] == b"DARF-01".ljust(20)
+    assert segment_n[37:57] == b"123456".ljust(20)
+    assert segment_n[57:87] == b"JOSE CEARA".ljust(30)
+    assert segment_n[87:95] == b"18122026"
+    assert segment_n[95:110] == b"000000000010500"
+    assert segment_n[110:116] == b"000561"
+    assert segment_n[116:132] == b"01" + b"00001234567890"
+    assert segment_n[132:142] == b"1630112026"
+    assert segment_n[142:159] == b"00000000000000042"
+    assert segment_n[159:174] == b"000000000010000"
+    assert segment_n[174:189] == b"000000000000200"
+    assert segment_n[189:204] == b"000000000000300"
+    assert segment_n[204:212] == b"20122026"
+    assert segment_n[212:] == b" " * 18 + b"0" * 10
+    assert subtotal[17:23] == b"000003"
+    assert subtotal[23:41] == b"000000000000010500"
+    assert trailer[17:29] == b"000001000005"
+
+
+def test_two_darfs_count_physical_records_and_sum_cents(remittance, darf):
+    second = replace(
+        darf, taxpayer_tax_id="01234567000189", principal_amount=Decimal("7.010"),
+        penalty_amount=Decimal("0"), interest_amount=Decimal("0"),
+    )
+    with localcontext() as context:
+        context.prec = 3
+        result = PagForGenerator().generate(replace(remittance, payments=(darf, second)))
+    assert result.errors == ()
+    _, _, first_line, second_line, subtotal, trailer = result.content.splitlines()
+    assert first_line[8:17] == b"00001N000"
+    assert second_line[8:17] == b"00002N000"
+    assert second_line[95:110] == b"000000000000701"
+    assert second_line[116:132] == b"02" + b"01234567000189"
+    assert second_line[174:204] == b"0" * 30
+    assert subtotal[17:41] == b"000004000000000000011201"
+    assert trailer[17:29] == b"000001000006"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("revenue_code", "05A1"), ("revenue_code", "1234567"),
+    ("reference", "42A"), ("reference", "1" * 18), ("reference", "４２"),
+    ("taxpayer_tax_id", "12345"), ("taxpayer_tax_id", "1" * 15),
+    ("taxpayer_tax_id", "0123456789X"), ("taxpayer_tax_id", "012.345.678-90"),
+    ("taxpayer_tax_id", None),
+    ("taxpayer_name", "X" * 31), ("our_number", ""),
+    ("period", "30112026"), ("payment_date", None), ("due_date", "20122026"),
+    ("principal_amount", Decimal("0")), ("principal_amount", Decimal("-0.01")),
+    ("principal_amount", Decimal("100.001")), ("principal_amount", Decimal("10000000000000")),
+    ("penalty_amount", Decimal("-0.01")), ("penalty_amount", Decimal("2.001")),
+    ("penalty_amount", Decimal("NaN")),
+    ("interest_amount", Decimal("-0.01")), ("interest_amount", Decimal("3.001")),
+    ("interest_amount", Decimal("Infinity")),
+])
+def test_invalid_darf_returns_field_and_payer_reference(remittance, darf, field, value):
+    payment = replace(darf, **{field: value}, payer_reference="darf-invalido")
+    assert_error(replace(remittance, payments=(darf, payment)), field, payment.payer_reference)
+
+
+def test_darf_total_must_fit_amount_field(remittance, darf):
+    payment = replace(darf, principal_amount=Decimal("9999999999999.99"))
+    assert_error(replace(remittance, payments=(payment,)), "total", payment.payer_reference)
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto"])
+@pytest.mark.parametrize("darf_first", [True, False])
+def test_mixing_darf_with_other_payment_types_returns_diagnostic(
+    remittance, darf, boleto, other_kind, darf_first,
+):
+    if other_kind == "account":
+        other = remittance.payments[0]
+        other_reference = other.reference
+    else:
+        other = boleto
+        other_reference = other.payer_reference
+    payments = (darf, other) if darf_first else (other, darf)
+    rejected_reference = other_reference if darf_first else darf.payer_reference
+    assert_error(replace(remittance, payments=payments), "payments", rejected_reference)

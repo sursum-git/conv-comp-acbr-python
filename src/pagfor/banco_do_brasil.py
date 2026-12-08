@@ -1,4 +1,4 @@
-"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamentos em conta ou boletos."""
+"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamentos em conta, boletos e DARFs."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -6,7 +6,7 @@ from unicodedata import combining, normalize
 
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, IdentifiedParty,
     PaymentRemittance,
 )
 
@@ -191,6 +191,30 @@ def _boleto_segments(payment: BoletoPayment, index: int) -> tuple[str, str, int]
     return detail, parties, paid
 
 
+def _darf_segment(payment: DarfPayment, index: int) -> tuple[str, int]:
+    revenue = _digits(payment.revenue_code, 6, "revenue_code")
+    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    document_type = "01" if len(payment.taxpayer_tax_id) == 11 else "02"
+    reference = _digits(payment.reference, 17, "reference")
+    principal = _cents(payment.principal_amount, "principal_amount")
+    penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True)
+    interest = _cents(payment.interest_amount, "interest_amount", allow_zero=True)
+    total = principal + penalty + interest
+    if total >= 10**15:
+        raise _InvalidField("total", "Total do DARF excede 15 posições em centavos.")
+    detail = _record(
+        "00100013", f"{index:05d}", "N000",
+        _text(payment.payer_reference, 20, "payer_reference"),
+        _text(payment.our_number, 20, "our_number"),
+        _text(payment.taxpayer_name, 30, "taxpayer_name"),
+        _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
+        revenue, document_type, document, "16", _date_field(payment.period, "period"), reference,
+        f"{principal:015d}", f"{penalty:015d}", f"{interest:015d}",
+        _date_field(payment.due_date, "due_date"), " " * 18, "0" * 10,
+    )
+    return detail, total
+
+
 def _build(remittance: PaymentRemittance) -> bytes:
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
         raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
@@ -206,23 +230,32 @@ def _build(remittance: PaymentRemittance) -> bytes:
         " " * 10, "1", _date_field(remittance.generated_at, "generated_at"), remittance.generated_at.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "003", "0" * 5, " " * 54, "0" * 15,
     )
-    boleto_batch = isinstance(remittance.payments[0], BoletoPayment)
-    if boleto_batch and len(remittance.payments) * 2 > 99999:
-        raise _InvalidField("payments", "O lote de boletos excede 99999 registros de detalhe.")
+    first_payment = remittance.payments[0]
+    if isinstance(first_payment, BoletoPayment):
+        if len(remittance.payments) * 2 > 99999:
+            raise _InvalidField("payments", "O lote de boletos excede 99999 registros de detalhe.")
+        batch_type, batch_service, batch_method = BoletoPayment, "98", "31"
+    elif isinstance(first_payment, DarfPayment):
+        batch_type, batch_service, batch_method = DarfPayment, "22", "16"
+    else:
+        batch_type, batch_service, batch_method = AccountPayment, "20", ""
     details = []
     total = 0
-    batch_method = ""
     for index, payment in enumerate(remittance.payments, start=1):
-        if not isinstance(payment, (AccountPayment, BoletoPayment)):
+        if not isinstance(payment, (AccountPayment, BoletoPayment, DarfPayment)):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
-        reference = payment.payer_reference if isinstance(payment, BoletoPayment) else payment.reference
+        reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
-            if isinstance(payment, BoletoPayment) != boleto_batch:
+            if not isinstance(payment, batch_type):
+                if isinstance(payment, DarfPayment) or batch_type is DarfPayment:
+                    raise _InvalidField("payments", "DARFs exigem um lote exclusivo.")
                 raise _InvalidField("payments", "Boletos e pagamentos em conta exigem lotes distintos.")
             if isinstance(payment, BoletoPayment):
                 detail, parties, cents = _boleto_segments(payment, len(details) + 1)
                 details.extend((detail, parties))
-                batch_method = "31"
+            elif isinstance(payment, DarfPayment):
+                detail, cents = _darf_segment(payment, index)
+                details.append(detail)
             else:
                 detail, cents, method = _segment(payment, index)
                 if batch_method and method != batch_method:
@@ -237,7 +270,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
         raise _InvalidField("total", "Total do lote excede 18 posições em centavos.")
     count = len(details)
     batch_header = _record(
-        "00100011C", "98" if boleto_batch else "20", batch_method, "003 ", company_fields,
+        "00100011C", batch_service, batch_method, "003 ", company_fields,
         " " * 70, "0" * 5, " " * 35, "0" * 8, " " * 10, "0" * 10,
     )
     batch_trailer = _record(
