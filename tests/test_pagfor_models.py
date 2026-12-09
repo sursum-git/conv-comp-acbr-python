@@ -320,3 +320,39 @@ def test_public_darf_simples_payment_model_is_accepted_in_remittance(remittance)
     assert not hasattr(payment, "__dict__")
     with pytest.raises(FrozenInstanceError):
         payment.percentage = Decimal("10.00")
+
+
+def test_public_gare_sp_payment_model_is_accepted_in_remittance(remittance):
+    assert "GareSpPayment" in pagfor.__all__
+    payment = pagfor.GareSpPayment(
+        tax_type="ICMS",
+        revenue_code="0462",
+        taxpayer_tax_id="01234567000189",
+        taxpayer_name="Empresa X",
+        due_date=date(2026, 12, 20),
+        state_registration="012345678901",
+        label_number="001234567890",
+        reference="112026",
+        installment_number="001",
+        revenue_amount=Decimal("100.00"),
+        penalty_amount=Decimal("1.25"),
+        interest_amount=Decimal("0.50"),
+        payment_date=date(2026, 12, 18),
+        payer_reference="gare-1",
+        our_number="nosso-1",
+    )
+    gare_remittance = PaymentRemittance(
+        company=remittance.company,
+        sequence=remittance.sequence,
+        generated_at=remittance.generated_at,
+        payments=(payment,),
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert pagfor.GareSpPayment in get_args(payment_types)
+    assert gare_remittance.payments[0].tax_type == "ICMS"
+    assert gare_remittance.payments[0].reference == "112026"
+    assert gare_remittance.payments[0].revenue_amount == Decimal("100.00")
+    assert not hasattr(payment, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        payment.tax_type = "DR"

@@ -124,6 +124,27 @@ class GpsPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class GareSpPayment:
+    """Pagamento de GARE-SP com os dados informados pelo chamador."""
+
+    tax_type: str
+    revenue_code: str
+    taxpayer_tax_id: str
+    taxpayer_name: str
+    due_date: date
+    state_registration: str
+    label_number: str
+    reference: str
+    installment_number: str
+    revenue_amount: Decimal
+    penalty_amount: Decimal
+    interest_amount: Decimal
+    payment_date: date
+    payer_reference: str
+    our_number: str
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentRemittance:
     """Remessa com um lote de pagamentos em ordem de geração."""
 
@@ -131,7 +152,12 @@ class PaymentRemittance:
     sequence: int
     generated_at: datetime
     payments: tuple[
-        AccountPayment | BoletoPayment | DarfPayment | DarfSimplesPayment | GpsPayment,
+        AccountPayment
+        | BoletoPayment
+        | DarfPayment
+        | DarfSimplesPayment
+        | GareSpPayment
+        | GpsPayment,
         ...,
     ]
     test_mode: bool = False
