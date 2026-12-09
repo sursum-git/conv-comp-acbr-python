@@ -3,7 +3,7 @@
 Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de pagamento PagFor.
 
 - `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
-- `pagfor` gera remessas CNAB 240 no leiaute do Banco do Brasil, com um único lote por arquivo. O lote pode conter pagamentos por crédito em conta (Segmento A), boletos de outros bancos (serviço 98, forma 31, Segmentos J e J52), DARF comum (serviço 98, forma 16, um registro N com complemento N2 por pagamento) ou GPS (serviço 98, forma 17, um registro N com complemento N1 por pagamento).
+- `pagfor` gera remessas CNAB 240 no leiaute do Banco do Brasil, com um único lote por arquivo. O lote pode conter pagamentos por crédito em conta (Segmento A), boletos de outros bancos (serviço 98, forma 31, Segmentos J e J52), DARF comum (serviço 98, forma 16, um registro N com complemento N2 por pagamento), GPS (serviço 98, forma 17, um registro N com complemento N1 por pagamento) ou DARF Simples (serviço 98, forma 18, um registro N com complemento N3 por pagamento).
 
 Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno estão fora do escopo.
 
@@ -12,6 +12,10 @@ Para gerar uma remessa de DARF comum, use um lote exclusivo de DARFs. Informe o 
 Para gerar uma remessa de GPS, use um lote exclusivo de guias GPS. Informe no `GpsPayment` o código de receita, o tipo, o número e o nome do contribuinte, a competência em `MMAAAA`, a data de pagamento, as referências e os valores do tributo, de outras entidades e da atualização monetária. O gerador soma os três valores no detalhe e acumula o total no trailer do lote.
 
 O campo `contributor_type` aceita `CNPJ` (`01`), `CPF` (`02`), `NIT_PIS_PASEP` (`03`), `CEI` (`04`), `NB` (`06`), `TITLE` (título, `07`), `DEBCAD` (`08`) e `REFERENCE` (referência, `09`). Informe o `contributor_id` com até 14 dígitos. O gerador completa o campo com zeros à esquerda.
+
+Para gerar uma remessa de DARF Simples, use um lote exclusivo de `DarfSimplesPayment`. Informe o nome e o CPF ou CNPJ do contribuinte, o período de apuração, a receita bruta, o percentual, os valores de principal, multa e juros, a data de pagamento, a referência do pagador e o nosso número. O cabeçalho do lote usa `9818` e o complemento N3 usa o código de receita fixo `6106`. O gerador soma principal, multa e juros no detalhe e acumula o total no trailer do lote.
+
+O escopo do DARF Simples se limita à geração da remessa com os valores informados. A apuração dos valores e o processamento do arquivo de retorno ficam a cargo da integração.
 
 ## Executar os exemplos
 
@@ -27,6 +31,7 @@ python examples/generate_pagfor_boleto_banco_do_brasil.py
 python examples/generate_pagfor_pix_banco_do_brasil.py
 python examples/generate_pagfor_darf_banco_do_brasil.py
 python examples/generate_pagfor_gps_banco_do_brasil.py
+python examples/generate_pagfor_darf_simples_banco_do_brasil.py
 ```
 
 **Bash**
@@ -39,15 +44,17 @@ python examples/generate_pagfor_boleto_banco_do_brasil.py
 python examples/generate_pagfor_pix_banco_do_brasil.py
 python examples/generate_pagfor_darf_banco_do_brasil.py
 python examples/generate_pagfor_gps_banco_do_brasil.py
+python examples/generate_pagfor_darf_simples_banco_do_brasil.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab` e `pagfor_gps_bb.cnab`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab` e `pagfor_darf_simples_bb.cnab`, respectivamente, no diretório atual.
 
-Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF ou GPS.
+Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS ou DARF Simples.
 
 ```text
 python examples/generate_pagfor_darf_banco_do_brasil.py minha_remessa_darf.cnab
 python examples/generate_pagfor_gps_banco_do_brasil.py minha_remessa_gps.cnab
+python examples/generate_pagfor_darf_simples_banco_do_brasil.py minha_remessa_darf_simples.cnab
 ```
 
 ## Validação e homologação
@@ -56,4 +63,4 @@ A validação da EFD no PVA está pendente. Importe o arquivo gerado em uma base
 
 As remessas de exemplo são geradas em modo de teste. A homologação bancária está pendente e deve ser feita com o Banco do Brasil para o convênio que será usado em produção. A aceitação de dados PIX no J52 com a forma 31 depende dessa homologação.
 
-A homologação das remessas de DARF comum e de GPS com o Banco do Brasil é obrigatória antes do uso em produção.
+A homologação das remessas de DARF comum, GPS e DARF Simples com o Banco do Brasil é obrigatória antes do uso em produção.
