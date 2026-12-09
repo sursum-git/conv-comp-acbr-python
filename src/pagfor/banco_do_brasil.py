@@ -1,4 +1,4 @@
-"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamentos em conta, boletos, DARFs e GPS."""
+"""Remessa Banco do Brasil CNAB 240, versão 003, para pagamentos em conta, boletos, DARFs, GPS e GARE-SP."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -6,8 +6,8 @@ from unicodedata import combining, normalize
 
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GpsPayment,
-    IdentifiedParty, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GareSpPayment,
+    GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -21,6 +21,7 @@ _GPS_CONTRIBUTOR_CODES = {
     "DEBCAD": "08",
     "REFERENCE": "09",
 }
+_GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 
 
 class _InvalidField(ValueError):
@@ -65,9 +66,9 @@ def _check_digit(value: str, field: str) -> str:
     return value.upper()
 
 
-def _cents(value: Decimal, field: str = "amount", *, allow_zero: bool = False) -> int:
-    if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 10**13:
-        raise _InvalidField(field, "Informe um Decimal não negativo de até 13 posições inteiras.")
+def _cents(value: Decimal, field: str = "amount", *, allow_zero: bool = False, integer_digits: int = 13) -> int:
+    if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 10**integer_digits:
+        raise _InvalidField(field, f"Informe um Decimal não negativo de até {integer_digits} posições inteiras.")
     if value == 0 and not allow_zero:
         raise _InvalidField(field, "O valor deve ser positivo.")
     fixed = format(value, ".2f")
@@ -288,6 +289,32 @@ def _gps_segment(payment: GpsPayment, index: int) -> tuple[str, int]:
     return detail, total
 
 
+def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str) -> tuple[str, int]:
+    revenue_code = _digits(payment.revenue_code, 6, "revenue_code")
+    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
+    reference = _digits(payment.reference, 6, "reference", exact=True)
+    if not "01" <= reference[:2] <= "12" or reference[2:] == "0000":
+        raise _InvalidField("reference", "Informe uma referência MMAAAA com mês de 01 a 12 e ano diferente de 0000.")
+    revenue = _cents(payment.revenue_amount, "revenue_amount")
+    interest = _cents(payment.interest_amount, "interest_amount", allow_zero=True, integer_digits=12)
+    penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True, integer_digits=12)
+    total = revenue + interest + penalty
+    if total >= 10**15:
+        raise _InvalidField("total", "Total da GARE-SP excede 15 posições em centavos.")
+    detail = _record(
+        "00100013", f"{index:05d}", "N000",
+        _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"),
+        _text(payment.taxpayer_name, 30, "taxpayer_name"),
+        _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
+        revenue_code, document_type, document, tax_code, _date_field(payment.due_date, "due_date"),
+        _digits(payment.state_registration, 12, "state_registration"), _digits(payment.label_number, 13, "label_number"),
+        reference, _digits(payment.installment_number, 13, "installment_number"),
+        f"{revenue:015d}", f"{interest:014d}", f"{penalty:014d}", " ", "0" * 10,
+    )
+    return detail, total
+
+
 def _build(remittance: PaymentRemittance) -> bytes:
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
         raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
@@ -314,16 +341,22 @@ def _build(remittance: PaymentRemittance) -> bytes:
         batch_type, batch_service, batch_method = DarfSimplesPayment, "98", "18"
     elif isinstance(first_payment, GpsPayment):
         batch_type, batch_service, batch_method = GpsPayment, "98", "17"
+    elif isinstance(first_payment, GareSpPayment):
+        batch_type, batch_service, batch_method = GareSpPayment, "98", ""
     else:
         batch_type, batch_service, batch_method = AccountPayment, "20", ""
     details = []
     total = 0
     for index, payment in enumerate(remittance.payments, start=1):
-        if not isinstance(payment, (AccountPayment, BoletoPayment, DarfPayment, DarfSimplesPayment, GpsPayment)):
+        if not isinstance(
+            payment, (AccountPayment, BoletoPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, GpsPayment),
+        ):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
         reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
             if not isinstance(payment, batch_type):
+                if isinstance(payment, GareSpPayment) or batch_type is GareSpPayment:
+                    raise _InvalidField("payments", "Guias GARE-SP exigem um lote exclusivo.")
                 if isinstance(payment, DarfSimplesPayment) or batch_type is DarfSimplesPayment:
                     raise _InvalidField("payments", "Guias de DARF Simples exigem um lote exclusivo.")
                 if isinstance(payment, GpsPayment) or batch_type is GpsPayment:
@@ -342,6 +375,16 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 details.append(detail)
             elif isinstance(payment, GpsPayment):
                 detail, cents = _gps_segment(payment, index)
+                details.append(detail)
+            elif isinstance(payment, GareSpPayment):
+                tax_type = payment.tax_type
+                if not isinstance(tax_type, str) or tax_type not in _GARE_SP_TAX_CODES:
+                    raise _InvalidField("tax_type", "Informe ICMS, DR ou ITCMD para GARE-SP.")
+                tax_code = _GARE_SP_TAX_CODES[tax_type]
+                if batch_method and tax_code != batch_method:
+                    raise _InvalidField("payments", "Guias GARE-SP de tributos diferentes exigem lotes distintos.")
+                batch_method = tax_code
+                detail, cents = _gare_sp_segment(payment, index, tax_code)
                 details.append(detail)
             else:
                 detail, cents, method = _segment(payment, index)

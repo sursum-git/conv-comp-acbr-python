@@ -5,8 +5,8 @@ from decimal import Decimal, localcontext
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GpsPayment,
-    IdentifiedParty, PagForGenerator, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GareSpPayment,
+    GpsPayment, IdentifiedParty, PagForGenerator, PaymentRemittance,
 )
 
 
@@ -653,4 +653,141 @@ def test_mixing_darf_simples_with_other_payment_types_returns_diagnostic(
     payments = (darf_simples, other) if simples_first else (other, darf_simples)
     other_reference = other.reference if isinstance(other, AccountPayment) else other.payer_reference
     rejected_reference = other_reference if simples_first else darf_simples.payer_reference
+    assert_error(replace(remittance, payments=payments), "payments", rejected_reference)
+
+
+@pytest.fixture
+def gare_sp():
+    return GareSpPayment(
+        tax_type="ICMS", revenue_code="0462", taxpayer_tax_id="01234567000189", taxpayer_name="Comércio Ceará",
+        due_date=date(2026, 12, 15), state_registration="123456789012", label_number="54321", reference="112026",
+        installment_number="3", revenue_amount=Decimal("1234.56"), penalty_amount=Decimal("7.89"),
+        interest_amount=Decimal("0.42"), payment_date=date(2026, 12, 18), payer_reference="gare-01", our_number="123456",
+    )
+
+
+@pytest.mark.parametrize("tax_type, code", [("ICMS", b"22"), ("DR", b"23"), ("ITCMD", b"24")])
+def test_gare_sp_is_one_cnab_n_record_with_the_tax_code_in_the_header_and_detail(remittance, gare_sp, tax_type, code):
+    payment = replace(gare_sp, tax_type=tax_type)
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    header, batch, segment_n, subtotal, trailer, terminator = result.content.split(b"\r\n")
+    assert terminator == b""
+    assert all(len(line) == 240 and line.isascii() for line in (header, batch, segment_n, subtotal, trailer))
+    assert header[:8] == b"00100000"
+    assert batch[:17] == b"00100011C98" + code + b"003 "
+    assert segment_n[:17] == b"0010001300001N000"
+    assert segment_n[17:37] == b"GARE-01".ljust(20)
+    assert segment_n[37:57] == b"123456".ljust(20)
+    assert segment_n[57:87] == b"COMERCIO CEARA".ljust(30)
+    assert segment_n[87:95] == b"18122026"
+    assert segment_n[95:110] == b"000000000124287"
+    assert segment_n[110:116] == b"000462"
+    assert segment_n[116:118] == b"01"
+    assert segment_n[118:132] == b"01234567000189"
+    assert segment_n[132:134] == code
+    assert segment_n[134:142] == b"15122026"
+    assert segment_n[142:154] == b"123456789012"
+    assert segment_n[154:167] == b"0000000054321"
+    assert segment_n[167:173] == b"112026"
+    assert segment_n[173:186] == b"0000000000003"
+    assert segment_n[186:201] == b"000000000123456"
+    assert segment_n[201:215] == b"00000000000042"
+    assert segment_n[215:229] == b"00000000000789"
+    assert segment_n[229:] == b" 0000000000"
+    assert subtotal[:41] == b"00100015" + b" " * 9 + b"000003000000000000124287"
+    assert trailer[:29] == b"00199999" + b" " * 9 + b"000001000005"
+
+
+def test_two_gare_sp_payments_count_records_and_sum_cents(remittance, gare_sp):
+    second = replace(
+        gare_sp, taxpayer_tax_id="01234567890", payer_reference="gare-02", reference="012027",
+        revenue_amount=Decimal("0.950"), penalty_amount=Decimal("0"), interest_amount=Decimal("0"),
+    )
+    with localcontext() as context:
+        context.prec = 3
+        result = PagForGenerator().generate(replace(remittance, payments=(gare_sp, second)))
+    assert result.errors == ()
+    _, _, first_line, second_line, subtotal, trailer = result.content.splitlines()
+    assert first_line[8:17] == b"00001N000"
+    assert second_line[8:17] == b"00002N000"
+    assert second_line[95:110] == b"000000000000095"
+    assert second_line[116:132] == b"0200001234567890"
+    assert second_line[167:173] == b"012027"
+    assert second_line[201:229] == b"0" * 28
+    assert subtotal[17:41] == b"000004000000000000124382"
+    assert trailer[17:29] == b"000001000006"
+
+
+def test_gare_sp_accepts_full_width_interest_and_penalty(remittance, gare_sp):
+    payment = replace(
+        gare_sp, revenue_amount=Decimal("0.02"),
+        interest_amount=Decimal("999999999999.99"), penalty_amount=Decimal("999999999999.99"),
+    )
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    segment_n = result.content.splitlines()[2]
+    assert segment_n[95:110] == b"200000000000000"
+    assert segment_n[201:229] == b"9" * 28
+
+
+@pytest.mark.parametrize("field, value", [
+    ("tax_type", "ICMs"), ("tax_type", []),
+    ("revenue_code", "0462A"), ("revenue_code", "1234567"),
+    ("taxpayer_tax_id", "0123456789"), ("taxpayer_tax_id", "012345678901234"),
+    ("taxpayer_tax_id", "012.345.678-90"), ("taxpayer_tax_id", "０1234567890"),
+    ("taxpayer_name", "X" * 31), ("payer_reference", "X" * 21), ("our_number", ""),
+    ("due_date", "15122026"), ("payment_date", None),
+    ("state_registration", "123X"), ("state_registration", "1" * 13), ("state_registration", ""),
+    ("label_number", "5432X"), ("label_number", "1" * 14),
+    ("reference", "12026"), ("reference", "1120260"), ("reference", "1120A6"),
+    ("reference", "002026"), ("reference", "132026"), ("reference", "110000"),
+    ("installment_number", "1X"), ("installment_number", "1" * 14),
+    ("revenue_amount", Decimal("0")), ("revenue_amount", Decimal("-0.01")),
+    ("revenue_amount", Decimal("1234.561")), ("revenue_amount", Decimal("10000000000000")),
+    ("revenue_amount", "1234.56"),
+    ("penalty_amount", Decimal("-0.01")), ("penalty_amount", Decimal("7.891")),
+    ("penalty_amount", Decimal("1000000000000")), ("penalty_amount", Decimal("NaN")),
+    ("interest_amount", Decimal("-0.01")), ("interest_amount", Decimal("0.421")),
+    ("interest_amount", Decimal("1000000000000")), ("interest_amount", Decimal("Infinity")),
+])
+def test_invalid_gare_sp_returns_field_and_payer_reference(remittance, gare_sp, field, value):
+    changes = {"payer_reference": "gare-invalida", field: value}
+    payment = replace(gare_sp, **changes)
+    assert_error(replace(remittance, payments=(gare_sp, payment)), field, payment.payer_reference)
+
+
+def test_invalid_gare_sp_tax_type_in_first_payment_returns_payer_reference(remittance, gare_sp):
+    payment = replace(gare_sp, tax_type="IPVA")
+    assert_error(replace(remittance, payments=(payment,)), "tax_type", payment.payer_reference)
+
+
+def test_gare_sp_total_must_fit_payment_amount_field(remittance, gare_sp):
+    payment = replace(gare_sp, revenue_amount=Decimal("9999999999999.99"))
+    assert_error(replace(remittance, payments=(payment,)), "total", payment.payer_reference)
+
+
+@pytest.mark.parametrize("other_tax_type", ["DR", "ITCMD"])
+def test_different_gare_sp_tax_types_require_distinct_batches(remittance, gare_sp, other_tax_type):
+    other = replace(gare_sp, tax_type=other_tax_type, payer_reference="gare-02")
+    assert_error(replace(remittance, payments=(gare_sp, other)), "payments", other.payer_reference)
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "darf", "simples", "gps"])
+@pytest.mark.parametrize("gare_first", [True, False])
+def test_mixing_gare_sp_with_other_payment_types_returns_diagnostic(
+    remittance, gare_sp, boleto, darf, darf_simples, gps, other_kind, gare_first,
+):
+    others = {
+        "account": remittance.payments[0],
+        "boleto": boleto,
+        "pix": replace(boleto, pix_key="chave@example.com", pix_txid="TXID"),
+        "darf": darf,
+        "simples": darf_simples,
+        "gps": gps,
+    }
+    other = others[other_kind]
+    payments = (gare_sp, other) if gare_first else (other, gare_sp)
+    other_reference = other.reference if isinstance(other, AccountPayment) else other.payer_reference
+    rejected_reference = other_reference if gare_first else gare_sp.payer_reference
     assert_error(replace(remittance, payments=payments), "payments", rejected_reference)
