@@ -127,7 +127,9 @@ class _SupplierBatch:
                     reference = payment.payer_reference
                     if not isinstance(first_payment, BoletoPayment):
                         raise _InvalidField("payments", "Separe pagamentos em conta e boletos em lotes distintos.")
-                    records, cents = _boleto_segments(payment, sequence, self.bank, additional_pix_j52=True)
+                    records, cents = _boleto_segments(
+                        payment, sequence, self.bank, additional_pix_j52=True, optional_txid=True,
+                    )
                     form = _boleto_form(payment, self.bank)
                     if batch_form is not None and form != batch_form:
                         raise _InvalidField("barcode", "Separe boletos próprios, de outros bancos e PIX em lotes distintos.")

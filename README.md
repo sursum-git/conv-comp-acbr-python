@@ -194,7 +194,7 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperati
 | TED | `AccountPayment` | `03` | Modalidade `TED`, finalidade de cinco dígitos e câmara `000` do manual Inter. O perfil ACBr também permite `018`. |
 | DOC histórico | `AccountPayment` | `03` | Modalidade `DOC`, câmara `700`, finalidade de dois dígitos e valor abaixo de R$ 5.000,00. |
 | Boleto | `BoletoPayment` | `30` ou `31` | O prefixo do código de barras seleciona título do Inter (`077`) ou de outro banco. |
-| Cobrança com QR Code Pix | `BoletoPayment` | `47` | Informe `pix_key` (chave ou URL, até 79 posições) e `pix_txid` (até 30). Cada cobrança gera J, J52 convencional e J52 Pix. |
+| Cobrança com QR Code Pix | `BoletoPayment` | `47` | Informe `pix_key` (chave ou URL, até 79 posições). O `pix_txid` é opcional, aceita até 30 posições e fica em branco quando omitido. Cada cobrança gera J, J52 convencional e J52 Pix. |
 
 O adaptador reproduz o escritor ACBr com versão de arquivo `103` e versão de lote `000`. O manual Inter V1.20 especifica arquivo `107` e lote `046`. A homologação bancária está pendente. O segmento O para pagamentos a concessionárias e tributos com código de barras também está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais) · [Manual de pagamentos consultado, seções 4, 5 e 7](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
 

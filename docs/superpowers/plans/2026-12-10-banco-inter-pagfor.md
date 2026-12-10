@@ -15,7 +15,7 @@
 - Banco `077`, arquivo `103`, lote numérico `0001`, versão de lote `000` do ACBr e serviço `20` para pagamento a fornecedores.
 - Crédito em conta usa forma `01`. TED e DOC histórico usam `03`. Cobranças usam `30` (Inter), `31` (outro banco) ou `47` (QR Code).
 - Registros físicos CNAB 240 em ASCII, CRLF e totais corretos.
-- O segmento B segue Febraban 10.7. Cobrança QR com chave e TXID usa J, J52 convencional e J52 Pix (manual Inter V1.20, seção 4).
+- O segmento B segue Febraban 10.7. Cobrança QR usa J, J52 convencional e J52 Pix, com chave obrigatória e TXID opcional (manual Inter V1.20, seções 4 e 7.4).
 - Lotes de conta e boleto não podem ser misturados.
 - Não produzir remessa de homologação sem marcador seguro do leiaute.
 

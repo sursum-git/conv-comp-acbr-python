@@ -108,10 +108,26 @@ def test_pix_j52_selects_qr_form_and_preserves_case():
 
 
 def test_pix_rejects_more_than_99999_physical_details():
-    pix = replace(BOLETO, pix_key="chave", pix_txid="txid")
+    pix = replace(BOLETO, pix_key="chave")
     result = generate(replace(remittance(pix), payments=(pix,) * 33334))
     assert result.content is None
     assert [error.field for error in result.errors] == ["payments"]
+
+
+@pytest.mark.parametrize("absent_txid", [None, ""])
+def test_pix_without_txid_is_counted_and_written_with_blank_txid(absent_txid):
+    key = "Ab" * 39 + "Z"
+    pix = replace(BOLETO, pix_key=key, pix_txid=absent_txid)
+    explicit = replace(pix, pix_txid="X" * 30)
+    _, batch, _, conventional, qr, _, _, qr2, subtotal, trailer = records(pix, explicit)
+    assert batch[9:16] == "2047000"
+    assert conventional[8:19] == "00002J 0052"
+    assert qr[8:19] == "00003J 0052"
+    assert qr[131:] == key + " " * 30
+    assert qr2[8:19] == "00006J 0052"
+    assert qr2[131:] == key + "X" * 30
+    assert subtotal[17:41] == "000008000000000000003960"
+    assert trailer[17:29] == "000001000010"
 
 
 @pytest.mark.parametrize("first,second,field,reference", [
@@ -124,7 +140,7 @@ def test_pix_rejects_more_than_99999_physical_details():
     (BOLETO, replace(BOLETO, barcode="077" + "1" * 41), "barcode", "Fat-01"),
     (BOLETO, replace(BOLETO, pix_key="Chave", pix_txid="TXID"), "barcode", "Fat-01"),
     (BOLETO, replace(BOLETO, pix_txid="TXID"), "pix_key", "Fat-01"),
-    (BOLETO, replace(BOLETO, pix_key="Chave"), "pix_txid", "Fat-01"),
+    (BOLETO, replace(BOLETO, pix_key="Chave", pix_txid="X" * 31), "pix_txid", "Fat-01"),
     (BOLETO, replace(BOLETO, pix_key="X" * 80, pix_txid="TXID"), "pix_key", "Fat-01"),
     (BOLETO, replace(BOLETO, pix_key="Chave", pix_txid="X\n"), "pix_txid", "Fat-01"),
     (BOLETO, replace(BOLETO, barcode="12"), "barcode", "Fat-01"),

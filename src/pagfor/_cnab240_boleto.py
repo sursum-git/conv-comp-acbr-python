@@ -23,6 +23,7 @@ def _pix_field(value: str | None, width: int, field: str) -> str:
 def _boleto_segments(
     payment: BoletoPayment, index: int, bank: str, *, other_bank_only: bool = False,
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
+    optional_txid: bool = False,
 ) -> tuple[list[str], int]:
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if other_bank_only and barcode.startswith(bank):
@@ -41,7 +42,12 @@ def _boleto_segments(
     )
     complements = ["0" * 16 + " " * 93]
     if payment.pix_key is not None or payment.pix_txid is not None:
-        pix = _pix_field(payment.pix_key, 79, "pix_key") + _pix_field(payment.pix_txid, 30, "pix_txid")
+        key = _pix_field(payment.pix_key, 79, "pix_key")
+        if optional_txid and payment.pix_txid in (None, ""):
+            txid = " " * 30
+        else:
+            txid = _pix_field(payment.pix_txid, 30, "pix_txid")
+        pix = key + txid
         complements = [*complements, pix] if additional_pix_j52 else [pix]
     parties = _identified_party(payment.payer, "payer") + _identified_party(payment.beneficiary, "beneficiary")
     records = [detail]
