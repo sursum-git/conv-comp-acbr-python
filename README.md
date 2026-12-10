@@ -270,6 +270,8 @@ Use uma modalidade por arquivo e `test_mode=False`. Os títulos são validados p
 
 Quando houver vínculo DDA entre a conta pagadora e o pagador original, separe esses boletos e use `generate(remittance, dda=True)`. Cada título recebe um J53 após o J52. O pagador final é a empresa titular da conta (`remittance.company`) e o agregador é o pagador original do boleto (`BoletoPayment.payer`). O campo de cinco dígitos da sequência física comporta 33.333 títulos com J53 ou 49.999 com J/J52. [Orientação da Ailos para pagamentos com vínculo DDA](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
 
+Para contas de concessionárias com código de barras de arrecadação (`ConcessionPayment`), o segmento O está pendente no adaptador `085`. O escritor Delphi herda a geração do O e usa o serviço e a forma de lançamento informados pelo chamador. A documentação pública da Ailos descreve boletos e transferências, incluindo Pix e TED. Para implementar arrecadação, falta confirmar o serviço, a forma de lançamento e os campos do O em um manual da cooperativa ou em uma remessa aceita por ela. [Escritor CNAB 240 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932) · [Pagamentos e recebimentos da Ailos](https://www.ailos.coop.br/para-seu-negocio/pagamentos-e-recebimentos)
+
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para crédito em conta, `python examples/generate_pagfor_cecred.py --boleto boleto.rem` para um boleto convencional ou `python examples/generate_pagfor_cecred.py --dda dda.rem` para um boleto com vínculo DDA.
 
 ## PagFor Cresol
