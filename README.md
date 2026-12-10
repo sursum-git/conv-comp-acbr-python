@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banrisul, Bradesco, Caixa, CECRED (Ailos), Itaú, Santander, Sicoob e Sicredi, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Santander, Sicoob e Sicredi, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -153,6 +153,20 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para
 Use uma modalidade por arquivo e `test_mode=False`. TED e DOC exigem homologação com a cooperativa Ailos. O DOC está disponível para reproduzir remessas históricas.
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para gravar `pagamentos_cecred.rem` ou passe o caminho de saída como argumento.
+
+## PagFor Cresol
+
+`CresolPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `133`, com um par de segmentos A e B por `AccountPayment`. O arquivo usa a versão `087` e o lote usa a versão `045` de `PagFor.Cresol.GravarTxtRemessa.pas` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`. O convênio e a referência do pagamento aceitam até 20 caracteres ASCII.
+
+| Modalidade | Forma do lote | Câmara | Dados do pagamento |
+| --- | --- | --- | --- |
+| Crédito em conta Cresol | `01` | `000` | Omita `transfer_method` e `transfer_code`. |
+| TED para fornecedor em outro banco | `41` | `018` | Use `transfer_method="TED"` e finalidade de cinco dígitos em `transfer_code`. |
+| DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
+
+Use uma modalidade por arquivo e `test_mode=False`. O DOC está disponível para reproduzir remessas históricas. A homologação com a Cresol está pendente.
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para gravar `pagamentos_cresol.rem` ou passe o caminho de saída como argumento.
 
 ## Executar os exemplos
 
