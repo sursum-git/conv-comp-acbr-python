@@ -102,6 +102,18 @@ O campo de convênio fica em branco e as posições de sequência do arquivo rec
 
 Use `test_mode=False` e confirme o procedimento de homologação do seu convênio. Quando o convênio usa o sequencial para teste, o banco trata as sequências de 1 a 10 como teste e as seguintes como produção. A homologação Santander está pendente. [Manual de pagamento a fornecedores Santander, notas G009 e G010](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-de-arquivos-1/17-10-26_171722_258-37-pagamento%2Ba%2Bfornecedores%2Blayout%2Bcnab%2B240%2B-%2Bv10.pdf)
 
+## PagFor Sicoob
+
+`SicoobPagForGenerator().generate(remittance)` gera um lote de fornecedores com segmentos A e B por `AccountPayment`, usando o leiaute de arquivo `087` e de lote `045` do ACBr. Informe uma conta Sicoob (`756`) para a empresa e o convênio numérico em `Company.agreement_code`. O gerador completa o convênio com zeros à esquerda até 20 posições. Use uma modalidade por lote.
+
+| Modalidade do lote | Forma | Dados de `AccountPayment` |
+| --- | --- | --- |
+| Crédito em conta Sicoob | `01` | Banco `756`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
+| TED para fornecedor de outra titularidade | `41` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
+| DOC histórico do ACBr | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
+
+Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual do banco removeu o DOC em 2024. [Guia de importação CNAB 240 do Sicoob](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0)
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
@@ -125,6 +137,7 @@ python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
 python examples/generate_pagfor_santander.py
+python examples/generate_pagfor_sicoob.py
 ```
 
 **Bash**
@@ -146,11 +159,12 @@ python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
 python examples/generate_pagfor_santander.py
+python examples/generate_pagfor_sicoob.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem`, `pagamentos_itau.rem` e `pagamentos_santander.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem`, `pagamentos_itau.rem`, `pagamentos_santander.rem` e `pagamentos_sicoob.rem`, respectivamente, no diretório atual.
 
-Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco, Caixa ou Itaú.
+Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco, Caixa, Itaú, Santander ou Sicoob.
 
 ```text
 python examples/generate_pagfor_darf_banco_do_brasil.py minha_remessa_darf.cnab
@@ -164,6 +178,7 @@ python examples/generate_pagfor_bradesco.py minha_remessa_bradesco.rem
 python examples/generate_pagfor_caixa.py minha_remessa_caixa.rem
 python examples/generate_pagfor_itau.py minha_remessa_itau.rem
 python examples/generate_pagfor_santander.py minha_remessa_santander.rem
+python examples/generate_pagfor_sicoob.py minha_remessa_sicoob.rem
 ```
 
 ## Validação e homologação

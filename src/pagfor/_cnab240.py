@@ -95,10 +95,13 @@ def _finish_transfer_file(
     return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
 
 
-def _account(account: BankAccount, combined_digit: str | None, *, allow_blank_account_digit: bool = False) -> str:
+def _account(
+    account: BankAccount, combined_digit: str | None, *,
+    allow_blank_branch_digit: bool = False, allow_blank_account_digit: bool = False,
+) -> str:
     return "".join((
         _digits(account.branch_number, 5, "branch_number"),
-        _check_digit(account.branch_digit, "branch_digit"),
+        _check_digit(account.branch_digit, "branch_digit", allow_blank=allow_blank_branch_digit),
         _digits(account.account_number, 12, "account_number"),
         _check_digit(account.account_digit, "account_digit", allow_blank=allow_blank_account_digit),
         " " if combined_digit is None else _check_digit(combined_digit, "branch_account_digit"),
