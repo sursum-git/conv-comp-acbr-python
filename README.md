@@ -126,6 +126,20 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 
 Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leiaute histórico. A homologação com a cooperativa está pendente. [Documentação PagFor do Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Manual com o leiaute histórico de DOC](https://www.sicredi.com.br/media/produtos/filer_public/2024/09/12/manual_pagamentos_cnab_240_v34.pdf#page=32)
 
+## PagFor Banrisul
+
+`BanrisulPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `041`. O arquivo e o lote usam a versão `107` do ACBr. Cada `AccountPayment` gera um segmento A com a referência de até 20 caracteres ASCII e um B com o CPF ou CNPJ do favorecido. Informe o convênio numérico de até seis dígitos e use `"0"` para o DV da agência da empresa. O gerador completa o convênio com zeros à esquerda.
+
+| Modalidade | Forma do lote | Câmara | Finalidade |
+| --- | --- | --- | --- |
+| Crédito em conta Banrisul | `01` | `000` | Omita `transfer_method` e `transfer_code`. |
+| TED para outro banco | `03` | `018` | Use `transfer_method="TED"` e cinco dígitos em `transfer_code`. |
+| DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
+
+Use uma modalidade por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/data/Contas_a_Pagar_BanriPag_-_Layout_FEBRABAN_CNAB_240_versao_29012025.pdf)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar `pagamentos_banrisul.rem` ou passe o caminho de saída como argumento.
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
