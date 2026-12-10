@@ -5,6 +5,7 @@ from .caixa import CaixaPagForConfig, CaixaPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
 from .itau import ItauPagForGenerator
+from .santander import SantanderPagForGenerator
 from .models import (
     AccountPayment,
     BankAccount,
@@ -46,4 +47,5 @@ __all__ = [
     "LicensingPayment",
     "PagForGenerator",
     "PaymentRemittance",
+    "SantanderPagForGenerator",
 ]
