@@ -24,6 +24,90 @@ def generate(remittance):
     return pagfor.SantanderPagForGenerator().generate(remittance)
 
 
+def pix_transfer(remittance, key="Loja@Empresa.com", document="01234567890"):
+    payee = replace(remittance.payments[0].beneficiary, tax_id=document)
+    return pagfor.PixTransferPayment(payee, date(2026, 12, 15), Decimal("25.13"), "nf-1", key)
+
+
+@pytest.mark.parametrize("key,document,code", [
+    ("+5511991234567", "01234567890", "01"),
+    ("Loja@Empresa.com", "01234567890", "02"),
+    ("01234567890", "01234567890", "03"),
+    ("01234567000189", "01234567000189", "03"),
+    ("AB123456000189", "AB123456000189", "03"),
+    ("6ABCDEF0-1234-5678-90AB-112233445566", "01234567890", "04"),
+])
+def test_santander_pix_transfer_positions(remittance, key, document, code):
+    first = pix_transfer(remittance, key, document)
+    second = replace(first, amount=Decimal("0.07"), message="Fat 2", reference="nf-2")
+    company = replace(remittance.company, tax_id="12ABCDEF000177")
+    result = generate(replace(remittance, company=company, payments=(first, second)))
+    assert result.errors == ()
+    lines = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in lines)
+    header, batch, a, b, a2, b2, subtotal, trailer = lines
+    assert header[17:32] == batch[17:32] == "212ABCDEF000177"
+    assert header[163:166] == "060" and batch[:17] == "03300011C2045031 "
+    assert a[:43] == "0330001300001A00000903300123 0000000045678 "
+    assert a[43:134] == ("JOAO".ljust(30) + "nf-1".ljust(20) + "15122026BRL" + "0" * 15 + "000000000002513")
+    assert a[177:229] == " " * 52
+    registration = ("1" if len(document) == 11 else "2") + document.zfill(14)
+    address = key.lower() if code in ("02", "04") else key
+    assert b == ("0330001300002B" + code + " " + registration + " " * 95 + address.ljust(99) + " " * 6 + "0" * 8)
+    assert a2[:14] == "0330001300003A" and b2[:14] == "0330001300004B"
+    assert b2[32:127] == " " * 35 + "Fat 2".ljust(60)
+    assert subtotal[17:41] == "000006000000000000002520" and trailer[17:29] == "000001000008"
+
+
+def test_santander_pix_transfer_replaces_account_letters_with_zero(remittance):
+    first = pix_transfer(remittance)
+    account = replace(first.beneficiary.bank_account, account_number="123X4", account_digit="X")
+    item = replace(first, beneficiary=replace(first.beneficiary, bank_account=account))
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.errors == ()
+    assert result.content.decode().splitlines()[2][29:43] == "0000000123040 "
+
+
+@pytest.mark.parametrize("field,value", [
+    ("bank_code", "000"), ("branch_number", "00000"), ("account_number", "0000"),
+])
+def test_santander_pix_transfer_rejects_empty_routing_fields(remittance, field, value):
+    first = pix_transfer(remittance)
+    account = replace(first.beneficiary.bank_account, **{field: value})
+    item = replace(first, beneficiary=replace(first.beneficiary, bank_account=account))
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.content is None
+    assert [(e.field, e.reference) for e in result.errors] == [(field, first.reference)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"pix_key": "https://pix.empresa.com/cob/teste"}, "pix_key"),
+    ({"pix_key": "98765432100"}, "pix_key"),
+    ({"pix_key": "a@local"}, "pix_key"),
+    ({"pix_txid": "tx"}, "pix_txid"),
+    ({"message": "X" * 61}, "message"),
+    ({"beneficiary": IdentifiedParty("Joao", "01234567890")}, "bank_account"),
+])
+def test_santander_pix_transfer_rejects_invalid_second_payment(remittance, changes, field):
+    first = pix_transfer(remittance)
+    bad = replace(first, reference="invalido", **changes)
+    result = generate(replace(remittance, payments=(first, bad)))
+    assert result.content is None
+    assert [(e.field, e.reference) for e in result.errors] == [(field, "invalido")]
+
+
+def test_santander_pix_transfer_rejects_payment_account_and_mixed_batch(remittance, boleto):
+    first = pix_transfer(remittance)
+    account = replace(first.beneficiary.bank_account, account_type="02")
+    payee = replace(first.beneficiary, bank_account=account)
+    result = generate(replace(remittance, payments=(replace(first, beneficiary=payee),)))
+    assert result.content is None and result.errors[0].field == "account_type"
+    for other in (remittance.payments[0], boleto):
+        for pair in ((first, other), (other, first)):
+            result = generate(replace(remittance, payments=pair))
+            assert result.content is None and result.errors[0].field == "payments"
+
+
 @pytest.fixture
 def boleto():
     return BoletoPayment("0339" + "2" * 40, "José Ltda", date(2026, 12, 15), Decimal("20"),
