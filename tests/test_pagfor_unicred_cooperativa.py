@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -68,6 +68,68 @@ def external(payment, method, chamber, purpose):
         payment, beneficiary=replace(payment.beneficiary, bank_account=account),
         transfer_method=method, clearing_house_code=chamber, transfer_code=purpose,
     )
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        barcode="1369" + "1" * 40, beneficiary_name="João", due_date=date(2026, 12, 18),
+        title_amount=Decimal("50"), discount=Decimal("2.50"), addition=Decimal("1"),
+        payment_date=date(2026, 12, 15), payment_amount=Decimal("48.50"),
+        payer_reference="Título-1", our_number="bAnco-02",
+        payer=IdentifiedParty("Empresa", "12345678000195"), beneficiary=IdentifiedParty("João", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("issuer,form", [("136", "30"), ("001", "31")])
+def test_unicred_boleto_layout(remittance, boleto, issuer, form):
+    first = replace(boleto, barcode=issuer + boleto.barcode[3:])
+    second = replace(first, payer_reference="", our_number="",
+                     sacador_avalista=IdentifiedParty("Avalista", "01234567000189"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    header, batch, j, j52, j2, j52_2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(r) == 240 for r in (header, batch, j, j52, j2, j52_2, subtotal, trailer))
+    assert header[163:166] == "103" and batch[:17] == "13600011C20" + form + "042 "
+    assert j[:99] == "1360001300001J000" + first.barcode + "JOAO".ljust(30) + "18122026"
+    assert j[99:182] == "00000000000500000000000000025000000000000010015122026000000000004850" + "0" * 15
+    assert j[182:] == "TITULO-1".ljust(20) + "bAnco-02".ljust(20) + "09" + " " * 16
+    parties = "2012345678000195" + "EMPRESA".ljust(40) + "1000001234567890" + "JOAO".ljust(40)
+    assert j52 == "1360001300002J 0152" + parties + "0" * 16 + " " * 93
+    assert j2[8:14] == "00003J" and j2[182:222] == " " * 40
+    assert j52_2 == "1360001300004J 0152" + parties + "2001234567000189" + "AVALISTA".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000009700" and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "0019" + "0" * 40}, "barcode"),
+    ({"barcode": "1368" + "0" * 40}, "barcode"),
+    ({"pix_key": "contato@example.com"}, "pix_key"),
+    ({"pix_txid": "tx"}, "pix_txid"),
+    ({"sacador_avalista": IdentifiedParty("Avalista", "1")}, "sacador_avalista.tax_id"),
+    ({"our_number": "X" * 21}, "our_number"),
+])
+def test_unicred_invalid_second_boleto_rejects_lot(remittance, boleto, changes, field):
+    second = replace(boleto, payer_reference="Ref-2", **changes)
+    result = generate(replace(remittance, payments=(boleto, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "Ref-2")
+
+
+def test_unicred_rejects_mixed_types_in_either_order(remittance, boleto):
+    account, = remittance.payments
+    for payments, ref in [((account, boleto), boleto.payer_reference), ((boleto, account), account.reference)]:
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == ("payments", ref)
+
+
+def test_unicred_accepts_more_than_10000_boletos(remittance, boleto):
+    result = generate(replace(remittance, payments=(boleto,) * 10001))
+    assert result.errors == ()
+    assert result.content.splitlines()[-1][17:29] == b"000001020006"
 
 
 @pytest.mark.parametrize("method,chamber,purpose,amount,form,expected", [

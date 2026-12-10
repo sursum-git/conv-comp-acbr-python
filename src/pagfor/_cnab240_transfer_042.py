@@ -21,6 +21,8 @@ class _TransferBatch042:
     file_layout: str
     reject_same_holder_ted: bool = False
     boleto_segments: Callable[[BoletoPayment, int], tuple[list[str], str, int]] | None = None
+    boleto_service: str = "20"
+    boleto_limit: int = 49999
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
@@ -99,8 +101,8 @@ class _TransferBatch042:
         if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
             raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
         boleto_batch = self.boleto_segments is not None and isinstance(payments[0], BoletoPayment)
-        if boleto_batch and len(payments) > 10000:
-            raise _InvalidField("payments", "O lote de cobranças admite até 10000 pagamentos.")
+        if boleto_batch and len(payments) > self.boleto_limit:
+            raise _InvalidField("payments", f"O lote de cobranças admite até {self.boleto_limit} pagamentos.")
 
         company_fields = self._company_fields(remittance.company)
         header = _record(
@@ -113,7 +115,7 @@ class _TransferBatch042:
         )
 
         batch = _record(
-            self.bank_code, "00011C", "03" if boleto_batch else "20", batch_form, "042 ", company_fields,
+            self.bank_code, "00011C", self.boleto_service if boleto_batch else "20", batch_form, "042 ", company_fields,
             " " * 70, "00000", " " * 35, "00000000", " " * 20,
         )
         return _finish_transfer_file(self.bank_code, header, batch, details, total)

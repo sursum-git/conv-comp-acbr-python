@@ -49,9 +49,17 @@ def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_C
             for sequence, complement in enumerate(complements, start=start)]
 
 
+def _payer_reference(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _text(value, width, field)
+
+
+def _our_number(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _identifier(value, width, field)
+
+
 def _conventional_boleto(
-    payment: BoletoPayment, sequence: int, bank: str, *, payer_reference_formatter,
-    our_number_formatter, j52_movement: str,
+    payment: BoletoPayment, sequence: int, bank: str, *, payer_reference_formatter=_payer_reference,
+    our_number_formatter=_our_number, j52_movement: str,
 ) -> tuple[list[str], str, int]:
     """Serializa um boleto em reais, com J52 convencional, nas formas 30 e 31."""
     if payment.pix_key is not None or payment.pix_txid is not None:

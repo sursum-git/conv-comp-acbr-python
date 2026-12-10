@@ -216,9 +216,9 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para g
 
 ## PagFor Unicred Cooperativa
 
-`UnicredCooperativaPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `136`, com segmentos A e B por `AccountPayment`. O leiaute de arquivo é `103`, e o leiaute de lote é `042`, conforme `PagFor.UnicredCooperativa.GravarTxtRemessa.pas` do ACBr. O número do lote é `0001`, e a agência vem de `BankAccount.branch_number`.
+`UnicredCooperativaPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `136`, com segmentos A/B por `AccountPayment` ou J/J52 por `BoletoPayment`. O leiaute de arquivo é `103`, e o leiaute de lote é `042`. O número do lote é `0001`, e a agência vem de `BankAccount.branch_number`. [Escritor Unicred do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.UnicredCooperativa.GravarTxtRemessa.pas)
 
-Informe o convênio em `Company.agreement_code`, com até 20 caracteres ASCII. A referência do pagamento aceita até 16 caracteres ASCII. Deixe o DV combinado da conta da empresa em branco.
+Informe o convênio em `Company.agreement_code`, com até 20 caracteres ASCII. A referência do pagamento em conta aceita até 16 caracteres ASCII. Deixe o DV combinado da conta da empresa em branco.
 
 | Modalidade | Forma do lote | Câmara | Dados do pagamento |
 | --- | --- | --- | --- |
@@ -228,7 +228,9 @@ Informe o convênio em `Company.agreement_code`, com até 20 caracteres ASCII. A
 
 Use uma modalidade por arquivo e `test_mode=False`. A TED com o mesmo CPF ou CNPJ da empresa e do favorecido é rejeitada. O DOC está disponível para reproduzir remessas históricas. A homologação com a Unicred está pendente.
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem` ou passe o caminho de saída como argumento.
+Para pagar boletos em reais, informe o código de barras de 44 dígitos, o pagador e o beneficiário. O adaptador usa o serviço de fornecedores `20` e escolhe a forma `30` para títulos do banco `136` ou `31` para títulos de outros bancos. Envie cada forma em seu próprio lote. O J aceita as referências opcionais `payer_reference` e `our_number` com até 20 posições. O J52 convencional usa o movimento `01` do ACBr e aceita `sacador_avalista` opcional. Dados de Pix geram diagnóstico, pois o J52 específico da Unicred reserva esses campos à identificação das partes. [Referência de integração PagFor Unicred](https://www.cigam.com.br/wiki/index.php?title=GF_Transmite_Unicred)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem`. Para o exemplo de boleto, execute `python examples/generate_pagfor_unicred_cooperativa.py --boleto boletos.rem`.
 
 ## PagFor Banco Inter
 

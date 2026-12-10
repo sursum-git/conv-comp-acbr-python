@@ -1,15 +1,11 @@
 """Remessa Sicredi CNAB 240, versões 082 de arquivo e 042 de lote."""
 
 from ._cnab240_transfer_042 import _TransferBatch042
-from ._cnab240 import _InvalidField, _text
-from ._cnab240_boleto import _boleto_segments, _conventional_boleto
+from ._cnab240 import _InvalidField
+from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _pix_address_kind
 from .diagnostics import GenerationResult
 from .models import BoletoPayment, PaymentRemittance
-
-
-def _payer_reference(value: str, width: int, field: str) -> str:
-    return " " * width if value == "" else _text(value, width, field)
 
 
 def _bank_reference(value: str, width: int, field: str) -> str:
@@ -21,8 +17,7 @@ def _bank_reference(value: str, width: int, field: str) -> str:
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
-            payment, sequence, "748", payer_reference_formatter=_payer_reference,
-            our_number_formatter=_bank_reference, j52_movement="01",
+            payment, sequence, "748", our_number_formatter=_bank_reference, j52_movement="01",
         )
     if _pix_address_kind(payment.pix_key, allow_https=True) != "dynamic":
         raise _InvalidField("pix_key", "Informe a URL de uma cobrança Pix dinâmica.")
@@ -40,7 +35,10 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     return records, "47", cents
 
 
-_GENERATOR = _TransferBatch042(bank_code="748", bank_name="Sicredi", file_layout="082", boleto_segments=_boleto)
+_GENERATOR = _TransferBatch042(
+    bank_code="748", bank_name="Sicredi", file_layout="082",
+    boleto_segments=_boleto, boleto_service="03", boleto_limit=10000,
+)
 
 
 class SicrediPagForGenerator:

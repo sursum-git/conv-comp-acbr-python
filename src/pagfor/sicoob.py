@@ -61,19 +61,8 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
     return detail, identification, form, cents
 
 
-def _payer_reference(value: str, width: int, field: str) -> str:
-    return " " * width if value == "" else _text(value, width, field)
-
-
-def _our_number(value: str, width: int, field: str) -> str:
-    return " " * width if value == "" else _identifier(value, width, field)
-
-
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
-    return _conventional_boleto(
-        payment, sequence, _BANK, j52_movement="00",
-        payer_reference_formatter=_payer_reference, our_number_formatter=_our_number,
-    )
+    return _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
 
 
 def _build(remittance: PaymentRemittance | None) -> bytes:
