@@ -5,8 +5,8 @@ from decimal import Decimal, localcontext
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GareSpPayment,
-    GpsPayment, IdentifiedParty, PagForGenerator, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, DarjPayment,
+    GareSpPayment, GpsPayment, IdentifiedParty, PagForGenerator, PaymentRemittance,
 )
 
 
@@ -791,3 +791,12 @@ def test_mixing_gare_sp_with_other_payment_types_returns_diagnostic(
     other_reference = other.reference if isinstance(other, AccountPayment) else other.payer_reference
     rejected_reference = other_reference if gare_first else gare_sp.payer_reference
     assert_error(replace(remittance, payments=payments), "payments", rejected_reference)
+
+
+def test_darj_payment_model_exposes_state_registration():
+    payment = DarjPayment(
+        "123456", "01234567000189", "Empresa", "12345678", "1",
+        Decimal("10.00"), Decimal("0"), Decimal("0"), Decimal("0"),
+        date(2026, 12, 20), "122026", date(2026, 12, 18), "DARJ-1", "1",
+    )
+    assert payment.state_registration == "12345678"

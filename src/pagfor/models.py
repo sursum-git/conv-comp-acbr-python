@@ -145,6 +145,26 @@ class GareSpPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class DarjPayment:
+    """Pagamento de DARJ com os dados informados pelo chamador."""
+
+    revenue_code: str
+    taxpayer_tax_id: str
+    taxpayer_name: str
+    state_registration: str
+    origin_document: str
+    principal_amount: Decimal
+    monetary_update_amount: Decimal
+    mora_amount: Decimal
+    penalty_amount: Decimal
+    due_date: date
+    period_or_installment: str
+    payment_date: date
+    payer_reference: str
+    our_number: str
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentRemittance:
     """Remessa com um lote de pagamentos em ordem de geração."""
 
@@ -156,6 +176,7 @@ class PaymentRemittance:
         | BoletoPayment
         | DarfPayment
         | DarfSimplesPayment
+        | DarjPayment
         | GareSpPayment
         | GpsPayment,
         ...,
