@@ -7,6 +7,7 @@ from .generator import PagForGenerator
 from .itau import ItauPagForGenerator
 from .santander import SantanderPagForGenerator
 from .sicoob import SicoobPagForGenerator
+from .sicredi import SicrediPagForGenerator
 from .models import (
     AccountPayment,
     BankAccount,
@@ -50,4 +51,5 @@ __all__ = [
     "PaymentRemittance",
     "SantanderPagForGenerator",
     "SicoobPagForGenerator",
+    "SicrediPagForGenerator",
 ]

@@ -114,6 +114,18 @@ Use `test_mode=False` e confirme o procedimento de homologação do seu convêni
 
 Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual do banco removeu o DOC em 2024. [Guia de importação CNAB 240 do Sicoob](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0)
 
+## PagFor Sicredi
+
+`SicrediPagForGenerator().generate(remittance)` gera um lote de fornecedores do banco `748`, com um par de segmentos A e B por `AccountPayment`. O adaptador segue as versões `082` do arquivo e `042` do lote do ACBr. Informe o convênio fornecido pela cooperativa em `Company.agreement_code`. O campo ocupa 20 posições, com espaços à direita. A referência do pagamento aceita até 16 caracteres ASCII.
+
+| Modalidade do lote | Forma | Dados de `AccountPayment` |
+| --- | --- | --- |
+| Crédito em conta Sicredi | `01` | Banco `748`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
+| TED para fornecedor | `41` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
+| DOC histórico | `03` | Outro banco, câmara `700`, `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
+
+Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leiaute histórico. A homologação com a cooperativa está pendente. [Documentação PagFor do Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Manual com o leiaute histórico de DOC](https://www.sicredi.com.br/media/produtos/filer_public/2024/09/12/manual_pagamentos_cnab_240_v34.pdf#page=32)
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
@@ -138,6 +150,7 @@ python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
 python examples/generate_pagfor_santander.py
 python examples/generate_pagfor_sicoob.py
+python examples/generate_pagfor_sicredi.py
 ```
 
 **Bash**
@@ -160,11 +173,12 @@ python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
 python examples/generate_pagfor_santander.py
 python examples/generate_pagfor_sicoob.py
+python examples/generate_pagfor_sicredi.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem`, `pagamentos_itau.rem`, `pagamentos_santander.rem` e `pagamentos_sicoob.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem`, `pagamentos_itau.rem`, `pagamentos_santander.rem`, `pagamentos_sicoob.rem` e `pagamentos_sicredi.rem`, respectivamente, no diretório atual.
 
-Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco, Caixa, Itaú, Santander ou Sicoob.
+Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco, Caixa, Itaú, Santander, Sicoob ou Sicredi.
 
 ```text
 python examples/generate_pagfor_darf_banco_do_brasil.py minha_remessa_darf.cnab
@@ -179,6 +193,7 @@ python examples/generate_pagfor_caixa.py minha_remessa_caixa.rem
 python examples/generate_pagfor_itau.py minha_remessa_itau.rem
 python examples/generate_pagfor_santander.py minha_remessa_santander.rem
 python examples/generate_pagfor_sicoob.py minha_remessa_sicoob.rem
+python examples/generate_pagfor_sicredi.py minha_remessa_sicredi.rem
 ```
 
 ## Validação e homologação
