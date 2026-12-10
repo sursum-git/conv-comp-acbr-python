@@ -1,4 +1,4 @@
-"""Remessa Sicoob CNAB 240 para fornecedores, arquivo 087 e lote 045."""
+"""Remessa Sicoob CNAB 240 para pagamentos em conta e boletos de fornecedores."""
 
 from datetime import datetime
 
@@ -6,8 +6,9 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
+from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
 
 
 _BANK = "756"
@@ -60,6 +61,21 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
     return detail, identification, form, cents
 
 
+def _payer_reference(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _text(value, width, field)
+
+
+def _our_number(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _identifier(value, width, field)
+
+
+def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    return _conventional_boleto(
+        payment, sequence, _BANK, j52_movement="00",
+        payer_reference_formatter=_payer_reference, our_number_formatter=_our_number,
+    )
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -72,38 +88,25 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
+        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
     company = _company_fields(remittance.company)
     header = _record(
         _BANK, "00000", " " * 9, company, "SICOOB".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "08701600", " " * 69,
     )
-    details = []
-    batch_form = None
-    total = 0
-    for payment in payments:
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote Sicoob aceita somente pagamentos em conta.")
-        try:
-            a, b, form, cents = _segments(payment, len(details) + 1)
-            if batch_form is not None and batch_form != form:
-                raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
-        except _InvalidField as error:
-            error.reference = payment.reference
-            raise
-        details.extend((a, b))
-        batch_form = form
-        total += cents
+    details, batch_form, total = _account_or_boleto_details(payments, _segments, _boleto)
+    version = "040" if isinstance(payments[0], BoletoPayment) else "045"
+    debit = "  " if batch_form == "31" else "01"
     batch = _record(
-        _BANK, "00011C20", batch_form, "045 ", company,
-        " " * 70, "00000", " " * 35, "00000000", "  ", "01", " " * 16,
+        _BANK, "00011C20", batch_form, version, " ", company,
+        " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,
     )
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
 class SicoobPagForGenerator:
-    """Gera um único lote Sicoob de pagamentos em conta com segmentos A e B."""
+    """Gera um lote Sicoob de pagamentos em conta (A/B) ou boletos (J/J52)."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

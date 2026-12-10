@@ -139,6 +139,12 @@ python examples/generate_pagfor_santander.py --pix qr_santander.rem
 | TED para fornecedor de outra titularidade | `41` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
 | DOC histórico do ACBr | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
 
+Para boletos em reais, passe um lote de `BoletoPayment` com o código de barras de 44 dígitos. O gerador usa o serviço `20`, o lote `040` e um par J/J52 por boleto. Separe boletos Sicoob (forma `30`) e de outros bancos (forma `31`). O J52 aceita `sacador_avalista=IdentifiedParty(nome, documento)`. Para omitir a referência do sacado ou o nosso número, informe `""`. Os campos Pix geram diagnóstico porque o escritor Sicoob do ACBr emite o J52 convencional. O capítulo 8 do guia Sicoob reserva as posições 223–230 do cabeçalho de lote para brancos. Para homologação, confira a forma `30`, na qual o ACBr grava `01` nas posições 223–224.
+
+```bash
+python examples/generate_pagfor_sicoob.py --boleto boletos_sicoob.rem
+```
+
 Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual do banco removeu o DOC em 2024. [Guia de importação CNAB 240 do Sicoob](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0)
 
 ## PagFor Sicredi

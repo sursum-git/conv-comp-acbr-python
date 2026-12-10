@@ -6,8 +6,11 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("args,filename", [([], "pagamentos_sicoob.rem"), (["exemplo.rem"], "exemplo.rem")])
-def test_sicoob_example_writes_remittance(tmp_path, args, filename):
+@pytest.mark.parametrize("args,filename,boleto", [
+    ([], "pagamentos_sicoob.rem", False), (["exemplo.rem"], "exemplo.rem", False),
+    (["--boleto", "boleto.rem"], "boleto.rem", True),
+])
+def test_sicoob_example_writes_remittance(tmp_path, args, filename, boleto):
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_sicoob.py"), *args],
@@ -18,6 +21,11 @@ def test_sicoob_example_writes_remittance(tmp_path, args, filename):
     assert end == b""
     assert [len(line) for line in records] == [240] * 6
     assert records[0][163:166] == b"087"
-    assert records[1][:17] == b"75600011C2001045 "
-    assert records[2][8:14] == b"00001A"
-    assert records[3][8:14] == b"00002B"
+    if boleto:
+        assert records[1][:17] == b"75600011C2031040 "
+        assert records[2][8:14] == b"00001J"
+        assert records[3][8:19] == b"00002J 0052"
+    else:
+        assert records[1][:17] == b"75600011C2001045 "
+        assert records[2][8:14] == b"00001A"
+        assert records[3][8:14] == b"00002B"

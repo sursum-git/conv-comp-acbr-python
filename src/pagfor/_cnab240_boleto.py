@@ -1,7 +1,7 @@
 """Segmentos de cobrança J e J52 compartilhados por adaptadores CNAB 240."""
 
 from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _identifier, _record, _tax_id, _text
-from .models import BoletoPayment, IdentifiedParty
+from .models import AccountPayment, BoletoPayment, IdentifiedParty
 
 
 def _identified_party(party: IdentifiedParty, field: str) -> str:
@@ -66,6 +66,42 @@ def _conventional_boleto(
         raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")
     form = "30" if payment.barcode.startswith(bank) else "31"
     return records, form, cents
+
+
+def _account_or_boleto_details(payments, account_segments, boleto_segments):
+    """Monta os pares A/B ou J/J52 de um lote de fornecedores homogêneo."""
+    first = payments[0]
+    details = []
+    batch_form = None
+    total = 0
+    for payment in payments:
+        sequence = len(details) + 1
+        reference = None
+        try:
+            if isinstance(payment, BoletoPayment):
+                reference = payment.payer_reference
+                if not isinstance(first, BoletoPayment):
+                    raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+                records, form, cents = boleto_segments(payment, sequence)
+                if batch_form is not None and form != batch_form:
+                    raise _InvalidField("barcode", "Separe boletos próprios e de outros bancos em lotes distintos.")
+            elif isinstance(payment, AccountPayment):
+                reference = payment.reference
+                if not isinstance(first, AccountPayment):
+                    raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+                a, b, form, cents = account_segments(payment, sequence)
+                records = (a, b)
+                if payment.transfer_method != first.transfer_method:
+                    raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+            else:
+                raise _InvalidField("payments", "Informe pagamentos em conta ou boletos.")
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        batch_form = form
+        details.extend(records)
+        total += cents
+    return details, batch_form, total
 
 
 def _boleto_segments(

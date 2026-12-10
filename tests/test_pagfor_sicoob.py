@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -23,6 +23,69 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SicoobPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        barcode="7569" + "1" * 40, beneficiary_name="João", due_date=date(2026, 12, 16),
+        title_amount=Decimal("25.22"), discount=Decimal("0.10"), addition=Decimal("0.01"),
+        payment_date=date(2026, 12, 15), payment_amount=Decimal("25.13"),
+        payer_reference="ref-ação", our_number="nF-001", payer=IdentifiedParty("Comércio CE", "01234567000189"),
+        beneficiary=IdentifiedParty("João", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("issuer,form,debit", [("756", "30", "01"), ("341", "31", "  ")])
+def test_sicoob_boleto_wire(remittance, boleto, issuer, form, debit):
+    boleto = replace(boleto, barcode=issuer + boleto.barcode[3:])
+    second = replace(boleto, sacador_avalista=IdentifiedParty("Avalista", "12345678000195"),
+                     payer_reference="", our_number="")
+    result = generate(replace(remittance, payments=(boleto, second)))
+    assert result.errors == ()
+    header, batch, j, j52, j2, j52_2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, j, j52, j2, j52_2, subtotal, trailer))
+    assert header[163:166] == "087"
+    assert batch[:17] == "75600011C20" + form + "040 "
+    assert batch[222:240] == debit + " " * 16
+    assert j[:99] == "7560001300001J000" + boleto.barcode + "JOAO".ljust(30) + "16122026"
+    assert j[99:182] == ("000000000002522" + "000000000000010" + "000000000000001"
+                          + "15122026" + "000000000002513" + "0" * 15)
+    assert j[182:] == "REF-ACAO".ljust(20) + "nF-001".ljust(20) + "09" + " " * 16
+    assert j2[8:14] == "00003J" and j2[182:222] == " " * 40
+    parties = "2001234567000189" + "COMERCIO CE".ljust(40) + "1000001234567890" + "JOAO".ljust(40)
+    assert j52 == "7560001300002J 0052" + parties + "0" * 16 + " " * 93
+    assert j52_2 == "7560001300004J 0052" + parties + "2012345678000195" + "AVALISTA".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000005026"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "3419" + "0" * 40}, "barcode"),
+    ({"barcode": "7568" + "0" * 40}, "barcode"),
+    ({"barcode": "7569"}, "barcode"),
+    ({"pix_key": "chave@example.com"}, "pix_key"),
+    ({"pix_txid": "tx"}, "pix_txid"),
+    ({"payment_amount": Decimal("1.005")}, "payment_amount"),
+    ({"our_number": "B" * 21}, "our_number"),
+    ({"sacador_avalista": IdentifiedParty("Avalista", "1")}, "sacador_avalista.tax_id"),
+])
+def test_sicoob_rejects_invalid_second_boleto(remittance, boleto, changes, field):
+    invalid = replace(boleto, payer_reference="Ref-2", **changes)
+    result = generate(replace(remittance, payments=(boleto, invalid)))
+    assert result.content is None
+    diagnostic, = result.errors
+    assert (diagnostic.field, diagnostic.reference) == (field, "Ref-2")
+
+
+def test_sicoob_rejects_mixed_account_and_boleto(remittance, boleto):
+    account, = remittance.payments
+    for payments, ref in [((account, boleto), boleto.payer_reference), ((boleto, account), account.reference)]:
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        diagnostic, = result.errors
+        assert (diagnostic.field, diagnostic.reference) == ("payments", ref)
 
 
 def test_sicoob_file_records(remittance):

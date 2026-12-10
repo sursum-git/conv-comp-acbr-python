@@ -1,23 +1,36 @@
-"""Gera uma remessa Sicoob de crédito em conta com dados fictícios."""
+"""Gera uma remessa Sicoob de crédito em conta ou boleto com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance, SicoobPagForGenerator
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance,
+    SicoobPagForGenerator,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicoob.rem"))
     args = parser.parse_args()
     company = Company(
         "Comércio Modelo", "12345678000195", BankAccount("756", "1234", "5", "123456", "7"),
         agreement_code="3984",
     )
-    beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("756", "9876", "1", "456", "4"))
-    payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "NF-100", "000")
+    if args.boleto:
+        payment = BoletoPayment(
+            barcode="0019" + "0" * 40, beneficiary_name="Fornecedor Exemplo", due_date=date(2026, 12, 18),
+            title_amount=Decimal("123.45"), discount=Decimal("0"), addition=Decimal("0"),
+            payment_date=date(2026, 12, 18), payment_amount=Decimal("123.45"), payer_reference="NF-100",
+            our_number="", payer=IdentifiedParty(company.name, company.tax_id),
+            beneficiary=IdentifiedParty("Fornecedor Exemplo", "01234567890"),
+        )
+    else:
+        beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("756", "9876", "1", "456", "4"))
+        payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "NF-100", "000")
     remittance = PaymentRemittance(
         company, sequence=11, generated_at=datetime(2026, 12, 17, 9, 30), payments=(payment,),
     )
