@@ -10,9 +10,10 @@ from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
 from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from ._itau_tributos import _TAX_FORMS, _tax_details
+from ._itau_manutencao import _schedule_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, ItauScheduleInstruction, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -175,6 +176,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         "34100000", " " * 6, "081", company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), "0" * 14, " " * 69,
     )
+    if isinstance(payments[0], ItauScheduleInstruction):
+        details, service, form, version, totals = _schedule_details(payments)
+        return _assemble_batch("341", header, _batch_header(company, service, form, version), details, totals, " " * 211)
     tax_form = _TAX_FORMS.get(type(payments[0]))
     if tax_form is not None:
         details, totals = _tax_details(payments)

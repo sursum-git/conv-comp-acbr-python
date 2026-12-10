@@ -1,0 +1,72 @@
+"""Movimentos 519 e 999 do SISPAG. As posições seguem as tabelas do manual (base 1)."""
+
+from dataclasses import dataclass
+
+from ._cnab240 import _InvalidField, _date_field, _identifier
+from .models import ItauScheduleInstruction
+
+
+@dataclass(frozen=True, slots=True)
+class _ScheduleLayout:
+    segment: str
+    date_start: int
+    numeric_fields: tuple[tuple[int, int], ...]
+
+
+# Os campos numéricos não utilizados recebem zeros. Os alfanuméricos recebem espaços.
+_ACCOUNT = _ScheduleLayout("A", 94, ((18, 23), (94, 101), (115, 134), (155, 177), (198, 217)))
+_BOLETO = _ScheduleLayout("J", 145, ((18, 61), (92, 182)))
+_CONCESSION = _ScheduleLayout("O", 137, ((96, 103), (107, 159), (163, 171)))
+_VEHICLE = _ScheduleLayout("N", 117, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
+_LAYOUTS = {
+    **dict.fromkeys(("01", "03", "41", "45"), _ACCOUNT),
+    **dict.fromkeys(("30", "31", "47"), _BOLETO),
+    "13": _CONCESSION,
+    "17": _ScheduleLayout("N", 100, ((18, 107),)),  # GPS
+    "16": _ScheduleLayout("N", 128, ((18, 24), (39, 135))),  # DARF
+    "18": _ScheduleLayout("N", 128, ((18, 24), (39, 59), (64, 135))),  # DARF Simples
+    "22": _ScheduleLayout("N", 147, ((18, 154),)),  # GARE-SP ICMS
+    "25": _VEHICLE, "27": _VEHICLE,  # IPVA e DPVAT
+    "35": _ScheduleLayout("N", 144, ((18, 38), (87, 113), (144, 165))),  # FGTS
+}
+
+
+def _detail(instruction: ItauScheduleInstruction, sequence: int, layout: _ScheduleLayout) -> str:
+    number = _identifier(instruction.our_number, 15, "our_number")
+    line = [" "] * 240
+    for start, end in layout.numeric_fields:
+        line[start - 1:end] = "0" * (end - start + 1)
+    if instruction.action == "reschedule":
+        movement = "519"
+        line[layout.date_start - 1:layout.date_start + 7] = _date_field(instruction.new_payment_date, "new_payment_date")
+    elif instruction.action == "cancel":
+        movement = "999"
+        if instruction.new_payment_date is not None:
+            raise _InvalidField("new_payment_date", "Na exclusão, omita a nova data de pagamento.")
+    else:
+        raise _InvalidField("action", "Informe cancel para excluir ou reschedule para alterar a data.")
+    line[:17] = f"34100013{sequence:05d}{layout.segment}{movement}"
+    start = 134 if layout.segment == "A" else 215
+    line[start:start + 15] = number
+    return "".join(line)
+
+
+def _schedule_details(payments: tuple) -> tuple[list[str], str, str, str, str]:
+    form = payments[0].payment_form
+    layout = _LAYOUTS.get(form) if isinstance(form, str) else None
+    if layout is None:
+        raise _InvalidField("payment_form", "Informe a forma original de pagamento coberta pela manutenção SISPAG.")
+    details = []
+    for sequence, instruction in enumerate(payments, 1):
+        try:
+            if not isinstance(instruction, ItauScheduleInstruction):
+                raise _InvalidField("payments", "Separe a manutenção das inclusões em lotes distintos.")
+            if instruction.payment_form != form:
+                raise _InvalidField("payment_form", "Separe as formas originais de pagamento em lotes distintos.")
+            details.append(_detail(instruction, sequence, layout))
+        except _InvalidField as err:
+            err.reference = getattr(instruction, "our_number", None)
+            raise
+    total_width = {"A": 36, "J": 36, "O": 33, "N": 56}[layout.segment]
+    totals = ("0" * total_width).ljust(217)
+    return details, "22" if layout.segment == "N" else "20", form, "040" if layout.segment == "A" else "030", totals

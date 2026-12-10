@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +279,16 @@ class LicensingPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauScheduleInstruction:
+    """Comando SISPAG para um pagamento já identificado pelo banco no retorno."""
+
+    payment_form: str
+    our_number: str
+    action: Literal["cancel", "reschedule"]
+    new_payment_date: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentRemittance:
     """Remessa com um lote de pagamentos em ordem de geração."""
 
@@ -297,6 +308,7 @@ class PaymentRemittance:
         | GareSpPayment
         | GpsPayment
         | IpvaPayment
+        | ItauScheduleInstruction
         | LicensingPayment,
         ...,
     ]

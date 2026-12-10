@@ -171,6 +171,21 @@ O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite re
 
 ## PagFor Itaú
 
+**Excluir ou reagendar um pagamento.** Informe a forma original e o Nosso Número atribuído pelo Itaú no retorno em `ItauScheduleInstruction`. Use `action="cancel"` para exclusão (999) ou `action="reschedule"` com `new_payment_date` para alteração da data (519). Envie um lote de instruções da mesma forma, separado das inclusões. O banco confirma o resultado no arquivo de retorno. [Manual SISPAG, notas 10 e 12](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=50)
+
+```python
+from dataclasses import replace
+from pagfor import ItauPagForGenerator, ItauScheduleInstruction, parse_itau_account_return
+
+retorno = parse_itau_account_return(arquivo_ret)
+lote = retorno.batches[0]
+agendamento = lote.payments[0]  # Selecione o pagamento que deseja excluir.
+comando = ItauScheduleInstruction(lote.form, agendamento.our_number, action="cancel")
+resultado = ItauPagForGenerator().generate(replace(remessa, payments=(comando,)))
+```
+
+A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13` e N `16/17/18/22/25/27/35`. A instrução leva um único registro de detalhe. O Nosso Número ocupa 135–149 em A e 216–230 em J, N e O. A alteração de valor (517) e a manutenção das formas históricas `21` (DARJ) e `26` (licenciamento) permanecem pendentes. [Leiautes, totais e tributos do SISPAG](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=54)
+
 `ItauPagForGenerator().generate(remittance)` gera um lote por arquivo, na versão ACBr `081`. Pagamentos a fornecedores usam o serviço `20` e tributos sem código de barras usam o serviço `22`. Transferências usam lote `040`. Boletos, QR Pix, contas de concessionárias e tributos usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
 
 | Modalidade | Forma | Dados de `AccountPayment` |
