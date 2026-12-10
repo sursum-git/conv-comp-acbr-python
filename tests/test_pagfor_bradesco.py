@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -24,6 +24,71 @@ def generate(remittance):
     from pagfor import BradescoPagForGenerator
 
     return BradescoPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def pix(remittance):
+    other = BankAccount("001", "34", "X", "765", "2", None, "01")
+    return PixTransferPayment(Beneficiary("José", "01234567890", other), date(2026, 12, 15), Decimal("5.30"),
+                              "Pedido42", "+14155552671", ispb="00000000")
+
+
+@pytest.mark.parametrize("key,code,kind", [
+    ("+14155552671", "01", "01"),
+    ("Loja+Pix@Exemplo.com", "02", "02"),
+    ("AABBCCDD-1122-3344-5566-778899AABBCC", "04", "03"),
+])
+def test_pix_full_destination_and_batch(remittance, pix, key, code, kind):
+    account = replace(pix.beneficiary.bank_account, account_type=kind)
+    first = replace(pix, beneficiary=replace(pix.beneficiary, bank_account=account), pix_key=key,
+                    pix_txid="Ab1" * 11 + "X9", message="M" * 60, ispb="01234567")
+    result = generate(replace(remittance, payments=(first, pix)))
+    assert result.errors == ()
+    *rows, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in rows)
+    header, batch, a, b, a2, b2, subtotal, trailer = rows
+    assert header[163:174] == "08901600PIX"
+    assert batch[:17] == "23700011C2045045 " and batch[222:224] == "01"
+    assert a[:43] == "2370001300001A00000900100034X0000000007652 "
+    assert a[43:134] == "JOSE".ljust(30) + "Pedido42".ljust(20) + "15122026BRL" + "0" * 15 + "000000000000530"
+    assert a[177:217] == "00001234567890" + "01234567" + kind + " " * 16
+    assert b[:32] == "2370001300002B" + code + " " + "100001234567890"
+    assert b[32:] == first.pix_txid + "M" * 60 + key.lower().ljust(99) + "00000001234567"
+    assert a2[8:20] == "00003A000009" and b2[8:17] == "00004B01 "
+    assert b2[32:127] == " " * 95 and b2[232:] == "00000000"
+    assert subtotal[17:41] == "000006000000000000001060" and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("field,value,expected", [
+    ("beneficiary", IdentifiedParty("José", "01234567890"), "bank_account"),
+    ("ispb", None, "ispb"), ("ispb", "1234", "ispb"),
+    ("pix_key", "01234567890", "pix_key"), ("pix_key", "cliente@local", "pix_key"),
+    ("pix_txid", "x" * 36, "pix_txid"), ("message", "x" * 61, "message"),
+])
+def test_pix_full_destination_reports_invalid_payment(remittance, pix, field, value, expected):
+    invalid = replace(pix, reference="incorreto", **{field: value})
+    result = generate(replace(remittance, payments=(pix, invalid)))
+    assert result.content is None and [(err.field, err.reference) for err in result.errors] == [(expected, "incorreto")]
+
+
+@pytest.mark.parametrize("field,value", [
+    ("account_type", None), ("account_type", "99"), ("bank_code", "000"),
+    ("branch_number", "0"), ("account_number", "0"),
+])
+def test_pix_full_destination_requires_bank_fields(remittance, pix, field, value):
+    account = replace(pix.beneficiary.bank_account, **{field: value})
+    invalid = replace(pix, beneficiary=replace(pix.beneficiary, bank_account=account))
+    result = generate(replace(remittance, payments=(invalid,)))
+    assert result.content is None and result.errors[0].field == field
+
+
+def test_pix_needs_separate_batch(remittance, pix, boleto, concession):
+    for other in (remittance.payments[0], boleto, concession):
+        for payments in ((pix, other), (other, pix)):
+            last = payments[-1]
+            reference = last.reference if isinstance(last, (AccountPayment, PixTransferPayment)) else last.payer_reference
+            result = generate(replace(remittance, payments=payments))
+            assert result.content is None and [(err.field, err.reference) for err in result.errors] == [("payments", reference)]
 
 
 @pytest.fixture

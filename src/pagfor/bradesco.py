@@ -8,9 +8,12 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_supplier import _concession_segment
-from ._pix import _pix_address_kind
+from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    PaymentRemittance, PixTransferPayment,
+)
 
 
 def _company_fields(company: Company) -> str:
@@ -27,29 +30,54 @@ def _company_fields(company: Company) -> str:
     ))
 
 
-def _segments(payment: AccountPayment, index: int) -> tuple[str, str, int, str]:
+def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple[str, str, int, str]:
     beneficiary = payment.beneficiary
+    pix = isinstance(payment, PixTransferPayment)
+    if pix and isinstance(beneficiary, IdentifiedParty):
+        raise _InvalidField("bank_account", "Informe a conta completa do favorecido para o Pix Multipag.")
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Favorecido obrigatório.")
     account = beneficiary.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Conta do favorecido obrigatória.")
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
-    method, doc, ted = _transfer(payment, destination, "237")
-    if destination == "237" and payment.clearing_house_code != "000":
-        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+    account_fields = _account(account, account.branch_account_digit)
+    registration = _registration(beneficiary.tax_id)
+    if pix:
+        if destination == "000":
+            raise _InvalidField("bank_code", "Informe o banco de destino.")
+        if int(account.branch_number) == 0:
+            raise _InvalidField("branch_number", "Informe a agência do favorecido.")
+        if int(account.account_number) == 0:
+            raise _InvalidField("account_number", "Informe o número da conta do favorecido.")
+        if account.account_type not in ("01", "02", "03"):
+            raise _InvalidField("account_type", "Informe o tipo de conta do favorecido (01, 02 ou 03).")
+        if payment.pix_key == beneficiary.tax_id:
+            raise _InvalidField("pix_key", "O preenchimento da chave CPF/CNPJ no segmento B aguarda confirmação.")
+        ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+        method, chamber, doc, ted = "45", "009", "  ", "     "
+        information = registration[1:] + ispb + account.account_type + " " * 16
+        fields = _transfer_b_fields(payment, registration, static_keys=_INTERNATIONAL_STATIC_KEY,
+                                    reserved_width=35, message_width=60, key_width=99, allow_txid=True, allow_ispb=True)
+        identification = _record("23700013", f"{index + 1:05d}", fields, "000000", ispb)
+    else:
+        method, doc, ted = _transfer(payment, destination, "237")
+        chamber = payment.clearing_house_code
+        if destination == "237" and chamber != "000":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+        information = " " * 40
+        identification = _record(
+            "23700013", f"{index + 1:05d}", "B   ", registration,
+            " " * 30, "00000", " " * 50, "0" * 8, " " * 2,
+            "0" * 8, "0" * 75, " " * 15, "0", "0" * 6, " " * 8,
+        )
     cents = _cents(payment.amount)
     detail = _record(
-        "23700013", f"{index:05d}", "A000", payment.clearing_house_code, destination,
-        _account(account, account.branch_account_digit), _text(beneficiary.name, 30, "name"),
+        "23700013", f"{index:05d}", "A000", chamber, destination,
+        account_fields, _text(beneficiary.name, 30, "name"),
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
-        "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 40,
+        "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, information,
         doc, ted, " " * 5, "0", " " * 10,
-    )
-    identification = _record(
-        "23700013", f"{index + 1:05d}", "B   ", _registration(beneficiary.tax_id),
-        " " * 30, "00000", " " * 50, "0" * 8, " " * 2,
-        "0" * 8, "0" * 75, " " * 15, "0", "0" * 6, " " * 8,
     )
     return detail, identification, cents, method
 
@@ -92,18 +120,19 @@ def _build(remittance: PaymentRemittance) -> bytes:
     company = _company_fields(remittance.company)
     details = []
     batch_method = None
-    mixed_batch = "Separe pagamentos em conta, boletos e concessionárias em lotes distintos."
+    mixed_batch = "Separe pagamentos em conta, Pix por chave, boletos e concessionárias em lotes distintos."
     total = 0
     for payment in payments:
         reference = None
         try:
-            if isinstance(payment, AccountPayment):
+            if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
-                if not isinstance(first, AccountPayment):
+                payment_class = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
+                if not isinstance(first, payment_class):
                     raise _InvalidField("payments", mixed_batch)
                 a, b, cents, method = _segments(payment, len(details) + 1)
                 records = (a, b)
-                if payment.transfer_method != first.transfer_method:
+                if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
@@ -119,15 +148,15 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 detail, cents = _concession_segment(payment, len(details) + 1, "237")
                 records, method = (detail,), "11"
             else:
-                raise _InvalidField("payments", "Informe um pagamento em conta, boleto ou concessionária.")
+                raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto ou concessionária.")
         except _InvalidField as error:
             error.reference = reference
             raise
         details.extend(records)
         batch_method = method
         total += cents
-    pix = batch_method == "47"
-    account_batch = isinstance(first, AccountPayment)
+    pix = batch_method in ("45", "47")
+    account_batch = isinstance(first, (AccountPayment, PixTransferPayment))
     if concession_batch:
         service, layout = "22", "012"
     else:
@@ -145,7 +174,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
 
 
 class BradescoPagForGenerator:
-    """Gera um lote Multipag de pagamentos em conta, boletos, cobranças Pix QR ou concessionárias."""
+    """Gera um lote Multipag de pagamentos em conta, Pix por chave, boletos, cobranças Pix QR ou concessionárias."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
