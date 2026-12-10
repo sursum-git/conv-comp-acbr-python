@@ -72,6 +72,8 @@ def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayme
 
 
 def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str) -> tuple[str, int]:
+    if payment.receipt_messages != ():
+        raise _InvalidField("receipt_messages", "O gerador do Banco do Brasil não oferece mensagens na GARE-SP.")
     revenue_code = _digits(payment.revenue_code, 6, "revenue_code")
     document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
     document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"

@@ -865,6 +865,11 @@ def test_invalid_gare_sp_tax_type_in_first_payment_returns_payer_reference(remit
     assert_error(replace(remittance, payments=(payment,)), "tax_type", payment.payer_reference)
 
 
+def test_bb_gare_rejects_unsupported_receipt_messages(remittance, gare_sp):
+    payment = replace(gare_sp, receipt_messages=("Comprovante",))
+    assert_error(replace(remittance, payments=(payment,)), "receipt_messages", payment.payer_reference)
+
+
 def test_gare_sp_total_must_fit_payment_amount_field(remittance, gare_sp):
     payment = replace(gare_sp, revenue_amount=Decimal("9999999999999.99"))
     assert_error(replace(remittance, payments=(payment,)), "total", payment.payer_reference)

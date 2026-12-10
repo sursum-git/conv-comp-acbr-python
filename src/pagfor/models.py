@@ -177,6 +177,7 @@ class GareSpPayment:
     payment_date: date
     payer_reference: str
     our_number: str
+    receipt_messages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

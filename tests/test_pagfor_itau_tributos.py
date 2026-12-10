@@ -95,6 +95,34 @@ def test_darf_simples_itau_requires_due_date():
     assert [(err.field, err.reference) for err in result.errors] == [("due_date", "simp-1")]
 
 
+def test_gare_receipt_messages_follow_each_n_and_only_increase_physical_counts():
+    first = replace(GARE, receipt_messages=("Inscrição 42", "", "X" * 40, "Quarta"))
+    third = replace(GARE, receipt_messages=("Última",))
+    result = generate(first, GARE, third)
+    assert result.errors == ()
+    _, _, n1, w1, n2, n3, w3, batch, trailer = result.content.decode("ascii").splitlines()
+    assert [line[8:14] for line in (n1, w1, n2, n3, w3)] == [
+        "00001N", "00001W", "00002N", "00003N", "00003W",
+    ]
+    assert w1 == ("3410001300001W  " + "INSCRICAO 42".ljust(40) + " " * 40
+                  + "X" * 40 + "QUARTA".ljust(40) + " " * 64)
+    assert w3 == ("3410001300003W  " + "ULTIMA").ljust(240)
+    plain = generate(GARE, GARE, GARE).content.decode("ascii").splitlines()
+    assert [n1, n2, n3] == plain[2:-2]
+    assert batch[17:23] == "000007" and batch[23:] == plain[-2][23:]
+    assert trailer[23:29] == "000009"
+
+
+@pytest.mark.parametrize("messages", [
+    "texto", None, ("1",) * 5, ("A" * 41,), ("quebra\nlinha",), ("", ""), (3,),
+])
+def test_invalid_gare_receipt_messages_reject_batch(messages):
+    bad = replace(GARE, payer_reference="guia-2", receipt_messages=messages)
+    result = generate(GARE, bad)
+    assert result.content is None
+    assert [(err.field, err.reference) for err in result.errors] == [("receipt_messages", "guia-2")]
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"gross_revenue": D("10000000")}, "gross_revenue"),
     ({"percentage": D("100")}, "percentage"),

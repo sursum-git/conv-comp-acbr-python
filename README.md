@@ -139,7 +139,7 @@ Informe uma guia por objeto em `PaymentRemittance.payments`. Cada lote contém u
 | GPS | `GpsPayment` | `17` | Informe o código de pagamento do ACBr e o identificador correspondente (CNPJ, CEI ou NIT/PIS/PASEP). |
 | DARF normal | `DarfPayment` | `16` | Informe a receita, o período de apuração, o vencimento e a referência da guia. |
 | DARF Simples histórico | `DarfSimplesPayment` | `18` | Use a receita `6106` implícita no modelo e informe `due_date` com o vencimento da guia. |
-| GARE-SP ICMS | `GareSpPayment` | `22` | Informe `tax_type="ICMS"` e a referência em `MMAAAA`. |
+| GARE-SP ICMS | `GareSpPayment` | `22` | Informe `tax_type="ICMS"` e a referência em `MMAAAA`. O campo opcional `receipt_messages` gera o segmento W do comprovante. |
 | IPVA | `IpvaPayment` | `25` | Informe a UF (SP ou MG), a opção de pagamento, o vencimento e o município. Em `amount`, informe o valor líquido. O valor bruto é a soma de `amount` e `discount`. A opção `2` é exclusiva de SP e exige desconto zero. |
 | DPVAT | `DpvatPayment` | `27` | Informe a UF (SP ou MG), o valor e a data de pagamento. Deixe o município vazio ou zerado. |
 | Licenciamento | `LicensingPayment` | `26` | Informe o município e o vencimento. Use `payment_option` para a opção do convênio, quando aplicável, e deixe `withdrawal_option=""`. O ACBr deixa o tipo de tributo em branco no segmento N. |
@@ -152,7 +152,9 @@ Para guias de veículos, informe `revenue_code=""`, a placa sem separadores e o 
 
 DARJ e licenciamento seguem as formas de lançamento históricas do ACBr. Confirme a disponibilidade das formas 21 e 26 para o seu convênio. O manual do Itaú descreve quatro totais de 14 posições no trailer tributário. Para DARJ, o gerador acompanha o ACBr e grava o valor pago em 18 posições. Confirme a aceitação desse trailer na homologação. [Manual histórico SISPAG, DARJ](https://download.itau.com.br/bankline/SISPAG-CNAB_201001_empresa.pdf#page=63) · [Manual SISPAG, trailer do lote tributário](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=42)
 
-Os complementos tributários B/W seguem pendentes. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
+Para imprimir informações na GARE-SP ICMS do Itaú, passe, por exemplo, `receipt_messages=("Processo 123", "Parcela 2")`. A tupla comporta até quatro linhas de 40 posições. O gerador converte o texto para maiúsculas sem acentos. Use `""` para reservar uma linha entre mensagens. O valor padrão `()` gera somente N. Com mensagens, o W seguinte repete o sequencial de N e entra na contagem física dos trailers. [Manual SISPAG, segmento W](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=40)
+
+O complemento tributário B segue pendente. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
 
 ## PagFor Santander
 

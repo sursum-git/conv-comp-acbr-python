@@ -1,7 +1,7 @@
 """Segmento N e trailer tributário do Itaú SISPAG."""
 
 from ._cnab240 import (
-    _InvalidField, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id,
+    _InvalidField, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
 )
 from .models import (
     DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
@@ -216,6 +216,13 @@ def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
     return line, totals
 
 
+def _gare_receipt_segment(messages: tuple[str, ...], seq: int) -> str:
+    if not isinstance(messages, tuple) or not 1 <= len(messages) <= 4 or not any(messages):
+        raise _InvalidField("receipt_messages", "Informe até quatro linhas, com pelo menos uma mensagem.")
+    fields = "".join(" " * 40 if msg == "" else _text(msg, 40, "receipt_messages") for msg in messages)
+    return _record("34100013", f"{seq:05d}", "W  ", fields.ljust(160), " " * 64)
+
+
 def _tax_details(payments: tuple) -> tuple[list[str], str]:
     details = []
     totals = (0, 0, 0, 0)
@@ -230,10 +237,12 @@ def _tax_details(payments: tuple) -> tuple[list[str], str]:
             largest_total = totals[3] if standard_trailer else max(totals)
             if largest_total >= total_limit:
                 raise _InvalidField("total", "O valor acumulado excede o campo do trailer do lote.")
+            details.append(record)
+            if isinstance(payment, GareSpPayment) and payment.receipt_messages != ():
+                details.append(_gare_receipt_segment(payment.receipt_messages, seq))
         except _InvalidField as error:
             error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
             raise
-        details.append(record)
     if standard_trailer:
         # GeraRegistro5 do ACBr não inclui flTributoDARJ na lista de quatro acumuladores.
         return details, f"{totals[3]:018d}" + "0" * 18 + " " * 181
