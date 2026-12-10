@@ -9,6 +9,16 @@ from ._cnab240_return import (
     _check_bank_numbers, _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows,
 )
 
+# Tabela de ocorrências Multipag, pp. 5–7. O depósito judicial (00100) exige conciliação própria.
+_TED_PURPOSES_FOR_SETTLEMENT = frozenset("""
+    00001 00002 00003 00004 00005 00006 00007 00008 00009 00010 00011 00012 00013 00014 00015
+    00018 00019 00023 00027 00028 00029 00030 00031 00033 00034 00035 00037 00038 00039 00040
+    00041 00042 00043 00044 00045 00047 00050 00097 00101 00103 00104 00107 00108 00109 00110
+    00111 00112 00113 00114 00117 00123 00124 00131 00132 00200 00201 00202 00203 00204 00205
+    00206 00207 00208 00209 00300 00301 00302 00303 00500 00501 00502 00504 00505 00507 00508
+    00509 00510 00511 00512 00513 00514 00515 00516 00517 00518 00519 00520
+""".split())
+
 
 @dataclass(frozen=True, slots=True)
 class BradescoReturnAuthentication:
@@ -68,6 +78,7 @@ class BradescoAccountReturnPayment:
     debit_list: BradescoReturnDebitList | None
     authentication: BradescoReturnAuthentication | None
     is_settled: bool
+    ted_purpose: str = "     "
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,12 +133,13 @@ def _destination(row: str, b: str | None, header: str) -> bool:
         return False
     if form in ("01", "05"):
         return bank == "237" and chamber == "000" and row[217:226] == " " * 9
+    purpose = row[219:224]
     if (form not in ("03", "41", "43") or b is None or chamber != "018" or not _digits(bank)
-            or bank in ("000", "237") or row[217:219] != "  " or not _digits(row[219:224])
+            or bank in ("000", "237") or row[217:219] != "  " or purpose not in _TED_PURPOSES_FOR_SETTLEMENT
             or row[224:226] not in ("CC", "PP")):
         return False
     same_owner = b[17:32] == header[17:32]
-    return form == "03" or (form == "43") == same_owner
+    return (purpose != "00110" or same_owner) and (form == "03" or (form == "43") == same_owner)
 
 
 def _payment(rows: list[str], header: str, production: bool, generated_on: date | None) -> BradescoAccountReturnPayment:
@@ -159,6 +171,7 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
         int(row[8:13]), row[14], row[15:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "),
         row[73:93].rstrip(" "), row[134:154].rstrip(" "), scheduled, amount, effective, paid, row[177:217], codes,
         b[17] if b else None, b[18:32] if b else None, b[14:] if b else None, additional, debit, auth, settled,
+        ted_purpose=row[219:224],
     )
 
 

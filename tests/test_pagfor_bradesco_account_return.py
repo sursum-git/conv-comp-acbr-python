@@ -82,6 +82,22 @@ def test_ted_requires_routing_and_titularity(form, doc, expected):
     assert not read(change(ted, 18, "988"), b(doc=doc), form=form).is_settled
 
 
+@pytest.mark.parametrize("purpose,settled", [
+    ("00100", False), ("00000", False), ("99999", False), ("00110", False),
+    ("00012", True), ("00010", True), ("00027", True),
+])
+def test_ted_purpose_is_preserved_and_judicial_or_zero_purpose_needs_reconciliation(purpose, settled):
+    ted = change(change(a(), 18, "018001"), 220, purpose + "CC")
+    item = read(ted, b(), form="41")
+    assert item.is_settled == settled
+    assert item.ted_purpose == purpose and item.effective_amount == Decimal("123.45")
+
+
+def test_same_owner_purpose_matches_beneficiary_document():
+    ted = change(change(a(), 18, "018001"), 220, "00110CC")
+    assert read(ted, b(doc="212345678000195"), form="43").is_settled
+
+
 def test_complements_with_tax_and_debit_list_are_preserved():
     taxes = complement("C", 3, (18, f"{235:015}" + "0" * 60), (93, "01234X0000000099991 "), (113, "0" * 15),
                        (128, "01234567890123456789"))
