@@ -119,6 +119,18 @@ def test_unicred_rejects_mixed_transfer_types_in_one_batch(remittance):
     assert (error.code, error.field, error.reference) == ("invalid_field", "transfer_method", "NF-2")
 
 
+@pytest.mark.parametrize("document", ["12345678000195", "12345678901"])
+def test_unicred_rejects_same_holder_ted_without_returning_a_partial_file(remittance, document):
+    company = replace(remittance.company, tax_id=document)
+    first = external(remittance.payments[0], "TED", "018", "00010")
+    same_holder = replace(first, beneficiary=replace(first.beneficiary, tax_id=document), reference="NF-2")
+    result = generate(replace(remittance, company=company, payments=(first, same_holder)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "transfer_method", "NF-2")
+    assert "mesma titularidade" in error.message
+
+
 def test_unicred_rejects_invalid_beneficiary_document(remittance):
     first, = remittance.payments
     first = replace(first, beneficiary=replace(first.beneficiary, tax_id="12"))

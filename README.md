@@ -177,10 +177,10 @@ Informe o convênio em `Company.agreement_code`, com até 20 caracteres ASCII. A
 | Modalidade | Forma do lote | Câmara | Dados do pagamento |
 | --- | --- | --- | --- |
 | Crédito em conta Unicred | `01` | `000` | Omita `transfer_method` e `transfer_code`. |
-| TED para fornecedor em outro banco | `41` | `018` | Use `transfer_method="TED"` e informe a finalidade de cinco dígitos. |
+| TED para fornecedor de outra titularidade em outro banco | `41` | `018` | Use `transfer_method="TED"` e informe a finalidade de cinco dígitos. |
 | DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
 
-Use uma modalidade por arquivo e `test_mode=False`. O DOC está disponível para reproduzir remessas históricas. A homologação com a Unicred está pendente.
+Use uma modalidade por arquivo e `test_mode=False`. A TED com o mesmo CPF ou CNPJ da empresa e do favorecido é rejeitada. O DOC está disponível para reproduzir remessas históricas. A homologação com a Unicred está pendente.
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem` ou passe o caminho de saída como argumento.
 
