@@ -141,6 +141,24 @@ class GpsPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class FGTSPayment:
+    """Guia de FGTS GRF, GRRF ou GRDE com código de barras de arrecadação."""
+
+    revenue_code: str
+    contributor_type: str
+    contributor_id: str
+    contributor_name: str
+    barcode: str
+    fgts_identifier: str
+    seal_number: str
+    seal_digit: str
+    payment_date: date
+    payment_amount: Decimal
+    payer_reference: str = ""
+    our_number: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class GareSpPayment:
     """Pagamento de GARE-SP com os dados informados pelo chamador."""
 
@@ -259,6 +277,7 @@ class PaymentRemittance:
         | DarfSimplesPayment
         | DarjPayment
         | DpvatPayment
+        | FGTSPayment
         | GareSpPayment
         | GpsPayment
         | IpvaPayment

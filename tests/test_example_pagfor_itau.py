@@ -14,6 +14,7 @@ import pytest
     (["--concessionaria", "agua.rem"], "agua.rem", b"13030", b"O"),
     (["--gps", "gps.rem"], "gps.rem", b"17030", b"N"),
     (["--ipva", "ipva.rem"], "ipva.rem", b"25030", b"N"),
+    (["--fgts", "fgts.rem"], "fgts.rem", b"35030", b"N"),
 ])
 def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename, form, segments):
     root = Path(__file__).resolve().parents[1]

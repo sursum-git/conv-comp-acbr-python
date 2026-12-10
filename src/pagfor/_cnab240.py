@@ -43,6 +43,12 @@ def _digits(value: str | None, width: int, field: str, *, exact: bool = False) -
     return value.zfill(width)
 
 
+def _collection_barcode48(value: str) -> str:
+    if not isinstance(value, str) or len(value) not in (44, 48) or not value.startswith("8"):
+        raise _InvalidField("barcode", "Informe 44 ou 48 dígitos de arrecadação, iniciando por 8.")
+    return _digits(value, len(value), "barcode", exact=True).ljust(48)
+
+
 def _tax_id(value: str, field: str = "tax_id") -> str:
     padded = _digits(value, 14, field)
     if len(value) not in (11, 14):

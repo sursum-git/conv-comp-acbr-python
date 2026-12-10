@@ -116,7 +116,7 @@ Como chave estática, o perfil SISPAG aceita CPF de 11 dígitos, CNPJ de 14 díg
 
 Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 dígitos da leitura óptica ou os 48 da representação digitável. No segmento O, a leitura óptica recebe quatro espaços à direita. A validação dos códigos é estrutural. Para J e O, informe `our_number=""`, pois o Itaú atribui o nosso número no retorno. Execute `python examples/generate_pagfor_itau.py --boleto boleto.rem`, `--pix pix.rem` ou `--concessionaria conta.rem` para gerar cada exemplo. [Manual SISPAG, segmentos J, J52 e O](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
 
-### Tributos sem código de barras no Itaú
+### Guias tributárias no segmento N do Itaú
 
 Informe uma guia por objeto em `PaymentRemittance.payments`. Cada lote contém um único tipo de guia e um registro N por pagamento. Use valores em `Decimal` e `our_number=""`. Para GPS, DARF e GARE, o trailer acumula principal, outras entidades, acréscimos e total arrecadado. Para veículos, acumula valor bruto, desconto, zero e valor pago. Para DARJ, o ACBr grava somente o valor pago no campo financeiro de 18 posições do trailer.
 
@@ -130,12 +130,15 @@ Informe uma guia por objeto em `PaymentRemittance.payments`. Cada lote contém u
 | DPVAT | `DpvatPayment` | `27` | Informe a UF (SP ou MG), o valor e a data de pagamento. Deixe o município vazio ou zerado. |
 | Licenciamento | `LicensingPayment` | `26` | Informe o município e o vencimento. Use `payment_option` para a opção do convênio, quando aplicável, e deixe `withdrawal_option=""`. O ACBr deixa o tipo de tributo em branco no segmento N. |
 | DARJ do Rio de Janeiro | `DarjPayment` | `21` | Informe a receita, a inscrição estadual, o documento de origem, o período ou a parcela e as datas de vencimento e pagamento. O total soma principal, atualização monetária, mora e multa. |
+| FGTS GRF/GRRF/GRDE com código de barras | `FGTSPayment` | `35` | Informe a receita, a inscrição (`CNPJ` de 14 dígitos ou `CEI` de 12), o nome do contribuinte, o código de barras, o identificador do FGTS, o lacre e seu dígito, a data e o valor da guia. |
+
+Para gerar um exemplo de FGTS, execute `python examples/generate_pagfor_itau.py --fgts fgts.rem`. O registro N9 recebe a leitura óptica de 44 dígitos com quatro espaços à direita ou a linha de arrecadação de 48 dígitos. A validação do código é estrutural. O trailer soma `payment_amount` nos campos de principal e de valor arrecadado. [Manual SISPAG Itaú, anexo C, item 6](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=75)
 
 Para guias de veículos, informe `revenue_code=""`, a placa sem separadores e o exercício em quatro dígitos. Preencha um dos dois campos de RENAVAM conforme o cadastro do DETRAN e deixe o outro vazio ou zerado. Para gerar um exemplo com IPVA de R$ 100,00, desconto de R$ 10,00 e pagamento de R$ 90,00, execute `python examples/generate_pagfor_itau.py --ipva ipva.rem`. Para GPS, use `python examples/generate_pagfor_itau.py --gps gps.rem`. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=74)
 
 DARJ e licenciamento seguem as formas de lançamento históricas do ACBr. Confirme a disponibilidade das formas 21 e 26 para o seu convênio. O manual do Itaú descreve quatro totais de 14 posições no trailer tributário. Para DARJ, o gerador acompanha o ACBr e grava o valor pago em 18 posições. Confirme a aceitação desse trailer na homologação. [Manual histórico SISPAG, DARJ](https://download.itau.com.br/bankline/SISPAG-CNAB_201001_empresa.pdf#page=63) · [Manual SISPAG, trailer do lote tributário](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=42)
 
-FGTS e os complementos tributários B/W seguem pendentes. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
+Os complementos tributários B/W seguem pendentes. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
 
 ## PagFor Santander
 

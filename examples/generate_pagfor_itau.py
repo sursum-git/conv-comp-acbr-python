@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, PaymentRemittance,
+    FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, PaymentRemittance,
 )
 
 
@@ -20,6 +20,7 @@ def main() -> None:
     operation.add_argument("--concessionaria", action="store_true", help="Pagar conta de concessionária")
     operation.add_argument("--gps", action="store_true", help="Gerar guia de Previdência Social em um segmento N")
     operation.add_argument("--ipva", action="store_true", help="Gerar guia de IPVA paulista com desconto")
+    operation.add_argument("--fgts", action="store_true", help="Gerar remessa de FGTS com código de barras")
     args = parser.parse_args()
     company = Company(
         name="Comércio Modelo", tax_id="12345678000195",
@@ -29,7 +30,14 @@ def main() -> None:
         name="Fornecedor Exemplo", tax_id="01234567890", bank_account=BankAccount("341", "4321", " ", "54321", "7"),
     )
     day = date(2026, 12, 18)
-    if args.ipva:
+    if args.fgts:
+        payment = FGTSPayment(
+            revenue_code="115", contributor_type="CNPJ", contributor_id=company.tax_id,
+            contributor_name="Comercio Modelo", barcode="85800000001000000000000000000000000000000000",
+            fgts_identifier="1234567890123456", seal_number="123456789", seal_digit="05",
+            payment_date=day, payment_amount=Decimal("100.00"), payer_reference="fgts-42",
+        )
+    elif args.ipva:
         payment = IpvaPayment(
             revenue_code="", taxpayer_tax_id=company.tax_id, taxpayer_name="Comercio Modelo",
             exercise="2026", renavam="", new_renavam="12345678901", state="SP",

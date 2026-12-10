@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     BankAccount, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GareSpPayment,
-    DarjPayment, DpvatPayment, GpsPayment, IpvaPayment, ItauPagForGenerator, LicensingPayment, PaymentRemittance,
+    DarjPayment, DpvatPayment, FGTSPayment, GpsPayment, IpvaPayment, ItauPagForGenerator, LicensingPayment, PaymentRemittance,
 )
 
 
@@ -203,3 +203,57 @@ def test_vehicle_darj_mixed_tax_batch_is_atomic():
         result = generate(first, second)
         assert result.content is None
         assert [(err.field, err.reference) for err in result.errors] == [("payments", second.payer_reference)]
+
+
+def fgts():
+    return FGTSPayment(
+        revenue_code="115", contributor_type="CNPJ", contributor_id=CNPJ, contributor_name="Firma Exemplo",
+        barcode="8580" + "1234567890" * 4, fgts_identifier="1234567890123456", seal_number="713",
+        seal_digit="2", payment_date=DAY, payment_amount=D("25.60"), payer_reference="Fg-1",
+    )
+
+
+def test_fgts_itau_document_codes_barcode_name_and_trailer():
+    first = fgts()
+    second = replace(first, contributor_type="CEI", contributor_id="123456789012", payer_reference="Fg-2",
+                     barcode="8580" + "12345678901" * 4, payment_amount=D("0.01"))
+    result = generate(first, second)
+    assert result.errors == ()
+    header, batch, n1, n2, sub, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, n1, n2, sub, trailer))
+    assert batch[:17] == "34100011C2235030 "
+    assert n1[:38] == "3410001300001N0001101151" + CNPJ
+    assert n1[38:86] == first.barcode + "    "
+    assert n1[86:113] == "123456789012345600000071302"
+    assert n1[113:165] == "Firma Exemplo".ljust(30) + "1012202600000000002560"
+    assert n1[165:] == " " * 30 + "Fg-1".ljust(20) + " " * 25
+    assert n2[:38] == "3410001300002N000110115200123456789012"
+    assert n2[38:86] == second.barcode
+    assert sub == "34100015" + " " * 9 + "00000400000000002561" + "0" * 28 + "00000000002561" + " " * 161
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"revenue_code": "12345"}, "revenue_code"), ({"contributor_type": "CPF"}, "contributor_type"),
+    ({"contributor_id": "12345678901"}, "contributor_id"),
+    ({"contributor_type": "CEI", "contributor_id": CNPJ}, "contributor_id"),
+    ({"barcode": "0" * 44}, "barcode"), ({"barcode": "8" * 47}, "barcode"), ({"barcode": "8" + "X" * 43}, "barcode"),
+    ({"fgts_identifier": "1" * 17}, "fgts_identifier"), ({"seal_number": "1" * 10}, "seal_number"),
+    ({"seal_digit": "X"}, "seal_digit"), ({"contributor_name": ""}, "contributor_name"),
+    ({"payment_date": None}, "payment_date"), ({"payment_amount": D("0")}, "payment_amount"),
+    ({"payment_amount": D("0.001")}, "payment_amount"),
+])
+def test_fgts_invalid_second_payment_rejects_whole_batch(changes, field):
+    guide = fgts()
+    result = generate(guide, replace(guide, payer_reference="erro", **changes))
+    assert result.content is None
+    assert [(err.field, err.reference) for err in result.errors] == [(field, "erro")]
+
+
+def test_fgts_rejects_mixed_batch_in_both_orders_and_overflow():
+    guide = fgts()
+    large = replace(guide, payment_amount=D("999999999999.99"))
+    for first, second, field in [(GPS, guide, "payments"), (guide, GPS, "payments"), (large, guide, "total")]:
+        result = generate(first, second)
+        assert result.content is None
+        assert [(err.field, err.reference) for err in result.errors] == [(field, second.payer_reference)]

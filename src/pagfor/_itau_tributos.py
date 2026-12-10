@@ -1,8 +1,10 @@
 """Segmento N e trailer tributário do Itaú SISPAG."""
 
-from ._cnab240 import _InvalidField, _cents, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id
+from ._cnab240 import (
+    _InvalidField, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id,
+)
 from .models import (
-    DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, GareSpPayment, GpsPayment,
+    DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
     IpvaPayment, LicensingPayment,
 )
 
@@ -10,9 +12,10 @@ from .models import (
 _TAX_FORMS = {
     GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", GareSpPayment: "22",
     IpvaPayment: "25", DpvatPayment: "27", LicensingPayment: "26", DarjPayment: "21",
+    FGTSPayment: "35",
 }
 _VehicleGuide = IpvaPayment | DpvatPayment | LicensingPayment
-_TaxGuide = GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | _VehicleGuide
+_TaxGuide = GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | _VehicleGuide | FGTSPayment
 _DetailAmounts = tuple[str, tuple[int, int, int, int]]
 _GPS_IDS = {
     **dict.fromkeys(("1007", "1104", "1406", "1457", "1503", "1554"), ("NIT_PIS_PASEP", 11)),
@@ -164,9 +167,27 @@ def _vehicle(guide: _VehicleGuide) -> _DetailAmounts:
     return fields, (principal, discount, 0, paid)
 
 
-def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
-    if guide.our_number != "":
-        raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
+def _fgts(guide: FGTSPayment) -> _DetailAmounts:
+    if guide.contributor_type == "CNPJ":
+        kind, width = "1", 14
+    elif guide.contributor_type == "CEI":
+        kind, width = "2", 12
+    else:
+        raise _InvalidField("contributor_type", "Informe CNPJ ou CEI para o FGTS.")
+    document = _digits(guide.contributor_id, width, "contributor_id", exact=True).zfill(14)
+    paid = _cents(guide.payment_amount, "payment_amount", integer_digits=12)
+    fields = "".join((
+        "11", _digits(guide.revenue_code, 4, "revenue_code"), kind, document, _collection_barcode48(guide.barcode),
+        _digits(guide.fgts_identifier, 16, "fgts_identifier"), _digits(guide.seal_number, 9, "seal_number"),
+        _digits(guide.seal_digit, 2, "seal_digit"), _identifier(guide.contributor_name, 30, "contributor_name"),
+        _date_field(guide.payment_date, "payment_date"), _money_fields(paid), " " * 30,
+    ))
+    return fields, (paid, 0, 0, paid)
+
+
+def _tax_data(guide: _TaxGuide) -> _DetailAmounts:
+    if isinstance(guide, FGTSPayment):
+        return _fgts(guide)
     if isinstance(guide, GpsPayment):
         fields, totals = _gps(guide)
         name, name_field = guide.contributor_name, "contributor_name"
@@ -180,9 +201,15 @@ def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
         else:
             fields, totals = _darf(guide)
         name, name_field = guide.taxpayer_name, "taxpayer_name"
+    return fields + (" " * 30 if name == "" else _identifier(name, 30, name_field)), totals
+
+
+def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
+    if guide.our_number != "":
+        raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
+    fields, totals = _tax_data(guide)
     line = _record(
         "34100013", f"{seq:05d}", "N000", fields,
-        " " * 30 if name == "" else _identifier(name, 30, name_field),
         " " * 20 if guide.payer_reference == "" else _identifier(guide.payer_reference, 20, "payer_reference"),
         " " * 25,
     )

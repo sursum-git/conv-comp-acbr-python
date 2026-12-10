@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _assemble_batch, _cents, _check_digit, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _assemble_batch, _cents, _check_digit, _collection_barcode48, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
@@ -125,10 +125,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
 
 
 def _concession(payment: ConcessionPayment, sequence: int) -> tuple[list[str], str, int]:
-    barcode = payment.barcode
-    if not isinstance(barcode, str) or len(barcode) not in (44, 48) or not barcode.startswith("8"):
-        raise _InvalidField("barcode", "Informe 44 ou 48 dígitos de arrecadação, iniciando por 8.")
-    barcode = _digits(barcode, len(barcode), "barcode", exact=True).ljust(48)
+    barcode = _collection_barcode48(payment.barcode)
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
     cents = _cents(payment.payment_amount, "payment_amount")
