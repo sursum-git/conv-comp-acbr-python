@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil e Bradesco, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Bradesco e Caixa, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -60,6 +60,22 @@ O suporte parcial ao Bradesco Multipag cobre remessas CNAB 240 de crédito em co
 
 Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no campo `test_mode`. Combine o procedimento de teste com o Bradesco para o convênio que será usado.
 
+## PagFor Caixa
+
+`CaixaPagForGenerator(config).generate(remittance)` gera um lote de pagamentos a fornecedores com um segmento A e um B por pagamento. O arquivo usa o leiaute `080` e o lote usa o leiaute `041`. Informe o parâmetro de transmissão de dois dígitos fornecido pela Caixa em `CaixaPagForConfig(transmission_parameter="07", environment="T")`. O exemplo usa um parâmetro fictício. Combine `T` com `test_mode=True` e `P` com `test_mode=False`.
+
+Em `Company.agreement_code`, informe os 12 dígitos do convênio no formato `CCCCCCTTNNNN`, com seis dígitos de identificação, tipo de compromisso `01` (fornecedor) e quatro dígitos do compromisso. Use banco de origem `104`. Para contas Caixa com operação, componha `account_number` com quatro dígitos de operação e oito de conta. Para contas sem operação, informe o número da conta. Omita o DV combinado de agência/conta. Use `AccountPayment.reference` como número de agendamento positivo de até seis dígitos e incremente-o de um em um dentro do arquivo.
+
+| Modalidade | Forma | Dados do pagamento |
+| --- | --- | --- |
+| Crédito em conta corrente Caixa | `01` | Banco `104`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
+| TED para conta corrente | `41` | Outro banco, câmara `018`, `transfer_method="TED"`. Omita `transfer_code`. |
+| DOC (leiaute histórico) | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade `01` a `11` em `transfer_code`. |
+
+Cada lote admite uma única modalidade e pagamentos em parcela única. O campo A.23 (número do banco) fica em branco na remessa, conforme o manual da Caixa. Em caso de erro, consulte `result.errors`. Homologue o arquivo com a Caixa para o convênio antes do uso em produção. [Manual Caixa MO37270](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf)
+
+O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite reproduzir o leiaute histórico. [Febraban](https://portal.febraban.org.br/noticia/4069/pt-br/)
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
@@ -80,6 +96,7 @@ python examples/pagfor_bb_ipva.py
 python examples/pagfor_bb_dpvat.py
 python examples/pagfor_bb_licenciamento.py
 python examples/generate_pagfor_bradesco.py
+python examples/generate_pagfor_caixa.py
 ```
 
 **Bash**
@@ -98,11 +115,12 @@ python examples/pagfor_bb_ipva.py
 python examples/pagfor_bb_dpvat.py
 python examples/pagfor_bb_licenciamento.py
 python examples/generate_pagfor_bradesco.py
+python examples/generate_pagfor_caixa.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem` e `pagamentos_bradesco.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem` e `pagamentos_caixa.rem`, respectivamente, no diretório atual.
 
-Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento ou Bradesco.
+Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco ou Caixa.
 
 ```text
 python examples/generate_pagfor_darf_banco_do_brasil.py minha_remessa_darf.cnab
@@ -113,6 +131,7 @@ python examples/pagfor_bb_ipva.py minha_remessa_ipva.rem
 python examples/pagfor_bb_dpvat.py minha_remessa_dpvat.rem
 python examples/pagfor_bb_licenciamento.py minha_remessa_licenciamento.rem
 python examples/generate_pagfor_bradesco.py minha_remessa_bradesco.rem
+python examples/generate_pagfor_caixa.py minha_remessa_caixa.rem
 ```
 
 ## Validação e homologação
