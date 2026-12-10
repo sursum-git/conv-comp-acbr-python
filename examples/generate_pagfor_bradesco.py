@@ -12,6 +12,7 @@ from pagfor import (
     BoletoPayment,
     BradescoPagForGenerator,
     Company,
+    ConcessionPayment,
     IdentifiedParty,
     PaymentRemittance,
 )
@@ -22,6 +23,7 @@ def main() -> None:
     modalidade = parser.add_mutually_exclusive_group()
     modalidade.add_argument("--boleto", action="store_true", help="gera um título Bradesco em reais")
     modalidade.add_argument("--pix", action="store_true", help="gera um pagamento por QR Code estático")
+    modalidade.add_argument("--concessionaria", action="store_true", help="gera uma conta de concessionária")
     parser.add_argument(
         "saida",
         nargs="?",
@@ -62,6 +64,12 @@ def main() -> None:
             payer_reference="NF-001", our_number="", payer=IdentifiedParty(company.name, company.tax_id),
             beneficiary=IdentifiedParty(beneficiary.name, beneficiary.tax_id),
             pix_key="fornecedor@example.com" if args.pix else None,
+        )
+    elif args.concessionaria:
+        payment = ConcessionPayment(
+            barcode="846" + "0" * 41, concessionaire_name="Companhia de Água",
+            due_date=date(2026, 12, 20), payment_date=date(2026, 12, 18),
+            payment_amount=Decimal("123.45"), payer_reference="AGUA-001",
         )
     else:
         payment = AccountPayment(

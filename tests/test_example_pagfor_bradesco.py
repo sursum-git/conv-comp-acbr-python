@@ -11,6 +11,7 @@ import pytest
     (["minha_remessa_bradesco.rem"], "minha_remessa_bradesco.rem", b"AB", b"01"),
     (["--boleto", "boleto.rem"], "boleto.rem", b"JJ", b"30"),
     (["--pix", "pix.rem"], "pix.rem", b"JJ", b"47"),
+    (["--concessionaria", "agua.rem"], "agua.rem", b"O", b"11"),
 ])
 def test_pagfor_bradesco_example_writes_cnab_240(tmp_path, arguments, filename, segments, form):
     root = Path(__file__).resolve().parents[1]
@@ -27,9 +28,9 @@ def test_pagfor_bradesco_example_writes_cnab_240(tmp_path, arguments, filename, 
     assert content.isascii()
     *records, terminator = content.split(b"\r\n")
     assert terminator == b""
-    assert [len(record) for record in records] == [240] * 6
+    assert [len(record) for record in records] == [240] * (len(segments) + 4)
     assert all(b"\r" not in record and b"\n" not in record for record in records)
-    assert [record[:3] for record in records] == [b"237"] * 6
-    assert [record[7:8] for record in records] == [b"0", b"1", b"3", b"3", b"5", b"9"]
-    assert b"".join(record[13:14] for record in records[2:4]) == segments
+    assert all(record[:3] == b"237" for record in records)
+    assert b"".join(record[7:8] for record in records) == b"01" + b"3" * len(segments) + b"59"
+    assert b"".join(record[13:14] for record in records[2:-2]) == segments
     assert records[1][11:13] == form

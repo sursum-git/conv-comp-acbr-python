@@ -4,7 +4,10 @@ from decimal import Decimal
 
 import pytest
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -21,6 +24,59 @@ def generate(remittance):
     from pagfor import BradescoPagForGenerator
 
     return BradescoPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment(
+        "846" + "0" * 41, "Água e Saneamento", date(2026, 12, 20), date(2026, 12, 18),
+        Decimal("12.01"), "Conta-a01",
+    )
+
+
+def test_concession_serializes_one_segment_per_account(remittance, concession):
+    second = replace(concession, payment_amount=Decimal("0.99"), our_number="bC-9")
+    result = generate(replace(remittance, payments=(concession, second)))
+    assert result.errors == ()
+    header, batch, first_o, second_o, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in (header, batch, first_o, second_o, subtotal, trailer))
+    assert header[163:166] == "089" and header[171:174] == "   "
+    assert batch[:17] == "23700011C2211012 " and batch[222:224] == "01"
+    assert first_o[:61] == "2370001300001O000" + concession.barcode
+    assert first_o[61:91] == "AGUA E SANEAMENTO".ljust(30)
+    assert first_o[91:122] == "2012202618122026000000000001201"
+    assert first_o[122:] == "Conta-a01".ljust(20) + " " * 98
+    assert second_o[8:17] == "00002O000" and second_o[142:162] == "bC-9".ljust(20)
+    assert subtotal[17:41] == "000004000000000000001300"
+    assert trailer[17:35] == "000001000006000000"
+
+
+@pytest.mark.parametrize("change,field", [
+    ({"barcode": "8" * 48}, "barcode"), ({"barcode": "1" * 44}, "barcode"),
+    ({"payment_amount": Decimal("-0.01")}, "payment_amount"), ({"due_date": None}, "due_date"),
+    ({"our_number": "X" * 21}, "our_number"),
+])
+def test_invalid_concession_reports_no_partial_file(remittance, concession, change, field):
+    invalid = replace(concession, payer_reference="ref-erro", **change)
+    result = generate(replace(remittance, payments=(concession, invalid)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == (field, "ref-erro")
+
+
+def test_concession_must_be_in_its_own_batch(remittance, concession, boleto):
+    for other, reference in [(remittance.payments[0], "NF-a01"), (boleto, "ref-a")]:
+        for payments, expected in [((concession, other), reference), ((other, concession), "Conta-a01")]:
+            result = generate(replace(remittance, payments=payments))
+            assert result.content is None
+            assert (result.errors[0].field, result.errors[0].reference) == ("payments", expected)
+
+
+def test_concession_limit_depends_on_physical_record_count(remittance, concession):
+    payments = (replace(concession, barcode=""),) + (concession,) * 99998
+    result = generate(replace(remittance, payments=payments))
+    assert result.errors[0].field == "barcode"
+    result = generate(replace(remittance, payments=payments + (concession,)))
+    assert result.content is None and result.errors[0].field == "payments"
 
 
 def external(payment, method):

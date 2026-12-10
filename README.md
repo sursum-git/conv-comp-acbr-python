@@ -68,11 +68,14 @@ Para um pagamento de boleto por QR Code, informe em `pix_key` a chave estática 
 
 A URL dinâmica deve identificar o domínio do PSP e o caminho da cobrança, como `pix.example.com/cob/123`. O adaptador aceita também o prefixo `https://`. A validação verifica a estrutura do endereço localmente.
 
+Para contas de concessionárias e tributos liquidados somente pelo segmento O, use `ConcessionPayment`. Informe o código de barras de arrecadação de 44 dígitos iniciado por `8`, o nome da concessionária, o vencimento, a data do pagamento, o valor e a referência da empresa. O campo `our_number` é opcional. O gerador grava um O por conta em lote próprio, com serviço `22`, forma `11`, versão `012` e indicador de débito `01`. Cabem até 99.999 pagamentos por lote. A validação do código verifica comprimento, dígitos e prefixo. As modalidades de FGTS dos convênios 0181 e 0182 que exigem o complemento W ficam fora dessa cobertura. [Manual Multipag, páginas 32–33 e nota 3 do campo G029](https://wspf.banco.bradesco/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=32)
+
 Confirme com o banco as posições 223–224 do cabeçalho de lote na homologação do convênio. O adaptador segue o ACBr e grava espaços para boletos e `01` para Pix. A tabela de títulos do manual reserva as posições 223–230 para espaços, enquanto a orientação do banco para a ocorrência AB indica `01`. [Manual Multipag, p. 24](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=24) · [Tabela de ocorrências, p. 3](https://assets.bradesco/content/dam/portal-bradesco/assets/pessoajuridica/pdf/multipag-tabela-de-ocorrencias-com-pix.pdf#page=3)
 
 ```bash
 python examples/generate_pagfor_bradesco.py --boleto boletos_bradesco.rem
 python examples/generate_pagfor_bradesco.py --pix pix_bradesco.rem
+python examples/generate_pagfor_bradesco.py --concessionaria agua_bradesco.rem
 ```
 
 Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no campo `test_mode`. Combine o procedimento de teste com o Bradesco para o convênio que será usado.
