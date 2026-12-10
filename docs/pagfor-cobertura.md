@@ -52,6 +52,18 @@ N1 é GPS, N2 DARF, N3 DARF Simples, N4 GARE-SP, N5 IPVA, N6 DPVAT, N7 licenciam
 - **W genérico.** O ramo FGTS soma 240 posições (16 + 160 + 52 + 12). No ramo informativo, o escritor substitui as 52 posições do bloco FGTS por 50 espaços, o que produz 238 posições. Bradesco, Santander e Sicoob têm guias de FGTS com indicação de O + W documentada no README. O Python cobre apenas o O isolado nesses bancos. [Base O/W](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932-L1020) · [Convênios e fontes bancárias](../README.md)
 - **W Itaú.** A variante informativa própria está pendente de conversão (P). Ela grava quatro mensagens de 40 posições, preserva o sequencial do pagamento e soma 240 posições. O ramo específico de W FGTS da base não se aplica (—). FGTS em N9 já está implementado. [Escritor W Itaú](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas#L946-L979)
 
+### Complemento W da arrecadação no Banco do Brasil
+
+O gerador Python do BB emite O isolado. Para FGTS, o manual do banco exclui o convênio FEBRABAN `0181` do pagamento por arquivo. Para `0182`, a regra geral G029 exige O + W nas receitas de parcelamento `327`, `337` e `345`. A aceitação dessas receitas pelo BB no convênio da empresa segue sem confirmação. O código de convênio da arrecadação identifica a guia e tem finalidade diferente de `Company.agreement_code`, que identifica o acordo da empresa com o banco. [Manual BB, páginas 24–26](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=25) · [FEBRABAN, G029, nota 3](https://cmsarquivos.febraban.org.br/Arquivos/documentos/PDF/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf#page=176)
+
+| Dados para gerar O + W | Cobertura do modelo Python |
+| --- | --- |
+| O, código de barras, concessionária, vencimento, data, valor e referências | `ConcessionPayment` contém esses campos. `FGTSPayment` carece da concessionária e do vencimento. |
+| W, posições 15–176 | Faltam o sequencial do complemento, o indicador de uso das duas informações e os dois textos de até 80 posições associados ao pagamento. |
+| W de FGTS, posições 177–227 | O tributo é `01`. `FGTSPayment` já contém receita, tipo e número de inscrição do contribuinte, identificador FGTS, lacre e DV. Falta associar esses dados à arrecadação O e identificar o convênio da guia. |
+
+O escritor BB chama a rotina W genérica após O. Essa rotina deixa em branco as posições de ocorrência e, no W informativo, produz 238 posições. O manual BB especifica 240 posições e dez zeros finais na remessa. Uma implementação precisa contar cada W como detalhe físico e somar o valor do pagamento apenas no O. [Escritor BB](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L710-L749) · [Escritor W genérico](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L974-L1020) · [Modelos Python](../src/pagfor/models.py)
+
 ## Ordem de implementação
 
 1. Completar o B opcional de conta do BB. A inclusão e a exclusão de agendamentos de arrecadação com O isolado aguardam homologação por convênio. [Escritor BB](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L710-L749) · [Manual do BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24)
