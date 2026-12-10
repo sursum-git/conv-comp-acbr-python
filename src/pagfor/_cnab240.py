@@ -35,6 +35,15 @@ def _identifier(value: str, width: int, field: str) -> str:
     return value.ljust(width)
 
 
+def _zero_padded_reference(value: str, width: int, field: str) -> str:
+    if not isinstance(value, str) or not value.isascii() or (value and not value.isprintable()):
+        raise _InvalidField(field, "Informe um identificador ASCII imprimível.")
+    value = value.strip(" ")
+    if len(value) > width:
+        raise _InvalidField(field, f"Informe um identificador de até {width} posições.")
+    return value.rjust(width, "0")
+
+
 def _digits(value: str | None, width: int, field: str, *, exact: bool = False) -> str:
     if not isinstance(value, str) or not value.isascii() or not value.isdigit():
         raise _InvalidField(field, "Informe somente dígitos de 0 a 9.")

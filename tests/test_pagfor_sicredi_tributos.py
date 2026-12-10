@@ -5,7 +5,7 @@ from decimal import Decimal as D
 import pytest
 
 from pagfor import (
-    BankAccount, Company, DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance,
+    BankAccount, Company, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance,
     SicrediPagForGenerator,
 )
 
@@ -21,9 +21,57 @@ SIMPLES = DarfSimplesPayment(CNPJ, "José", PERIOD, D("845.76"), D("2.58"), D("1
                              D("2.10"), D("0.33"), DAY, "s-01", "")
 
 
-def generate(*payments):
+DARJ = DarjPayment("59", CPF, "José", "12345678", "ABC123", D("10.75"), D("0.22"), D("1.03"), D("0.34"),
+                   date(2026, 12, 20), "3", DAY, "dJ-1", "")
+
+
+def generate(*payments, **options):
     company = Company("Empresa", CNPJ, BankAccount("748", "1", " ", "7", "3"), "123")
-    return SicrediPagForGenerator().generate(PaymentRemittance(company, 3, datetime(2026, 12, 1), payments))
+    return SicrediPagForGenerator().generate(PaymentRemittance(company, 3, datetime(2026, 12, 1), payments), **options)
+
+
+def test_historical_darj_acbr_layout_and_totals():
+    result = generate(DARJ, replace(DARJ, payer_reference="", taxpayer_tax_id=CNPJ), historical_taxes=True)
+    assert result.errors == ()
+    header, batch, first, second, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, first, second, subtotal, trailer))
+    assert header[163:166] == "082"
+    assert batch[:17] == "74800011C2221042 "
+    assert first == ("7480001300001N000" + "dJ-1".ljust(40) + "JOSE".ljust(30) + "10122026"
+                     + "0000000000012340059  0200001234567890123456780000000000ABC123"
+                     + "000000000001075000000000000022000000000000103000000000000034"
+                     + "20122026000003" + " " * 10)
+    assert second[:57] == "7480001300002N000" + " " * 40
+    assert second[116:132] == "01" + CNPJ
+    assert subtotal[17:41] == "000004000000000000002468"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_darj_requires_historical_profile():
+    assert generate(DARJ).content is None
+
+
+@pytest.mark.parametrize("code,field", [("00059", b"0059  "), ("12345", b"12345 "), ("123456", b"123456")])
+def test_historical_darj_numeric_revenue_has_four_to_six_digits(code, field):
+    result = generate(replace(DARJ, revenue_code=code), historical_taxes=True)
+    assert result.errors == ()
+    assert result.content.split(b"\r\n")[2][110:116] == field
+
+
+@pytest.mark.parametrize("invalid,field", [
+    (replace(DARJ, revenue_code="1234567"), "revenue_code"),
+    (replace(DARJ, origin_document="12\n3"), "origin_document"),
+    (replace(DARJ, period_or_installment="0000003"), "period_or_installment"),
+    (replace(DARJ, principal_amount=D("9999999999999.99")), "total"),
+    (replace(DARJ, our_number="321"), "our_number"),
+    (DARF, "payments"),
+])
+def test_historical_darj_atomic_errors(invalid, field):
+    result = generate(DARJ, replace(invalid, payer_reference="err-2"), historical_taxes=True)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "err-2")
 
 
 @pytest.mark.parametrize("guide,form,complement,total", [

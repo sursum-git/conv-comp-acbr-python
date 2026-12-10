@@ -1,4 +1,4 @@
-"""Gera uma remessa Sicredi de crédito, boleto, QR Pix dinâmico ou GPS com dados fictícios."""
+"""Gera remessas Sicredi de exemplo para pagamentos, boletos, QR Pix e tributos."""
 
 import argparse
 from datetime import date, datetime
@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, GpsPayment, IdentifiedParty,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarjPayment, GpsPayment, IdentifiedParty,
     PaymentRemittance, SicrediPagForGenerator,
 )
 
@@ -17,6 +17,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     modes.add_argument("--pix", action="store_true", help="Gera uma cobrança Pix por QR dinâmico.")
     modes.add_argument("--gps", action="store_true", help="Gera uma GPS no segmento N.")
+    modes.add_argument("--darj-historico", action="store_true", help="Gera um DARJ N8 histórico para homologação.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicredi.rem"))
     args = parser.parse_args()
     company = Company("Cooperada Exemplo", "12345678000195", BankAccount("748", "1234", " ", "5378", "6"), "0142")
@@ -36,11 +37,19 @@ def main() -> None:
             other_entities_amount=Decimal("0"), monetary_update_amount=Decimal("0"),
             payment_date=date(2026, 12, 15), payer_reference="GPS-11", our_number="",
         )
+    elif args.darj_historico:
+        payment = DarjPayment(
+            revenue_code="59", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            state_registration="12345678", origin_document="ABC123", principal_amount=Decimal("125.00"),
+            monetary_update_amount=Decimal("0"), mora_amount=Decimal("0"), penalty_amount=Decimal("0"),
+            due_date=date(2026, 12, 15), period_or_installment="1", payment_date=date(2026, 12, 15),
+            payer_reference="DARJ-1", our_number="",
+        )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("748", "4321", " ", "321", "5"))
         payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = SicrediPagForGenerator().generate(remittance)
+    result = SicrediPagForGenerator().generate(remittance, historical_taxes=args.darj_historico)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

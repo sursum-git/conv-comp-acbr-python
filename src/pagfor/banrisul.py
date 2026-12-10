@@ -4,7 +4,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
 from .diagnostics import Diagnostic, GenerationResult
@@ -60,15 +60,6 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
         " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 83, " " * 15, "0", " " * 14,
     )
     return detail, identification, form, cents
-
-
-def _zero_padded_reference(value: str, width: int, field: str) -> str:
-    if not isinstance(value, str) or not value.isascii() or (value and not value.isprintable()):
-        raise _InvalidField(field, "Informe um identificador ASCII imprimível.")
-    value = value.strip(" ")
-    if len(value) > width:
-        raise _InvalidField(field, f"Informe um identificador de até {width} posições.")
-    return value.rjust(width, "0")
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:

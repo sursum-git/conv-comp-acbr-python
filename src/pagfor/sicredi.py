@@ -1,12 +1,15 @@
 """Remessa Sicredi CNAB 240, versões 082 de arquivo e 042 de lote."""
 
+from dataclasses import dataclass, replace
+
 from ._cnab240_transfer_042 import _TransferBatch042
-from ._cnab240 import _InvalidField, _digits, _identifier
+from ._cnab240 import _InvalidField, _digits, _identifier, _zero_padded_reference
+from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _pix_address_kind
 from .diagnostics import GenerationResult
-from .models import BoletoPayment, DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance
+from .models import BoletoPayment, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance
 
 
 def _bank_reference(value: str, width: int, field: str) -> str:
@@ -36,15 +39,24 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     return records, "47", cents
 
 
-_TAX_FORMS = {GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18"}
+_TAX_FORMS = {GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", DarjPayment: "21"}
 
 
-def _tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int) -> tuple[str, int]:
-    revenue = "6106" if isinstance(payment, DarfSimplesPayment) else _digits(payment.revenue_code, 4, "revenue_code")
+def _tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment, sequence: int) -> tuple[str, int]:
     reference = (" " * 20 if payment.payer_reference == ""
                  else _identifier(payment.payer_reference, 20, "payer_reference"))
-    segment = _federal_tax_segment(payment, sequence, "748", revenue + "  ", reference,
-                                  _bank_reference(payment.our_number, 20, "our_number"), " " * 10,
+    our_number = _bank_reference(payment.our_number, 20, "our_number")
+    if isinstance(payment, DarjPayment):
+        revenue_number = int(_digits(payment.revenue_code, 6, "revenue_code"))
+        return _darj_segment(
+            payment, sequence, "748", revenue=f"{revenue_number:04d}".ljust(6), payer_reference=reference,
+            our_number=our_number,
+            registration=_zero_padded_reference(payment.state_registration, 8, "state_registration"),
+            origin=_zero_padded_reference(payment.origin_document, 16, "origin_document"),
+            period=_digits(payment.period_or_installment, 6, "period_or_installment"), occurrences=" " * 10,
+        )
+    revenue = "6106" if isinstance(payment, DarfSimplesPayment) else _digits(payment.revenue_code, 4, "revenue_code")
+    segment = _federal_tax_segment(payment, sequence, "748", revenue + "  ", reference, our_number, " " * 10,
                                   allow_thirteenth_salary=True)
     if isinstance(payment, GpsPayment):
         if payment.other_entities_amount != 0:
@@ -58,12 +70,17 @@ def _tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequenc
     return segment
 
 
+@dataclass(frozen=True)
 class _SicrediBatch(_TransferBatch042):
+    historical_taxes: bool = False
+
     def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
         first_type = next((kind for kind in _TAX_FORMS if isinstance(payments[0], kind)), None)
         if first_type is None:
             return super()._batch_details(remittance)
+        if first_type is DarjPayment and not self.historical_taxes:
+            raise _InvalidField("payments", "DARJ Sicredi exige a opção historical_taxes=True para o leiaute histórico.")
         if len(payments) > 10000:
             raise _InvalidField("payments", "O lote tributário Sicredi admite até 10000 guias.")
         records = []
@@ -85,10 +102,13 @@ _GENERATOR = _SicrediBatch(
     bank_code="748", bank_name="Sicredi", file_layout="082",
     boleto_segments=_boleto, boleto_service="03", boleto_limit=10000,
 )
+_HISTORICAL_GENERATOR = replace(_GENERATOR, historical_taxes=True)
 
 
 class SicrediPagForGenerator:
-    """Gera um lote Sicredi de pagamentos em conta, títulos, QR dinâmico ou tributos federais."""
+    """Gera um lote Sicredi de pagamentos em conta, títulos, QR dinâmico ou tributos."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
-        return _GENERATOR.generate(remittance)
+    def generate(self, remittance: PaymentRemittance | None, *, historical_taxes: bool = False) -> GenerationResult:
+        """Ative historical_taxes para gerar DARJ segundo o escritor histórico ACBr."""
+        generator = _HISTORICAL_GENERATOR if historical_taxes is True else _GENERATOR
+        return generator.generate(remittance)

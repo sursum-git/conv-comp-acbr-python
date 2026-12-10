@@ -7,6 +7,7 @@ from ._cnab240 import (
     _record, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments
+from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -95,32 +96,18 @@ def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str) -> tuple
     return detail, total
 
 
-def _darj_segment(payment: DarjPayment, index: int) -> tuple[str, int]:
+def _bb_darj_segment(payment: DarjPayment, index: int) -> tuple[str, int]:
     revenue = _digits(payment.revenue_code, 6, "revenue_code")
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     registration = _digits(payment.state_registration, 8, "state_registration", exact=True)
     origin = _digits(payment.origin_document, 16, "origin_document")
     period = _digits(payment.period_or_installment, 6, "period_or_installment", exact=True)
     if not "01" <= period[:2] <= "12":
         raise _InvalidField("period_or_installment", "Informe o período MMAAAA com mês de 01 a 12.")
-    principal = _cents(payment.principal_amount, "principal_amount")
-    monetary_update = _cents(payment.monetary_update_amount, "monetary_update_amount", allow_zero=True)
-    mora = _cents(payment.mora_amount, "mora_amount", allow_zero=True)
-    penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True)
-    total = principal + monetary_update + mora + penalty
-    if total >= 10**15:
-        raise _InvalidField("total", "Total do DARJ excede 15 posições em centavos.")
-    detail = _record(
-        "00100013", f"{index:05d}", "N000",
-        _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"),
-        _text(payment.taxpayer_name, 30, "taxpayer_name"),
-        _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
-        revenue, document_type, document, registration, origin,
-        f"{principal:015d}", f"{monetary_update:015d}", f"{mora:015d}", f"{penalty:015d}",
-        _date_field(payment.due_date, "due_date"), period, "0" * 10,
+    return _darj_segment(
+        payment, index, "001", revenue=revenue, payer_reference=_text(payment.payer_reference, 20, "payer_reference"),
+        our_number=_text(payment.our_number, 20, "our_number"), registration=registration, origin=origin,
+        period=period, occurrences="0" * 10,
     )
-    return detail, total
 
 
 def _vehicle_tax_segment(
@@ -234,7 +221,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 detail, cents = _bb_federal_tax_segment(payment, index)
                 details.append(detail)
             elif isinstance(payment, DarjPayment):
-                detail, cents = _darj_segment(payment, index)
+                detail, cents = _bb_darj_segment(payment, index)
                 details.append(detail)
             elif isinstance(payment, (IpvaPayment, DpvatPayment, LicensingPayment)):
                 detail, cents = _vehicle_tax_segment(payment, index, batch_method)

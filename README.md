@@ -199,11 +199,22 @@ Para QR dinâmico informe a URL extraída do QR em `pix_key`, o vencimento, os v
 
 Para tributos federais sem código de barras, envie até 10.000 guias do mesmo tipo em `PaymentRemittance.payments`. O serviço `22` gera um registro N por guia. Use `GpsPayment` para GPS (forma `17`), `DarfPayment` para DARF (forma `16`) e `DarfSimplesPayment` para DARF Simples histórico (forma `18`, receita `6106`). Informe `our_number=""` e os valores em `Decimal`. A GPS usa competência `MMAAAA` e exige zero nos campos de outras entidades e atualização monetária, conforme a tabela N1. Para o 13º salário, informe `13AAAA`, por exemplo `132026`. Para experimentar com dados fictícios, execute `python examples/generate_pagfor_sicredi.py --gps gps.rem`.
 
-Na homologação dos tributos, confirme as versões de arquivo e lote. O escritor ACBr grava `082/042` e a nota de ocorrência HL do guia menciona `089/012`. A tabela de modalidades do Sicredi lista as três formas federais acima. Os complementos N4 a N9 presentes no código Delphi dependem de confirmação das modalidades pela cooperativa. [Guia PagFor Sicredi, seções 4.4 e 5.9](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+Na homologação dos tributos, confirme as versões de arquivo e lote. O escritor ACBr grava `082/042` e a nota de ocorrência HL do guia menciona `089/012`. A tabela de modalidades do Sicredi lista as três formas federais acima. [Guia PagFor Sicredi, seções 4.4 e 5.9](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+
+Para homologar o DARJ histórico (N8, forma `21`), passe uma tupla de `DarjPayment` em `PaymentRemittance.payments` e chame `SicrediPagForGenerator().generate(remittance, historical_taxes=True)`. Informe a receita com até seis dígitos, CPF ou CNPJ, inscrição estadual de até oito posições, documento de origem de até 16 posições, vencimento e período ou parcela de até seis dígitos. O total soma principal, atualização, mora e multa. O guia público da cooperativa omite a forma `21`. Confirme a aceitação do convênio antes de usar essa opção em produção. [Escritor N8 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L612-L647)
+
+Os demais complementos históricos aguardam um leiaute da cooperativa que resolva as seguintes lacunas no escritor Delphi.
+
+| Complemento | Lacuna |
+| --- | --- |
+| N4 GARE-SP | O detalhe depende de `idTributo`. A enumeração do ACBr omite os tipos GARE `22/23/24`. [Conversão do indicador](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/ACBrPagForConversao.pas#L963-L969) |
+| N5–N7 IPVA, DPVAT e licenciamento | Os campos somam 239 posições, e o validador do ACBr exige 240. [Gravação dos três complementos](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L548-L611) |
+| N9 FGTS | O escritor preenche as 120 posições do complemento com espaços. Faltam os dados que identificam o recolhimento. [Gravação do N9](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L649-L662) |
 
 ```shell
 python examples/generate_pagfor_sicredi.py --boleto titulos.rem
 python examples/generate_pagfor_sicredi.py --pix qr.rem
+python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 ```
 
 ## PagFor Banrisul
