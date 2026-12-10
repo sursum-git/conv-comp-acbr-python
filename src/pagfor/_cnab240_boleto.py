@@ -1,0 +1,50 @@
+"""Segmentos de cobrança J e J52 compartilhados por adaptadores CNAB 240."""
+
+from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _identifier, _record, _tax_id, _text
+from .models import BoletoPayment, IdentifiedParty
+
+
+def _identified_party(party: IdentifiedParty, field: str) -> str:
+    if not isinstance(party, IdentifiedParty):
+        raise _InvalidField(field, "Informe o nome e o CPF ou CNPJ.")
+    document = _tax_id(party.tax_id, f"{field}.tax_id")
+    kind = "1" if len(party.tax_id) == 11 else "2"
+    return kind + document.zfill(15) + _text(party.name, 40, f"{field}.name")
+
+
+def _pix_field(value: str | None, width: int, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _InvalidField(field, "Informe a chave PIX e o TXID juntos.")
+    if not value.isascii() or not value.isprintable() or len(value) > width:
+        raise _InvalidField(field, f"Informe texto ASCII imprimível de até {width} posições.")
+    return value.ljust(width)
+
+
+def _boleto_segments(
+    payment: BoletoPayment, index: int, bank: str, *, other_bank_only: bool = False,
+    occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
+) -> tuple[list[str], int]:
+    barcode = _digits(payment.barcode, 44, "barcode", exact=True)
+    if other_bank_only and barcode.startswith(bank):
+        raise _InvalidField("barcode", "A forma 31 exige um boleto emitido por outro banco.")
+    title = _cents(payment.title_amount, "title_amount")
+    discount = _cents(payment.discount, "discount", allow_zero=True)
+    addition = _cents(payment.addition, "addition", allow_zero=True)
+    paid = _cents(payment.payment_amount, "payment_amount")
+    detail = _record(
+        bank, "00013", f"{index:05d}", "J000", barcode,
+        _text(payment.beneficiary_name, 30, "beneficiary_name"),
+        _date_field(payment.due_date, "due_date"), f"{title:015d}", f"{discount:015d}", f"{addition:015d}",
+        _date_field(payment.payment_date, "payment_date"), f"{paid:015d}", "0" * 15,
+        _text(payment.payer_reference, 20, "payer_reference"), our_number_formatter(payment.our_number, 20, "our_number"),
+        "09", " " * 6, occurrence,
+    )
+    complements = ["0" * 16 + " " * 93]
+    if payment.pix_key is not None or payment.pix_txid is not None:
+        pix = _pix_field(payment.pix_key, 79, "pix_key") + _pix_field(payment.pix_txid, 30, "pix_txid")
+        complements = [*complements, pix] if additional_pix_j52 else [pix]
+    parties = _identified_party(payment.payer, "payer") + _identified_party(payment.beneficiary, "beneficiary")
+    records = [detail]
+    for sequence, complement in enumerate(complements, start=index + 1):
+        records.append(_record(bank, "00013", f"{sequence:05d}", "J 0052", parties, complement))
+    return records, paid

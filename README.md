@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -183,6 +183,22 @@ Informe o convênio em `Company.agreement_code`, com até 20 caracteres ASCII. A
 Use uma modalidade por arquivo e `test_mode=False`. A TED com o mesmo CPF ou CNPJ da empresa e do favorecido é rejeitada. O DOC está disponível para reproduzir remessas históricas. A homologação com a Unicred está pendente.
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem` ou passe o caminho de saída como argumento.
+
+## PagFor Banco Inter
+
+`InterPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) para o banco `077`. Informe uma modalidade por arquivo, use `test_mode=False` e passe `agreement_code=""` para deixar o convênio em branco.
+
+| Operação | Modelo | Forma | Dados específicos |
+| --- | --- | --- | --- |
+| Crédito em conta Inter | `AccountPayment` | `01` | Câmara `000`, sem modalidade nem finalidade. |
+| TED | `AccountPayment` | `03` | Modalidade `TED`, finalidade de cinco dígitos e câmara `000` do manual Inter. O perfil ACBr também permite `018`. |
+| DOC histórico | `AccountPayment` | `03` | Modalidade `DOC`, câmara `700`, finalidade de dois dígitos e valor abaixo de R$ 5.000,00. |
+| Boleto | `BoletoPayment` | `30` ou `31` | O prefixo do código de barras seleciona título do Inter (`077`) ou de outro banco. |
+| Cobrança com QR Code Pix | `BoletoPayment` | `47` | Informe `pix_key` (chave ou URL, até 79 posições) e `pix_txid` (até 30). Cada cobrança gera J, J52 convencional e J52 Pix. |
+
+O adaptador reproduz o escritor ACBr com versão de arquivo `103` e versão de lote `000`. O manual Inter V1.20 especifica arquivo `107` e lote `046`. A homologação bancária está pendente. O segmento O para pagamentos a concessionárias e tributos com código de barras também está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais) · [Manual de pagamentos consultado, seções 4, 5 e 7](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.rem` para gerar uma remessa fictícia de crédito em conta.
 
 ## Executar os exemplos
 

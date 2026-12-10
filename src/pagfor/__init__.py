@@ -7,6 +7,7 @@ from .cecred import CecredPagForGenerator
 from .cresol import CresolPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
+from .inter import InterPagForGenerator
 from .itau import ItauPagForGenerator
 from .santander import SantanderPagForGenerator
 from .sicoob import SicoobPagForGenerator
@@ -51,6 +52,7 @@ __all__ = [
     "GenerationResult",
     "GpsPayment",
     "IdentifiedParty",
+    "InterPagForGenerator",
     "IpvaPayment",
     "ItauPagForGenerator",
     "LicensingPayment",

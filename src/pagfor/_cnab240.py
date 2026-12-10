@@ -108,7 +108,9 @@ def _account(
     ))
 
 
-def _transfer(payment: AccountPayment, destination: str, origin: str) -> tuple[str, str, str]:
+def _transfer(
+    payment: AccountPayment, destination: str, origin: str, *, ted_chambers: tuple[str, ...] = ("018",),
+) -> tuple[str, str, str]:
     if destination == origin:
         if payment.transfer_method is not None:
             raise _InvalidField("transfer_method", "Crédito interno não admite modalidade TED/DOC.")
@@ -120,8 +122,8 @@ def _transfer(payment: AccountPayment, destination: str, origin: str) -> tuple[s
             raise _InvalidField("clearing_house_code", "Informe a câmara 700 para DOC.")
         return "03", _digits(payment.transfer_code, 2, "transfer_code", exact=True), "     "
     if payment.transfer_method == "TED":
-        if payment.clearing_house_code != "018":
-            raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED.")
+        if payment.clearing_house_code not in ted_chambers:
+            raise _InvalidField("clearing_house_code", f"Informe a câmara {' ou '.join(ted_chambers)} para TED.")
         return "03", "  ", _digits(payment.transfer_code, 5, "transfer_code", exact=True)
     raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
 

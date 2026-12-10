@@ -1,117 +1,17 @@
-"""Remessa Cresol CNAB 240, arquivo 087 e lote 045."""
+"""Remessa Cresol CNAB 240 para pagamentos em conta."""
 
-from datetime import datetime
+from ._cnab240_supplier import _SupplierBatch
+from .diagnostics import GenerationResult
+from .models import PaymentRemittance
 
-from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+
+_LAYOUT = _SupplierBatch(
+    bank="133", name="Cresol", file_version="087", batch_version="045", debit_indicator="01", ted_form="41",
 )
-from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
-
-
-_BANK = "133"
-
-
-def _account_fields(account: BankAccount) -> str:
-    combined_digit = account.branch_account_digit
-    return _account(account, None if combined_digit == " " else combined_digit, allow_blank_branch_digit=True)
-
-
-def _company_fields(company: Company) -> str:
-    if not isinstance(company, Company):
-        raise _InvalidField("company", "Informe a empresa.")
-    account = company.bank_account
-    if not isinstance(account, BankAccount):
-        raise _InvalidField("bank_account", "Informe a conta bancária da empresa.")
-    if account.bank_code != _BANK:
-        raise _InvalidField("bank_code", "Informe uma conta de origem Cresol (133).")
-    return "".join((
-        _registration(company.tax_id), _identifier(company.agreement_code, 20, "agreement_code"),
-        _account_fields(account), _text(company.name, 30, "name"),
-    ))
-
-
-def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, int]:
-    beneficiary = payment.beneficiary
-    if not isinstance(beneficiary, Beneficiary):
-        raise _InvalidField("beneficiary", "Informe o favorecido.")
-    account = beneficiary.bank_account
-    if not isinstance(account, BankAccount):
-        raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
-    destination = _digits(account.bank_code, 3, "bank_code", exact=True)
-    form, doc, ted = _transfer(payment, destination, _BANK)
-    if form == "01" and payment.clearing_house_code != "000":
-        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
-    if payment.transfer_method == "TED":
-        form = "41"
-
-    cents = _cents(payment.amount)
-    if payment.transfer_method == "DOC" and cents >= 500000:
-        raise _InvalidField("amount", "O valor do DOC deve ser inferior a R$ 5.000,00.")
-    detail = _record(
-        _BANK, "00013", f"{sequence:05d}", "A000", payment.clearing_house_code, destination,
-        _account_fields(account), _text(beneficiary.name, 30, "name"), _identifier(payment.reference, 20, "reference"),
-        _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
-        " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
-    )
-    identification = _record(
-        _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
-        " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, "0" * 7, " " * 8,
-    )
-    return detail, identification, form, cents
-
-
-def _build(remittance: PaymentRemittance | None) -> bytes:
-    if not isinstance(remittance, PaymentRemittance):
-        raise _InvalidField("remittance", "Informe a remessa.")
-    if remittance.test_mode is not False:
-        raise _InvalidField("test_mode", "O leiaute Cresol não identifica o ambiente de teste.")
-    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
-        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
-    generated = remittance.generated_at
-    if not isinstance(generated, datetime):
-        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
-    payments = remittance.payments
-    if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
-
-    company = _company_fields(remittance.company)
-    header = _record(
-        _BANK, "00000", " " * 9, company, "CRESOL".ljust(30), " " * 10, "1",
-        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
-        f"{remittance.sequence:06d}", "08701600", " " * 69,
-    )
-    details = []
-    batch_form = None
-    total = 0
-    for payment in payments:
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote Cresol aceita somente pagamentos em conta.")
-        try:
-            a, b, form, cents = _segments(payment, len(details) + 1)
-            if batch_form is not None and batch_form != form:
-                raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
-        except _InvalidField as error:
-            error.reference = payment.reference
-            raise
-        details.extend((a, b))
-        batch_form = form
-        total += cents
-    batch = _record(
-        _BANK, "00011C20", batch_form, "045 ", company,
-        " " * 70, "00000", " " * 35, "00000000", "  ", "01", " " * 16,
-    )
-    return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
 class CresolPagForGenerator:
-    """Gera um lote Cresol de pagamentos em conta com segmentos A e B."""
+    """Remessa Cresol CNAB 240 para pagamentos em conta."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
-        try:
-            return GenerationResult(content=_build(remittance))
-        except _InvalidField as error:
-            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
-        except _InvalidRecordWidth as error:
-            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+        return _LAYOUT.generate(remittance)

@@ -1,0 +1,163 @@
+from dataclasses import replace
+from datetime import date, datetime
+from decimal import Decimal
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+import pagfor
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+
+
+DAY = date(2026, 12, 15)
+ORIGIN = BankAccount("077", "1", "9", "3245", "8", "X")
+COMPANY = Company("Indústria Exemplo", "12345678000195", ORIGIN, "")
+BENEFICIARY = Beneficiary("João", "01234567890", replace(ORIGIN, account_number="987", branch_account_digit="Y"))
+ACCOUNT = AccountPayment(BENEFICIARY, DAY, Decimal("10.19"), "abc-1234567890123456", "000")
+BOLETO = BoletoPayment(
+    "341" + "9" * 41, "Loja Comércio", DAY, Decimal("20.00"), Decimal("0.25"), Decimal("0.05"),
+    DAY, Decimal("19.80"), "Fat-01", "Nosso-01", IdentifiedParty(COMPANY.name, COMPANY.tax_id),
+    IdentifiedParty("João", "01234567890"),
+)
+
+
+def remittance(*payments):
+    return PaymentRemittance(COMPANY, 42, datetime(2026, 12, 10, 9, 8, 7), payments)
+
+
+def generate(envelope):
+    return pagfor.InterPagForGenerator().generate(envelope)
+
+
+def records(*payments):
+    result = generate(remittance(*payments))
+    assert result.errors == ()
+    *lines, final = result.content.decode("ascii").split("\r\n")
+    assert final == ""
+    assert all(len(line) == 240 for line in lines)
+    return lines
+
+
+def test_account_batch_positions_and_physical_totals():
+    header, batch, a, b, a2, b2, subtotal, trailer = records(ACCOUNT, replace(ACCOUNT, amount=Decimal("0.02")))
+    assert header[:17] == "07700000" + " " * 9
+    assert batch[:17] == "07700011C2001000 "
+    for line in (header, batch):
+        assert line[17:72] == "212345678000195" + " " * 20 + "0000190000000032458X"
+        assert line[72:102] == "INDUSTRIA EXEMPLO".ljust(30)
+    assert header[102:] == "BANCO INTER".ljust(40) + "11012202609080700004210301600" + " " * 69
+    assert batch[102:] == " " * 70 + "00000" + " " * 35 + "00000000" + " " * 20
+    assert a[:43] == "0770001300001A0000000770000190000000009878Y"
+    assert a[43:93] == "JOAO".ljust(30) + "abc-1234567890123456"
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000000001019"
+    assert a[134:] == " " * 20 + "0" * 23 + " " * 52 + "0" + " " * 10
+    assert b == ("0770001300002B   100001234567890" + " " * 30 + "00000" + " " * 50 +
+                 "00000000  " + "0" * 83 + " " * 15 + "0" * 7 + " " * 8)
+    assert [a2[8:14], b2[8:14]] == ["00003A", "00004B"]
+    assert subtotal == "07700015" + " " * 9 + "000006000000000000001021" + "0" * 24 + " " * 175
+    assert trailer == "07799999" + " " * 9 + "000001000008000000" + " " * 205
+
+
+def external(method, chamber, purpose):
+    beneficiary = replace(BENEFICIARY, bank_account=replace(BENEFICIARY.bank_account, bank_code="341"))
+    return replace(ACCOUNT, beneficiary=beneficiary, transfer_method=method, transfer_code=purpose,
+                   clearing_house_code=chamber)
+
+
+@pytest.mark.parametrize("method,chamber,code,wire", [
+    ("TED", "000", "00010", "  00010"), ("TED", "018", "00010", "  00010"), ("DOC", "700", "07", "07     "),
+])
+def test_interbank_forms(method, chamber, code, wire):
+    _, batch, a, *_ = records(external(method, chamber, code))
+    assert batch[9:16] == "2003000"
+    assert a[17:23] == chamber + "341"
+    assert a[217:224] == wire
+
+
+@pytest.mark.parametrize("issuer,form", [("077", "30"), ("341", "31")])
+def test_conventional_boleto_uses_issuer_and_writes_both_segments(issuer, form):
+    boleto = replace(BOLETO, barcode=issuer + "9" * 41)
+    _, batch, j, j52, j2, j52b, subtotal, trailer = records(boleto, boleto)
+    assert batch[:17] == "07700011C20" + form + "000 "
+    assert j[:61] == "0770001300001J000" + boleto.barcode
+    assert j[61:99] == "LOJA COMERCIO".ljust(30) + "15122026"
+    assert j[99:167] == "00000000000200000000000000002500000000000000515122026000000000001980"
+    assert j[167:] == "0" * 15 + "FAT-01".ljust(20) + "Nosso-01".ljust(20) + "09" + " " * 16
+    assert j52 == ("0770001300002J 0052" + "2012345678000195" + "INDUSTRIA EXEMPLO".ljust(40)
+                   + "1000001234567890" + "JOAO".ljust(40) + "0" * 16 + " " * 93)
+    assert (j2[8:14], j52b[8:19]) == ("00003J", "00004J 0052")
+    assert subtotal[17:41] == "000006000000000000003960"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_pix_j52_selects_qr_form_and_preserves_case():
+    pix = replace(BOLETO, pix_key="Pix@Exemplo.com", pix_txid="Tx-9")
+    _, batch, j, conventional, j52, j2, conventional2, j52b, subtotal, trailer = records(pix, pix)
+    assert batch[9:16] == "2047000"
+    assert [r[8:14] for r in (j, conventional, j52, j2, conventional2, j52b)] == [
+        "00001J", "00002J", "00003J", "00004J", "00005J", "00006J",
+    ]
+    assert conventional[13:131] == j52[13:131]
+    assert conventional[131:] == "0" * 16 + " " * 93
+    assert j52[131:] == "Pix@Exemplo.com".ljust(79) + "Tx-9".ljust(30)
+    assert subtotal[17:41] == "000008000000000000003960"
+    assert trailer[17:29] == "000001000010"
+
+
+def test_pix_rejects_more_than_99999_physical_details():
+    pix = replace(BOLETO, pix_key="chave", pix_txid="txid")
+    result = generate(replace(remittance(pix), payments=(pix,) * 33334))
+    assert result.content is None
+    assert [error.field for error in result.errors] == ["payments"]
+
+
+@pytest.mark.parametrize("first,second,field,reference", [
+    (ACCOUNT, BOLETO, "payments", "Fat-01"), (BOLETO, ACCOUNT, "payments", ACCOUNT.reference),
+    (ACCOUNT, replace(ACCOUNT, clearing_house_code="700"), "clearing_house_code", ACCOUNT.reference),
+    (ACCOUNT, external("TED", "018", "00010"), "transfer_method", ACCOUNT.reference),
+    (external("TED", "018", "00010"), external("DOC", "700", "07"), "transfer_method", ACCOUNT.reference),
+    (ACCOUNT, replace(external("DOC", "700", "07"), amount=Decimal("5000")), "amount", ACCOUNT.reference),
+    (ACCOUNT, external("TED", "700", "00010"), "clearing_house_code", ACCOUNT.reference),
+    (BOLETO, replace(BOLETO, barcode="077" + "1" * 41), "barcode", "Fat-01"),
+    (BOLETO, replace(BOLETO, pix_key="Chave", pix_txid="TXID"), "barcode", "Fat-01"),
+    (BOLETO, replace(BOLETO, pix_txid="TXID"), "pix_key", "Fat-01"),
+    (BOLETO, replace(BOLETO, pix_key="Chave"), "pix_txid", "Fat-01"),
+    (BOLETO, replace(BOLETO, pix_key="X" * 80, pix_txid="TXID"), "pix_key", "Fat-01"),
+    (BOLETO, replace(BOLETO, pix_key="Chave", pix_txid="X\n"), "pix_txid", "Fat-01"),
+    (BOLETO, replace(BOLETO, barcode="12"), "barcode", "Fat-01"),
+    (BOLETO, replace(BOLETO, beneficiary=IdentifiedParty("Loja", "123")), "beneficiary.tax_id", "Fat-01"),
+])
+def test_rejects_invalid_second_payment_atomically(first, second, field, reference):
+    result = generate(remittance(first, second))
+    assert result.content is None
+    diagnostic, = result.errors
+    assert (diagnostic.code, diagnostic.field, diagnostic.reference) == ("invalid_field", field, reference)
+
+
+@pytest.mark.parametrize("invalid,field", [
+    (None, "remittance"), (remittance(), "payments"), (remittance(None), "payments"),
+    (replace(remittance(ACCOUNT), test_mode=True), "test_mode"),
+    (replace(remittance(ACCOUNT), sequence=1000000), "sequence"),
+    (replace(remittance(ACCOUNT), generated_at=None), "generated_at"),
+    (replace(remittance(ACCOUNT), company=replace(COMPANY, bank_account=replace(ORIGIN, bank_code="001"))), "bank_code"),
+    (replace(remittance(ACCOUNT), company=replace(COMPANY, agreement_code="A" * 21)), "agreement_code"),
+    (replace(remittance(ACCOUNT), payments=(ACCOUNT,) * 50000), "payments"),
+])
+def test_rejects_invalid_envelope(invalid, field):
+    result = generate(invalid)
+    assert result.content is None
+    assert [error.field for error in result.errors] == [field]
+
+
+def test_example_creates_inter_remittance(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    path = tmp_path / "exemplo.rem"
+    run = subprocess.run([sys.executable, str(root / "examples/generate_pagfor_inter.py"), str(path)],
+                         cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True)
+    assert run.returncode == 0, run.stderr
+    lines = path.read_bytes().splitlines()
+    assert [len(line) for line in lines] == [240] * 6
+    assert lines[1][:17] == b"07700011C2001000 "
