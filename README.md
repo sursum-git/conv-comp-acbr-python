@@ -295,6 +295,8 @@ Para boletos em reais, forneça um `BoletoPayment` por título, com o código de
 
 A forma `30` usa a versão padrão `000` do escritor Cresol no ACBr. Sua aceitação pela cooperativa precisa ser confirmada na homologação. [Escritor Cresol do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Cresol.GravarTxtRemessa.pas)
 
+O pagamento de contas de concessionárias por código de barras (segmento O) está pendente no gerador Python. O ACBr herda o escritor do segmento O e recebe o tipo de serviço do chamador. Na Cresol, a forma `11` (`flPagamentoContas`) gera lote `012` e a forma `13` (`flPagamentoConcessionarias`) gera lote `000`. A tabela da cooperativa confirma a importação de arquivos PagFor. Para definir o serviço e a forma aceitos para concessionárias, falta o leiaute da Cresol ou uma remessa aceita com os dados pessoais ocultados. [Conversão de formas no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/ACBrPagForConversao.pas#L777-L808) · [Segmento O no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932-L970) · [Tabela de tarifas Cresol, página 6](https://cresol.com.br/wp-content/uploads/2025/04/Tabelas-de-Tarifas-Cresol.pdf#page=6)
+
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para gravar `pagamentos_cresol.rem` ou `python examples/generate_pagfor_cresol.py --boleto boletos_cresol.rem` para gerar um exemplo de boleto de outro banco.
 
 ## PagFor Unicred Cooperativa
