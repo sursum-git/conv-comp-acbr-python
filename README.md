@@ -332,8 +332,11 @@ python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 | Crédito em conta Banrisul | `01` | `000` | Omita `transfer_method` e `transfer_code`. |
 | TED para outro banco | `03` | `018` | Use `transfer_method="TED"` e cinco dígitos em `transfer_code`. |
 | DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
+| Pix por chave | `45` | `009` ou `888` | Use `PixTransferPayment`. Informe `ispb` com oito dígitos para selecionar a câmara `888`. |
 
 Use uma modalidade por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf)
+
+Para Pix, passe um lote de `PixTransferPayment` com `IdentifiedParty`, data de pagamento igual ou posterior à geração, valor, referência e chave (telefone internacional, e-mail, CPF/CNPJ numérico ou aleatória). A chave determina o destino. O segmento A zera banco, agência e número da conta, inclusive quando o favorecido contém dados bancários. O CPF/CNPJ informado como chave deve coincidir com a inscrição do favorecido. Você pode informar um `pix_txid` de até 35 posições. Deixe `message=""`. Para um destino que exige identificação por ISPB, informe `ispb` para gravá-lo em B. [Manual BanriPag, segmentos A e B Pix](https://banrisul.com.br/BOB/data/Contas_a_Pagar_BRR_-_Layout_FEBRABAN_CNAB_240.pdf#page=13)
 
 Para pagar boletos, passe um lote de `BoletoPayment` com código de barras de 44 dígitos em reais, pagador e beneficiário. O serviço é `20`. O prefixo `041` seleciona a forma `30` e os demais bancos usam a forma `31`. Separe as duas formas em arquivos distintos. Cada boleto gera um J e um J52 convencional com movimento `01`. O gerador completa `payer_reference` e `our_number` com zeros à esquerda até 20 posições, preservando letras e dígitos. Informe `our_number=""` para enviar o campo zerado.
 

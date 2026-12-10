@@ -1,14 +1,19 @@
 """Remessa Banrisul CNAB 240, versões 107 de arquivo e 107 de lote."""
 
-from datetime import datetime
+from datetime import date, datetime
+from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
+from ._pix import _SISPAG_STATIC_KEY, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    PaymentRemittance, PixTransferPayment,
+)
 
 
 _BANK = "041"
@@ -32,6 +37,39 @@ def _company_fields(company: Company) -> str:
     ))
 
 
+def _detail_a(payment: AccountPayment | PixTransferPayment, sequence: int, chamber: str, destination: str,
+              name: str, cents: int, doc: str = "  ", ted: str = "     ") -> str:
+    return _record(
+        _BANK, "00013", f"{sequence:05d}", "A000", chamber, destination, name,
+        _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
+        "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
+    )
+
+
+def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date: date) -> tuple[str, str, str, int]:
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, (Beneficiary, IdentifiedParty)):
+        raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
+    if payment.message != "":
+        raise _InvalidField("message", "O BanriPag reserva esta área para tipo de conta e ocorrências.")
+    payment_date = payment.payment_date.date() if isinstance(payment.payment_date, datetime) else payment.payment_date
+    if not isinstance(payment_date, date) or payment_date < generated_date:
+        raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
+    chamber, ispb = "009", " " * 8
+    if payment.ispb is not None:
+        chamber, ispb = "888", _digits(payment.ispb, 8, "ispb", exact=True)
+        if ispb == "00000000":
+            raise _InvalidField("ispb", "Para o Banco do Brasil, omita o ISPB e use a câmara 009.")
+    name = " " * 30 if beneficiary.name == "" else _text(beneficiary.name, 30, "name")
+    cents = _cents(payment.amount)
+    detail = _detail_a(payment, sequence, chamber, "0" * 8 + " " + "0" * 12 + "  ", name, cents)
+    fields = _transfer_b_fields(payment, _registration(beneficiary.tax_id), static_keys=_SISPAG_STATIC_KEY,
+                                reserved_width=35, message_width=60, key_width=99, allow_txid=True,
+                                document_in_registration_only=True, allow_ispb=True)
+    identification = _record(_BANK, "00013", f"{sequence + 1:05d}", fields, " " * 6, ispb)
+    return detail, identification, "45", cents
+
+
 def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
@@ -49,12 +87,9 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
     if account.branch_account_digit not in (None, " ", "0"):
         raise _InvalidField("branch_account_digit", "Informe zero ou branco para o DV combinado do favorecido.")
     combined_digit = None if account.branch_account_digit == " " else account.branch_account_digit
-    detail = _record(
-        _BANK, "00013", f"{sequence:05d}", "A000", payment.clearing_house_code, destination,
-        _account(account, combined_digit, allow_blank_branch_digit=True), _text(beneficiary.name, 30, "name"),
-        _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
-        "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
-    )
+    destination += _account(account, combined_digit, allow_blank_branch_digit=True)
+    detail = _detail_a(payment, sequence, payment.clearing_house_code, destination,
+                       _text(beneficiary.name, 30, "name"), cents, doc, ted)
     identification = _record(
         _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
         " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 83, " " * 15, "0", " " * 14,
@@ -91,7 +126,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "10701600", " " * 69,
     )
-    details, batch_form, total = _account_or_boleto_details(payments, _segments, _boleto, concession_bank=_BANK)
+    details, batch_form, total = _account_or_boleto_details(
+        payments, _segments, _boleto, concession_bank=_BANK,
+        pix_segments=partial(_pix_segments, generated_date=generated.date()),
+    )
     service = "22" if batch_form == "11" else "20"
     batch = _record(
         _BANK, "00011C", service, batch_form, "107 ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
@@ -100,7 +138,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
 
 
 class BanrisulPagForGenerator:
-    """Gera um lote Banrisul de pagamentos em conta, boletos ou arrecadação com código de barras."""
+    """Gera um lote Banrisul de pagamentos em conta, Pix por chave, boletos ou arrecadação."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

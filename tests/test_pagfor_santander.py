@@ -95,6 +95,7 @@ def test_santander_pix_transfer_rejects_empty_routing_fields(remittance, field, 
     ({"pix_key": "98765432100"}, "pix_key"),
     ({"pix_key": "a@local"}, "pix_key"),
     ({"pix_txid": "tx"}, "pix_txid"),
+    ({"ispb": "01234567"}, "ispb"),
     ({"message": "X" * 61}, "message"),
     ({"beneficiary": IdentifiedParty("Joao", "01234567890")}, "bank_account"),
 ])

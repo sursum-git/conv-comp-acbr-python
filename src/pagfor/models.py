@@ -64,6 +64,7 @@ class PixTransferPayment:
     pix_key: str
     message: str = ""
     pix_txid: str | None = None
+    ispb: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

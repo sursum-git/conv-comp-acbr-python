@@ -2,7 +2,7 @@
 
 from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _identifier, _record, _tax_id, _text
 from ._cnab240_supplier import _concession_segment
-from .models import AccountPayment, BoletoPayment, ConcessionPayment, IdentifiedParty
+from .models import AccountPayment, BoletoPayment, ConcessionPayment, IdentifiedParty, PixTransferPayment
 
 
 def _identified_party(party: IdentifiedParty, field: str) -> str:
@@ -78,8 +78,8 @@ def _conventional_boleto(
     return records, form, cents
 
 
-def _account_or_boleto_details(payments, account_segments, boleto_segments, *, concession_bank=None):
-    """Monta um lote homogêneo de conta, boleto ou arrecadação habilitada pelo banco."""
+def _account_or_boleto_details(payments, account_segments, boleto_segments, *, concession_bank=None, pix_segments=None):
+    """Monta um lote homogêneo de uma modalidade habilitada pelo banco."""
     first = payments[0]
     details = []
     batch_form = None
@@ -101,6 +101,12 @@ def _account_or_boleto_details(payments, account_segments, boleto_segments, *, c
                 records, form, cents = boleto_segments(payment, sequence)
                 if batch_form is not None and form != batch_form:
                     raise _InvalidField("barcode", "Separe as formas de lançamento em lotes distintos.")
+            elif isinstance(payment, PixTransferPayment) and pix_segments is not None:
+                reference = payment.reference
+                if not isinstance(first, PixTransferPayment):
+                    raise _InvalidField("payments", "Separe as transferências Pix em um lote próprio.")
+                a, b, form, cents = pix_segments(payment, sequence)
+                records = (a, b)
             elif isinstance(payment, AccountPayment):
                 reference = payment.reference
                 if not isinstance(first, AccountPayment):

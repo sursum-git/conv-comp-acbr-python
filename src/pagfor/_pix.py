@@ -59,8 +59,11 @@ def _transfer_key_code(key: str, tax_id: str, *, static_keys: re.Pattern[str]) -
 
 def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static_keys: re.Pattern[str],
                        reserved_width: int, message_width: int, key_width: int,
-                       allow_txid: bool = False, document_in_registration_only: bool = False) -> str:
+                       allow_txid: bool = False, document_in_registration_only: bool = False,
+                       allow_ispb: bool = False) -> str:
     """Campos de B desde o identificador do segmento até a chave, com larguras do banco."""
+    if payment.ispb is not None and not allow_ispb:
+        raise _InvalidField("ispb", "O gerador deste banco não aceita ISPB na transferência por chave.")
     code = _transfer_key_code(payment.pix_key, payment.beneficiary.tax_id, static_keys=static_keys)
     key = payment.pix_key.lower() if code in ("02", "04") else payment.pix_key
     if code == "03" and document_in_registration_only:

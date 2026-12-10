@@ -21,6 +21,75 @@ def generate(remittance):
 
 
 @pytest.fixture
+def pix(remittance):
+    account, = remittance.payments
+    return pagfor.PixTransferPayment(IdentifiedParty("José", "01234567890"), account.payment_date,
+                                     account.amount, account.reference, "Financeiro@Exemplo.com")
+
+
+@pytest.mark.parametrize("key,tax_id,code,address", [
+    ("+5551999999999", "01234567890", "01", "+5551999999999"),
+    ("Financeiro@Exemplo.com", "01234567890", "02", "financeiro@exemplo.com"),
+    ("01234567890", "01234567890", "03", ""),
+    ("12345678000195", "12345678000195", "03", ""),
+    ("AABBCCDD-1122-3344-5566-778899AABBCC", "01234567890", "04", "aabbccdd-1122-3344-5566-778899aabbcc"),
+])
+def test_pix_batch_fields_and_totals(remittance, pix, key, tax_id, code, address):
+    first = replace(pix, beneficiary=IdentifiedParty("José", tax_id), pix_key=key, pix_txid="Ab1" * 11 + "X9")
+    second = replace(pix, beneficiary=remittance.payments[0].beneficiary, amount=Decimal("0.05"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in records] == [240] * 8
+    _, batch, a, b, a2, b2, subtotal, trailer = records
+    assert batch[:17] == "04100011C2045107 "
+    assert a[:43] == "0410001300001A000009" + "0" * 8 + " " + "0" * 12 + "  "
+    assert a[43:104] == "JOSE".ljust(30) + first.reference.ljust(20) + "15122026BRL"
+    assert a[104:134] == "0" * 15 + "000000000001995"
+    assert b[:32] == "0410001300002B" + code + " " + ("1" if len(tax_id) == 11 else "2") + tax_id.zfill(14)
+    assert b[32:127] == first.pix_txid + " " * 60
+    assert b[127:] == address.ljust(99) + " " * 14
+    assert a2[8:43] == "00003" + a[13:43]
+    assert b2[8:17] == "00004B02 " and b2[32:127] == " " * 95
+    assert subtotal[17:41] == "000006000000000000002000"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_pix_ispb_selects_chamber_888(remittance, pix):
+    payment = replace(pix, ispb="01234567")
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    a, b = result.content.split(b"\r\n")[2:4]
+    assert a[17:23] == b"888000"
+    assert b[226:] == b"      01234567"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"pix_key": "98765432109"}, "pix_key"),
+    ({"pix_key": "beneficiario@local"}, "pix_key"),
+    ({"message": "texto no campo de conta"}, "message"),
+    ({"pix_txid": "X" * 36}, "pix_txid"),
+    ({"ispb": "1234"}, "ispb"),
+    ({"ispb": "00000000"}, "ispb"),
+    ({"payment_date": date(2026, 12, 9)}, "payment_date"),
+])
+def test_pix_rejects_invalid_second_payment(remittance, pix, changes, field):
+    second = replace(pix, reference="pix2", **changes)
+    result = generate(replace(remittance, payments=(pix, second)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "pix2")]
+
+
+@pytest.mark.parametrize("pix_first", [True, False])
+def test_pix_requires_own_batch(remittance, pix, pix_first):
+    other, = remittance.payments
+    items = (pix, other) if pix_first else (other, pix)
+    result = generate(replace(remittance, payments=items))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", items[1].reference)]
+
+
+@pytest.fixture
 def concession():
     return pagfor.ConcessionPayment(
         "8" + "1" * 43, "Água e Esgoto", date(2026, 12, 18), date(2026, 12, 15),
