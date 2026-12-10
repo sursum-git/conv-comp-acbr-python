@@ -8,7 +8,7 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
-from ._pix import _pix_address_kind
+from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, PaymentRemittance,
@@ -96,7 +96,7 @@ def _segments(payment: AccountPayment, index: int, company_tax_id: str) -> tuple
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     qr = payment.pix_key is not None or payment.pix_txid is not None
     if qr:
-        _pix_address_kind(payment.pix_key, allow_https=False)
+        _pix_address_kind(payment.pix_key, allow_https=False, static_keys=_SISPAG_STATIC_KEY)
         if payment.barcode not in ("", "0" * 44):
             raise _InvalidField("barcode", "Para QR Pix informe o código de barras vazio ou zerado.")
         if payment.sacador_avalista is not None:

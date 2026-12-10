@@ -108,6 +108,8 @@ O campo de convênio fica em branco e as posições de sequência do arquivo rec
 
 Para boletos, informe `BoletoPayment` com código de barras de 44 dígitos em reais, pagador, beneficiário e, se aplicável, `sacador_avalista`. A forma é `30` para títulos Itaú e `31` para outros bancos. Para QR Pix (forma `47`), use o mesmo modelo com `barcode=""` e informe em `pix_key` a chave estática ou o domínio e caminho da cobrança dinâmica, sem o prefixo `https://`. O J recebe o código de barras zerado. O J52 reserva 77 posições para chave/URL e 32 para `pix_txid`, opcional.
 
+Como chave estática, o perfil SISPAG aceita CPF de 11 dígitos, CNPJ de 14 dígitos, chave aleatória em formato UUID, e-mail com domínio completo ou celular com `+`, dois dígitos de país, dois de DDD e nove de número, como `+5511991234567`.
+
 Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 dígitos da leitura óptica ou os 48 da representação digitável. No segmento O, a leitura óptica recebe quatro espaços à direita. A validação dos códigos é estrutural. Para J e O, informe `our_number=""`, pois o Itaú atribui o nosso número no retorno. Execute `python examples/generate_pagfor_itau.py --boleto boleto.rem`, `--pix pix.rem` ou `--concessionaria conta.rem` para gerar cada exemplo. [Manual SISPAG, segmentos J, J52 e O](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
 
 ## PagFor Santander

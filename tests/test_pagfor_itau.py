@@ -187,7 +187,11 @@ def test_boleto_uses_itau_j_and_repeats_sequence_on_j52(remittance, boleto, bank
     assert trailer[17:29] == "000001000008"
 
 
-@pytest.mark.parametrize("key,txid", [("a@empresa.br", None), ("pix.example.br/cob/AbC", "Aa" * 16)])
+@pytest.mark.parametrize("key,txid", [
+    ("a@empresa.br", None), ("pix.example.br/cob/AbC", "Aa" * 16),
+    ("+5511991234567", None), ("01234567000189", None), ("01234567890", None),
+    ("334ba431-f17c-4cad-bbce-fe7ea5a7ea20", None), ("cobranca+pix@filial.empresa.br", None),
+])
 def test_qr_itau_77_plus_32_and_zero_barcode(remittance, boleto, key, txid):
     item = replace(boleto, barcode="", pix_key=key, pix_txid=txid)
     result = generate(replace(remittance, payments=(item,)))
@@ -226,6 +230,12 @@ def test_concession_optical_and_typed_codes_in_48_columns(remittance, concession
     ("boleto", {"our_number": "123"}, "our_number"),
     ("boleto", {"beneficiary": IdentifiedParty("X", "0" * 14)}, "beneficiary.tax_id"),
     ("pix", {"pix_key": "https://pix.example.br/cob/1"}, "pix_key"),
+    ("pix", {"pix_key": "+12"}, "pix_key"),
+    ("pix", {"pix_key": "+551199123456"}, "pix_key"),
+    ("pix", {"pix_key": "a@local"}, "pix_key"),
+    ("pix", {"pix_key": "a@empresa.123"}, "pix_key"),
+    ("pix", {"pix_key": "a..b@empresa.br"}, "pix_key"),
+    ("pix", {"pix_key": "AB123456000189"}, "pix_key"),
     ("pix", {"pix_key": "pix.example.br/" + "a" * 63}, "pix_key"),
     ("pix", {"pix_txid": "a" * 33}, "pix_txid"),
     ("pix", {"barcode": "3419" + "1" * 40}, "barcode"),
