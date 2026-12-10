@@ -30,6 +30,25 @@ def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_C
             for sequence, complement in enumerate(complements, start=start)]
 
 
+def _conventional_boleto(
+    payment: BoletoPayment, sequence: int, bank: str, *, payer_reference_formatter,
+    our_number_formatter, j52_movement: str,
+) -> tuple[list[str], str, int]:
+    """Serializa um boleto em reais, com J52 convencional, nas formas 30 e 31."""
+    if payment.pix_key is not None or payment.pix_txid is not None:
+        field = "pix_key" if payment.pix_key is not None else "pix_txid"
+        raise _InvalidField(field, "O J52 convencional não aceita dados PIX.")
+    records, cents = _boleto_segments(
+        payment, sequence, bank, payer_reference_formatter=payer_reference_formatter,
+        our_number_formatter=our_number_formatter, j52_movement=j52_movement,
+        j52_sacador_avalista=payment.sacador_avalista,
+    )
+    if payment.barcode[3] != "9":
+        raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")
+    form = "30" if payment.barcode.startswith(bank) else "31"
+    return records, form, cents
+
+
 def _boleto_segments(
     payment: BoletoPayment, index: int, bank: str, *, other_bank_only: bool = False,
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,

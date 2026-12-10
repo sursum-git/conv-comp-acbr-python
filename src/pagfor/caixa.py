@@ -5,10 +5,11 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
+from ._cnab240_boleto import _conventional_boleto
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,32 +105,53 @@ def _segments(payment: AccountPayment, sequence: int, document: str) -> tuple[st
     return detail, identification, form, cents
 
 
+def _boleto_reference(value: str, width: int, field: str) -> str:
+    return _digits(value, 6, field).ljust(width)
+
+
+def _boleto_our_number(value: str, width: int, field: str) -> str:
+    return (" " * width if value == "" else _identifier(value, 9, field).ljust(width))
+
+
 def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
+        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
     details = []
     batch_form = None
     previous_document = None
     total = 0
     for payment in payments:
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote Caixa aceita somente pagamentos em conta.")
+        if not isinstance(payment, (AccountPayment, BoletoPayment)):
+            raise _InvalidField("payments", "O lote Caixa aceita pagamentos em conta e boletos.")
+        reference = payment.payer_reference if isinstance(payment, BoletoPayment) else payment.reference
         try:
-            document = _digits(payment.reference, 6, "reference")
-            number = int(document)
-            if number == 0 or (previous_document is not None and number != previous_document + 1):
-                raise _InvalidField("reference", "Use números de documento positivos e consecutivos no arquivo.")
-            a, b, form, cents = _segments(payment, len(details) + 1, document)
-            if batch_form is not None and batch_form != form:
-                raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
+            if isinstance(payment, BoletoPayment) != isinstance(payments[0], BoletoPayment):
+                raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+            sequence = len(details) + 1
+            if isinstance(payment, BoletoPayment):
+                records, form, cents = _conventional_boleto(
+                    payment, sequence, "104", payer_reference_formatter=_boleto_reference,
+                    our_number_formatter=_boleto_our_number, j52_movement="  ",
+                )
+                if batch_form is not None and batch_form != form:
+                    raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
+            else:
+                document = _digits(reference, 6, "reference")
+                number = int(document)
+                if number == 0 or (previous_document is not None and number != previous_document + 1):
+                    raise _InvalidField("reference", "Use números de documento positivos e consecutivos no arquivo.")
+                a, b, form, cents = _segments(payment, sequence, document)
+                if batch_form is not None and batch_form != form:
+                    raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
+                records = (a, b)
+                previous_document = number
         except _InvalidField as error:
-            error.reference = payment.reference
+            error.reference = reference
             raise
-        details.extend((a, b))
-        previous_document = number
+        details.extend(records)
         batch_form = form
         total += cents
     header, batch = _headers(remittance, config, batch_form)
@@ -137,7 +159,7 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
 
 
 class CaixaPagForGenerator:
-    """Gera um único lote Caixa de pagamentos em conta com segmentos A e B."""
+    """Gera um lote Caixa de pagamentos em conta (A/B) ou boletos (J/J52)."""
 
     def __init__(self, config: CaixaPagForConfig):
         self.config = config

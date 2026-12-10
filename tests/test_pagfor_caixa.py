@@ -5,7 +5,8 @@ from decimal import Decimal
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, CaixaPagForConfig, CaixaPagForGenerator, Company, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
+    Company, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -32,6 +33,76 @@ def external(payment, method):
         transfer_method=method, clearing_house_code="018" if method == "TED" else "700",
         transfer_code=None if method == "TED" else "07",
     )
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        barcode="1049" + "1" * 40, beneficiary_name="Água", due_date=date(2026, 12, 16),
+        title_amount=Decimal("123.00"), discount=Decimal("1.00"), addition=Decimal("0.25"),
+        payment_date=date(2026, 12, 15), payment_amount=Decimal("122.25"),
+        payer_reference="28", our_number="", payer=IdentifiedParty("Serviços Ceará", "01234567000189"),
+        beneficiary=IdentifiedParty("José", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("bank,form", [("104", "30"), ("341", "31")])
+def test_boleto_caixa_layout(remittance, boleto, bank, form):
+    first = replace(boleto, barcode=bank + boleto.barcode[3:])
+    second = replace(first, payer_reference="29", our_number="xY-2",
+                     sacador_avalista=IdentifiedParty("João", "01234567890"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    header, batch, j, j52, j2, j52b, subtotal, trailer = records
+    assert end == "" and all(len(record) == 240 for record in records)
+    assert header[40] == "T" and header[163:166] == "080"
+    assert batch[:17] == "10400011C20" + form + "041 "
+    assert j[:61] == "1040001300001J000" + first.barcode
+    assert j[61:99] == "AGUA".ljust(30) + "16122026"
+    assert j[99:152] == "00000000001230000000000000010000000000000002515122026"
+    assert j[152:182] == "000000000012225" + "0" * 15
+    assert j[182:] == "000028" + " " * 34 + "09" + " " * 16
+    assert j2[8:14] == "00003J"
+    assert j2[182:222] == "000029" + " " * 14 + "xY-2".ljust(20)
+    assert j52[:19] == "1040001300002J   52"
+    assert j52[19:131] == ("2001234567000189" + "SERVICOS CEARA".ljust(40)
+                            + "1000001234567890" + "JOSE".ljust(40))
+    assert j52[131:] == "0" * 16 + " " * 93
+    assert j52b[:19] == "1040001300004J   52"
+    assert j52b[131:] == "1000001234567890" + "JOAO".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000024450"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "3419" + "1" * 40}, "barcode"),
+    ({"barcode": "123"}, "barcode"),
+    ({"barcode": "1042" + "1" * 40}, "barcode"),
+    ({"payer_reference": "1000000"}, "payer_reference"),
+    ({"payer_reference": "x"}, "payer_reference"),
+    ({"our_number": "1234567890"}, "our_number"),
+    ({"pix_key": "chave"}, "pix_key"),
+    ({"pix_txid": "txid"}, "pix_txid"),
+    ({"sacador_avalista": IdentifiedParty("Empresa", "123")}, "sacador_avalista.tax_id"),
+    ({"payment_amount": Decimal("0.001")}, "payment_amount"),
+])
+def test_invalid_second_boleto_is_atomic(remittance, boleto, changes, field):
+    invalid = replace(boleto, **{"payer_reference": "29", **changes})
+    result = generate(replace(remittance, payments=(boleto, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.payer_reference)
+
+
+@pytest.mark.parametrize("first_boleto", [True, False])
+def test_mixed_account_and_boleto_is_atomic(remittance, boleto, first_boleto):
+    account, = remittance.payments
+    payments = (boleto, account) if first_boleto else (account, boleto)
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", "28")
 
 
 def test_internal_credit_generates_caixa_headers_details_and_totals(remittance):

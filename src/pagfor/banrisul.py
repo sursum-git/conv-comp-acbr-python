@@ -6,7 +6,7 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
-from ._cnab240_boleto import _boleto_segments
+from ._cnab240_boleto import _conventional_boleto
 from .diagnostics import Diagnostic, GenerationResult
 from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
 
@@ -72,18 +72,10 @@ def _zero_padded_reference(value: str, width: int, field: str) -> str:
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
-    if payment.pix_key is not None or payment.pix_txid is not None:
-        field = "pix_key" if payment.pix_key is not None else "pix_txid"
-        raise _InvalidField(field, "O J52 convencional Banrisul não aceita dados PIX.")
-    records, cents = _boleto_segments(
+    return _conventional_boleto(
         payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
         our_number_formatter=_zero_padded_reference, j52_movement="01",
-        j52_sacador_avalista=payment.sacador_avalista,
     )
-    if payment.barcode[3] != "9":
-        raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")
-    form = "30" if payment.barcode.startswith(_BANK) else "31"
-    return records, form, cents
 
 
 def _build(remittance: PaymentRemittance | None) -> bytes:

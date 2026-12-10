@@ -1,4 +1,4 @@
-"""Gera uma remessa Caixa de crédito em conta com dados fictícios de teste."""
+"""Gera uma remessa Caixa de crédito em conta ou boleto com dados fictícios de teste."""
 
 import argparse
 from datetime import date, datetime
@@ -6,12 +6,14 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, CaixaPagForConfig, CaixaPagForGenerator, Company, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
+    Company, IdentifiedParty, PaymentRemittance,
 )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--boleto", action="store_true", help="Gerar boleto de outro banco com J/J52.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_caixa.rem"))
     args = parser.parse_args()
 
@@ -26,13 +28,19 @@ def main() -> None:
         tax_id="01234567890",
         bank_account=BankAccount("104", "9876", "5", "000100000456", "4"),
     )
-    payment = AccountPayment(
-        beneficiary=beneficiary,
-        payment_date=date(2026, 12, 18),
-        amount=Decimal("123.45"),
-        reference="1",
-        clearing_house_code="000",
-    )
+    if args.boleto:
+        payment = BoletoPayment(
+            barcode="3419" + "0" * 40, beneficiary_name=beneficiary.name, due_date=date(2026, 12, 18),
+            title_amount=Decimal("123.45"), discount=Decimal("0"), addition=Decimal("0"),
+            payment_date=date(2026, 12, 18), payment_amount=Decimal("123.45"),
+            payer_reference="1", our_number="", payer=IdentifiedParty(company.name, company.tax_id),
+            beneficiary=IdentifiedParty(beneficiary.name, beneficiary.tax_id),
+        )
+    else:
+        payment = AccountPayment(
+            beneficiary=beneficiary, payment_date=date(2026, 12, 18),
+            amount=Decimal("123.45"), reference="1", clearing_house_code="000",
+        )
     remittance = PaymentRemittance(
         company=company, sequence=1, generated_at=datetime(2026, 12, 17, 9, 30),
         payments=(payment,), test_mode=True,
