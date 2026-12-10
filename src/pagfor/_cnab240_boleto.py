@@ -61,7 +61,7 @@ def _our_number(value: str, width: int, field: str) -> str:
 
 def _conventional_boleto(
     payment: BoletoPayment, sequence: int, bank: str, *, payer_reference_formatter=_payer_reference,
-    our_number_formatter=_our_number, j52_movement: str,
+    our_number_formatter=_our_number, j52_movement: str, movement: str = "000",
 ) -> tuple[list[str], str, int]:
     """Serializa um boleto em reais, com J52 convencional, nas formas 30 e 31."""
     if payment.pix_key is not None or payment.pix_txid is not None:
@@ -70,7 +70,7 @@ def _conventional_boleto(
     records, cents = _boleto_segments(
         payment, sequence, bank, payer_reference_formatter=payer_reference_formatter,
         our_number_formatter=our_number_formatter, j52_movement=j52_movement,
-        j52_sacador_avalista=payment.sacador_avalista,
+        j52_sacador_avalista=payment.sacador_avalista, movement=movement,
     )
     if payment.barcode[3] != "9":
         raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")

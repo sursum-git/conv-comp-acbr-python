@@ -22,9 +22,10 @@ class CaixaPagForConfig:
 
 
 @dataclass(frozen=True, slots=True)
-class _AccountCancellation:
+class _Cancellation:
     original_agreement_code: str
     last_file_sequence: int
+    payment_type: type[AccountPayment] | type[BoletoPayment]
 
     def validate(self, remittance: PaymentRemittance) -> None:
         agreement = _digits(self.original_agreement_code, 12, "original_agreement_code", exact=True)
@@ -132,7 +133,7 @@ def _boleto_our_number(value: str, width: int, field: str) -> str:
 
 
 def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
-           cancellation: _AccountCancellation | None = None) -> bytes:
+           cancellation: _Cancellation | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     payments = remittance.payments
@@ -140,7 +141,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
     if cancellation is not None:
         cancellation.validate(remittance)
-        payment_types = (AccountPayment,)
+        payment_types = (cancellation.payment_type,)
     else:
         payment_types = (AccountPayment, BoletoPayment, ConcessionPayment)
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
@@ -155,7 +156,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     for payment in payments:
         if not isinstance(payment, payment_types):
             if cancellation is not None:
-                raise _InvalidField("payments", "A exclusão Caixa aceita apenas pagamentos em conta.")
+                kind = "pagamentos em conta" if cancellation.payment_type is AccountPayment else "boletos"
+                raise _InvalidField("payments", f"A exclusão Caixa aceita apenas {kind}.")
             raise _InvalidField("payments", "Informe um pagamento em conta, boleto ou conta de arrecadação.")
         reference, field = ((payment.reference, "reference") if isinstance(payment, AccountPayment)
                             else (payment.payer_reference, "payer_reference"))
@@ -178,9 +180,12 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 detail, cents = _concession_segment(payment, sequence, "104")
                 records, form = (detail,), "11"
             elif isinstance(payment, BoletoPayment):
+                if cancellation and payment.our_number != "":
+                    raise _InvalidField("our_number", "Deixe em branco o número do banco na exclusão de boleto.")
                 records, form, cents = _conventional_boleto(
                     payment, sequence, "104", payer_reference_formatter=_boleto_reference,
                     our_number_formatter=_boleto_our_number, j52_movement="  ",
+                    movement="999" if cancellation else "000",
                 )
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
@@ -213,10 +218,15 @@ class CaixaPagForGenerator:
     def generate_account_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
                                       last_file_sequence: int) -> GenerationResult:
         """Gera exclusões A com os pagamentos originais e um novo NSA após o último enviado."""
-        return self._generate(remittance, cancellation=_AccountCancellation(original_agreement_code, last_file_sequence))
+        return self._generate(remittance, cancellation=_Cancellation(original_agreement_code, last_file_sequence, AccountPayment))
+
+    def generate_boleto_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                     last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões J com o boleto original, seu complemento J52 e um novo NSA."""
+        return self._generate(remittance, cancellation=_Cancellation(original_agreement_code, last_file_sequence, BoletoPayment))
 
     def _generate(self, remittance: PaymentRemittance | None, *,
-                  cancellation: _AccountCancellation | None = None) -> GenerationResult:
+                  cancellation: _Cancellation | None = None) -> GenerationResult:
         try:
             return GenerationResult(content=_build(remittance, self.config, cancellation=cancellation))
         except _InvalidField as error:

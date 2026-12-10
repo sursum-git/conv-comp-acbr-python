@@ -189,6 +189,8 @@ Cada lote admite uma única modalidade e pagamentos em parcela única. O campo A
 
 O gerador preserva os números originais mesmo quando há lacunas na seleção e rejeita repetição do mesmo documento na mesma data. A leva movimento `900`, B acompanha o detalhe e o trailer conta as linhas físicas com total financeiro zero. A Caixa confirma a exclusão no retorno com a ocorrência `BF`. [Manual Caixa MO37270, campos A.06/A.07 e trailer 5](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=16) · [Tabela de ocorrências](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=43)
 
+**Excluir agendamentos de boletos.** Use `generate_boleto_cancellation(remittance, original_agreement_code=convenio_original, last_file_sequence=ultimo_nsa)` com os `BoletoPayment` originais selecionados. Separe títulos Caixa (forma 30) e de outros bancos (31). Preserve `payer_reference`, data e valor agendados. Passe `our_number=""`, como pede J.24. A remessa leva o novo NSA, um J com movimento `999` por boleto, o respectivo J52 e total financeiro zero. [Manual Caixa, campos J.06, J.07 e J.22–J.25](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=20) · [Tabela G061](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=42)
+
 O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite reproduzir o leiaute histórico. [Febraban](https://portal.febraban.org.br/noticia/4069/pt-br/)
 
 ## PagFor Itaú

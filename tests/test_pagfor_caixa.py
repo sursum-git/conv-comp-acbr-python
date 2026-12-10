@@ -238,6 +238,56 @@ def test_cancel_account_rejects_other_segments_and_mixed_account_forms(remittanc
     assert result.content is None and [error.field for error in result.errors] == ["transfer_method"]
 
 
+def cancel_boleto(remittance, *, agreement="001234010098", last_sequence=6):
+    return CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_boleto_cancellation(
+        remittance, original_agreement_code=agreement, last_file_sequence=last_sequence,
+    )
+
+
+@pytest.mark.parametrize("bank,form", [("104", "30"), ("341", "31")])
+def test_caixa_boleto_cancellation_preserves_originals_and_repeats_only_selected_pairs(remittance, boleto, bank, form):
+    first = replace(boleto, barcode=bank + boleto.barcode[3:], sacador_avalista=IdentifiedParty("João", "01234567890"))
+    later = replace(first, payer_reference="000043", payment_date=date(2026, 12, 16), payment_amount=Decimal("119.12"))
+    result = cancel_boleto(replace(remittance, payments=(later, first)))
+    assert not result.errors
+    header, batch, j1, aux1, j2, aux2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in (header, batch, j1, aux1, j2, aux2, subtotal, trailer))
+    assert header[157:166] == "000007080" and batch[9:16] == "20" + form + "041"
+    assert batch[32:44] == "001234010098"
+    for sequence, item, j, j52 in ((1, later, j1, aux1), (3, first, j2, aux2)):
+        source_j, source_j52 = generate(replace(remittance, payments=(item,))).content.decode("ascii").splitlines()[2:4]
+        assert j[:17] == f"10400013{sequence:05d}J999" and j[17:] == source_j[17:]
+        assert j[182:188] == item.payer_reference.zfill(6) and j[188:222] == " " * 34
+        assert j52[:19] == f"10400013{sequence+1:05d}J   52" and j52[19:] == source_j52[19:]
+    assert (j1[144:152], j1[152:167]) == ("16122026", f"{11912:015d}")
+    assert subtotal[17:65] == "000006" + "0" * 42 and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("payer_reference", "0"), ("payer_reference", "1000000"), ("payment_date", None),
+    ("payment_amount", Decimal("0.00")), ("our_number", "123456789"), ("pix_key", "x@e.com"),
+])
+def test_caixa_boleto_cancellation_rejects_invalid_identity_and_qr(remittance, boleto, field, value):
+    result = cancel_boleto(replace(remittance, payments=(replace(boleto, **{field: value}),)))
+    assert result.content is None and result.errors[0].field == field
+
+
+def test_caixa_boleto_cancellation_validates_duplicate_keys_and_mixed_forms(remittance, boleto):
+    for second, field in [(replace(boleto, payer_reference="000028"), "payer_reference"),
+                          (replace(boleto, payer_reference="29", barcode="341" + boleto.barcode[3:]), "barcode"),
+                          (remittance.payments[0], "payments")]:
+        result = cancel_boleto(replace(remittance, payments=(boleto, second)))
+        assert result.content is None and result.errors[0].field == field
+    assert not cancel_boleto(replace(remittance, payments=(boleto, replace(boleto, payment_date=date(2026, 12, 16))))).errors
+    assert cancel_boleto(remittance).errors[0].field == "payments"
+
+
+def test_caixa_boleto_cancellation_requires_original_agreement_and_new_nsa(remittance, boleto):
+    source = replace(remittance, payments=(boleto,))
+    assert cancel_boleto(source, agreement="001234010097").errors[0].field == "original_agreement_code"
+    assert cancel_boleto(source, last_sequence=7).errors[0].field == "sequence"
+
+
 def test_external_beneficiary_can_have_no_account_check_digit(remittance):
     payment = external(remittance.payments[0], "TED")
     beneficiary = payment.beneficiary
