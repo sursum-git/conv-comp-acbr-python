@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -120,3 +120,80 @@ def test_rejects_bb_origin_and_unsupported_test_mode(remittance):
         result = generate(invalid)
         assert result.content is None
         assert result.errors[0].field == field
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        "2379" + "1" * 40, "Indústria Azul", date(2026, 12, 20), Decimal("18.50"),
+        Decimal("2.00"), Decimal("0.35"), date(2026, 12, 16), Decimal("16.85"), "ref-a",
+        "brA-123", IdentifiedParty("Pagador", "01234567000189"), IdentifiedParty("Beneficiário", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("issuer,form", [("237", "30"), ("341", "31")])
+def test_boleto_writes_j_and_j52_with_bradesco_headers_and_totals(remittance, boleto, issuer, form):
+    first = replace(boleto, barcode=issuer + boleto.barcode[3:])
+    second = replace(first, payer_reference="ref-b", our_number="", sacador_avalista=IdentifiedParty("João", "12345678901"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in records] == [240] * 8
+    header, batch, j1, j52, j2, j52b, subtotal, trailer = records
+    assert header[163:174] == "08901600   "
+    assert batch[:17] == "23700011C20" + form + "040 "
+    assert batch[222:] == " " * 18
+    assert j1[:91] == "2370001300001J000" + first.barcode + "INDUSTRIA AZUL".ljust(30)
+    assert j1[91:152] == "20122026" + "000000000001850000000000000200000000000000035" + "16122026"
+    assert j1[152:] == "000000000001685" + "0" * 15 + "REF-A".ljust(20) + "brA-123".ljust(20) + "09" + " " * 16
+    assert j52[:19] == "2370001300002J 0052"
+    assert j52[19:131] == "2001234567000189" + "PAGADOR".ljust(40) + "1000001234567890" + "BENEFICIARIO".ljust(40)
+    assert j52[131:] == "0" * 16 + " " * 93
+    assert j2[8:14] == "00003J" and j2[202:222] == " " * 20
+    assert j52b[8:19] == "00004J 0052"
+    assert j52b[131:] == "1000012345678901" + "JOAO".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000003370"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("key,txid", [
+    ("chave@example.com", None), ("loja/setor@example.com", None), ("+5511999999999", None),
+    ("01234567890", None), ("123e4567-e89b-12d3-a456-426655440000", None),
+    ("pix.example.com/cob/123", "TxId45"),
+])
+def test_qr_has_pix_header_and_j52_pix(remittance, boleto, key, txid):
+    pix = replace(boleto, pix_key=key, pix_txid=txid)
+    result = generate(replace(remittance, payments=(pix,)))
+    assert result.errors == ()
+    header, batch, j, j52, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert header[171:174] == "PIX" and batch[9:16] == "2047040" and batch[222:224] == "01"
+    assert j[8:17] == "00001J000" and j52[8:19] == "00002J 0052"
+    assert j52[131:] == key.ljust(79) + (txid or "").ljust(30)
+    assert subtotal[17:41] == "000004000000000000001685" and trailer[23:29] == "000006"
+
+
+@pytest.mark.parametrize("invalid,field", [
+    ({"pix_txid": "SEMCHAVE"}, "pix_key"), ({"pix_key": "k" * 80}, "pix_key"),
+    ({"pix_key": "pix.example.com/cobranca"}, "pix_txid"),
+    ({"pix_key": "pix.example.com"}, "pix_txid"),
+    ({"pix_key": "k@example.com", "pix_txid": "A" * 31}, "pix_txid"),
+    ({"pix_key": "k@example.com", "sacador_avalista": IdentifiedParty("Terceiro", "12345678901")}, "sacador_avalista"),
+    ({"barcode": "2370" + "0" * 40}, "barcode"), ({"barcode": "3419" + "1" * 40}, "barcode"),
+    ({"pix_key": "k@example.com"}, "barcode"), ({"payment_amount": Decimal("-1")}, "payment_amount"),
+])
+def test_invalid_or_mixed_boleto_is_atomic(remittance, boleto, invalid, field):
+    second = replace(boleto, payer_reference="REF-b", **invalid)
+    result = generate(replace(remittance, payments=(boleto, second)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == (field, "REF-b")
+
+
+@pytest.mark.parametrize("boleto_first", [False, True])
+def test_mixed_account_boleto_is_atomic(remittance, boleto, boleto_first):
+    account, = remittance.payments
+    payments = (boleto, account) if boleto_first else (account, boleto)
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == (
+        "payments", account.reference if boleto_first else boleto.payer_reference,
+    )

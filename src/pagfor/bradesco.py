@@ -1,13 +1,23 @@
-"""Remessa Bradesco Multipag CNAB 240, arquivo 089 e lote 045."""
+"""Remessa Bradesco Multipag CNAB 240, arquivo 089 e lotes 045 ou 040."""
 
 from datetime import datetime
+import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
+from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
+
+
+# Formatos das chaves DICT usadas no QR estático (CPF, CNPJ, telefone, EVP e e-mail).
+_STATIC_KEY = re.compile(
+    r"[0-9]{11}|[A-Z0-9]{12}[0-9]{2}|\+[1-9][0-9]{1,14}|"
+    r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}|"
+    r"[^\s@:]+@[a-zA-Z0-9.-]+"
+)
 
 
 def _company_fields(company: Company) -> str:
@@ -51,6 +61,27 @@ def _segments(payment: AccountPayment, index: int) -> tuple[str, str, int, str]:
     return detail, identification, cents, method
 
 
+def _our_number(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _identifier(value, width, field)
+
+
+def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    if payment.pix_key is None and payment.pix_txid is None:
+        return _conventional_boleto(
+            payment, sequence, "237", payer_reference_formatter=_text,
+            our_number_formatter=_our_number, j52_movement="00",
+        )
+    if payment.sacador_avalista is not None:
+        raise _InvalidField("sacador_avalista", "A identificação do sacador ocupa o mesmo campo da chave Pix.")
+    # O G102 permite omitir o TXID do QR estático. O QR dinâmico contém a URL da cobrança.
+    key = payment.pix_key
+    static_key = isinstance(key, str) and _STATIC_KEY.fullmatch(key) is not None
+    records, cents = _boleto_segments(
+        payment, sequence, "237", our_number_formatter=_our_number, optional_txid=static_key,
+    )
+    return records, "47", cents
+
+
 def _build(remittance: PaymentRemittance) -> bytes:
     if remittance.test_mode is not False:
         raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
@@ -60,37 +91,54 @@ def _build(remittance: PaymentRemittance) -> bytes:
         raise _InvalidField("generated_at", "Data e hora da geração obrigatórias.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe uma tupla com 1 a 49999 pagamentos em conta.")
+        raise _InvalidField("payments", "Informe uma tupla com 1 a 49999 pagamentos.")
     company = _company_fields(remittance.company)
+    details = []
+    batch_method = None
+    first = payments[0]
+    total = 0
+    for payment in payments:
+        reference = None
+        try:
+            if isinstance(payment, AccountPayment):
+                reference = payment.reference
+                if not isinstance(first, AccountPayment):
+                    raise _InvalidField("payments", "Separe pagamentos em conta e boletos em lotes distintos.")
+                a, b, cents, method = _segments(payment, len(details) + 1)
+                records = (a, b)
+                if payment.transfer_method != first.transfer_method:
+                    raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
+            elif isinstance(payment, BoletoPayment):
+                reference = payment.payer_reference
+                if not isinstance(first, BoletoPayment):
+                    raise _InvalidField("payments", "Separe pagamentos em conta e boletos em lotes distintos.")
+                records, method, cents = _bradesco_boleto(payment, len(details) + 1)
+                if batch_method is not None and method != batch_method:
+                    raise _InvalidField("barcode", "Separe os títulos próprios, de outros bancos e Pix em lotes distintos.")
+            else:
+                raise _InvalidField("payments", "Informe um pagamento em conta ou boleto.")
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend(records)
+        batch_method = method
+        total += cents
+    pix = batch_method == "47"
+    account_batch = isinstance(first, AccountPayment)
     header = _record(
         "23700000", " " * 9, company, "BANCO BRADESCO S.A".ljust(30), " " * 10,
         "1", _date_field(remittance.generated_at, "generated_at"), remittance.generated_at.strftime("%H%M%S"),
-        f"{remittance.sequence:06d}", "089", "01600", " " * 69,
+        f"{remittance.sequence:06d}", "089", "01600", "PIX" if pix else "   ", " " * 66,
     )
-
-    details = []
-    total = 0
-    for payment in payments:
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote Bradesco aceita somente pagamentos em conta.")
-        try:
-            detail, identification, cents, method = _segments(payment, len(details) + 1)
-            if details and payment.transfer_method != payments[0].transfer_method:
-                raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
-        except _InvalidField as error:
-            error.reference = payment.reference
-            raise
-        details.extend((detail, identification))
-        total += cents
     batch = _record(
-        "23700011C20", method, "045 ", company, " " * 70, "00000", " " * 35,
-        "0" * 8, " " * 2, "01", " " * 16,
+        "23700011C20", batch_method, "045 " if account_batch else "040 ", company, " " * 70, "00000", " " * 35,
+        "0" * 8, " " * 2, "01" if pix or account_batch else "  ", " " * 16,
     )
     return _finish_transfer_file("237", header, batch, details, total)
 
 
 class BradescoPagForGenerator:
-    """Gera um lote de transferências de uma conta Bradesco em segmentos A e B."""
+    """Gera um lote Multipag de pagamentos em conta, boletos ou cobranças Pix QR."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

@@ -50,13 +50,22 @@ No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de
 
 ## PagFor Bradesco
 
-O suporte parcial ao Bradesco Multipag cobre remessas CNAB 240 de crédito em conta, com segmentos A e B por pagamento, leiaute `089` no arquivo e `045` no lote. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e um lote de `AccountPayment` da mesma modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`.
+O Bradesco Multipag gera um arquivo CNAB 240 no leiaute `089`. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e pagamentos de uma única modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`. Para pagamentos em conta, use `AccountPayment`. O lote usa a versão `045` e contém os segmentos A e B.
 
 | Modalidade | Dados do `AccountPayment` |
 | --- | --- |
 | Crédito interno | Destino Bradesco (`237`) e `clearing_house_code="000"`. Omita `transfer_method` e `transfer_code`. |
 | TED | Destino em outro banco, `transfer_method="TED"`, `clearing_house_code="018"` e `transfer_code` com cinco dígitos. |
 | DOC | Destino em outro banco, `transfer_method="DOC"`, `clearing_house_code="700"` e `transfer_code` com dois dígitos. |
+
+Para boletos, use `BoletoPayment` em um lote do serviço `20`, versão `040`. O gerador grava J e J52 por pagamento. Para boletos em reais, a forma é `30` quando o código de barras começa por `237` e `31` para outros bancos. Informe os 44 dígitos do código de barras, o pagador e o beneficiário. O campo opcional `sacador_avalista` aceita um `IdentifiedParty`. Use `our_number=""` para deixar o campo bancário em branco.
+
+Para um pagamento de boleto por QR Code, informe em `pix_key` a chave estática ou a URL da cobrança dinâmica (até 79 posições). Informe `pix_txid` na cobrança dinâmica (até 30 posições). O TXID é opcional no QR estático. O gerador usa a forma `47`, identifica o arquivo com `PIX` e grava os dados do QR nas posições 132–240 do J52. Envie essa modalidade em arquivo próprio. [Manual Multipag Bradesco, páginas 24–27 e campo G102](https://wspf.banco.bradesco/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=24)
+
+```bash
+python examples/generate_pagfor_bradesco.py --boleto boletos_bradesco.rem
+python examples/generate_pagfor_bradesco.py --pix pix_bradesco.rem
+```
 
 Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no campo `test_mode`. Combine o procedimento de teste com o Bradesco para o convênio que será usado.
 
