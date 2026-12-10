@@ -411,6 +411,8 @@ Para pagar boletos em reais, informe o código de barras de 44 dígitos, o pagad
 
 A arrecadação com código de barras (`ConcessionPayment`, segmento O) está pendente. A Nexxera lista o segmento O para o banco `136`. A especificação de integração da Unimed Lavras associa o pagamento de tributos ao serviço `22` e à forma `11`. Ela descreve um cabeçalho de lote `046` com indicador de débito `01`, mas remete a outra página para o cabeçalho específico de tributos. O ACBr grava `042` e deixa as posições 223–224 em branco em todos os lotes da Unicred. Para habilitar o segmento O, falta confirmar esses campos no leiaute de pagamentos da cooperativa ou em uma remessa aceita com dados anonimizados. [Tabela de integração Nexxera, página 122](https://documentacao.senior.com.br/gestaoempresarialerp/5.10.4/integracoes/van-bancaria/layoutpadraonexxera-pagamento-pix-clientes-parceiros-erp-v1.7.pdf#page=122) · [Especificação EDI Unimed Lavras, seções 5.1 e 5.3](https://pt.scribd.com/document/694772019/Analise-de-Negocios-Requisito-4654338) · [Cabeçalho Unicred no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.UnicredCooperativa.GravarTxtRemessa.pas#L122-L163)
 
+O Pix por chave (`PixTransferPayment`) aguarda confirmação da versão do lote e dos campos do segmento B para as iniciações 01–04. [Divergências entre o escritor Delphi e as referências de integração](docs/pagfor-cobertura.md#transferência-pix-por-chave-na-unicred)
+
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem`. Para o exemplo de boleto, execute `python examples/generate_pagfor_unicred_cooperativa.py --boleto boletos.rem`.
 
 ## PagFor Banco Inter

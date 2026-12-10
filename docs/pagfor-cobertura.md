@@ -27,7 +27,7 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 | [085 CECRED/Ailos](../tests/test_pagfor_cecred.py) | I | I | I com `dda=True` | H | H |
 | [104 Caixa](../tests/test_pagfor_caixa.py) | I | I | — | — | I 22/11 |
 | [133 Cresol](../tests/test_pagfor_cresol.py) | I | I | H | — | H |
-| [136 Unicred Cooperativa](../tests/test_pagfor_unicred_cooperativa.py) | I | I | H | — | H |
+| [136 Unicred Cooperativa](../tests/test_pagfor_unicred_cooperativa.py) | I conta · H Pix por chave | I | H | — | H |
 | [237 Bradesco](../tests/test_pagfor_bradesco.py) | I conta · H Pix por chave | I | H | I estático/dinâmico, 47 | I 22/11 |
 | [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
 | [341 Itaú](../tests/test_pagfor_itau.py) | I, inclui Pix por chave 45 | I | — | I estático/dinâmico, 47 | I 20/13 |
@@ -44,6 +44,12 @@ No Banrisul, o lote de fornecedores 20/45 usa a câmara 009 ou, com ISPB, 888. N
 O Santander gera a forma 45 com os dados bancários do favorecido em A e a chave em 128–226 de B. Para chave CPF/CNPJ, o número também é informado em 19–32. O adaptador usa 68–127 para a mensagem e mantém 33–67 em branco. O manual reserva o TXID desse segmento para QR e indica C para conta de pagamento. [Manual Santander v11.7, notas G032–G035](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=48) · [Escritor A/B Santander](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Santander.GravarTxtRemessa.pas#L205-L295)
 
 No Sicredi, a transferência Pix usa a forma 45 com sequencial próprio para cada A e B. A identificação 03 utiliza a inscrição em B (18–32) e deixa a chave em branco nas posições 128–226. Telefone, e-mail e chave aleatória usam o campo da chave. A forma de iniciação 05 por dados bancários permanece pendente e requer outro leiaute de B. [Guia Sicredi, seção 5.5](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Escritor A/B Sicredi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L219-L345)
+
+### Transferência Pix por chave na Unicred
+
+O escritor Delphi usa a versão de lote `042`; em B grava o tipo de chave em 15–16, um espaço em 17, TXID em 33–62, mensagem em 63–127 e chave em 128–226. O cabeçalho recebe a informação 1 (103–142) e A recebe a informação 2 (178–217) prontas do chamador. [Cabeçalho Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.UnicredCooperativa.GravarTxtRemessa.pas#L122-L163) · [Segmentos A/B Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.UnicredCooperativa.GravarTxtRemessa.pas#L208-L329)
+
+A especificação de integração da Unimed Lavras indica serviço/forma `20/45`, câmara `009` e versão de lote `046`. Ela cita os tipos de chave 1–4, define a informação 10 em 33–67 de B e coloca o CPF/CNPJ em 128–226 para o tipo 3. O guia de Pix atribuído à Unicred em uma publicação de terceiro descreve a forma 45 com iniciação `005` em três posições. Esse exemplo cobre dados bancários. Para habilitar a transferência por chave, falta o leiaute do convênio ou uma remessa aceita e anonimizada que confirme a versão do lote, o preenchimento das informações 1 e 2 e os campos de B para iniciações por chave, inclusive o alinhamento do código, o TXID, a mensagem e o CPF/CNPJ. [Especificação EDI Unimed Lavras, seção 5.1](https://pt.scribd.com/document/694772019/Analise-de-Negocios-Requisito-4654338) · [Guia reproduzido de Pix Unicred, seções 1.1–1.3](https://pt.scribd.com/document/1069441894/Febraban310723-1011-PIX-UNICRED)
 
 ### Transferência Pix por chave no Bradesco
 
