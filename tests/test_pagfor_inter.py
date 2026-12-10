@@ -44,6 +44,7 @@ PIX = pagfor.PixTransferPayment(IdentifiedParty("João", "01234567890"), DAY, De
 @pytest.mark.parametrize("key,document,code,address", [
     ("+14155552671", "01234567890", "01", "+14155552671"),
     ("Caixa@Exemplo.com", "01234567890", "02", "caixa@exemplo.com"),
+    ("Caixa+NF.123@Exemplo.com", "01234567890", "02", "caixa+nf.123@exemplo.com"),
     ("01234567890", "01234567890", "03", ""),
     ("12ABC34501DE35", "12ABC34501DE35", "03", ""),
     ("AABBCCDD-1122-3344-5566-778899AABBCC", "12345678000195", "04", "aabbccdd-1122-3344-5566-778899aabbcc"),
@@ -83,6 +84,23 @@ def test_pix_invalid_second_payment(field, value):
     result = generate(pix_remittance(PIX, second))
     expected = "tax_id" if field == "beneficiary" else field
     assert result.content is None and [(e.field, e.reference) for e in result.errors] == [(expected, "invalido")]
+
+
+@pytest.mark.parametrize("field", ["reference", "pix_txid"])
+@pytest.mark.parametrize("value", ["NF?123", "NF#123", "NFÁ123"])
+def test_inter_pix_rejects_special_characters_in_free_identifiers(field, value):
+    invalid = replace(PIX, **{field: value})
+    result = generate(pix_remittance(PIX, invalid))
+    assert result.content is None
+    assert [(e.field, e.reference) for e in result.errors] == [(field, invalid.reference)]
+
+
+def test_inter_pix_allows_spaces_between_words_in_free_identifiers():
+    payment = replace(PIX, reference="Pedido 42", pix_txid="Nota XYZ 9")
+    result = generate(pix_remittance(payment))
+    assert result.errors == ()
+    a, b = result.content.split(b"\r\n")[2:4]
+    assert a[73:93] == b"Pedido 42".ljust(20) and b[32:67] == b"Nota XYZ 9".ljust(35)
 
 
 @pytest.mark.parametrize("changes,field", [

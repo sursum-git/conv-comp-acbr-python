@@ -46,6 +46,9 @@ def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str
         raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
     if payment.message != "":
         raise _InvalidField("message", "O Inter reserva o campo da mensagem em branco.")
+    for field, value in (("reference", payment.reference), ("pix_txid", payment.pix_txid)):
+        if isinstance(value, str) and re.search(r"[^A-Za-z0-9 ]", value):
+            raise _InvalidField(field, "Informe apenas letras ASCII, dígitos e espaços na remessa Pix Inter.")
     registration = _pix_registration(payment.beneficiary.tax_id)
     reference = " " * 20 if payment.reference == "" else _identifier(payment.reference, 20, "reference")
     cents = _cents(payment.amount)
