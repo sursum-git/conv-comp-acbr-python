@@ -9,7 +9,8 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment,
-    DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, PagForGenerator, PaymentRemittance,
+    DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    PagForGenerator, PaymentRemittance,
 )
 
 
@@ -1133,3 +1134,96 @@ def test_dpvat_requires_exclusive_batch(remittance, dpvat, request, other_kind, 
     (error,) = result.errors
     assert (error.code, error.field, error.reference) == ("invalid_field", "payments", dpvat.payer_reference)
     assert "DPVAT" in error.message
+
+
+@pytest.fixture
+def licensing():
+    return LicensingPayment(
+        revenue_code="1234", taxpayer_tax_id="01234567890", taxpayer_name="João da Silva",
+        exercise="2026", renavam="12345678", state="ce", municipality="1234", plate="abc1d23",
+        withdrawal_option="2", new_renavam="123456789", amount=Decimal("43.21"),
+        payment_date=date(2026, 12, 8), payer_reference="lic-01", our_number="num-01",
+    )
+
+
+def test_licensing_layout_puts_withdrawal_option_before_new_renavam(remittance, licensing):
+    result = PagForGenerator().generate(replace(remittance, payments=(licensing,)))
+    assert result.errors == ()
+    assert result.warnings == ()
+    assert result.content.isascii()
+    *lines, terminator = result.content.split(b"\r\n")
+    assert terminator == b""
+    assert [len(line) for line in lines] == [240] * 5
+    assert [line[7:8] for line in lines] == [b"0", b"1", b"3", b"5", b"9"]
+    _, batch, detail, subtotal, trailer = lines
+    assert batch[:17] == b"00100011C9826003 "
+    assert detail[:17] == b"0010001300001N000"
+    assert detail[17:37] == b"LIC-01".ljust(20)
+    assert detail[37:57] == b"NUM-01".ljust(20)
+    assert detail[57:87] == b"JOAO DA SILVA".ljust(30)
+    assert detail[87:95] == b"08122026"
+    assert detail[95:110] == b"000000000004321"
+    assert detail[110:116] == b"001234"
+    assert detail[116:132] == b"0200001234567890"
+    assert detail[132:134] == b"26"
+    assert detail[134:138] == b"2026"
+    assert detail[138:147] == b"012345678"
+    assert detail[147:149] == b"CE"
+    assert detail[149:154] == b"01234"
+    assert detail[154:161] == b"ABC1D23"
+    assert detail[161:175] == b"52000123456789"
+    assert detail[175:230] == b" " * 55
+    assert detail[230:240] == b"0" * 10
+    assert subtotal[17:41] == b"000003000000000000004321"
+    assert trailer[17:29] == b"000001000005"
+
+
+def test_two_licensing_payments_keep_cnpj_and_total_exact_cents(remittance, licensing):
+    second = replace(
+        licensing, taxpayer_tax_id="01234567000189", payer_reference="lic-02", amount=Decimal("56.80"),
+        renavam="987654321", withdrawal_option="1", new_renavam="123456789012",
+    )
+    with localcontext() as context:
+        context.prec = 3
+        result = PagForGenerator().generate(replace(remittance, payments=(licensing, second)))
+    assert result.errors == ()
+    _, _, first_detail, second_detail, subtotal, trailer = result.content.splitlines()
+    assert first_detail[8:17] == b"00001N000"
+    assert second_detail[8:17] == b"00002N000"
+    assert second_detail[95:110] == b"000000000005680"
+    assert second_detail[116:132] == b"0101234567000189"
+    assert second_detail[138:147] == b"987654321"
+    assert second_detail[161:175] == b"51123456789012"
+    assert subtotal[17:41] == b"000004000000000000010001"
+    assert trailer[17:29] == b"000001000006"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("revenue_code", "12X4"), ("taxpayer_tax_id", "012.345.678-90"), ("taxpayer_name", ""),
+    ("exercise", "202"), ("renavam", "1234567890"), ("state", "CEA"), ("municipality", "1234A"),
+    ("plate", "ABC-1234"), ("withdrawal_option", ""), ("withdrawal_option", " "),
+    ("withdrawal_option", "12"), ("withdrawal_option", "\n"), ("withdrawal_option", "🚗"),
+    ("withdrawal_option", 2), ("new_renavam", "1234567890123"), ("new_renavam", "12345678901A"),
+    ("amount", Decimal("0")), ("amount", Decimal("1.001")), ("payment_date", "08122026"),
+    ("our_number", "x" * 21),
+])
+def test_invalid_licensing_diagnoses_field_without_partial_content(remittance, licensing, field, value):
+    invalid = replace(licensing, payer_reference="lic-invalido", **{field: value})
+    assert_error(replace(remittance, payments=(licensing, invalid)), field, invalid.payer_reference)
+
+
+def test_licensing_batch_total_must_fit_trailer(remittance, licensing):
+    payment = replace(licensing, amount=Decimal("9999999999999.99"))
+    assert_error(replace(remittance, payments=(payment,) * 1001), "total")
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "darf", "darf_simples", "darj", "gps", "gare_sp", "ipva", "dpvat"])
+@pytest.mark.parametrize("licensing_first", [True, False])
+def test_licensing_requires_exclusive_batch(remittance, licensing, request, other_kind, licensing_first):
+    other = remittance.payments[0] if other_kind == "account" else request.getfixturevalue(other_kind)
+    payments = (licensing, other) if licensing_first else (other, licensing)
+    result = PagForGenerator().generate(replace(remittance, payments=payments))
+    assert result.content is None
+    (error,) = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", licensing.payer_reference)
+    assert "licenciamento" in error.message

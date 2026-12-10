@@ -16,6 +16,7 @@ from .models import (
     GpsPayment,
     IdentifiedParty,
     IpvaPayment,
+    LicensingPayment,
     PaymentRemittance,
 )
 
@@ -35,6 +36,7 @@ __all__ = [
     "GpsPayment",
     "IdentifiedParty",
     "IpvaPayment",
+    "LicensingPayment",
     "PagForGenerator",
     "PaymentRemittance",
 ]

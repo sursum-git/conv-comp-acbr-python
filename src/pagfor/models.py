@@ -204,6 +204,26 @@ class DpvatPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class LicensingPayment:
+    """Pagamento de licenciamento com os dados informados pelo chamador."""
+
+    revenue_code: str
+    taxpayer_tax_id: str
+    taxpayer_name: str
+    exercise: str
+    renavam: str
+    state: str
+    municipality: str
+    plate: str
+    withdrawal_option: str
+    new_renavam: str
+    amount: Decimal
+    payment_date: date
+    payer_reference: str
+    our_number: str
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentRemittance:
     """Remessa com um lote de pagamentos em ordem de geração."""
 
@@ -219,7 +239,8 @@ class PaymentRemittance:
         | DpvatPayment
         | GareSpPayment
         | GpsPayment
-        | IpvaPayment,
+        | IpvaPayment
+        | LicensingPayment,
         ...,
     ]
     test_mode: bool = False

@@ -7,7 +7,8 @@ from unicodedata import combining, normalize
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment,
-    DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, PaymentRemittance,
+    DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    PaymentRemittance,
 )
 
 
@@ -344,12 +345,15 @@ def _darj_segment(payment: DarjPayment, index: int) -> tuple[str, int]:
 
 
 def _vehicle_tax_segment(
-    payment: IpvaPayment | DpvatPayment, index: int, form: str,
+    payment: IpvaPayment | DpvatPayment | LicensingPayment, index: int, form: str,
 ) -> tuple[str, int]:
     revenue = _digits(payment.revenue_code, 6, "revenue_code")
     document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
     document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     cents = _cents(payment.amount)
+    withdrawal_option = (
+        _text(payment.withdrawal_option, 1, "withdrawal_option") if isinstance(payment, LicensingPayment) else ""
+    )
     detail = _record(
         "00100013", f"{index:05d}", "N000",
         _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"),
@@ -359,9 +363,9 @@ def _vehicle_tax_segment(
         _digits(payment.renavam, 9, "renavam"), _text(payment.state, 2, "state"),
         _digits(payment.municipality, 5, "municipality"), _text(payment.plate, 7, "plate"),
         _text(payment.payment_option, 1, "payment_option") if isinstance(payment, IpvaPayment) else "5",
-        _digits(payment.new_renavam, 12, "new_renavam"),
+        withdrawal_option, _digits(payment.new_renavam, 12, "new_renavam"),
         # A posição 230 completa a reserva antes das ocorrências nas posições 231 a 240.
-        " " * 55, " ", "0" * 10,
+        " " * (55 - len(withdrawal_option)), " ", "0" * 10,
     )
     return detail, cents
 
@@ -396,6 +400,8 @@ def _build(remittance: PaymentRemittance) -> bytes:
         batch_type, batch_service, batch_method = DpvatPayment, "98", "27"
     elif isinstance(first_payment, IpvaPayment):
         batch_type, batch_service, batch_method = IpvaPayment, "98", "25"
+    elif isinstance(first_payment, LicensingPayment):
+        batch_type, batch_service, batch_method = LicensingPayment, "98", "26"
     elif isinstance(first_payment, GpsPayment):
         batch_type, batch_service, batch_method = GpsPayment, "98", "17"
     elif isinstance(first_payment, GareSpPayment):
@@ -408,12 +414,16 @@ def _build(remittance: PaymentRemittance) -> bytes:
         if not isinstance(
             payment,
             (AccountPayment, BoletoPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
-             GareSpPayment, GpsPayment, IpvaPayment),
+             GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment),
         ):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
         reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
             if not isinstance(payment, batch_type):
+                if batch_type is LicensingPayment or isinstance(payment, LicensingPayment):
+                    if isinstance(first_payment, LicensingPayment):
+                        reference = first_payment.payer_reference
+                    raise _InvalidField("payments", "Guias de licenciamento exigem um lote exclusivo.")
                 if batch_type is DpvatPayment or isinstance(payment, DpvatPayment):
                     if isinstance(first_payment, DpvatPayment):
                         reference = first_payment.payer_reference
@@ -447,7 +457,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
             elif isinstance(payment, DarjPayment):
                 detail, cents = _darj_segment(payment, index)
                 details.append(detail)
-            elif isinstance(payment, (IpvaPayment, DpvatPayment)):
+            elif isinstance(payment, (IpvaPayment, DpvatPayment, LicensingPayment)):
                 detail, cents = _vehicle_tax_segment(payment, index, batch_method)
                 details.append(detail)
             elif isinstance(payment, GpsPayment):

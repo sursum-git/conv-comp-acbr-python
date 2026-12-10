@@ -386,3 +386,33 @@ def test_public_dpvat_payment_model_is_accepted_in_remittance(remittance):
     assert not hasattr(guide, "payment_option")
     with pytest.raises(FrozenInstanceError):
         guide.amount = Decimal("100.00")
+
+
+def test_public_licensing_payment_model_is_accepted_in_remittance(remittance):
+    assert "LicensingPayment" in pagfor.__all__
+    payment = pagfor.LicensingPayment(
+        revenue_code="012345",
+        taxpayer_tax_id="01234567890",
+        taxpayer_name="João da Silva",
+        exercise="2026",
+        renavam="012345678",
+        state="CE",
+        municipality="01234",
+        plate="ABC1D23",
+        withdrawal_option="2",
+        new_renavam="000123456789",
+        amount=Decimal("123.45"),
+        payment_date=date(2026, 12, 8),
+        payer_reference="LIC-01",
+        our_number="01",
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert pagfor.LicensingPayment in get_args(payment_types)
+    (guide,) = replace(remittance, payments=(payment,)).payments
+    assert guide is payment
+    assert guide.withdrawal_option == "2"
+    assert not hasattr(guide, "__dict__")
+    assert not hasattr(guide, "payment_option")
+    with pytest.raises(FrozenInstanceError):
+        guide.withdrawal_option = "1"
