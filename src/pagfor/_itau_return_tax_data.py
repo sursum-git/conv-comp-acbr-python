@@ -113,5 +113,5 @@ def _tax_data(row: str, form: str) -> _Guide:
         valid = (valid and _positive(row[53:58]) and row[65] in "12345678" and _read_date(row[108:116]) is not None
                  and (row[65] != "2" or (discount == 0 and row[51:53] == "SP")))
     else:
-        valid = valid and discount == 0
+        valid = valid and row[65] == "0" and discount == 0
     return _Guide(document, None, _read_date(row[116:124]), (principal, discount, Decimal(0), paid), valid)

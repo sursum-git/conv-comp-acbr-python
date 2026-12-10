@@ -65,6 +65,16 @@ def test_boleto_invoice_exposes_its_own_occurrences(codes, settled):
     assert p.invoices[0].occurrences == ((codes,) if codes else ()) and p.is_settled == settled
 
 
+@pytest.mark.parametrize("j_type,b_type", [("1", "2"), ("2", "1")])
+def test_beneficiary_with_same_digits_but_different_registration_type_is_manual(j_type, b_type):
+    supplement = change(j52(), 76, j_type)
+    receiver = change(b(), 18, b_type + "00001234567890")
+    item = parse_itau_boleto_return(file(batch(j(), supplement, receiver)), production=True).batches[0].payments[0]
+    assert item.j52.beneficiary.registration_type == j_type
+    assert item.beneficiary_information.registration_type == b_type
+    assert not item.is_settled
+
+
 def test_qr_and_missing_conventional_identity_preserve_raw_information():
     qr = change(j52(), 132, "Caixa@exemplo.com".ljust(77) + "AaZ".ljust(32))
     item = parse_itau_boleto_return(file(batch(j("0" * 44), qr, form="47")), production=True).batches[0].payments[0]
@@ -90,6 +100,16 @@ def test_vehicle_return_compares_the_two_renavam_copies(form, subtype):
     line = change(line, 43, "987654321")
     p = parse_itau_tax_return(file(batch(line, form=form, totals=totals)), production=True).batches[0].payments[0]
     assert not p.is_settled
+
+
+@pytest.mark.parametrize("option", ["8", "X"])
+def test_dpvat_with_incompatible_payment_option_preserves_guide_for_review(option):
+    line = n("08", "    2123456780001952026123456789SP12345ABC1D23" + option
+             + money(12345, 0, 12345) + "1112202610122026" + " " * 29 + "012345678901Empresa")
+    item = parse_itau_tax_return(file(batch(line, form="27", totals=(12345, 0, 0, 12345))),
+                                 production=True).batches[0].payments[0]
+    assert item.raw_tax_data == line[17:195].decode() and item.payment_amount == Decimal("123.45")
+    assert not item.is_settled
 
 
 @pytest.mark.parametrize("barcode,confirmed", [

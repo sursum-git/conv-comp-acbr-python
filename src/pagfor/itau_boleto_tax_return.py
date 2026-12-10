@@ -162,6 +162,8 @@ def _boleto(rows: list[str], sequence: int, form: str, production: bool, generat
     beneficiary, invoices, auth, settled = _read_complements(
         rows[start:], sequence, "", document, payer, ours, paid, eligible, invoice_occurrences=True,
     )
+    if supplement is not None and beneficiary is not None:
+        settled = settled and supplement.beneficiary.registration_type == beneficiary.registration_type
     return ItauBoletoReturnPayment(
         sequence=sequence, movement=row[14:17], payer_reference=payer, our_number=ours, payment_date=day,
         payment_amount=paid, occurrences=_occurrences(row), barcode=barcode, beneficiary_name=row[61:91].rstrip(" "),
