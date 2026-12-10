@@ -28,7 +28,7 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 
 | Banco | A/B | J e J52 | J53 | Pix no J52 | O |
 | --- | --- | --- | --- | --- | --- |
-| [001 Banco do Brasil](../tests/test_pagfor_banco_do_brasil.py) | I A · P B | I outros bancos, 31 | — | I chave + TXID no boleto 31 | I 98/11, inclusão e exclusão |
+| [001 Banco do Brasil](../tests/test_pagfor_banco_do_brasil.py) | I A inclusão · H A exclusão · P B | I outros bancos, 31 | — | I chave + TXID no boleto 31 | I 98/11, inclusão e exclusão |
 | [033 Santander](../tests/test_pagfor_santander.py) | I, inclui Pix por chave 45 com conta | I | — | I estático/dinâmico, 47 | I 22/11 |
 | [041 Banrisul](../tests/test_pagfor_banrisul.py) | I, inclui Pix por chave 45 | I | — | — | I 22/11 |
 | [077 Inter](../tests/test_pagfor_inter.py) | I, inclui Pix por chave 45 (107/046) | I | H | I estático/dinâmico, 47 | I 20/11 |
@@ -105,6 +105,8 @@ O gerador Python do BB emite O isolado. Para FGTS, o manual do banco exclui o co
 O escritor BB chama a rotina W genérica após O. Essa rotina deixa em branco as posições de ocorrência e, no W informativo, produz 238 posições. O manual BB especifica 240 posições e dez zeros finais na remessa. Uma implementação precisa contar cada W como detalhe físico e somar o valor do pagamento apenas no O. [Escritor BB](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L710-L749) · [Escritor W genérico](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L974-L1020) · [Modelos Python](../src/pagfor/models.py)
 
 O BB gera inclusão e exclusão de agendamentos para boletos J/J52 de outros bancos (forma 31) e os tributos N1–N8 implementados. O número atribuído pelo banco ocupa 38–57 em N e 203–222 em J. O J52 conserva o sequencial físico próprio e a identificação `52`. A homologação de exclusões depende do convênio. [Manual BB, páginas 13–15](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=13) · [Escritor J/J52 em Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L371-L461)
+
+Para excluir crédito em conta, o BB define `999` nas posições 15–17 do A e pede brancos no Nosso Número em 135–154. O Seu Número em 74–79 identifica o documento no extrato do favorecido. As posições 80–85 identificam o documento do lote no extrato do pagador, e 86–93 são devolvidas sem tratamento. O escritor Delphi serializa movimento, instrução e as duas referências fornecidas pelo chamador. Falta uma instrução do convênio que indique a chave do agendamento ou um par de remessas de inclusão e exclusão com o retorno `BF` que confirme a correspondência. [Manual BB, campos 06–07, 16 e 21 do segmento A](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=9) · [Escritor Delphi BB, segmento A](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L250-L267) · [Ocorrência de exclusão BF](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=31)
 
 ## Ordem de implementação
 
