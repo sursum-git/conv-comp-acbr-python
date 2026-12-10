@@ -1,4 +1,4 @@
-"""Gera uma remessa Banrisul de crédito em conta ou boleto com dados fictícios."""
+"""Gera uma remessa Banrisul de crédito em conta, boleto ou arrecadação com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -7,14 +7,16 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, BanrisulPagForGenerator, Beneficiary, BoletoPayment,
-    Company, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_banrisul.rem"))
-    parser.add_argument("--boleto", action="store_true", help="Gerar um boleto de outro banco.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--boleto", action="store_true", help="Gerar um boleto de outro banco.")
+    modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("041", "1234", "0", "5378", "6"), "0142")
     day = date(2026, 12, 15)
@@ -23,6 +25,10 @@ def main() -> None:
         payment = BoletoPayment(
             "3419" + "0" * 40, beneficiary.name, day, Decimal("19.95"), Decimal("0"), Decimal("0"),
             day, Decimal("19.95"), "NF-100", "", IdentifiedParty(company.name, company.tax_id), beneficiary,
+        )
+    elif args.concessionaria:
+        payment = ConcessionPayment(
+            "8263" + "00000001995" + "0" * 29, "Companhia de Água", day, day, Decimal("19.95"), "AGUA-100",
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("041", "4321", "0", "321", "5"))

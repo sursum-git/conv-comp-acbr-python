@@ -21,6 +21,50 @@ def generate(remittance):
 
 
 @pytest.fixture
+def concession():
+    return pagfor.ConcessionPayment(
+        "8" + "1" * 43, "Água e Esgoto", date(2026, 12, 18), date(2026, 12, 15),
+        Decimal("12.50"), "Ref-123", "b-42",
+    )
+
+
+def test_concession_segment_and_physical_totals(remittance, concession):
+    second = replace(concession, payment_amount=Decimal("7.75"), our_number="")
+    result = generate(replace(remittance, payments=(concession, second)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in records] == [240] * 6
+    header, batch, first, last, subtotal, trailer = records
+    assert header[163:166] == "107"
+    assert batch[:17] == "04100011C2211107 "
+    assert first == (
+        "0410001300001O000" + concession.barcode + "AGUA E ESGOTO".ljust(30)
+        + "1812202615122026" + "000000000001250" + "Ref-123".ljust(20)
+        + "b-42".ljust(20) + " " * 78
+    )
+    assert last[8:14] == "00002O" and last[142:162] == " " * 20
+    assert subtotal[17:41] == "000004000000000000002025"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_concession_batch_limits_and_diagnostics(remittance, concession, boleto):
+    account = remittance.payments[0]
+    bad = replace(concession, barcode="1" * 44, payer_reference="bad")
+    for payments, field, reference in [
+        ((account, concession), "payments", concession.payer_reference),
+        ((concession, account), "payments", account.reference),
+        ((boleto, concession), "payments", concession.payer_reference),
+        ((concession, boleto), "payments", boleto.payer_reference),
+        ((concession, bad) + (concession,) * 99997, "barcode", "bad"),
+        ((concession,) * 100000, "payments", None),
+    ]:
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == (field, reference)
+
+
+@pytest.fixture
 def boleto():
     return BoletoPayment(
         "0419" + "1" * 40, "Loja Gaúcha", date(2026, 12, 18), Decimal("20.19"), Decimal("0.25"),

@@ -244,6 +244,8 @@ Para pagar boletos, passe um lote de `BoletoPayment` com código de barras de 44
 
 No Banrisul, o campo opcional `sacador_avalista` aceita um `IdentifiedParty` com nome e CPF ou CNPJ do emissor original. O J52 grava esses dados nas posições 132–187. Quando o campo é omitido, o documento fica zerado e o nome fica em branco. O escritor Banrisul do ACBr cobre o J52 convencional. O BanriPag documenta um leiaute separado para QR Code Pix. [Leiaute BanriPag, seções 4.1.1.4 a 4.1.1.4.2](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=20)
 
+Para incluir contas ou tributos com código de barras de arrecadação, passe um lote de `ConcessionPayment`. Informe o código de 44 dígitos iniciado por `8`, o nome da concessionária ou órgão público, as datas de vencimento e pagamento, o valor e a referência da empresa (`payer_reference`). Cada pagamento gera um segmento O com serviço `22` e forma `11`. As referências são alfanuméricas e o campo opcional `our_number` fica em branco quando omitido. Execute `python examples/generate_pagfor_banrisul.py --concessionaria arrecadacao.rem` com `PYTHONPATH=src` para gerar um exemplo. [Manual BanriPag, seções 4.1.1 e 4.1.1.8](https://pt.scribd.com/document/806738088/Banrisul-Contas-a-Pagar-Brr-Layout-Febraban-Cnab-240-Versao-14-06-24)
+
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta ou `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para gerar um exemplo de boleto.
 
 ## PagFor CECRED (Ailos)

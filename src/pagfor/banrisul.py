@@ -8,7 +8,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
 
 
 _BANK = "041"
@@ -80,23 +80,27 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(generated, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
-    if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    limit = 99999 if isinstance(payments[0], ConcessionPayment) else 49999
+    if len(payments) > limit:
+        raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
     header = _record(
         _BANK, "00000", " " * 9, company, "BANRISUL".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "10701600", " " * 69,
     )
-    details, batch_form, total = _account_or_boleto_details(payments, _segments, _boleto)
+    details, batch_form, total = _account_or_boleto_details(payments, _segments, _boleto, concession_bank=_BANK)
+    service = "22" if batch_form == "11" else "20"
     batch = _record(
-        _BANK, "00011C20", batch_form, "107 ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        _BANK, "00011C", service, batch_form, "107 ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
 class BanrisulPagForGenerator:
-    """Gera um lote Banrisul de pagamentos em conta ou boletos de fornecedores."""
+    """Gera um lote Banrisul de pagamentos em conta, boletos ou arrecadação com código de barras."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

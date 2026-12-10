@@ -1,7 +1,8 @@
 """Segmentos de cobrança J e J52 compartilhados por adaptadores CNAB 240."""
 
 from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _identifier, _record, _tax_id, _text
-from .models import AccountPayment, BoletoPayment, IdentifiedParty
+from ._cnab240_supplier import _concession_segment
+from .models import AccountPayment, BoletoPayment, ConcessionPayment, IdentifiedParty
 
 
 def _identified_party(party: IdentifiedParty, field: str) -> str:
@@ -77,8 +78,8 @@ def _conventional_boleto(
     return records, form, cents
 
 
-def _account_or_boleto_details(payments, account_segments, boleto_segments):
-    """Monta os pares A/B ou J/J52 de um lote de fornecedores homogêneo."""
+def _account_or_boleto_details(payments, account_segments, boleto_segments, *, concession_bank=None):
+    """Monta um lote homogêneo de conta, boleto ou arrecadação habilitada pelo banco."""
     first = payments[0]
     details = []
     batch_form = None
@@ -87,17 +88,23 @@ def _account_or_boleto_details(payments, account_segments, boleto_segments):
         sequence = len(details) + 1
         reference = None
         try:
-            if isinstance(payment, BoletoPayment) and boleto_segments is not None:
+            if isinstance(payment, ConcessionPayment) and concession_bank is not None:
+                reference = payment.payer_reference
+                if not isinstance(first, ConcessionPayment):
+                    raise _InvalidField("payments", "Separe a arrecadação em um lote próprio.")
+                detail, cents = _concession_segment(payment, sequence, concession_bank)
+                records, form = (detail,), "11"
+            elif isinstance(payment, BoletoPayment) and boleto_segments is not None:
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
-                    raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+                    raise _InvalidField("payments", "Separe os boletos em um lote próprio.")
                 records, form, cents = boleto_segments(payment, sequence)
                 if batch_form is not None and form != batch_form:
                     raise _InvalidField("barcode", "Separe as formas de lançamento em lotes distintos.")
             elif isinstance(payment, AccountPayment):
                 reference = payment.reference
                 if not isinstance(first, AccountPayment):
-                    raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+                    raise _InvalidField("payments", "Separe os pagamentos em conta em um lote próprio.")
                 a, b, form, cents = account_segments(payment, sequence)
                 records = (a, b)
                 if payment.transfer_method != first.transfer_method:
