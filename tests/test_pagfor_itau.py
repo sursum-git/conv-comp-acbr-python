@@ -4,7 +4,10 @@ from decimal import Decimal
 
 import pytest
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, ItauPagForGenerator, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, ItauPagForGenerator, PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -151,3 +154,105 @@ def test_same_holder_payment_is_outside_the_supplier_batch(remittance):
     result = generate(replace(remittance, payments=(invalid,)))
     assert result.content is None
     assert (result.errors[0].field, result.errors[0].reference) == ("tax_id", item.reference)
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        "34196166700000123451101234567880057123457000", "Ótica Sul", date(2026, 12, 20),
+        Decimal("123.45"), Decimal("1.50"), Decimal("0.75"), date(2026, 12, 19), Decimal("122.70"),
+        "nf-It01", "", IdentifiedParty("Comércio", "12345678000195"), IdentifiedParty("José", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("bank,form", [("341", "30"), ("237", "31")])
+def test_boleto_uses_itau_j_and_repeats_sequence_on_j52(remittance, boleto, bank, form):
+    boleto = replace(boleto, barcode=bank + boleto.barcode[3:])
+    second = replace(boleto, sacador_avalista=IdentifiedParty("Garantía", "11222333000181"))
+    result = generate(replace(remittance, payments=(boleto, second)))
+    assert result.errors == ()
+    *lines, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in lines] == [240] * 8
+    _, batch, j, j52, j2, j52b, subtotal, trailer = lines
+    assert batch[:17] == "34100011C20" + form + "030 "
+    assert j == ("3410001300001J000" + boleto.barcode + "OTICA SUL".ljust(30) + "20122026"
+                 + "000000000012345000000000000150000000000000075" + "19122026"
+                 + "000000000012270" + "0" * 15 + "nf-It01".ljust(20) + " " * 38)
+    assert j52 == ("3410001300001J00052" + "2" + "12345678000195".zfill(15) + "COMERCIO".ljust(40)
+                   + "1" + "01234567890".zfill(15) + "JOSE".ljust(40) + "0" * 16 + " " * 93)
+    assert j2[8:14] == "00002J"
+    assert j52b[8:19] == "00002J00052"
+    assert j52b[131:] == "2" + "11222333000181".zfill(15) + "GARANTIA".ljust(40) + " " * 53
+    assert subtotal[17:] == "000006000000000000024540" + "0" * 18 + " " * 181
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("key,txid", [("a@empresa.br", None), ("pix.example.br/cob/AbC", "Aa" * 16)])
+def test_qr_itau_77_plus_32_and_zero_barcode(remittance, boleto, key, txid):
+    item = replace(boleto, barcode="", pix_key=key, pix_txid=txid)
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.errors == ()
+    _, batch, j, j52, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "2047030"
+    assert j[17:61] == "0" * 44
+    assert j52[:19] == "3410001300001J00052"
+    assert j52[131:] == key.ljust(77) + (txid or "").ljust(32)
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment("84610000000362700060002000102000000457986595", "Agua Sul", date(2026, 12, 20),
+                             date(2026, 12, 19), Decimal("36.27"), "fat-a")
+
+
+def test_concession_optical_and_typed_codes_in_48_columns(remittance, concession):
+    typed = "846100000005362700060001200010200000004579865959"
+    result = generate(replace(remittance, payments=(concession, replace(concession, barcode=typed))))
+    assert result.errors == ()
+    _, batch, optical, line, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C2013030 "
+    assert optical == ("3410001300001O000" + concession.barcode + " " * 4 + "Agua Sul".ljust(30)
+                       + "20122026REA" + "0" * 15 + "00000000000362719122026" + "0" * 15
+                       + "   000000000   " + "fat-a".ljust(20) + " " * 21 + "0" * 25)
+    assert line[:65] == "3410001300002O000" + typed
+    assert subtotal[17:] == "000004000000000000007254" + "0" * 15 + " " * 184
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("kind,changes,field", [
+    ("boleto", {"barcode": "123"}, "barcode"),
+    ("boleto", {"barcode": "3418" + "0" * 40}, "barcode"),
+    ("boleto", {"pix_txid": "tx"}, "pix_key"),
+    ("boleto", {"our_number": "123"}, "our_number"),
+    ("boleto", {"beneficiary": IdentifiedParty("X", "0" * 14)}, "beneficiary.tax_id"),
+    ("pix", {"pix_key": "https://pix.example.br/cob/1"}, "pix_key"),
+    ("pix", {"pix_key": "pix.example.br/" + "a" * 63}, "pix_key"),
+    ("pix", {"pix_txid": "a" * 33}, "pix_txid"),
+    ("pix", {"barcode": "3419" + "1" * 40}, "barcode"),
+    ("pix", {"sacador_avalista": IdentifiedParty("X", "12345678901")}, "sacador_avalista"),
+    ("concession", {"barcode": "8" * 47}, "barcode"),
+    ("concession", {"barcode": "1" * 44}, "barcode"),
+    ("concession", {"our_number": "123"}, "our_number"),
+])
+def test_collection_errors_are_atomic(remittance, boleto, concession, kind, changes, field):
+    first = {"boleto": boleto, "pix": replace(boleto, barcode="", pix_key="A@test.com"),
+             "concession": concession}[kind]
+    second = replace(first, payer_reference="Bloco-2", **changes)
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, "Bloco-2")
+
+
+def test_rejects_mixed_payment_types_and_boleto_forms(remittance, boleto, concession):
+    account, = remittance.payments
+    other = replace(boleto, barcode="237" + boleto.barcode[3:])
+    for first, second, field, reference in [
+        (boleto, concession, "payments", concession.payer_reference),
+        (concession, account, "payments", account.reference),
+        (account, boleto, "payments", boleto.payer_reference),
+        (boleto, other, "barcode", other.payer_reference),
+    ]:
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == (field, reference)

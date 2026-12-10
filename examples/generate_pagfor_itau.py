@@ -1,16 +1,23 @@
-"""Gera uma remessa Itaú de crédito em conta com dados fictícios."""
+"""Gera uma remessa SISPAG Itaú com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, ItauPagForGenerator, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, ItauPagForGenerator, PaymentRemittance,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_itau.rem"))
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--boleto", action="store_true", help="Pagar boleto Itaú")
+    operation.add_argument("--pix", action="store_true", help="Pagar QR Pix")
+    operation.add_argument("--concessionaria", action="store_true", help="Pagar conta de concessionária")
     args = parser.parse_args()
     company = Company(
         name="Comércio Modelo", tax_id="12345678000195",
@@ -19,10 +26,22 @@ def main() -> None:
     beneficiary = Beneficiary(
         name="Fornecedor Exemplo", tax_id="01234567890", bank_account=BankAccount("341", "4321", " ", "54321", "7"),
     )
-    payment = AccountPayment(
-        beneficiary=beneficiary, payment_date=date(2026, 12, 18),
-        amount=Decimal("123.45"), reference="NF-42", clearing_house_code="000",
-    )
+    day = date(2026, 12, 18)
+    if args.concessionaria:
+        payment = ConcessionPayment(
+            "84610000000362700060002000102000000457986595", "Agua Exemplo", day, day,
+            Decimal("36.27"), "fat-42",
+        )
+    elif args.boleto or args.pix:
+        payment = BoletoPayment(
+            "" if args.pix else "34196166700000123451101234567880057123457000",
+            beneficiary.name, day, Decimal("123.45"), Decimal("0"), Decimal("0"), day,
+            Decimal("123.45"), "nf-42", "", IdentifiedParty(company.name, company.tax_id),
+            IdentifiedParty(beneficiary.name, beneficiary.tax_id),
+            pix_key="pix.example.org/cob/A42" if args.pix else None,
+        )
+    else:
+        payment = AccountPayment(beneficiary, day, Decimal("123.45"), "NF-42", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 17, 9, 30), (payment,))
     result = ItauPagForGenerator().generate(remittance)
     if result.content is None:

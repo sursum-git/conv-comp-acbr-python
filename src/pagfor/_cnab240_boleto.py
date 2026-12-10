@@ -27,11 +27,12 @@ def _conventional_complement(sacador: IdentifiedParty | None) -> str:
     return _CONVENTIONAL_J52 if sacador is None else _identified_party(sacador, "sacador_avalista") + " " * 53
 
 
-def _j_amounts(payment: BoletoPayment, *, qr: bool = False, allow_zero_payment: bool = False) -> tuple[str, int]:
+def _j_amounts(payment: BoletoPayment, *, qr: bool = False, allow_zero_payment: bool = False,
+               require_zero_nominal: bool = True) -> tuple[str, int]:
     amounts = []
     for field in ("title_amount", "discount", "addition"):
         cents = _cents(getattr(payment, field), field, allow_zero=qr or field != "title_amount")
-        if qr and cents:
+        if qr and require_zero_nominal and cents:
             raise _InvalidField(field, "Informe zero neste campo para o QR Code.")
         amounts.append(f"{cents:015d}")
     paid = _cents(payment.payment_amount, "payment_amount", allow_zero=allow_zero_payment)
@@ -40,12 +41,12 @@ def _j_amounts(payment: BoletoPayment, *, qr: bool = False, allow_zero_payment: 
 
 
 def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_CONVENTIONAL_J52,),
-                  *, movement: str = "00", beneficiary_field: str | None = None) -> list[str]:
+                  *, movement: str = "00", movement_type: str = " ", beneficiary_field: str | None = None) -> list[str]:
     payer = _identified_party(payment.payer, "payer")
     if beneficiary_field is None:
         beneficiary_field = _identified_party(payment.beneficiary, "beneficiary")
     parties = payer + beneficiary_field
-    return [_record(bank, "00013", f"{sequence:05d}", "J ", movement, "52", parties, complement)
+    return [_record(bank, "00013", f"{sequence:05d}", "J", movement_type, movement, "52", parties, complement)
             for sequence, complement in enumerate(complements, start=start)]
 
 

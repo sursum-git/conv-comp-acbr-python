@@ -6,8 +6,14 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("args,filename", [([], "pagamentos_itau.rem"), (["exemplo.rem"], "exemplo.rem")])
-def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename):
+@pytest.mark.parametrize("args,filename,form,segments", [
+    ([], "pagamentos_itau.rem", b"01040", b"AB"),
+    (["exemplo.rem"], "exemplo.rem", b"01040", b"AB"),
+    (["--boleto", "boleto.rem"], "boleto.rem", b"30030", b"JJ"),
+    (["--pix", "pix.rem"], "pix.rem", b"47030", b"JJ"),
+    (["--concessionaria", "agua.rem"], "agua.rem", b"13030", b"O"),
+])
+def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename, form, segments):
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_itau.py"), *args],
@@ -16,8 +22,8 @@ def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename):
     assert run.returncode == 0, run.stderr.decode(errors="replace")
     *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
     assert end == b""
-    assert [len(line) for line in records] == [240] * 6
+    assert [len(line) for line in records] == [240] * (4 + len(segments))
     assert records[0][:17] == b"34100000      081"
-    assert records[1][:17] == b"34100011C2001040 "
-    assert records[2][8:14] == b"00001A"
-    assert records[3][8:14] == b"00001B"
+    assert records[1][:17] == b"34100011C20" + form + b" "
+    assert b"".join(line[13:14] for line in records[2:-2]) == segments
+    assert all(line[8:13] == b"00001" for line in records[2:-2])

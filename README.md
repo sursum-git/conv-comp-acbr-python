@@ -94,7 +94,7 @@ O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite re
 
 ## PagFor Itaú
 
-`ItauPagForGenerator().generate(remittance)` gera um lote de pagamentos a fornecedores de outra titularidade. O arquivo segue a versão `081` de `PagFor.Itau.GravarTxtRemessa.pas` do ACBr e o lote usa a versão `040`. Cada pagamento tem registros A e B com o mesmo número sequencial. Os trailers contam as linhas físicas, incluindo os dois segmentos.
+`ItauPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) por arquivo, na versão ACBr `081`. Transferências usam lote `040`. Boletos, QR Pix e contas de concessionárias usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
 
 | Modalidade | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
@@ -105,6 +105,10 @@ O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite re
 Use `clearing_house_code="000"` nas três modalidades e uma única modalidade por arquivo. Em contas Itaú, use espaço em `branch_digit` e informe o DAC em `account_digit`. Em contas externas com DAC de dois caracteres, o ACBr usa `branch_digit` para o primeiro e `account_digit` para o segundo quando ambos são diferentes de zero. Para o DAC simples, use espaço em `branch_digit`.
 
 O campo de convênio fica em branco e as posições de sequência do arquivo recebem zeros. O modelo aceita `agreement_code=""` e uma `sequence` de 1 a 999999 para controle local. Use `test_mode=False` e selecione o ambiente de teste no canal de transmissão Itaú. O manual público consultado indica `080` no cabeçalho de arquivo. Confirme com o banco a aceitação da versão ACBr `081` para o convênio antes de transmitir em produção. [Manual SISPAG Itaú, seções 3 a 5](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf)
+
+Para boletos, informe `BoletoPayment` com código de barras de 44 dígitos em reais, pagador, beneficiário e, se aplicável, `sacador_avalista`. A forma é `30` para títulos Itaú e `31` para outros bancos. Para QR Pix (forma `47`), use o mesmo modelo com `barcode=""` e informe em `pix_key` a chave estática ou o domínio e caminho da cobrança dinâmica, sem o prefixo `https://`. O J recebe o código de barras zerado. O J52 reserva 77 posições para chave/URL e 32 para `pix_txid`, opcional.
+
+Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 dígitos da leitura óptica ou os 48 da representação digitável. No segmento O, a leitura óptica recebe quatro espaços à direita. A validação dos códigos é estrutural. Para J e O, informe `our_number=""`, pois o Itaú atribui o nosso número no retorno. Execute `python examples/generate_pagfor_itau.py --boleto boleto.rem`, `--pix pix.rem` ou `--concessionaria conta.rem` para gerar cada exemplo. [Manual SISPAG, segmentos J, J52 e O](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
 
 ## PagFor Santander
 

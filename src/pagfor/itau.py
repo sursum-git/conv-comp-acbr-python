@@ -1,4 +1,4 @@
-"""Remessa Itaú SISPAG do ACBr, arquivo 081 e lote de fornecedores 040."""
+"""Remessa de fornecedores Itaú SISPAG do ACBr, arquivo 081 e lotes 040 e 030."""
 
 from datetime import datetime
 
@@ -7,7 +7,12 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
+from ._pix import _pix_address_kind
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, PaymentRemittance,
+)
 
 
 def _account_fields(account: BankAccount) -> str:
@@ -88,6 +93,54 @@ def _segments(payment: AccountPayment, index: int, company_tax_id: str) -> tuple
     return detail, identification, form, cents
 
 
+def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    qr = payment.pix_key is not None or payment.pix_txid is not None
+    if qr:
+        _pix_address_kind(payment.pix_key, allow_https=False)
+        if payment.barcode not in ("", "0" * 44):
+            raise _InvalidField("barcode", "Para QR Pix informe o código de barras vazio ou zerado.")
+        if payment.sacador_avalista is not None:
+            raise _InvalidField("sacador_avalista", "O J52 Pix reserva esta posição à chave ou URL.")
+        key = _identifier(payment.pix_key, 77, "pix_key")
+        txid = " " * 32 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 32, "pix_txid")
+        form, barcode, complement = "47", "0" * 44, key + txid
+    else:
+        barcode = _digits(payment.barcode, 44, "barcode", exact=True)
+        if barcode[3] != "9":
+            raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")
+        form = "30" if barcode.startswith("341") else "31"
+        complement = _conventional_complement(payment.sacador_avalista)
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
+    if isinstance(payment.beneficiary, IdentifiedParty) and payment.beneficiary.tax_id in ("0" * 11, "0" * 14):
+        raise _InvalidField("beneficiary.tax_id", "Informe o CPF ou CNPJ do beneficiário.")
+    amounts, paid = _j_amounts(payment, qr=qr, require_zero_nominal=False)
+    detail = _record(
+        "34100013", f"{sequence:05d}", "J000", barcode, _text(payment.beneficiary_name, 30, "beneficiary_name"),
+        amounts, _optional_identifier(payment.payer_reference, 20, "payer_reference"), " " * 38,
+    )
+    complement_records = _j52_segments(payment, sequence, "341", (complement,), movement_type="0")
+    return [detail, *complement_records], form, paid
+
+
+def _concession(payment: ConcessionPayment, sequence: int) -> tuple[list[str], str, int]:
+    barcode = payment.barcode
+    if not isinstance(barcode, str) or len(barcode) not in (44, 48) or not barcode.startswith("8"):
+        raise _InvalidField("barcode", "Informe 44 ou 48 dígitos de arrecadação, iniciando por 8.")
+    barcode = _digits(barcode, len(barcode), "barcode", exact=True).ljust(48)
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
+    cents = _cents(payment.payment_amount, "payment_amount")
+    detail = _record(
+        "34100013", f"{sequence:05d}", "O000", barcode,
+        _identifier(payment.concessionaire_name, 30, "concessionaire_name"),
+        _date_field(payment.due_date, "due_date"), "REA", "0" * 15, f"{cents:015d}",
+        _date_field(payment.payment_date, "payment_date"), "0" * 15, " " * 3, "0" * 9, " " * 3,
+        _optional_identifier(payment.payer_reference, 20, "payer_reference"), " " * 21, "0" * 25,
+    )
+    return [detail], "13", cents
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
@@ -100,7 +153,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 99999 pagamentos em conta.")
+        raise _InvalidField("payments", "Informe um lote com 1 a 99999 pagamentos.")
     company = _company_fields(remittance.company)
     header = _record(
         "34100000", " " * 6, "081", company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
@@ -110,28 +163,40 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     total = 0
     batch_form = None
     for index, payment in enumerate(payments, start=1):
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote Itaú aceita somente pagamentos em conta.")
+        if not isinstance(payment, (AccountPayment, BoletoPayment, ConcessionPayment)):
+            raise _InvalidField("payments", "Informe pagamento em conta, boleto ou concessionária.")
+        reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
-            a, b, form, cents = _segments(payment, index, remittance.company.tax_id)
+            if type(payment) is not type(payments[0]):
+                raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+            if isinstance(payment, AccountPayment):
+                a, b, form, cents = _segments(payment, index, remittance.company.tax_id)
+                records = (a, b)
+            elif isinstance(payment, BoletoPayment):
+                records, form, cents = _boleto(payment, index)
+            else:
+                records, form, cents = _concession(payment, index)
             if batch_form is not None and form != batch_form:
-                raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
+                field = "barcode" if isinstance(payment, BoletoPayment) else "transfer_method"
+                raise _InvalidField(field, "Separe as formas de lançamento em lotes distintos.")
         except _InvalidField as error:
-            error.reference = payment.reference
+            error.reference = reference
             raise
-        details.extend((a, b))
+        details.extend(records)
         total += cents
         batch_form = form
+    version = "040" if isinstance(payments[0], AccountPayment) else "030"
     batch = _record(
-        "34100011C20", batch_form, "040 ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        "34100011C20", batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
+    reserved = "0" * 15 + " " * 184 if batch_form == "13" else "0" * 18 + " " * 181
     return _finish_transfer_file(
-        "341", header, batch, details, total, batch_reserved="0" * 18 + " " * 181, file_reserved=" " * 211,
+        "341", header, batch, details, total, batch_reserved=reserved, file_reserved=" " * 211,
     )
 
 
 class ItauPagForGenerator:
-    """Gera um único lote de crédito em conta, TED ou DOC para fornecedores."""
+    """Gera um lote SISPAG de transferências, boletos, QR Pix ou contas de concessionárias."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
