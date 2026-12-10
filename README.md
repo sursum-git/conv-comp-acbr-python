@@ -69,6 +69,24 @@ for lote in retorno.batches:
 
 `payment_date` e `payment_amount` são os dados agendados. `effective_date` e `effective_amount` vêm das posições 155–177 do A. O leitor só indica liquidação automática no processamento de produção de uma inclusão em reais, com ocorrências de confirmação (00 ou 03), datas válidas e valor efetivado positivo igual ao agendado. Ocorrências divergentes no lote ou no Z também impedem a baixa. Valores, movimentos e ocorrências continuam disponíveis para conciliação manual. A verificação usa arquivos sintéticos e a homologação bancária está pendente. [Segmento A e ocorrências](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=9)
 
+**Retorno de boletos e tributos.** Use `parse_bb_boleto_return` para um arquivo de boletos BB ou de outros bancos (formas 30 e 31). Use `parse_bb_tax_return` para um arquivo de guias sem código de barras. Ambos recebem o conteúdo em bytes e verificam os lotes, o sequenciamento e as contagens. Cada lote precisa conter ao menos um pagamento da família escolhida. Uma estrutura inválida gera `ValueError`.
+
+```python
+from pathlib import Path
+from pagfor import parse_bb_boleto_return, parse_bb_tax_return
+
+boletos = parse_bb_boleto_return(Path("boletos.ret").read_bytes())
+tributos = parse_bb_tax_return(Path("tributos.ret").read_bytes())
+for arquivo in (boletos, tributos):
+    for lote in arquivo.batches:
+        for item in lote.payments:
+            print(item.payer_reference, item.our_number, item.payment_amount, item.occurrences, item.is_settled)
+```
+
+Em J e N, `payment_date` e `payment_amount` vêm do detalhe bancário. `is_settled` exige processamento em produção, inclusão `000`, data válida, valor positivo e ocorrência `00` ou `03`, sem divergência nas ocorrências de lote ou do Z opcional. O movimento `999` com ocorrência `BF` confirma exclusão. O boleto também exige moeda `09` e código de barras numérico compatível com a forma do lote. O J52 convencional opcional expõe pagador, beneficiário e sacador/avalista. Se o trecho 132–240 tiver outro formato, fica disponível em `item.j52.raw_complement` para conciliação manual. [Manual BB, J e J52](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=13)
+
+No N, `raw_complement` preserva todas as 120 posições específicas da guia. Para GPS, DARF, DARF Simples, GARE-SP e DARJ, o leitor também identifica o código de receita e a inscrição do contribuinte. O DARJ usa a forma 21 do cabeçalho. Nas formas 25–27 (IPVA, DPVAT e licenciamento), a decisão é sempre manual, pois o manual do BB marca os campos específicos como não tratados. Os testes de retorno são sintéticos e a homologação com o convênio está pendente. [Manual BB, N1–N8](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=15)
+
 Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno de Pix estão fora do escopo.
 
 Para gerar uma remessa de DARF comum, use um lote exclusivo de DARFs. Informe o código de receita, o CPF ou CNPJ do contribuinte, o período, a referência, as datas de vencimento e pagamento e os valores de principal, multa e juros no `DarfPayment`. O complemento N2 registra `01` para CNPJ ou `02` para CPF. O gerador soma os três valores no detalhe e acumula o total financeiro no trailer do lote. O trailer do arquivo informa as contagens de lotes e registros.
@@ -79,23 +97,23 @@ O campo `contributor_type` aceita `CNPJ` (`01`), `CPF` (`02`), `NIT_PIS_PASEP` (
 
 Para gerar uma remessa de DARF Simples, use um lote exclusivo de `DarfSimplesPayment`. Informe o nome e o CPF ou CNPJ do contribuinte, o período de apuração, a receita bruta, o percentual, os valores de principal, multa e juros, a data de pagamento, a referência do pagador e o nosso número. O cabeçalho do lote usa `9818` e o complemento N3 usa o código de receita fixo `6106`. O gerador soma principal, multa e juros no detalhe e acumula o total no trailer do lote.
 
-O escopo do DARF Simples se limita à geração da remessa com os valores informados. A apuração dos valores e o processamento do arquivo de retorno ficam a cargo da integração.
+A integração fornece os valores apurados do DARF Simples.
 
 Para gerar uma remessa de DARJ do Rio de Janeiro, monte um `PaymentRemittance` com um lote exclusivo de `DarjPayment` e passe-o a `PagForGenerator().generate()`. Informe o código de receita, o nome e o CPF ou CNPJ do contribuinte, a inscrição estadual de oito dígitos, o documento de origem, o período ou parcela em `MMAAAA`, as datas de vencimento e pagamento, a referência do pagador e o nosso número. Informe também o principal, a atualização monetária, a mora e a multa em `Decimal`. O gerador soma os quatro valores no detalhe e acumula o total no trailer do lote.
 
-O suporte a DARJ se limita a serializar os dados da guia na remessa. A apuração do tributo e dos acréscimos e o processamento do retorno ficam a cargo da integração.
+A integração fornece os valores apurados do DARJ e dos acréscimos.
 
 Para gerar uma remessa de IPVA, monte um `PaymentRemittance` com um lote exclusivo de `IpvaPayment` e passe-o a `PagForGenerator().generate()`. Informe o código de receita, o nome e o CPF ou CNPJ do contribuinte, o exercício, o RENAVAM, a UF, o código do município, a placa, a opção de pagamento, o novo RENAVAM, o valor em `Decimal`, a data de pagamento, a referência do pagador e o nosso número. O gerador usa o valor informado no detalhe e acumula o total no trailer do lote.
 
-O suporte a IPVA se limita à geração da remessa. A apuração do imposto, dos descontos, do vencimento e das parcelas e o processamento do arquivo de retorno ficam a cargo da integração.
+A apuração do IPVA, dos descontos, do vencimento e das parcelas fica a cargo da integração.
 
 Para gerar uma remessa de DPVAT, monte um `PaymentRemittance` com um lote exclusivo de `DpvatPayment` e passe-o a `PagForGenerator().generate()`. Informe o código de receita, o nome e o CPF ou CNPJ do contribuinte, o exercício, o RENAVAM, a UF, o código do município, a placa, o novo RENAVAM, o valor em `Decimal`, a data de pagamento, a referência do pagador e o nosso número. O gerador preenche a opção de pagamento com `5`, usa o valor informado no detalhe e acumula o total no trailer do lote.
 
-O suporte a DPVAT se limita à geração da remessa. O cálculo do valor, o licenciamento do veículo e o processamento do arquivo de retorno ficam a cargo da integração.
+O cálculo do DPVAT e o licenciamento do veículo ficam a cargo da integração.
 
 Para gerar uma remessa de licenciamento, monte um `PaymentRemittance` com um lote exclusivo de `LicensingPayment` e passe-o a `PagForGenerator().generate()`. Informe o código de receita, o nome e o CPF ou CNPJ do contribuinte, o exercício, o RENAVAM, a UF, o código do município, a placa, a opção de retirada (`withdrawal_option`), o novo RENAVAM, o valor em `Decimal`, a data de pagamento, a referência do pagador e o nosso número.
 
-No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de retirada de uma posição e o novo RENAVAM, nessa ordem. O valor informado vai para o detalhe e compõe o total no trailer do lote. O cálculo do valor e o processamento do arquivo de retorno ficam a cargo da integração.
+No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de retirada de uma posição e o novo RENAVAM, nessa ordem. O valor informado vai para o detalhe e compõe o total no trailer do lote. O cálculo do valor fica a cargo da integração.
 
 ## PagFor Bradesco
 

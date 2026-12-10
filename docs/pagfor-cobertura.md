@@ -16,6 +16,8 @@ No retorno do BB, o leitor de pagamentos em conta atende o serviço 20 com segme
 
 O leitor de retorno do BB cobre lotes C/98/11 com O e Z opcional. No O, o leitor genérico Delphi extrai 15 caracteres para o Nosso Número. O leiaute do BB reserva 20 posições (143–162), todas preservadas no Python. [Leitor Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.LerTxtRetorno.pas#L1412-L1450) · [Leiaute BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24) · [Testes O/Z](../tests/test_pagfor_bb_concession_return.py)
 
+Os leitores de retorno J e N preservam os 20 caracteres de cada referência da empresa e do banco. No J, ocupam 183–202 e 203–222. No N, 18–37 e 38–57. O J52 usa a posição 15 em branco e o código 52 em 18–19, o que o distingue de um código de barras iniciado por 52. O N preserva 111–230, inclusive para guias que o BB marca como não tratadas. J e N aceitam autenticação Z. [Manual BB, J, J52 e N](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=13) · [Leitura no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.LerTxtRetorno.pas#L870-L975) · [Testes J/J52 e N](../tests/test_pagfor_bb_boleto_tax_return.py)
+
 A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 identifica o vínculo DDA. A coluna Pix trata da cobrança paga pela remessa com dados do QR no J52. Em O, os números indicam serviço/forma de lançamento e a cobertura se limita a guias liquidadas com o próprio O. Cada banco na tabela aponta para seus testes.
 
 | Banco | A/B | J e J52 | J53 | Pix no J52 | O |

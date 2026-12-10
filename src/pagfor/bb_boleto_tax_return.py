@@ -1,0 +1,188 @@
+"""Retornos CNAB 240 de boletos (J/J52) e guias sem código de barras (N) do BB."""
+
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+from functools import partial
+from typing import Generic, TypeVar
+
+from ._bb_return import _read_batches
+from .bb_account_return import _read_amount
+from .bb_concession_return import BBReturnAuthentication, _CONFIRMED, _occurrences, _read_date
+
+
+@dataclass(frozen=True, slots=True)
+class BBReturnParty:
+    registration_type: str
+    registration_number: str
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class BBBoletoReturnJ52:
+    sequence: int
+    instruction: str
+    payer: BBReturnParty
+    beneficiary: BBReturnParty
+    sacador_avalista: BBReturnParty | None
+    raw_complement: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class _Payment:
+    sequence: int
+    movement: str
+    payer_reference: str
+    our_number: str
+    payment_date: date | None
+    payment_amount: Decimal | None
+    occurrences: tuple[str, ...]
+    is_settled: bool
+    authentication: BBReturnAuthentication | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BBBoletoReturnPayment(_Payment):
+    barcode: str
+    beneficiary_name: str
+    due_date: date | None
+    title_amount: Decimal | None
+    discount: Decimal | None
+    addition: Decimal | None
+    currency_code: str
+    j52: BBBoletoReturnJ52 | None = None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class BBTaxReturnPayment(_Payment):
+    taxpayer_name: str
+    revenue_code: str | None
+    registration_type: str | None
+    registration_number: str | None
+    raw_complement: str
+
+
+_Item = TypeVar("_Item", BBBoletoReturnPayment, BBTaxReturnPayment)
+
+
+@dataclass(frozen=True, slots=True)
+class BBPaymentReturnBatch(Generic[_Item]):
+    number: int
+    form: str
+    header_occurrences: tuple[str, ...]
+    trailer_occurrences: tuple[str, ...]
+    payments: tuple[_Item, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BBPaymentReturn(Generic[_Item]):
+    kind: str
+    batches: tuple[BBPaymentReturnBatch[_Item], ...]
+
+
+_FORMS = {"J": {"30", "31"}, "N": {"16", "17", "18", "21", "22", "23", "24", "25", "26", "27"}}
+
+
+def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoReturnPayment | BBTaxReturnPayment:
+    boleto = row[13] == "J"
+    movement = row[14:17]
+    codes = _occurrences(row)
+    payment_date = _read_date(row[144:152] if boleto else row[87:95])
+    amount = _read_amount(row[152:167] if boleto else row[95:110])
+    eligible = (processing and movement == "000" and bool(codes) and set(codes) <= _CONFIRMED
+                and payment_date is not None and amount is not None and amount > 0)
+    if boleto:
+        currency = row[222:224]
+        barcode = row[17:61]
+        matches_form = (barcode.startswith("001")) == (form == "30")
+        return BBBoletoReturnPayment(
+            sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount,
+            occurrences=codes, is_settled=eligible and currency == "09" and matches_form
+            and barcode.isascii() and barcode.isdigit(),
+            barcode=barcode.rstrip(" "), beneficiary_name=row[61:91].rstrip(" "), due_date=_read_date(row[91:99]),
+            title_amount=_read_amount(row[99:114]), discount=_read_amount(row[114:129]),
+            addition=_read_amount(row[129:144]), currency_code=currency,
+            payer_reference=row[182:202].rstrip(" "), our_number=row[202:222].rstrip(" "),
+        )
+    described = form not in ("25", "26", "27")
+    # No DARJ, 133–134 já pertencem à inscrição estadual.
+    matches_form = form == "21" or row[132:134] == form
+    return BBTaxReturnPayment(
+        sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount, occurrences=codes,
+        is_settled=eligible and described and matches_form, payer_reference=row[17:37].rstrip(" "),
+        our_number=row[37:57].rstrip(" "), taxpayer_name=row[57:87].rstrip(" "),
+        revenue_code=row[110:116] if described else None, registration_type=row[116:118] if described else None,
+        registration_number=row[118:132] if described else None, raw_complement=row[110:230],
+    )
+
+
+def _party(field: str) -> BBReturnParty:
+    return BBReturnParty(field[0], field[1:16], field[16:56].rstrip(" "))
+
+
+def _identified(party: BBReturnParty) -> bool:
+    return (party.registration_type in ("1", "2") and party.registration_number.isascii()
+            and party.registration_number.isdigit() and int(party.registration_number) > 0 and bool(party.name))
+
+
+def _add_j52(payment: BBBoletoReturnPayment, sequence: int, row: str) -> BBBoletoReturnPayment:
+    instruction = row[15:17]
+    if instruction != payment.movement[1:]:
+        raise ValueError(f"Detalhe {sequence}: instrução do J52 divergente do J.")
+    payer, beneficiary = _party(row[19:75]), _party(row[75:131])
+    raw = row[131:240]
+    candidate = _party(raw)
+    guarantor = candidate if raw[56:] == " " * 53 and _identified(candidate) else None
+    conventional = guarantor is not None or raw == "0" * 16 + " " * 93
+    complement = BBBoletoReturnJ52(sequence, instruction, payer, beneficiary, guarantor, raw)
+    return replace(payment, j52=complement, is_settled=payment.is_settled and conventional
+                   and _identified(payer) and _identified(beneficiary))
+
+
+def _parse_batch(number: int, records: list[str], processing: bool, *, principal: str) -> BBPaymentReturnBatch:
+    header, trailer = records[0], records[-1]
+    form = header[11:13]
+    if header[7:11] != "1C98" or form not in _FORMS[principal] or trailer[7] != "5":
+        raise ValueError(f"Lote {number}: cabeçalho ou trailer incompatível com {principal}.")
+    if trailer[17:23] != f"{len(records):06d}":
+        raise ValueError(f"Lote {number}: quantidade de registros divergente no trailer.")
+    header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
+    may_settle = processing and header[50:52] == "  " and set(header_codes + trailer_codes) <= _CONFIRMED
+    payments = []
+    previous_segment = ""
+    for sequence, row in enumerate(records[1:-1], 1):
+        if row[7:13] != f"3{sequence:05d}":
+            raise ValueError(f"Lote {number}: esperado detalhe com sequencial {sequence}.")
+        segment = row[13]
+        if segment == "J" and row[14] == " ":
+            segment = "J" + row[17:19]
+        if segment == principal:
+            payments.append(_payment(row, sequence, form, may_settle))
+        elif segment == "J52" and previous_segment == "J":
+            payments[-1] = _add_j52(payments[-1], sequence, row)
+        elif segment == "Z" and previous_segment in (principal, "J52"):
+            previous = payments[-1]
+            codes = _occurrences(row)
+            auth = BBReturnAuthentication(row[14:78].rstrip(" "), row[78:103].rstrip(" "), codes)
+            payments[-1] = replace(previous, authentication=auth,
+                                   is_settled=previous.is_settled and set(codes) <= _CONFIRMED)
+        else:
+            raise ValueError(f"Lote {number}, detalhe {sequence}: segmento {segment!r} inesperado.")
+        previous_segment = segment
+    if not payments:
+        raise ValueError(f"Lote {number}: esperado ao menos um pagamento no segmento {principal}.")
+    return BBPaymentReturnBatch(number, form, header_codes, trailer_codes, tuple(payments))
+
+
+def parse_bb_boleto_return(content: bytes) -> BBPaymentReturn[BBBoletoReturnPayment]:
+    """Lê arquivo de boletos do BB (C/98/30 ou 31) com J e complementos opcionais J52/Z."""
+    kind, batches = _read_batches(content, partial(_parse_batch, principal="J"), allow_j_marker=True,
+                                  empty_message="Esperado ao menos um lote de boletos.")
+    return BBPaymentReturn(kind, batches)
+
+
+def parse_bb_tax_return(content: bytes) -> BBPaymentReturn[BBTaxReturnPayment]:
+    """Lê arquivo BB de guias sem código de barras (N), com autenticação Z opcional."""
+    kind, batches = _read_batches(content, partial(_parse_batch, principal="N"), allow_j_marker=False,
+                                  empty_message="Esperado ao menos um lote de tributos.")
+    return BBPaymentReturn(kind, batches)

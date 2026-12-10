@@ -2,6 +2,10 @@
 
 from .banrisul import BanrisulPagForGenerator
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
+from .bb_boleto_tax_return import (
+    BBBoletoReturnJ52, BBBoletoReturnPayment, BBPaymentReturn, BBPaymentReturnBatch, BBReturnParty,
+    BBTaxReturnPayment, parse_bb_boleto_return, parse_bb_tax_return,
+)
 from .bb_concession_return import (
     BBConcessionReturn, BBConcessionReturnBatch, BBConcessionReturnPayment,
     BBReturnAuthentication, parse_bb_concession_return,
@@ -46,10 +50,16 @@ __all__ = [
     "BBAccountReturn",
     "BBAccountReturnBatch",
     "BBAccountReturnPayment",
+    "BBBoletoReturnJ52",
+    "BBBoletoReturnPayment",
     "BBConcessionReturn",
     "BBConcessionReturnBatch",
     "BBConcessionReturnPayment",
+    "BBPaymentReturn",
+    "BBPaymentReturnBatch",
     "BBReturnAuthentication",
+    "BBReturnParty",
+    "BBTaxReturnPayment",
     "BankAccount",
     "BanrisulPagForGenerator",
     "Beneficiary",
@@ -86,4 +96,6 @@ __all__ = [
     "UnicredCooperativaPagForGenerator",
     "parse_bb_concession_return",
     "parse_bb_account_return",
+    "parse_bb_boleto_return",
+    "parse_bb_tax_return",
 ]
