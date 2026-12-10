@@ -6,6 +6,10 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
 
+## Rastreabilidade
+
+O [Project de conversão](https://github.com/users/sursum-git/projects/3) e o [guia de rastreabilidade](docs/traceability.md) ligam cada capacidade ao contexto, às decisões, aos commits e à validação.
+
 ## PagFor Banco do Brasil
 
 | Pagamento | Leiaute |
