@@ -190,6 +190,14 @@ def test_discount_cannot_hide_a_vehicle_principal_trailer_overflow():
     assert [(err.field, err.reference) for err in result.errors] == [("total", "segunda")]
 
 
+def test_ipva_sp_single_installment_without_discount():
+    guide = replace(IPVA, state="SP", payment_option="2", due_date=DUE, discount=D("0"))
+    assert generate(guide).errors == ()
+    result = generate(guide, replace(guide, discount=D("0.01"), payer_reference="segunda"))
+    assert result.content is None
+    assert [(err.field, err.reference) for err in result.errors] == [("discount", "segunda")]
+
+
 def test_vehicle_darj_mixed_tax_batch_is_atomic():
     for first, second in [(DPVAT, DARJ), (DARJ, DPVAT)]:
         result = generate(first, second)

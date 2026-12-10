@@ -146,6 +146,8 @@ def _vehicle(guide: _VehicleGuide) -> _DetailAmounts:
             if not "1" <= option <= "8" or (option == "2" and state == "MG"):
                 raise _InvalidField("payment_option", "Opção de pagamento de IPVA incompatível com a UF.")
             discount = _cents(guide.discount, "discount", allow_zero=True, integer_digits=12)
+            if option == "2" and discount:
+                raise _InvalidField("discount", "A opção 2 de IPVA exige desconto zero.")
         else:
             # TpTributoToStr(ttLicenciamento) retorna uma string vazia no ACBr.
             tax = "  "
