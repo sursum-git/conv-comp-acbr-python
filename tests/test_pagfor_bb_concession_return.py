@@ -94,6 +94,38 @@ def test_test_file_never_confirms_production_settlement():
     assert not parse_bb_concession_return(data).batches[0].payments[0].is_settled
 
 
+@pytest.mark.parametrize("file_flag,batch_flag", [(b"XY", b"  "), (b"  ", b"00"), (b" T", b"XY")])
+def test_unknown_environment_in_either_header_keeps_payment_unsettled(file_flag, batch_flag):
+    batch = lot(payment())
+    batch[0] = batch[0][:50] + batch_flag + batch[0][52:]
+    data = contents(batch)
+    data = data[:50] + file_flag + data[52:]
+    item = parse_bb_concession_return(data).batches[0].payments[0]
+    assert item.occurrences == ("00",) and not item.is_settled
+
+
+@pytest.mark.parametrize("when,cents,expected_date,expected_amount", [
+    (b"00000000", b"000000000000001", None, Decimal("0.01")),
+    (b"31022026", b"000000000000001", None, Decimal("0.01")),
+    (b"10122026", b" " * 15, date(2026, 12, 10), None),
+    (b"10122026", b"0" * 15, date(2026, 12, 10), Decimal("0.00")),
+])
+def test_payment_is_preserved_but_requires_valid_date_and_positive_amount_for_settlement(
+        when, cents, expected_date, expected_amount):
+    row = payment()
+    data = contents(lot(row[:99] + when + cents + row[122:], z()))
+    item = parse_bb_concession_return(data).batches[0].payments[0]
+    assert (item.occurrences, item.payment_date, item.payment_amount) == (("00",), expected_date, expected_amount)
+    assert item.authentication is not None and not item.is_settled
+
+
+@pytest.mark.parametrize("data", [contents(), contents(lot()), contents(lot(payment()), lot(batch=2))],
+                         ids=["no-batches", "empty-batch", "second-batch-empty"])
+def test_requires_at_least_one_payment_in_every_batch(data):
+    with pytest.raises(ValueError):
+        parse_bb_concession_return(data)
+
+
 def test_preserves_header_occurrences_and_refuses_automatic_settlement_on_batch_error():
     batch = lot(payment())
     batch[0] = batch[0][:230] + b"AG        "
