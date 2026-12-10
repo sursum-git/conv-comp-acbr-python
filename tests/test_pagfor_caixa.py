@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    Company, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -239,3 +239,59 @@ def test_invalid_envelope_and_bank_configuration(remittance):
         result = generate(invalid, parameter, environment)
         assert result.content is None
         assert result.errors[0].field == field
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment("84610000000362700060002000102000000457986596", "Água e Esgoto",
+                             date(2026, 12, 18), date(2026, 12, 15), Decimal("36.27"), "00000000000001234567")
+
+
+def test_concession_layout_and_totals(remittance, concession):
+    second = replace(concession, payer_reference="1234568", payment_amount=Decimal("0.03"))
+    result = generate(replace(remittance, payments=(concession, second)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in records] == [240] * 6
+    header, batch, first_o, second_o, subtotal, trailer = records
+    assert header[40] == "T" and header[163:166] == "080"
+    assert batch[:17] == "10400011C2211041 "
+    assert batch[38:44] == "010098"
+    assert first_o == ("1040001300001O000" + concession.barcode + "AGUA E ESGOTO".ljust(30)
+                       + "1812202615122026000000000003627" + concession.payer_reference + " " * 98)
+    assert second_o[:17] == "1040001300002O000"
+    assert second_o[122:142] == "1234568".ljust(20)
+    assert subtotal[17:41] == "000004000000000000003630"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "8" * 48}, "barcode"), ({"barcode": "1" * 44}, "barcode"),
+    ({"payer_reference": "0"}, "payer_reference"), ({"payer_reference": "1234567"}, "payer_reference"),
+    ({"payer_reference": "1234569"}, "payer_reference"), ({"payer_reference": "x"}, "payer_reference"),
+    ({"payer_reference": "1" * 21}, "payer_reference"), ({"our_number": "123"}, "our_number"),
+    ({"payment_amount": Decimal("1.001")}, "payment_amount"), ({"due_date": None}, "due_date"),
+])
+def test_invalid_second_concession_is_atomic(remittance, concession, changes, field):
+    invalid = replace(concession, **{"payer_reference": "1234568", **changes})
+    result = generate(replace(remittance, payments=(concession, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, invalid.payer_reference)
+
+
+def test_concession_rejects_mixed_batches(remittance, boleto, concession):
+    for other in (remittance.payments[0], boleto):
+        for payments, reference in (((other, concession), concession.payer_reference), ((concession, other), "28")):
+            result = generate(replace(remittance, payments=payments))
+            assert result.content is None
+            error, = result.errors
+            assert (error.field, error.reference) == ("payments", reference)
+
+
+def test_concession_limit_uses_one_detail_per_payment(remittance, concession):
+    # This second payment has a repeated reference; inspection should reach it even in a 99,999-item lot.
+    at_limit = generate(replace(remittance, payments=(concession,) * 99999))
+    assert at_limit.errors[0].field == "payer_reference"
+    over_limit = generate(replace(remittance, payments=(concession,) * 100000))
+    assert over_limit.errors[0].field == "payments"

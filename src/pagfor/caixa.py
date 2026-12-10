@@ -8,8 +8,9 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from ._cnab240_boleto import _conventional_boleto
+from ._cnab240_supplier import _concession_segment
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,7 +60,7 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
         f"{remittance.sequence:06d}", "08001600", " " * 54, "000", " " * 12,
     )
     batch = _record(
-        "10400011C20", form, "041 ", registration, agreement, parameter, " " * 6,
+        "10400011C", "22" if form == "11" else "20", form, "041 ", registration, agreement, parameter, " " * 6,
         account, name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return header, batch
@@ -117,27 +118,36 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     payments = remittance.payments
-    if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pagamentos.")
+    payment_types = (AccountPayment, BoletoPayment, ConcessionPayment)
+    batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
+    limit = 99999 if batch_type is ConcessionPayment else 49999
+    if len(payments) > limit:
+        raise _InvalidField("payments", f"O lote admite até {limit} pagamentos.")
     details = []
     batch_form = None
     previous_document = None
     total = 0
     for payment in payments:
-        if not isinstance(payment, (AccountPayment, BoletoPayment)):
-            raise _InvalidField("payments", "O lote Caixa aceita pagamentos em conta e boletos.")
-        is_boleto = isinstance(payment, BoletoPayment)
-        reference, field = ((payment.payer_reference, "payer_reference") if is_boleto
-                            else (payment.reference, "reference"))
+        if not isinstance(payment, payment_types):
+            raise _InvalidField("payments", "Informe um pagamento em conta, boleto ou conta de arrecadação.")
+        reference, field = ((payment.reference, "reference") if isinstance(payment, AccountPayment)
+                            else (payment.payer_reference, "payer_reference"))
         try:
-            if is_boleto != isinstance(payments[0], BoletoPayment):
-                raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
-            document = _digits(reference, 6, field)
+            if not isinstance(payment, batch_type):
+                raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+            document = _digits(reference, 20 if batch_type is ConcessionPayment else 6, field)
             number = int(document)
             if number == 0 or (previous_document is not None and number != previous_document + 1):
                 raise _InvalidField(field, "Use números de documento positivos e consecutivos no arquivo.")
             sequence = len(details) + 1
-            if is_boleto:
+            if isinstance(payment, ConcessionPayment):
+                if payment.our_number != "":
+                    raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
+                detail, cents = _concession_segment(payment, sequence, "104")
+                records, form = (detail,), "11"
+            elif isinstance(payment, BoletoPayment):
                 records, form, cents = _conventional_boleto(
                     payment, sequence, "104", payer_reference_formatter=_boleto_reference,
                     our_number_formatter=_boleto_our_number, j52_movement="  ",
@@ -161,7 +171,7 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
 
 
 class CaixaPagForGenerator:
-    """Gera um lote Caixa de pagamentos em conta (A/B) ou boletos (J/J52)."""
+    """Gera um lote Caixa de pagamentos em conta, boletos ou arrecadação por código de barras."""
 
     def __init__(self, config: CaixaPagForConfig):
         self.config = config

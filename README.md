@@ -79,7 +79,7 @@ Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no
 
 ## PagFor Caixa
 
-`CaixaPagForGenerator(config).generate(remittance)` gera um lote de pagamentos a fornecedores em conta (segmentos A e B) ou por boleto em reais (J e J52). O arquivo usa o leiaute `080` e o lote usa o leiaute `041`. Informe o parâmetro de transmissão de dois dígitos fornecido pela Caixa em `CaixaPagForConfig(transmission_parameter="07", environment="T")`. O exemplo usa um parâmetro fictício. Combine `T` com `test_mode=True` e `P` com `test_mode=False`.
+`CaixaPagForGenerator(config).generate(remittance)` gera um lote de pagamentos em conta (A/B), boletos (J/J52) ou contas e tributos com código de barras de arrecadação (O). O arquivo usa o leiaute `080` e o lote usa o leiaute `041`. Informe o parâmetro de transmissão de dois dígitos fornecido pela Caixa em `CaixaPagForConfig(transmission_parameter="07", environment="T")`. O exemplo usa um parâmetro fictício. Combine `T` com `test_mode=True` e `P` com `test_mode=False`.
 
 Em `Company.agreement_code`, informe os 12 dígitos do convênio no formato `CCCCCCTTNNNN`, com seis dígitos de identificação, tipo de compromisso `01` (fornecedor) e quatro dígitos do compromisso. Use banco de origem `104`. Para contas Caixa com operação, componha `account_number` com quatro dígitos de operação e oito de conta. Para contas sem operação, informe o número da conta. Omita o DV combinado de agência/conta. Use `AccountPayment.reference` como número de agendamento positivo de até seis dígitos e incremente-o de um em um dentro do arquivo.
 
@@ -89,6 +89,9 @@ Em `Company.agreement_code`, informe os 12 dígitos do convênio no formato `CCC
 | TED para conta corrente | `41` | Outro banco, câmara `018`, `transfer_method="TED"`. Omita `transfer_code`. |
 | DOC (leiaute histórico) | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade `01` a `11` em `transfer_code`. |
 | Boleto próprio ou de outro banco | `30` ou `31` | `BoletoPayment` com o código de barras de 44 dígitos. O banco emissor determina a forma do lote. |
+| Arrecadação de concessionárias e órgãos públicos | `11` | `ConcessionPayment`, serviço `22`, um segmento O por conta. |
+
+Para arrecadação, informe os 44 dígitos do código de barras, começando por `8` e sem os quatro dígitos verificadores de bloco da linha digitável. A validação do código é estrutural. Use em `payer_reference` um número positivo de até 20 dígitos, incrementado de um em um dentro do lote. Omita `our_number` para deixar O.14 em branco. Execute `python examples/generate_pagfor_caixa.py --concessionaria agua.rem` para gerar um exemplo no ambiente de teste. O adaptador reproduz o preenchimento em branco de O.15 do ACBr. Contas de recursos vinculados que exigem o CPF/CNPJ do favorecido nesse campo ficam fora do escopo. [Manual Caixa, campos O.08–O.16](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=27)
 
 Para boletos, informe em `payer_reference` um número de agendamento de 1 a 999999 e incremente-o de um em um a cada boleto. Use `our_number=""` para deixar o número atribuído pelo banco em branco na remessa, conforme o campo J.24 do manual. O escritor ACBr também permite reproduzir um J.24 informado, com até nove caracteres. O J52 leva pagador, beneficiário e, quando informado, `sacador_avalista=IdentifiedParty(...)`. O escritor Caixa do ACBr gera o J52 convencional e o adaptador rejeita campos Pix. Para gerar um arquivo de teste, execute `python examples/generate_pagfor_caixa.py --boleto boletos_caixa.rem`.
 
