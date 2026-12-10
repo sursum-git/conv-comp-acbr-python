@@ -41,7 +41,7 @@ def test_pix_transfer_layout_sicredi(remittance, key, doc, code, encoded):
     assert all(len(line) == 240 for line in lines)
     header, batch, a1, b1, a2, b2, subtotal, trailer = lines
     assert header[163:166] == "082" and batch[:17] == "74800011C2045042 "
-    assert a1[:43] == "7480001300001A000009" + "0" * 8 + " " + "0" * 12 + "  "
+    assert a1[:43] == "7480001300001A000009" + "0" * 8 + " " + "0" * 13 + " "
     assert a1[43:134] == ("JOSE".ljust(30) + item.reference.ljust(20) + "15122026BRL"
                            + "0" * 15 + "000000000001995")
     assert a1[177:217] == " " * 40
@@ -59,8 +59,22 @@ def test_pix_transfer_sicredi_accepts_optional_account(remittance):
     assert result.content.decode().splitlines()[2][20:43] == "7480432150000000001238X"
 
 
+def test_pix_transfer_sicredi_supplied_account_with_missing_dv(remittance):
+    payee = remittance.payments[0].beneficiary
+    account = replace(payee.bank_account, account_digit=" ")
+    item = replace(pix_transfer(), beneficiary=replace(payee, bank_account=account))
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.errors == ()
+    assert result.content.decode().splitlines()[2][20:43] == "7480432150000000001230X"
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"pix_key": "pix.example.com/cob/a"}, "pix_key"),
+    ({"pix_key": "+12"}, "pix_key"),
+    ({"pix_key": "+551199123456"}, "pix_key"),
+    ({"pix_key": "+5501991234567"}, "pix_key"),
+    ({"pix_key": "contato@empresa"}, "pix_key"),
+    ({"pix_key": "contato@empresa.123"}, "pix_key"),
     ({"pix_key": "98765432100"}, "pix_key"),
     ({"message": "x" * 66}, "message"),
     ({"pix_txid": "x" * 31}, "pix_txid"),

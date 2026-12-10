@@ -256,7 +256,7 @@ Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leia
 
 Para transferir por chave Pix, monte um lote com até 10.000 objetos `PixTransferPayment` e passe a remessa ao gerador Sicredi. Use `IdentifiedParty` com nome e CPF/CNPJ. O par A/B sai no serviço `20`, forma `45`, câmara `009`. Aceita telefone, e-mail, CPF/CNPJ e chave aleatória. Para CPF/CNPJ, o Sicredi usa a inscrição do favorecido em B e exige espaços no campo da chave. Nas demais modalidades, lê a chave nas posições 128–226. O modelo também aceita `Beneficiary` com conta bancária. O banco identifica o destino pela chave. [Guia Sicredi, seção 5.5 e nota G024](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
-No Sicredi, `pix_txid` admite até 30 posições e `message` até 65. Ambos são opcionais.
+No Sicredi, informe o telefone com `+`, dois dígitos de país, dois de DDD e nove de celular. O e-mail deve ter domínio e sufixo, como `contato@example.com`. Quando o DV da conta é omitido, o gerador grava zero na posição 42 de A. Os campos opcionais `pix_txid` e `message` admitem até 30 e 65 posições, respectivamente.
 
 ```python
 from datetime import date
