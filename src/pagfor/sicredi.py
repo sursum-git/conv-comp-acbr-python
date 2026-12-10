@@ -44,7 +44,8 @@ def _tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequenc
     reference = (" " * 20 if payment.payer_reference == ""
                  else _identifier(payment.payer_reference, 20, "payer_reference"))
     segment = _federal_tax_segment(payment, sequence, "748", revenue + "  ", reference,
-                                  _bank_reference(payment.our_number, 20, "our_number"), " " * 10)
+                                  _bank_reference(payment.our_number, 20, "our_number"), " " * 10,
+                                  allow_thirteenth_salary=True)
     if isinstance(payment, GpsPayment):
         if payment.other_entities_amount != 0:
             raise _InvalidField("other_entities_amount", "A GPS Sicredi exige zero para outras entidades.")

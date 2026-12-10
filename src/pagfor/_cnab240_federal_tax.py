@@ -26,14 +26,15 @@ def _percentage_hundredths(value: Decimal) -> int:
     return int(fixed.replace(".", ""))
 
 
-def _gps_complement(payment: GpsPayment) -> tuple[str, int]:
+def _gps_complement(payment: GpsPayment, allow_thirteenth_salary: bool) -> tuple[str, int]:
     kind = payment.contributor_type
     if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
         raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para GPS.")
     document = _digits(payment.contributor_id, 14, "contributor_id")
     competence = _digits(payment.competence, 6, "competence", exact=True)
-    if not "01" <= competence[:2] <= "12":
-        raise _InvalidField("competence", "Informe a competência MMAAAA com mês de 01 a 12.")
+    last_month = "13" if allow_thirteenth_salary else "12"
+    if not "01" <= competence[:2] <= last_month:
+        raise _InvalidField("competence", f"Informe a competência MMAAAA com mês de 01 a {last_month}.")
     tax = _cents(payment.tax_amount, "tax_amount")
     other = _cents(payment.other_entities_amount, "other_entities_amount", allow_zero=True)
     update = _cents(payment.monetary_update_amount, "monetary_update_amount", allow_zero=True)
@@ -61,10 +62,10 @@ def _darf_complement(payment: DarfPayment | DarfSimplesPayment) -> tuple[str, in
 
 def _federal_tax_segment(
     payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int, bank: str,
-    revenue: str, payer_reference: str, our_number: str, occurrences: str,
+    revenue: str, payer_reference: str, our_number: str, occurrences: str, *, allow_thirteenth_salary: bool = False,
 ) -> tuple[str, int]:
     if isinstance(payment, GpsPayment):
-        complement, total = _gps_complement(payment)
+        complement, total = _gps_complement(payment, allow_thirteenth_salary)
         name = _text(payment.contributor_name, 30, "contributor_name")
     else:
         complement, total = _darf_complement(payment)

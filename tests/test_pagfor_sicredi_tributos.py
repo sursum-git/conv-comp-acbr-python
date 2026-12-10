@@ -48,10 +48,20 @@ def test_federal_tax_layout(guide, form, complement, total):
     assert trailer[17:29] == "000001000006"
 
 
+def test_gps_thirteenth_salary_competence():
+    result = generate(GPS, replace(GPS, competence="132026"))
+    assert result.errors == ()
+    details = result.content.split(b"\r\n")[2:4]
+    assert [record[134:140] for record in details] == [b"112026", b"132026"]
+
+
 @pytest.mark.parametrize("first,second,field", [
     (GPS, replace(GPS, revenue_code="10070"), "revenue_code"),
     (GPS, replace(GPS, contributor_type="CNPJ"), "contributor_id"),
-    (GPS, replace(GPS, competence="132026"), "competence"),
+    (GPS, replace(GPS, competence="002026"), "competence"),
+    (GPS, replace(GPS, competence="142026"), "competence"),
+    (GPS, replace(GPS, competence="13A026"), "competence"),
+    (GPS, replace(GPS, competence="13202"), "competence"),
     (GPS, replace(GPS, other_entities_amount=D("1")), "other_entities_amount"),
     (GPS, replace(GPS, monetary_update_amount=D("1")), "monetary_update_amount"),
     (GPS, replace(GPS, other_entities_amount=D("sNaN")), "other_entities_amount"),
