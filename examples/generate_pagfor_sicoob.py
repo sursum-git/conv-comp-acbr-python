@@ -1,4 +1,4 @@
-"""Gera uma remessa Sicoob de crédito em conta ou boleto com dados fictícios."""
+"""Gera uma remessa Sicoob de crédito em conta, boleto ou arrecadação com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -6,14 +6,16 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance,
-    SicoobPagForGenerator,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, PaymentRemittance, SicoobPagForGenerator,
 )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
+    modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta de concessionária.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicoob.rem"))
     args = parser.parse_args()
     company = Company(
@@ -27,6 +29,12 @@ def main() -> None:
             payment_date=date(2026, 12, 18), payment_amount=Decimal("123.45"), payer_reference="NF-100",
             our_number="", payer=IdentifiedParty(company.name, company.tax_id),
             beneficiary=IdentifiedParty("Fornecedor Exemplo", "01234567890"),
+        )
+    elif args.concessionaria:
+        payment = ConcessionPayment(
+            barcode="8" + "1" * 43, concessionaire_name="Companhia de Água",
+            due_date=date(2026, 12, 19), payment_date=date(2026, 12, 18),
+            payment_amount=Decimal("123.45"), payer_reference="AGUA-100",
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("756", "9876", "1", "456", "4"))

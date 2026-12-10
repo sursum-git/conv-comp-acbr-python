@@ -188,7 +188,10 @@ Para boletos em reais, passe um lote de `BoletoPayment` com o código de barras 
 
 ```bash
 python examples/generate_pagfor_sicoob.py --boleto boletos_sicoob.rem
+python examples/generate_pagfor_sicoob.py --concessionaria contas_sicoob.rem
 ```
+
+Para contas de concessionárias e tributos com código de barras, passe um lote de `ConcessionPayment`. Cada pagamento gera um segmento O, com serviço `22`, forma `11` e leiaute de lote `012`. Informe os 44 dígitos do código de barras iniciado por `8`, nome da concessionária, vencimento, data de pagamento, valor e referência da empresa. O nosso número é opcional. A validação confere a estrutura do código. O segmento W exigido para certas guias de FGTS dos convênios 0181 e 0182 está pendente. [Guia Sicoob, capítulo 9 e nota G029](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0#page=26)
 
 Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual do banco removeu o DOC em 2024. [Guia de importação CNAB 240 do Sicoob](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0)
 

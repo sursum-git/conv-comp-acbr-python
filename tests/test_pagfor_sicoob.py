@@ -5,7 +5,10 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -23,6 +26,67 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SicoobPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment(
+        barcode="8" + "1" * 43, concessionaire_name="Água", due_date=date(2026, 12, 17),
+        payment_date=date(2026, 12, 16), payment_amount=Decimal("25.13"),
+        payer_reference="Guia-1", our_number="nF-01",
+    )
+
+
+def test_sicoob_concession_wire(remittance, concession):
+    second = replace(concession, payment_amount=Decimal("0.01"), payer_reference="Guia-2", our_number="")
+    result = generate(replace(remittance, payments=(concession, second)))
+    assert result.errors == ()
+    header, batch, o1, o2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, o1, o2, subtotal, trailer))
+    assert header[163:166] == "087"
+    assert batch[:17] == "75600011C2211012 "
+    assert batch[222:240] == "01" + " " * 16
+    account = concession.barcode + "AGUA".ljust(30) + "1712202616122026"
+    assert o1 == ("7560001300001O000" + account + "000000000002513" + "Guia-1".ljust(20)
+                  + "nF-01".ljust(20) + " " * 78)
+    assert o2 == ("7560001300002O000" + account + "000000000000001" + "Guia-2".ljust(20)
+                  + " " * 98)
+    assert subtotal[17:41] == "000004000000000000002514"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "1" * 44}, "barcode"),
+    ({"barcode": "8" * 48}, "barcode"),
+    ({"payment_amount": Decimal("1.005")}, "payment_amount"),
+    ({"our_number": "A" * 21}, "our_number"),
+])
+def test_sicoob_rejects_invalid_concession(remittance, concession, changes, field):
+    invalid = replace(concession, payer_reference="Guia-2", **changes)
+    result = generate(replace(remittance, payments=(concession, invalid)))
+    assert result.content is None
+    diagnostic, = result.errors
+    assert (diagnostic.field, diagnostic.reference) == (field, "Guia-2")
+
+
+def test_sicoob_concession_requires_own_batch(remittance, concession, boleto):
+    account, = remittance.payments
+    for other, reference in [(account, account.reference), (boleto, boleto.payer_reference)]:
+        for payments, ref in [((other, concession), concession.payer_reference), ((concession, other), reference)]:
+            result = generate(replace(remittance, payments=payments))
+            assert result.content is None
+            diagnostic, = result.errors
+            assert (diagnostic.field, diagnostic.reference) == ("payments", ref)
+
+
+def test_sicoob_concession_detail_sequence_limit(remittance, concession):
+    invalid = replace(concession, barcode="", payer_reference="Guia-2")
+    within_limit = (concession, invalid) + (concession,) * 99997
+    result = generate(replace(remittance, payments=within_limit))
+    assert (result.errors[0].field, result.errors[0].reference) == ("barcode", "Guia-2")
+    overflow = generate(replace(remittance, payments=within_limit + (concession,)))
+    assert (overflow.errors[0].field, overflow.errors[0].reference) == ("payments", None)
 
 
 @pytest.fixture

@@ -1,4 +1,4 @@
-"""Remessa Sicoob CNAB 240 para pagamentos em conta e boletos de fornecedores."""
+"""Remessa Sicoob CNAB 240 para pagamentos em conta, boletos e arrecadação."""
 
 from datetime import datetime
 
@@ -8,7 +8,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
 
 
 _BANK = "756"
@@ -76,26 +76,32 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(generated, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
-    if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    limit = 99999 if isinstance(payments[0], ConcessionPayment) else 49999
+    if len(payments) > limit:
+        raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
     header = _record(
         _BANK, "00000", " " * 9, company, "SICOOB".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "08701600", " " * 69,
     )
-    details, batch_form, total = _account_or_boleto_details(payments, _segments, _boleto)
-    version = "040" if isinstance(payments[0], BoletoPayment) else "045"
+    details, batch_form, total = _account_or_boleto_details(payments, _segments, _boleto, concession_bank=_BANK)
+    if batch_form == "11":
+        service, version = "22", "012"
+    else:
+        service, version = "20", "040" if isinstance(payments[0], BoletoPayment) else "045"
     debit = "  " if batch_form == "31" else "01"
     batch = _record(
-        _BANK, "00011C20", batch_form, version, " ", company,
+        _BANK, "00011C", service, batch_form, version, " ", company,
         " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,
     )
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
 class SicoobPagForGenerator:
-    """Gera um lote Sicoob de pagamentos em conta (A/B) ou boletos (J/J52)."""
+    """Gera um lote Sicoob de pagamentos em conta (A/B), boletos (J/J52) ou arrecadação (O)."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
