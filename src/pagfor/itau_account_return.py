@@ -41,6 +41,7 @@ class ItauReturnInvoice:
     interest: Decimal | None
     fine: Decimal | None
     other_additions: Decimal | None
+    occurrences: tuple[str, ...] | None = None
 
     def _unadjusted(self) -> bool:
         adjustments = (self.csll, self.pis, self.income_tax, self.iss, self.cofins, self.discount, self.abatement,
@@ -157,35 +158,60 @@ def _payment(sequence: int, rows: list[str], form: str, production: bool,
                and bool(ours.strip(" 0")) and _matches_account(row, form) and scheduled is not None
                and effective is not None and generated_on is not None and scheduled <= effective <= generated_on
                and amount is not None and amount > 0 and amount == paid)
+    beneficiary, invoices, authentication, settled = _read_complements(
+        rows[1:], sequence, row[17:20], row[203:217], payer, ours, amount, settled,
+    )
+    return ItauAccountReturnPayment(
+        sequence, row[14:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "), payer, ours,
+        scheduled, amount, row[101:104], effective, paid, row[197:203], row[203:217], codes,
+        beneficiary, invoices, authentication, settled,
+    )
+
+
+def _authentication(detail: str, payer: str, ours: str) -> tuple[ItauReturnAuthentication, bool]:
+    auth = ItauReturnAuthentication(detail[14:78].rstrip(" "), detail[78:98].rstrip(" "), detail[103:118].rstrip(" "))
+    return auth, (bool(auth.code) and auth.payer_reference == payer and auth.our_number == ours
+                  and detail[98:103] == " " * 5 and detail[118:240] == " " * 122)
+
+
+def _read_complements(rows: list[str], sequence: int, chamber: str, document: str, payer: str, ours: str,
+                      amount: Decimal | None, settled: bool, *, invoice_occurrences: bool = False):
     beneficiary = authentication = None
     invoices = []
-    for detail in rows[1:]:
+    for detail in rows:
         segment = detail[13]
         if segment == "B" and beneficiary is None and not invoices and authentication is None and detail[14:17] == "   ":
-            beneficiary = _beneficiary(detail, row[17:20])
+            beneficiary = _beneficiary(detail, chamber)
             settled = (settled and beneficiary.occurrences is not None and set(beneficiary.occurrences) <= {"00"}
                        and beneficiary.registration_type in ("1", "2") and _positive(beneficiary.registration_number)
-                       and (not _positive(row[203:217]) or row[203:217] == beneficiary.registration_number))
+                       and (not _positive(document) or document == beneficiary.registration_number))
         elif segment == "C" and authentication is None:
-            invoices.append(_invoice(detail))
-            settled = settled and detail[29:37] == " " * 8 and detail[230:240] == " " * 10
+            invoice = _invoice(detail)
+            if invoice_occurrences:
+                codes = _occurrences(detail)
+                invoice = replace(invoice, occurrences=codes)
+                settled = settled and set(codes) <= {"00"}
+            else:
+                settled = settled and detail[230:240] == " " * 10
+            invoices.append(invoice)
+            settled = settled and detail[29:37] == " " * 8
         elif segment == "Z" and authentication is None:
-            authentication = ItauReturnAuthentication(detail[14:78].rstrip(" "), detail[78:98].rstrip(" "),
-                                                       detail[103:118].rstrip(" "))
-            settled = (settled and bool(authentication.code) and authentication.payer_reference == payer
-                       and authentication.our_number == ours and detail[98:103] == " " * 5
-                       and detail[118:240] == " " * 122)
+            authentication, valid = _authentication(detail, payer, ours)
+            settled = settled and valid
         else:
             raise ValueError(f"Pagamento {sequence}: complemento {segment!r} duplicado, incompatível ou fora de ordem.")
     if invoices:
         # O quadro geral permite C após A. A seção do retorno de B prevê B sempre que houver C.
         settled = (settled and beneficiary is not None and all(i._unadjusted() for i in invoices)
                    and sum(i.nominal_amount for i in invoices) == amount)
-    return ItauAccountReturnPayment(
-        sequence, row[14:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "), payer, ours,
-        scheduled, amount, row[101:104], effective, paid, row[197:203], row[203:217], codes,
-        beneficiary, tuple(invoices), authentication, settled,
-    )
+    return beneficiary, tuple(invoices), authentication, settled
+
+
+def _logical_groups(number: int, rows: list[str]):
+    for sequence, (key, records) in enumerate(groupby(rows[1:-1], key=lambda r: r[7:13]), 1):
+        if key != f"3{sequence:05d}":
+            raise ValueError(f"Lote {number}: esperado detalhe do pagamento {sequence}.")
+        yield sequence, list(records)
 
 
 def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None) -> ItauAccountReturnBatch:
@@ -196,11 +222,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
         raise ValueError(f"Lote {number}: cabeçalho, forma ou trailer incompatível com o retorno em conta SISPAG.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     production = production and _identified_origin(header) and set(head_codes + tail_codes) <= {"00"}
-    payments = []
-    for sequence, (key, records) in enumerate(groupby(rows[1:-1], key=lambda r: r[7:13]), 1):
-        if key != f"3{sequence:05d}":
-            raise ValueError(f"Lote {number}: esperado detalhe do pagamento {sequence}.")
-        payments.append(_payment(sequence, list(records), form, production, generated_on))
+    payments = [_payment(sequence, records, form, production, generated_on) for sequence, records in _logical_groups(number, rows)]
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento em A.")
     total = _read_amount(trailer[23:41])
@@ -213,6 +235,10 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
 
 def parse_itau_account_return(content: bytes, *, production: bool = False) -> ItauAccountReturn:
     """Lê C/20 em conta. Informe production=True somente para arquivo recebido no canal de produção."""
+    return ItauAccountReturn(*_read_itau_file(content, production, _parse_batch, "pagamentos em conta"))
+
+
+def _read_itau_file(content: bytes, production: bool, parse_batch, description: str):
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
     rows = _read_rows(content, b"341", "Itaú")
@@ -223,7 +249,7 @@ def parse_itau_account_return(content: bytes, *, production: bool = False) -> It
     if version not in ("080", "081"):
         raise ValueError(f"Versão de arquivo SISPAG desconhecida: {version!r}.")
     generated_on = _read_date(header[143:151])
-    batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on),
+    batches = _read_lots(rows, partial(parse_batch, generated_on=generated_on),
                          production and version == "080" and _identified_origin(header),
-                         "Esperado ao menos um lote de pagamentos em conta Itaú.")
-    return ItauAccountReturn(version, generated_on, batches)
+                         f"Esperado ao menos um lote de {description} Itaú.")
+    return version, generated_on, batches

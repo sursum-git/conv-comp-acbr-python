@@ -216,6 +216,25 @@ O A preserva as datas e valores previstos e efetivos, os 20 caracteres do campo 
 
 Quando uma ou mais faturas C seguem diretamente o segmento A, o leitor preserva as faturas e a autenticação Z opcional. O pagamento fica com `is_settled=False` para conferência, pois o Itaú prevê o retorno de B quando há demonstrativo C. A conciliação também fica manual se houver conteúdo nos campos reservados de C (30–37 e 231–240) ou Z (99–103 e 119–240). [Manual SISPAG, observações do segmento B](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=17) · [Campos reservados de Z](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=23)
 
+**Retorno de boletos e tributos.** Use o leitor correspondente ao tipo de lote do arquivo. O resultado expõe os lotes em `batches` e os pagamentos de cada lote em `payments`.
+
+```python
+from pathlib import Path
+from pagfor import parse_itau_boleto_return, parse_itau_tax_return
+
+boletos = parse_itau_boleto_return(Path("boletos.ret").read_bytes(), production=True)
+guias = parse_itau_tax_return(Path("tributos.ret").read_bytes(), production=True)
+for lote in guias.batches:
+    for guia in lote.payments:
+        print(guia.payer_reference, guia.payment_amount, guia.occurrences, guia.is_settled)
+```
+
+Informe `production=True` somente para retornos recebidos pelo canal de produção. A baixa exige arquivo 080, inclusão `000`, ocorrência `00`, origem identificada, Nosso Número, data de pagamento até a geração, valor positivo e totais compatíveis. Arquivos 081 e a leitura padrão ficam para conferência. O leitor rejeita uma estrutura inválida antes de entregar pagamentos.
+
+O leitor de boletos verifica o código de barras, o dígito geral, os valores e a identificação das partes em J52 nas formas 30 e 31. Expõe as faturas C, suas ocorrências e a autenticação Z quando presentes. O QR Pix da forma 47 preserva chave/URL e TXID para conciliação manual. Um boleto sem J52 também fica para conferência. [Segmentos J/J52 e complementos](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
+
+O leitor tributário interpreta GPS, DARF, DARF Simples, GARE-SP ICMS, IPVA, DPVAT e FGTS. Verifica os quatro acumuladores do trailer e preserva os dados originais em `raw_tax_data`. As formas históricas de DARJ e licenciamento, divergências de identidade e GARE com honorários ou adicionais ficam para conferência. No FGTS, a conferência automática do código de barras abrange valores em reais, com 44 dígitos, ou 48 dígitos com cálculo módulo 10. Os testes de ambos os leitores usam arquivos sintéticos. A homologação bancária permanece pendente. [Segmento N e trailer](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=37) · [Composição das guias](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
+
 Para boletos, informe `BoletoPayment` com código de barras de 44 dígitos em reais, pagador, beneficiário e, se aplicável, `sacador_avalista`. A forma é `30` para títulos Itaú e `31` para outros bancos. Para QR Pix (forma `47`), use o mesmo modelo com `barcode=""` e informe em `pix_key` a chave estática ou o domínio e caminho da cobrança dinâmica, sem o prefixo `https://`. O J recebe o código de barras zerado. O J52 reserva 77 posições para chave/URL e 32 para `pix_txid`, opcional.
 
 Como chave estática, o perfil SISPAG aceita CPF de 11 dígitos, CNPJ de 14 dígitos, chave aleatória em formato UUID, e-mail com domínio completo ou celular com `+`, dois dígitos de país, dois de DDD e nove de número, como `+5511991234567`.

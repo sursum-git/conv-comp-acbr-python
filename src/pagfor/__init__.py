@@ -19,6 +19,10 @@ from .generator import PagForGenerator
 from .hsbc import HsbcPagForGenerator
 from .inter import InterPagForGenerator
 from .itau import ItauPagForGenerator
+from .itau_boleto_tax_return import (
+    ItauBoletoReturnJ52, ItauBoletoReturnPayment, ItauPaymentReturn, ItauPaymentReturnBatch, ItauReturnParty,
+    ItauTaxReturnPayment, parse_itau_boleto_return, parse_itau_tax_return,
+)
 from .itau_account_return import (
     ItauAccountReturn, ItauAccountReturnBatch, ItauAccountReturnPayment, ItauReturnAuthentication,
     ItauReturnBeneficiary, ItauReturnInvoice, parse_itau_account_return,
@@ -91,6 +95,12 @@ __all__ = [
     "IpvaPayment",
     "ItauScheduleInstruction",
     "ItauPagForGenerator",
+    "ItauBoletoReturnJ52",
+    "ItauBoletoReturnPayment",
+    "ItauPaymentReturn",
+    "ItauPaymentReturnBatch",
+    "ItauReturnParty",
+    "ItauTaxReturnPayment",
     "ItauAccountReturn",
     "ItauAccountReturnBatch",
     "ItauAccountReturnPayment",
@@ -111,4 +121,6 @@ __all__ = [
     "parse_bb_boleto_return",
     "parse_bb_tax_return",
     "parse_itau_account_return",
+    "parse_itau_boleto_return",
+    "parse_itau_tax_return",
 ]
