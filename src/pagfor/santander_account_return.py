@@ -92,7 +92,7 @@ def _destination(row: str, form: str, b: str | None) -> bool:
         optional_document = b is None or (b[17] == "0" and b[18:32] in (" " * 14, "0" * 14))
         return bank == "033" and chamber == "000" and (identified or optional_document)
     # G029 assume N para indicador em branco. TED judicial ou para IF e a rota 888 ficam para conferência.
-    return (form == "03" and b is not None and identified and b[231] in (" ", "N") and bank != "033"
+    return (form == "03" and digit.isdigit() and b is not None and identified and b[231] in (" ", "N") and bank != "033"
             and _positive_digits(bank) and chamber in ("018", "810"))
 
 

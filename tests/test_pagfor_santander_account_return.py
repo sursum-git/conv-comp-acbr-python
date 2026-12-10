@@ -137,6 +137,21 @@ def test_ted_reads_its_b_before_optional_z_and_requires_document_for_settlement(
     assert not missing.is_settled
 
 
+@pytest.mark.parametrize("form,route,digit,settled", [
+    ("03", "018001", "0", True),
+    ("03", "018001", "X", False),
+    ("03", "810001", "x", False),
+    ("01", "000033", "X", True),
+    ("05", "000033", "X", True),
+])
+def test_ted_requires_numeric_credit_account_digit(form, route, digit, settled):
+    receiver = record((1, "0330001300002B"), (18, "212345678000195"))
+    content = make_file(make_batch(detail(p18=route, p42=digit), receiver, form=form))
+    item = pagfor.parse_santander_account_return(content, production=True).batches[0].payments[0]
+    assert item.beneficiary_account[18] == digit
+    assert item.is_settled is settled
+
+
 @pytest.mark.parametrize("chamber,bank,indicator,settled", [
     ("018", "001", "N", True), ("810", "001", "N", True), ("810", "001", " ", True),
     ("018", "001", "S", False), ("810", "001", "S", False), ("018", "001", "J", False),
