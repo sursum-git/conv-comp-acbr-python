@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -18,6 +18,88 @@ def remittance():
 
 def generate(remittance):
     return pagfor.CecredPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        "0859" + "0" * 40, "Comércio", date(2026, 12, 20), Decimal("25.50"), Decimal("1.25"),
+        Decimal("0.05"), date(2026, 12, 15), Decimal("24.30"), "Ref-1", "nOsSo1",
+        IdentifiedParty("José", "01234567890"), IdentifiedParty("Comércio", "12345678000194"),
+    )
+
+
+@pytest.mark.parametrize("bank,form", [("085", "30"), ("237", "31")])
+def test_boleto_forms_and_totals(remittance, boleto, bank, form):
+    title = replace(boleto, barcode=bank + boleto.barcode[3:])
+    second = replace(title, sacador_avalista=IdentifiedParty("Emitente", "87654321000190"))
+    result = generate(replace(remittance, payments=(title, second)))
+    assert result.errors == ()
+    header, batch, j, j52, j2, j52_2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, j, j52, j2, j52_2, subtotal, trailer))
+    assert header[163:171] == "08801600"
+    assert batch[:17] == "08500011C20" + form + "045 "
+    assert j == (
+        "0850001300001J000" + title.barcode + "COMERCIO".ljust(30) + "20122026"
+        + "00000000000255000000000000012500000000000000515122026000000000002430" + "0" * 15
+        + "REF-1".ljust(20) + "nOsSo1".ljust(20) + "09" + " " * 16
+    )
+    assert j52 == (
+        "0850001300002J 0052" + "1000001234567890" + "JOSE".ljust(40)
+        + "2012345678000194" + "COMERCIO".ljust(40) + "0" * 16 + " " * 93
+    )
+    assert j2[8:14] == "00003J" and j52_2[8:19] == "00004J 0052"
+    assert j52_2[131:] == "2087654321000190" + "EMITENTE".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000004860"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_boleto_dda_writes_and_counts_each_j53(remittance, boleto):
+    result = pagfor.CecredPagForGenerator().generate(replace(remittance, payments=(boleto, boleto)), dda=True)
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in rows[2:-2]] == [f"{seq:05d}J" for seq in range(1, 7)]
+    assert rows[4] == (
+        "0850001300003J 0053" + "2012345678000195" + "COMERCIO EXEMPLO".ljust(40)
+        + "1000001234567890" + "JOSE".ljust(40) + " " * 109
+    )
+    assert rows[7][13:] == rows[4][13:]
+    assert rows[-2][17:41] == "000008000000000000004860"
+    assert rows[-1][17:29] == "000001000010"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"pix_key": "exemplo@ailos.coop.br"}, "pix_key"), ({"pix_txid": "tx"}, "pix_txid"),
+    ({"barcode": "2379" + "0" * 40}, "barcode"), ({"barcode": "0850" + "0" * 40}, "barcode"),
+    ({"sacador_avalista": IdentifiedParty("A", "123")}, "sacador_avalista.tax_id"),
+])
+def test_second_invalid_boleto_rejects_entire_lot(remittance, boleto, changes, field):
+    invalid = replace(boleto, payer_reference="Ref-2", **changes)
+    result = generate(replace(remittance, payments=(boleto, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, "Ref-2")
+
+
+@pytest.mark.parametrize("account_first", [True, False])
+def test_mixing_boleto_and_account_is_atomic(remittance, boleto, account_first):
+    account, = remittance.payments
+    payments = (account, boleto) if account_first else (boleto, account)
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("payments", boleto.payer_reference if account_first else account.reference)
+
+
+def test_dda_lot_limits_and_type(remittance, boleto):
+    generator = pagfor.CecredPagForGenerator()
+    for batch, options, field in (
+        (remittance, {"dda": True}, "payments"),
+        (replace(remittance, payments=(boleto,) * 33334), {"dda": True}, "payments"),
+        (replace(remittance, payments=(boleto,)), {"dda": "false"}, "dda"),
+    ):
+        result = generator.generate(batch, **options)
+        assert result.content is None and result.errors[0].field == field
 
 
 def test_cecred_layout_and_physical_totals(remittance):

@@ -1,13 +1,17 @@
 """Remessa CECRED (Ailos) CNAB 240, arquivo 088 e lote 045."""
 
 from datetime import datetime
+from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
+from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto, _identified_party
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance,
+)
 
 
 _BANK = "085"
@@ -60,7 +64,19 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
     return detail, identification, form, cents
 
 
-def _build(remittance: PaymentRemittance | None) -> bytes:
+def _boleto(
+    payment: BoletoPayment, sequence: int, *, final_payer: IdentifiedParty | None,
+) -> tuple[list[str], str, int]:
+    records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
+    if final_payer is not None:
+        records.append(_record(
+            _BANK, "00013", f"{sequence + 2:05d}", "J 0053",
+            _identified_party(final_payer, "company"), _identified_party(payment.payer, "payer"), " " * 109,
+        ))
+    return records, form, cents
+
+
+def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -71,8 +87,13 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(generated, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
-    if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
+    if type(dda) is not bool:
+        raise _InvalidField("dda", "Informe um booleano para o vínculo DDA.")
+    limit = 33333 if dda else 49999
+    if not isinstance(payments, tuple) or not 1 <= len(payments) <= limit:
+        raise _InvalidField("payments", f"Informe um lote com 1 a {limit} pagamentos.")
+    if dda and not isinstance(payments[0], BoletoPayment):
+        raise _InvalidField("payments", "O vínculo DDA exige um lote de boletos.")
 
     company = _company_fields(remittance.company)
     header = _record(
@@ -80,22 +101,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "088", "01600", " " * 69,
     )
-    details = []
-    batch_form = None
-    total = 0
-    for payment in payments:
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote CECRED aceita somente pagamentos em conta.")
-        try:
-            a, b, form, cents = _segments(payment, len(details) + 1)
-            if batch_form is not None and batch_form != form:
-                raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
-        except _InvalidField as error:
-            error.reference = payment.reference
-            raise
-        details.extend((a, b))
-        batch_form = form
-        total += cents
+    final_payer = IdentifiedParty(remittance.company.name, remittance.company.tax_id) if dda else None
+    serialize_boleto = partial(_boleto, final_payer=final_payer)
+    details, batch_form, total = _account_or_boleto_details(payments, _segments, serialize_boleto)
     batch = _record(
         _BANK, "00011C20", batch_form, "045 ", company, " " * 110, "00000000", " " * 20,
     )
@@ -103,11 +111,12 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
 
 
 class CecredPagForGenerator:
-    """Gera um lote CECRED de pagamentos em conta com segmentos A e B."""
+    """Gera um lote CECRED de pagamentos em conta ou de boletos."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
+        """Use dda=True para um lote de boletos com vínculo DDA, incluindo um J53 por título."""
         try:
-            return GenerationResult(content=_build(remittance))
+            return GenerationResult(content=_build(remittance, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

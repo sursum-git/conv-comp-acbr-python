@@ -222,17 +222,21 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para
 
 ## PagFor CECRED (Ailos)
 
-`CecredPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `085`, com um par de segmentos A e B por `AccountPayment`. O adaptador segue o arquivo `088` e o lote `045` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`, com até 20 caracteres ASCII. A referência de cada pagamento também aceita até 20 caracteres ASCII.
+`CecredPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) para o banco `085`, com segmentos A/B por `AccountPayment` ou J/J52 por `BoletoPayment`. O adaptador segue o arquivo `088` e o lote `045` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`, com até 20 caracteres ASCII. A referência de cada pagamento também aceita até 20 posições. [Escritor CECRED do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)
 
 | Modalidade | Forma do lote | Câmara | Dados do pagamento |
 | --- | --- | --- | --- |
 | Crédito em conta Ailos | `01` | `000` | Omita `transfer_method` e `transfer_code`. |
 | TED para outro banco | `41` | `018` | Use `transfer_method="TED"` e finalidade de cinco dígitos em `transfer_code`. |
 | DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
+| Boleto em reais emitido pelo banco `085` | `30` | — | Informe os 44 dígitos em `barcode`, o pagador e o beneficiário. |
+| Boleto em reais emitido por outro banco | `31` | — | O J52 aceita um `sacador_avalista` opcional nas duas formas. |
 
-Use uma modalidade por arquivo e `test_mode=False`. TED e DOC exigem homologação com a cooperativa Ailos. O DOC está disponível para reproduzir remessas históricas.
+Use uma modalidade por arquivo e `test_mode=False`. Os títulos são validados pelo formato do código de barras. QR Pix por arquivo depende de confirmação do leiaute com a cooperativa. Neste adaptador, preencher `pix_key` ou `pix_txid` gera um diagnóstico. A homologação bancária segue pendente. O DOC está disponível para reproduzir remessas históricas.
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para gravar `pagamentos_cecred.rem` ou passe o caminho de saída como argumento.
+Quando houver vínculo DDA entre a conta pagadora e o pagador original, separe esses boletos e use `generate(remittance, dda=True)`. Cada título recebe um J53 após o J52. O pagador final é a empresa titular da conta (`remittance.company`) e o agregador é o pagador original do boleto (`BoletoPayment.payer`). O campo de cinco dígitos da sequência física comporta 33.333 títulos com J53 ou 49.999 com J/J52. [Orientação da Ailos para pagamentos com vínculo DDA](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para crédito em conta, `python examples/generate_pagfor_cecred.py --boleto boleto.rem` para um boleto convencional ou `python examples/generate_pagfor_cecred.py --dda dda.rem` para um boleto com vínculo DDA.
 
 ## PagFor Cresol
 
