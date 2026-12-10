@@ -128,6 +128,23 @@ Para boletos, informe `BoletoPayment` com código de barras de 44 dígitos em re
 
 Como chave estática, o perfil SISPAG aceita CPF de 11 dígitos, CNPJ de 14 dígitos, chave aleatória em formato UUID, e-mail com domínio completo ou celular com `+`, dois dígitos de país, dois de DDD e nove de número, como `+5511991234567`.
 
+Para transferir por chave Pix (forma `45`), use um arquivo exclusivo com objetos `PixTransferPayment` em `PaymentRemittance.payments`. O Itaú recebe os segmentos A e B com o mesmo sequencial. Informe o nome e CPF/CNPJ em `IdentifiedParty`. Se quiser enviar também os dados de conta corrente para conferência no DICT, use `Beneficiary` com a conta. A chave CPF/CNPJ deve corresponder ao documento do favorecido, o e-mail admite até 77 caracteres e a mensagem opcional admite até 65 caracteres ASCII imprimíveis. O campo 33–62 de B fica em branco conforme o manual. [Manual SISPAG, segmento B](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=18) · [Dados bancários opcionais, nota 11](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=51)
+
+```python
+from datetime import date
+from decimal import Decimal
+from pagfor import IdentifiedParty, PixTransferPayment
+
+pagamento = PixTransferPayment(
+    beneficiary=IdentifiedParty("Fornecedor Exemplo", "12345678000190"),
+    payment_date=date(2026, 12, 18),
+    amount=Decimal("150.09"),
+    reference="NF-32",
+    pix_key="financeiro@example.com",
+    message="Pagamento NF-32",
+)
+```
+
 Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 dígitos da leitura óptica ou os 48 da representação digitável. No segmento O, a leitura óptica recebe quatro espaços à direita. A validação dos códigos é estrutural. Para J e O, informe `our_number=""`, pois o Itaú atribui o nosso número no retorno. Execute `python examples/generate_pagfor_itau.py --boleto boleto.rem`, `--pix pix.rem` ou `--concessionaria conta.rem` para gerar cada exemplo. [Manual SISPAG, segmentos J, J52 e O](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
 
 ### Guias tributárias no segmento N do Itaú

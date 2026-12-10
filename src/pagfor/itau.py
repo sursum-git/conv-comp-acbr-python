@@ -8,11 +8,11 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
-from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind
+from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from ._itau_tributos import _TAX_FORMS, _tax_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -70,26 +70,37 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
     raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
 
 
-def _segments(payment: AccountPayment, index: int, company_tax_id: str) -> tuple[str, str, str, int]:
+def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_tax_id: str) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
-    if not isinstance(beneficiary, Beneficiary):
+    pix = isinstance(payment, PixTransferPayment)
+    if not isinstance(beneficiary, Beneficiary) and not (pix and isinstance(beneficiary, IdentifiedParty)):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
     registration = _registration(beneficiary.tax_id)
-    if beneficiary.tax_id == company_tax_id:
+    if not pix and beneficiary.tax_id == company_tax_id:
         raise _InvalidField("tax_id", "Informe uma conta de fornecedor de outra titularidade.")
-    account = _account_fields(beneficiary.bank_account)
-    destination = beneficiary.bank_account.bank_code
-    form, doc, ted = _transfer_fields(payment, destination)
-    cents = _cents(payment.amount)
     prefix = f"34100013{index:05d}"
+    if isinstance(beneficiary, Beneficiary):
+        account = _account_fields(beneficiary.bank_account)
+        destination = beneficiary.bank_account.bank_code
+    else:
+        destination, account = "000", "00000 " + "0" * 12 + "  "
+    if pix:
+        form, doc, ted = "45", "  ", "     "
+        chamber, transfer_identification = "009", "0" * 8 + "04" + "0" * 5
+        fields = _transfer_b_fields(payment, registration, static_keys=_SISPAG_STATIC_KEY,
+                                    reserved_width=30, message_width=65, key_width=100)
+        identification = _record(prefix, fields, " " * 13)
+    else:
+        form, doc, ted = _transfer_fields(payment, destination)
+        chamber, transfer_identification = payment.clearing_house_code, "0" * 15
+        identification = _record(prefix, "B   ", registration, " " * 30, "00000", " " * 50,
+                                 "0" * 8, " " * 115)
+    cents = _cents(payment.amount)
     detail = _record(
-        prefix, "A000", payment.clearing_house_code, destination, account, _text(beneficiary.name, 30, "name"),
+        prefix, "A000", chamber, destination, account, _text(beneficiary.name, 30, "name"),
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
-        "REA", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 20, "000000", registration[1:],
+        "REA", transfer_identification, f"{cents:015d}", " " * 20, "0" * 23, " " * 20, "000000", registration[1:],
         doc, ted, " " * 5, "0", " " * 10,
-    )
-    identification = _record(
-        prefix, "B   ", registration, " " * 30, "00000", " " * 50, "0" * 8, " " * 115,
     )
     return detail, identification, form, cents
 
@@ -172,15 +183,15 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     total = 0
     batch_form = None
     for index, payment in enumerate(payments, start=1):
-        if not isinstance(payment, (AccountPayment, BoletoPayment, ConcessionPayment)):
+        if not isinstance(payment, (AccountPayment, PixTransferPayment, BoletoPayment, ConcessionPayment)):
             error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
             error.reference = getattr(payment, "payer_reference", None)
             raise error
-        reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
+        reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
         try:
             if type(payment) is not type(payments[0]):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-            if isinstance(payment, AccountPayment):
+            if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 a, b, form, cents = _segments(payment, index, remittance.company.tax_id)
                 records = (a, b)
             elif isinstance(payment, BoletoPayment):
@@ -196,7 +207,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         details.extend(records)
         total += cents
         batch_form = form
-    version = "040" if isinstance(payments[0], AccountPayment) else "030"
+    version = "040" if isinstance(payments[0], (AccountPayment, PixTransferPayment)) else "030"
     batch = _batch_header(company, "20", batch_form, version)
     reserved = "0" * 15 + " " * 184 if batch_form == "13" else "0" * 18 + " " * 181
     return _finish_transfer_file(

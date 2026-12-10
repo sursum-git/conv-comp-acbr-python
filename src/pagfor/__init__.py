@@ -32,6 +32,7 @@ from .models import (
     IpvaPayment,
     LicensingPayment,
     PaymentRemittance,
+    PixTransferPayment,
 )
 from .unicred_cooperativa import UnicredCooperativaPagForGenerator
 
@@ -65,6 +66,7 @@ __all__ = [
     "LicensingPayment",
     "PagForGenerator",
     "PaymentRemittance",
+    "PixTransferPayment",
     "SafraPagForGenerator",
     "SantanderPagForGenerator",
     "SicoobPagForGenerator",

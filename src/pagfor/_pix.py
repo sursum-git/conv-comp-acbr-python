@@ -2,7 +2,8 @@
 
 import re
 
-from ._cnab240 import _InvalidField
+from ._cnab240 import _InvalidField, _identifier
+from .models import PixTransferPayment
 
 
 _DNS_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
@@ -39,3 +40,26 @@ def _static_txid(value: str | None) -> str | None:
     if isinstance(value, str) and value.isascii() and value.isalnum() and len(value) <= 25:
         return value
     raise _InvalidField("pix_txid", "Informe no QR estático até 25 letras ASCII ou dígitos.")
+
+
+def _transfer_key_code(key: str, tax_id: str, *, static_keys: re.Pattern[str]) -> str:
+    """Classifica a chave pelos códigos CNAB de endereçamento Pix."""
+    if not isinstance(key, str) or not static_keys.fullmatch(key) or len(key) > 77:
+        raise _InvalidField("pix_key", "Informe uma chave Pix de telefone, e-mail, CPF/CNPJ ou aleatória válida.")
+    if "@" in key:
+        return "02"
+    if key.startswith("+"):
+        return "01"
+    if re.fullmatch(_UUID_KEY, key):
+        return "04"
+    if key != tax_id:
+        raise _InvalidField("pix_key", "A chave CPF/CNPJ deve corresponder à inscrição do favorecido.")
+    return "03"
+
+
+def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static_keys: re.Pattern[str],
+                       reserved_width: int, message_width: int, key_width: int) -> str:
+    """Campos de B desde o identificador do segmento até a chave, com larguras do banco."""
+    code = _transfer_key_code(payment.pix_key, payment.beneficiary.tax_id, static_keys=static_keys)
+    message = " " * message_width if payment.message == "" else _identifier(payment.message, message_width, "message")
+    return "B" + code + " " + registration + " " * reserved_width + message + payment.pix_key.ljust(key_width)

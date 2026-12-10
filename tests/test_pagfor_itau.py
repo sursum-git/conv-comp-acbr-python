@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, ItauPagForGenerator, PaymentRemittance,
+    IdentifiedParty, ItauPagForGenerator, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -26,6 +26,73 @@ def external(payment, method):
     beneficiary = replace(payment.beneficiary, bank_account=BankAccount("001", "321", "X", "1234567890", "1"))
     return replace(payment, beneficiary=beneficiary, transfer_method=method,
                    transfer_code="00005" if method == "TED" else "07")
+
+
+def pix_transfer(key, document="01234567890"):
+    return PixTransferPayment(IdentifiedParty("José", document), date(2026, 12, 18),
+                              Decimal("150.09"), "nf-32", key)
+
+
+@pytest.mark.parametrize("key,document,code", [
+    ("+5511991234567", "01234567890", "01"),
+    ("Loja@example.com", "01234567890", "02"),
+    ("01234567890", "01234567890", "03"),
+    ("98765432000101", "98765432000101", "03"),
+    ("a1b2c3d4-1234-5678-90ab-0123456789ab", "01234567890", "04"),
+])
+def test_itau_pix_transfer_key_layout(remittance, key, document, code):
+    first = pix_transfer(key, document)
+    second = replace(first, message="Lote 123", reference="ab-02", amount=Decimal("0.01"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    records = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in records)
+    _, batch, a1, b1, a2, b2, subtotal, trailer = records
+    assert batch[:17] == "34100011C2045040 "
+    assert a1[:43] == "3410001300001A00000900000000 000000000000  "
+    assert a1[43:134] == ("JOSE".ljust(30) + "nf-32".ljust(20) + "18122026REA"
+                          + "000000000400000" + "000000000015009")
+    assert a1[203:217] == document.zfill(14)
+    registration = ("1" if len(document) == 11 else "2") + document.zfill(14)
+    assert b1 == ("3410001300001B" + code + " " + registration + " " * 95
+                  + key.ljust(100) + " " * 13)
+    assert a2[8:14] == "00002A" and b2[8:14] == "00002B"
+    assert b2[32:127] == " " * 30 + "Lote 123".ljust(65)
+    assert subtotal[17:41] == "000006000000000000015010"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_itau_pix_transfer_with_bank_account_for_dict_validation(remittance):
+    item = replace(pix_transfer("a@b.com"), beneficiary=remittance.payments[0].beneficiary)
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.errors == ()
+    assert result.content.decode().splitlines()[2][17:43] == "00934104321 000000112233 7"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"pix_key": "pix.example.com/abc"}, "pix_key"),
+    ({"pix_key": "x" * 72 + "@a.com"}, "pix_key"),
+    ({"pix_key": "98765432100"}, "pix_key"),
+    ({"message": "x" * 66}, "message"),
+    ({"message": "texto\r\n"}, "message"),
+    ({"beneficiary": None}, "beneficiary"),
+    ({"amount": Decimal("0")}, "amount"),
+])
+def test_itau_pix_transfer_invalid_second_payment(remittance, changes, field):
+    first = pix_transfer("a@b.com")
+    bad = replace(first, reference="erro", **changes)
+    result = generate(replace(remittance, payments=(first, bad)))
+    assert result.content is None
+    assert [(e.field, e.reference) for e in result.errors] == [(field, "erro")]
+
+
+def test_itau_pix_transfer_requires_separate_batch(remittance):
+    pix = pix_transfer("a@b.com")
+    account = replace(remittance.payments[0], reference="conta")
+    for first, second in ((pix, account), (account, pix)):
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        assert [(e.field, e.reference) for e in result.errors] == [("payments", second.reference)]
 
 
 def test_records_match_the_itau_acbr_account_payment_layout(remittance):

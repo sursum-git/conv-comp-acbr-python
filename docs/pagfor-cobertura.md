@@ -26,14 +26,14 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 | [136 Unicred Cooperativa](../tests/test_pagfor_unicred_cooperativa.py) | I | I | H | — | H |
 | [237 Bradesco](../tests/test_pagfor_bradesco.py) | I | I | H | I estático/dinâmico, 47 | I 22/11 |
 | [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
-| [341 Itaú](../tests/test_pagfor_itau.py) | I | I | — | I estático/dinâmico, 47 | I 20/13 |
+| [341 Itaú](../tests/test_pagfor_itau.py) | I, inclui Pix por chave 45 | I | — | I estático/dinâmico, 47 | I 20/13 |
 | [422 Safra](../tests/test_pagfor_safra.py) | I | I | H | I estático/dinâmico, 47 | H |
 | [748 Sicredi](../tests/test_pagfor_sicredi.py) | I | I | H | I dinâmico, 47 | I 22/11 |
 | [756 Sicoob](../tests/test_pagfor_sicoob.py) | I | I | H | — | I 22/11 |
 
 O J da classe base chama J52 e J53. Banco do Brasil, Banrisul, Caixa, HSBC, Itaú e Santander sobrescrevem J e chamam somente J52 entre esses dois complementos. Para os oito que herdam J, a lista de J53 pode estar vazia. A Ailos documenta quando incluir o vínculo DDA. No Inter e no Safra, a cobrança Pix gera três linhas físicas por pagamento (J, J52 convencional e J52 Pix). [Despacho dos complementos de J](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L493-L627) · [Orientação DDA da Ailos](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
 
-O Pix por transferência usa outros campos em A/B. O Python implementa as modalidades em conta listadas no README de cada banco. A conversão do Pix por chave em A/B está pendente. Há variantes Delphi explícitas no B de Banrisul, Bradesco, Itaú, Santander, Sicredi e Unicred. O Sicoob também escreve o indicador do tipo de chave, o que por si só é insuficiente para definir toda a transferência. [Escritores bancários](https://github.com/frones/ACBr/tree/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos) · [Modalidades e restrições por banco](../README.md)
+Na transferência Pix por chave do Itaú, a forma 45 usa câmara 009 e identificação 04 nas posições 113–114 de A. O segmento B indica o tipo de chave (01 a 04) nas posições 15–16 e a chave nas posições 128–227. O ACBr permite escrever TXID em 33–62, e o manual SISPAG reserva essas posições em branco. Banrisul, Bradesco, Santander, Sicredi e Unicred têm variantes Delphi de B pendentes de conversão. No Sicoob, o indicador do tipo de chave ainda requer confirmação dos demais campos. [Escritor Itaú](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas#L269-L388) · [SISPAG, segmentos A e B e notas 35–40](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=60) · [Escritores bancários](https://github.com/frones/ACBr/tree/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos)
 
 ## Guias tributárias e complemento W
 

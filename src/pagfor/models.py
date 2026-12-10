@@ -54,6 +54,18 @@ class IdentifiedParty:
 
 
 @dataclass(frozen=True, slots=True)
+class PixTransferPayment:
+    """Transferência Pix por chave, com dados bancários opcionais para conferência."""
+
+    beneficiary: IdentifiedParty | Beneficiary
+    payment_date: date
+    amount: Decimal
+    reference: str
+    pix_key: str
+    message: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class BoletoPayment:
     """Pagamento de boleto com identificação das partes e dados PIX opcionais."""
 
@@ -272,6 +284,7 @@ class PaymentRemittance:
     generated_at: datetime
     payments: tuple[
         AccountPayment
+        | PixTransferPayment
         | BoletoPayment
         | ConcessionPayment
         | DarfPayment
