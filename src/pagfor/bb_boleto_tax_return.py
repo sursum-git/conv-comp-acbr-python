@@ -7,6 +7,7 @@ from functools import partial
 from typing import Generic, TypeVar
 
 from ._bb_return import _read_batches
+from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES
 from .bb_account_return import _read_amount
 from .bb_concession_return import BBReturnAuthentication, _CONFIRMED, _occurrences, _read_date
 
@@ -81,6 +82,26 @@ class BBPaymentReturn(Generic[_Item]):
 
 
 _FORMS = {"J": {"30", "31"}, "N": {"16", "17", "18", "21", "22", "23", "24", "25", "26", "27"}}
+_TAX_NUMERIC_END = {"16": 212, "17": 185, "18": 209, "22": 229, "23": 229, "24": 229}
+
+
+def _positive_digits(field: str) -> bool:
+    return field.isascii() and field.isdigit() and int(field) > 0
+
+
+def _matches_tax_guide(row: str, form: str) -> bool:
+    revenue, kind, document = row[110:116], row[116:118], row[118:132]
+    if not (_positive_digits(revenue) and kind in _GPS_CONTRIBUTOR_CODES.values() and _positive_digits(document)):
+        return False
+    if kind == "02" and document[:3] != "000":
+        return False
+    if form == "21":
+        # N8 não repete a forma: a inscrição ocupa 133–140 e o período alcança a posição 230.
+        return (bool(row[132:140].strip()) and row[140:230].isascii() and row[140:230].isdigit()
+                and _read_date(row[216:224]) is not None and _read_date("01" + row[224:230]) is not None)
+    end = _TAX_NUMERIC_END.get(form)
+    return (end is not None and row[132:134] == form and row[134:end].isascii() and row[134:end].isdigit()
+            and row[end:230] == " " * (230 - end) and (form != "18" or revenue == "006106"))
 
 
 def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoReturnPayment | BBTaxReturnPayment:
@@ -95,21 +116,19 @@ def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoRe
         currency = row[222:224]
         barcode = row[17:61]
         matches_form = (barcode.startswith("001")) == (form == "30")
+        valid_barcode = barcode.isascii() and barcode.isdigit() and barcode[:3] != "000" and barcode[3] == "9"
         return BBBoletoReturnPayment(
             sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount,
-            occurrences=codes, is_settled=eligible and currency == "09" and matches_form
-            and barcode.isascii() and barcode.isdigit(),
+            occurrences=codes, is_settled=eligible and currency == "09" and matches_form and valid_barcode,
             barcode=barcode.rstrip(" "), beneficiary_name=row[61:91].rstrip(" "), due_date=_read_date(row[91:99]),
             title_amount=_read_amount(row[99:114]), discount=_read_amount(row[114:129]),
             addition=_read_amount(row[129:144]), currency_code=currency,
             payer_reference=row[182:202].rstrip(" "), our_number=row[202:222].rstrip(" "),
         )
     described = form not in ("25", "26", "27")
-    # No DARJ, 133–134 já pertencem à inscrição estadual.
-    matches_form = form == "21" or row[132:134] == form
     return BBTaxReturnPayment(
         sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount, occurrences=codes,
-        is_settled=eligible and described and matches_form, payer_reference=row[17:37].rstrip(" "),
+        is_settled=eligible and _matches_tax_guide(row, form), payer_reference=row[17:37].rstrip(" "),
         our_number=row[37:57].rstrip(" "), taxpayer_name=row[57:87].rstrip(" "),
         revenue_code=row[110:116] if described else None, registration_type=row[116:118] if described else None,
         registration_number=row[118:132] if described else None, raw_complement=row[110:230],

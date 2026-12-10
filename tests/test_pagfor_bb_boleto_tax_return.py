@@ -28,10 +28,24 @@ def j52(seq=2, batch=1, instruction="00", extra=None):
 
 
 def tax(seq=1, batch=1, form="16", movement="000", code="00", amount="000000000012345", date_field="10122026"):
-    tax_id = "39" if form == "21" else form
+    revenue = "006106" if form == "18" else "000056"
+    # Campos numéricos e reservas seguem o tamanho de cada leiaute do BB.
+    if form == "16":
+        complement = form + "01122026" + "0" * 17 + amount + "0" * 30 + "11122026"
+    elif form == "17":
+        complement = form + "122026" + amount + "0" * 30
+    elif form == "18":
+        complement = form + "01122026" + "0" * 22 + amount + "0" * 30
+    elif form in ("22", "23", "24"):
+        complement = form + "11122026" + "0" * 25 + "122026" + "0" * 13 + amount + "0" * 28
+    else:
+        complement = form
+    if form == "21":
+        # Uma inscrição estadual de DARJ pode começar pelos mesmos dígitos que a forma DARF.
+        complement = "16123456" + "0000000000001234" + amount + "0" * 45 + "11122026" + "122026"
     return record((1, f"001{batch:04d}3{seq:05d}N{movement}"), (18, "0000123EmpresaABCdef"),
                   (38, "0000123BankABCdefGhi"), (58, "Contribuinte"), (88, date_field), (96, amount),
-                  (111, "000056" + "01" + "12345678000190" + tax_id), (231, code))
+                  (111, revenue + "01" + "12345678000190" + complement), (231, code))
 
 
 def test_boleto_return_preserves_fields_and_optional_physical_complements():
@@ -79,7 +93,7 @@ def test_tax_forms_use_header_and_preserve_the_120_character_complement(form):
     if form in ("25", "26", "27"):
         assert not payment.is_settled and payment.revenue_code is None
     else:
-        assert payment.is_settled and payment.revenue_code == "000056"
+        assert payment.is_settled and payment.revenue_code == ("006106" if form == "18" else "000056")
         assert (payment.registration_type, payment.registration_number) == ("01", "12345678000190")
 
 
@@ -111,6 +125,27 @@ def test_rejected_tax_keeps_movement_and_occurrences_without_a_settlement():
     result = parse_bb_tax_return(contents(lot(tax(movement="999", code="BF"), form="16"), stage="PROCESSAMEN"))
     payment = result.batches[0].payments[0]
     assert (payment.movement, payment.occurrences, payment.is_settled) == ("999", ("BF",), False)
+
+
+@pytest.mark.parametrize("barcode", ["0" * 44, "0009" + "1" * 40, "5290" + "1" * 40])
+def test_invalid_barcode_bank_or_currency_is_preserved_without_settlement(barcode):
+    line = boleto()[:17] + barcode.encode() + boleto()[61:]
+    payment = parse_bb_boleto_return(contents(lot(line))).batches[0].payments[0]
+    assert payment.barcode == barcode and not payment.is_settled
+
+
+@pytest.mark.parametrize("original,header,position,value", [
+    ("16", "16", 111, " " * 22), ("16", "16", 111, "000000"), ("16", "16", 111, "000A56"),
+    ("16", "16", 117, "05"), ("16", "16", 119, "0" * 14), ("16", "16", 119, "x" * 14),
+    ("16", "16", 117, "02" + "1" * 14), ("18", "18", 111, "000056"),
+    ("16", "21", 133, "16"), ("21", "16", 133, "16"), ("21", "21", 217, "31022026"),
+    ("21", "21", 225, "132026"), ("16", "16", 135, " " * 78),
+])
+def test_invalid_tax_identity_or_incompatible_layout_keeps_raw_data(original, header, position, value):
+    line = tax(form=original)
+    line = line[:position - 1] + value.encode() + line[position - 1 + len(value):]
+    payment = parse_bb_tax_return(contents(lot(line, form=header), stage="PROCESSAMEN")).batches[0].payments[0]
+    assert payment.raw_complement == line[110:230].decode() and not payment.is_settled
 
 
 @pytest.mark.parametrize("reader,data", [
