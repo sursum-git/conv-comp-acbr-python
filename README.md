@@ -16,6 +16,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 | DARJ do Rio de Janeiro | Serviço `98`, forma `21`, um registro N com complemento N8 por guia |
 | IPVA | Serviço `98`, forma `25`, um registro N com complemento N5 por guia |
 | DPVAT | Serviço `98`, forma `27`, um registro N com complemento N6 por guia |
+| Licenciamento | Serviço `98`, forma `26`, um registro N com complemento N7 por guia |
 
 Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno estão fora do escopo.
 
@@ -41,6 +42,10 @@ Para gerar uma remessa de DPVAT, monte um `PaymentRemittance` com um lote exclus
 
 O suporte a DPVAT se limita à geração da remessa. O cálculo do valor, o licenciamento do veículo e o processamento do arquivo de retorno ficam a cargo da integração.
 
+Para gerar uma remessa de licenciamento, monte um `PaymentRemittance` com um lote exclusivo de `LicensingPayment` e passe-o a `PagForGenerator().generate()`. Informe o código de receita, o nome e o CPF ou CNPJ do contribuinte, o exercício, o RENAVAM, a UF, o código do município, a placa, a opção de retirada (`withdrawal_option`), o novo RENAVAM, o valor em `Decimal`, a data de pagamento, a referência do pagador e o nosso número.
+
+No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de retirada de uma posição e o novo RENAVAM, nessa ordem. O valor informado vai para o detalhe e compõe o total no trailer do lote. O cálculo do valor e o processamento do arquivo de retorno ficam a cargo da integração.
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
@@ -59,6 +64,7 @@ python examples/generate_pagfor_darf_simples_banco_do_brasil.py
 python examples/pagfor_bb_darj.py
 python examples/pagfor_bb_ipva.py
 python examples/pagfor_bb_dpvat.py
+python examples/pagfor_bb_licenciamento.py
 ```
 
 **Bash**
@@ -75,11 +81,12 @@ python examples/generate_pagfor_darf_simples_banco_do_brasil.py
 python examples/pagfor_bb_darj.py
 python examples/pagfor_bb_ipva.py
 python examples/pagfor_bb_dpvat.py
+python examples/pagfor_bb_licenciamento.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem` e `pagfor_bb_dpvat.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem` e `pagfor_bb_licenciamento.rem`, respectivamente, no diretório atual.
 
-Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA ou DPVAT.
+Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT ou licenciamento.
 
 ```text
 python examples/generate_pagfor_darf_banco_do_brasil.py minha_remessa_darf.cnab
@@ -88,6 +95,7 @@ python examples/generate_pagfor_darf_simples_banco_do_brasil.py minha_remessa_da
 python examples/pagfor_bb_darj.py minha_remessa_darj.rem
 python examples/pagfor_bb_ipva.py minha_remessa_ipva.rem
 python examples/pagfor_bb_dpvat.py minha_remessa_dpvat.rem
+python examples/pagfor_bb_licenciamento.py minha_remessa_licenciamento.rem
 ```
 
 ## Validação e homologação
@@ -96,4 +104,4 @@ A validação da EFD no PVA está pendente. Importe o arquivo gerado em uma base
 
 As remessas de exemplo são geradas em modo de teste. A homologação bancária está pendente e deve ser feita com o Banco do Brasil para o convênio que será usado em produção. A aceitação de dados PIX no J52 com a forma 31 depende dessa homologação.
 
-A homologação das remessas de DARF comum, GPS, DARF Simples, DARJ, IPVA e DPVAT com o Banco do Brasil é obrigatória antes do uso em produção.
+A homologação das remessas de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT e licenciamento com o Banco do Brasil é obrigatória antes do uso em produção.
