@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     BankAccount, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GareSpPayment,
-    GpsPayment, ItauPagForGenerator, PaymentRemittance,
+    DarjPayment, DpvatPayment, GpsPayment, IpvaPayment, ItauPagForGenerator, LicensingPayment, PaymentRemittance,
 )
 
 
@@ -21,6 +21,14 @@ SIMPLES = DarfSimplesPayment(CNPJ, "Firma", PERIOD, D("845.76"), D("2.58"), D("1
                              DAY, "simp-1", "")
 GARE = GareSpPayment("ICMS", "0462", CNPJ, "Firma", DUE, "123456789012", "81", "112026", "2",
                      D("10"), D("2.10"), D("0.33"), DAY, "gare-1", "")
+IPVA = IpvaPayment("", CPF, "Joao", "2026", "123456789", "SP", "123", "ABC1D23", "1",
+                   "", D("90.01"), DAY, "ipva", "")
+DPVAT = DpvatPayment("", CPF, "Joao", "2026", "", "MG", "", "ABC1234", "12345678901",
+                     D("15.12"), DAY, "dpvat", "")
+LICENSE = LicensingPayment("", CNPJ, "Firma", "2026", "123456789", "SP", "123", "ABC1D23", "",
+                          "", D("78.90"), DAY, "lic", "")
+DARJ = DarjPayment("1234", CNPJ, "Firma", "12345678", "321", D("100"), D("2.01"), D("3.02"), D("4.03"),
+                   DUE, "112026", DAY, "darj", "")
 
 
 def generate(*guides):
@@ -108,6 +116,82 @@ def test_tax_trailer_overflow_rejects_remittance():
 def test_mixed_batches_report_offending_guide():
     bill = ConcessionPayment("8"*44, "Fornecedor", DUE, DAY, D("1"), "conta")
     for first, second in ((GPS, DARF), (GPS, bill), (bill, GPS)):
+        result = generate(first, second)
+        assert result.content is None
+        assert [(err.field, err.reference) for err in result.errors] == [("payments", second.payer_reference)]
+
+
+@pytest.mark.parametrize("guide,form,vehicle,values,dates,new_renavam,totals", [
+    (IPVA, "25", "07    1000123456789012026123456789SP00123ABC1D231",
+     "000000000100000000000000099900000000009001", "1812202610122026", "000000000000",
+     "00000000020000000000000019980000000000000000000000018002"),
+    (DPVAT, "27", "08    1000123456789012026000000000MG00000ABC12340",
+     "000000000015120000000000000000000000001512", "0000000010122026", "012345678901",
+     "00000000003024000000000000000000000000000000000000003024"),
+    (LICENSE, "26", "      2012345670001892026123456789SP00123ABC1D235",
+     "000000000078900000000000000000000000007890", "1812202610122026", "000000000000",
+     "00000000015780000000000000000000000000000000000000015780"),
+])
+def test_vehicle_records_match_acbr_and_trailer_per_guide(guide, form, vehicle, values, dates, new_renavam, totals):
+    if guide is IPVA:
+        guide = replace(guide, due_date=DUE, discount=D("9.99"))
+    if guide is LICENSE:
+        guide = replace(guide, due_date=DUE, payment_option="5")
+    result = generate(guide, replace(guide, payer_reference="segunda"))
+    assert result.errors == ()
+    header, batch, n1, n2, sub, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, n1, n2, sub, trailer))
+    assert batch[:17] == "34100011C22" + form + "030 "
+    assert n1[:165] == "3410001300001N000" + vehicle + values + dates + " " * 29 + new_renavam
+    assert n1[165:] == guide.taxpayer_name.ljust(30) + guide.payer_reference.ljust(20) + " " * 25
+    assert n2[:17] == "3410001300002N000"
+    assert sub == "34100015" + " " * 9 + "000004" + totals + " " * 161
+    assert trailer[17:29] == "000001000006"
+
+
+def test_darj_matches_acbr_n8_and_its_standard_batch_trailer():
+    result = generate(DARJ, replace(DARJ, payer_reference="segunda", period_or_installment="2"))
+    assert result.errors == ()
+    _, batch, n1, n2, sub, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C2221030 "
+    assert n1[:63] == "3410001300001N000041234201234567000189123456780000000000000321 "
+    assert n1[63:133] == "0000000001000000000000000201000000000003020000000000040300000000010906"
+    assert n1[133:] == "1812202610122026112026" + " " * 10 + "Firma".ljust(30) + "darj".ljust(20) + " " * 25
+    assert n2[149:155] == "000002"
+    assert sub == "34100015" + " " * 9 + "000004000000000000021812" + "0" * 18 + " " * 181
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("guide,changes,field", [
+    (IPVA, {"due_date": None}, "due_date"), (IPVA, {"payment_option": "9"}, "payment_option"),
+    (IPVA, {"payment_option": "2", "state": "MG"}, "payment_option"),
+    (IPVA, {"discount": D("-0.01")}, "discount"), (IPVA, {"discount": D("0.001")}, "discount"),
+    (IPVA, {"discount": D("999999999999.99")}, "total"),
+    (IPVA, {"municipality": "123456"}, "municipality"), (IPVA, {"revenue_code": "1234"}, "revenue_code"),
+    (IPVA, {"plate": "!!!1234"}, "plate"), (DPVAT, {"new_renavam": ""}, "renavam"),
+    (DPVAT, {"renavam": "1234"}, "renavam"), (DPVAT, {"municipality": "456"}, "municipality"),
+    (DPVAT, {"state": "RJ"}, "state"), (LICENSE, {"withdrawal_option": "1"}, "withdrawal_option"),
+    (DARJ, {"origin_document": "12345678901234567"}, "origin_document"),
+    (DARJ, {"period_or_installment": "1234567"}, "period_or_installment"),
+    (DARJ, {"monetary_update_amount": D("-1")}, "monetary_update_amount"),
+])
+def test_vehicle_or_darj_invalid_second_guide_is_atomic(guide, changes, field):
+    if guide is IPVA or guide is LICENSE:
+        guide = replace(guide, due_date=DUE)
+    result = generate(guide, replace(guide, payer_reference="segunda", **changes))
+    assert result.content is None
+    assert [(err.field, err.reference) for err in result.errors] == [(field, "segunda")]
+
+
+def test_discount_cannot_hide_a_vehicle_principal_trailer_overflow():
+    guide = replace(IPVA, due_date=DUE, amount=D("1"), discount=D("500000000000"))
+    result = generate(guide, replace(guide, payer_reference="segunda"))
+    assert result.content is None
+    assert [(err.field, err.reference) for err in result.errors] == [("total", "segunda")]
+
+
+def test_vehicle_darj_mixed_tax_batch_is_atomic():
+    for first, second in [(DPVAT, DARJ), (DARJ, DPVAT)]:
         result = generate(first, second)
         assert result.content is None
         assert [(err.field, err.reference) for err in result.errors] == [("payments", second.payer_reference)]

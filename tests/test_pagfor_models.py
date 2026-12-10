@@ -413,6 +413,7 @@ def test_public_licensing_payment_model_is_accepted_in_remittance(remittance):
     assert guide is payment
     assert guide.withdrawal_option == "2"
     assert not hasattr(guide, "__dict__")
-    assert not hasattr(guide, "payment_option")
+    assert guide.payment_option == ""
+    assert guide.due_date is None
     with pytest.raises(FrozenInstanceError):
         guide.withdrawal_option = "1"

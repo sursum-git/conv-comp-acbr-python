@@ -114,7 +114,7 @@ Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 
 
 ### Tributos sem código de barras no Itaú
 
-Informe uma guia por objeto em `PaymentRemittance.payments`. Cada lote contém um único tipo de guia e um registro N por pagamento. O trailer soma separadamente principal, outras entidades, acréscimos e total arrecadado. Use valores em `Decimal` e `our_number=""`.
+Informe uma guia por objeto em `PaymentRemittance.payments`. Cada lote contém um único tipo de guia e um registro N por pagamento. Use valores em `Decimal` e `our_number=""`. Para GPS, DARF e GARE, o trailer acumula principal, outras entidades, acréscimos e total arrecadado. Para veículos, acumula valor bruto, desconto, zero e valor pago. Para DARJ, o ACBr grava somente o valor pago no campo financeiro de 18 posições do trailer.
 
 | Guia | Modelo | Forma | Campo específico |
 | --- | --- | --- | --- |
@@ -122,8 +122,14 @@ Informe uma guia por objeto em `PaymentRemittance.payments`. Cada lote contém u
 | DARF normal | `DarfPayment` | `16` | Informe a receita, o período de apuração, o vencimento e a referência da guia. |
 | DARF Simples histórico | `DarfSimplesPayment` | `18` | Use a receita `6106` implícita no modelo e informe `due_date` com o vencimento da guia. |
 | GARE-SP ICMS | `GareSpPayment` | `22` | Informe `tax_type="ICMS"` e a referência em `MMAAAA`. |
+| IPVA | `IpvaPayment` | `25` | Informe a UF (SP ou MG), a opção de pagamento, o vencimento e o município. Em `amount`, informe o valor líquido. O valor bruto é a soma de `amount` e `discount`. |
+| DPVAT | `DpvatPayment` | `27` | Informe a UF (SP ou MG), o valor e a data de pagamento. Deixe o município vazio ou zerado. |
+| Licenciamento | `LicensingPayment` | `26` | Informe o município e o vencimento. Use `payment_option` para a opção do convênio, quando aplicável, e deixe `withdrawal_option=""`. O ACBr deixa o tipo de tributo em branco no segmento N. |
+| DARJ do Rio de Janeiro | `DarjPayment` | `21` | Informe a receita, a inscrição estadual, o documento de origem, o período ou a parcela e as datas de vencimento e pagamento. O total soma principal, atualização monetária, mora e multa. |
 
-Para gerar uma GPS fictícia, execute `python examples/generate_pagfor_itau.py --gps gps.rem`. O exemplo gera apenas o arquivo. Veículos, DARJ, FGTS e complementos B/W de tributos seguem pendentes no Itaú. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
+Para guias de veículos, informe `revenue_code=""`, a placa sem separadores e o exercício em quatro dígitos. Preencha um dos dois campos de RENAVAM conforme o cadastro do DETRAN e deixe o outro vazio ou zerado. Para gerar um exemplo com IPVA de R$ 100,00, desconto de R$ 10,00 e pagamento de R$ 90,00, execute `python examples/generate_pagfor_itau.py --ipva ipva.rem`. Para GPS, use `python examples/generate_pagfor_itau.py --gps gps.rem`. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=74)
+
+DARJ e licenciamento seguem as formas de lançamento históricas do ACBr. Confirme a disponibilidade das formas 21 e 26 para o seu convênio. O manual histórico do Itaú documenta o segmento N do DARJ. FGTS e os complementos tributários B/W seguem pendentes. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual histórico SISPAG, DARJ](https://download.itau.com.br/bankline/SISPAG-CNAB_201001_empresa.pdf#page=63) · [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
 
 ## PagFor Santander
 

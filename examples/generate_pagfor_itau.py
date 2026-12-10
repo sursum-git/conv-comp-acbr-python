@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    GpsPayment, IdentifiedParty, ItauPagForGenerator, PaymentRemittance,
+    GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, PaymentRemittance,
 )
 
 
@@ -19,6 +19,7 @@ def main() -> None:
     operation.add_argument("--pix", action="store_true", help="Pagar QR Pix")
     operation.add_argument("--concessionaria", action="store_true", help="Pagar conta de concessionária")
     operation.add_argument("--gps", action="store_true", help="Gerar guia de Previdência Social em um segmento N")
+    operation.add_argument("--ipva", action="store_true", help="Gerar guia de IPVA paulista com desconto")
     args = parser.parse_args()
     company = Company(
         name="Comércio Modelo", tax_id="12345678000195",
@@ -28,7 +29,14 @@ def main() -> None:
         name="Fornecedor Exemplo", tax_id="01234567890", bank_account=BankAccount("341", "4321", " ", "54321", "7"),
     )
     day = date(2026, 12, 18)
-    if args.gps:
+    if args.ipva:
+        payment = IpvaPayment(
+            revenue_code="", taxpayer_tax_id=company.tax_id, taxpayer_name="Comercio Modelo",
+            exercise="2026", renavam="", new_renavam="12345678901", state="SP",
+            municipality="123", plate="ABC1D23", payment_option="1", amount=Decimal("90.00"),
+            discount=Decimal("10.00"), due_date=day, payment_date=day, payer_reference="ipva-42", our_number="",
+        )
+    elif args.gps:
         payment = GpsPayment(
             revenue_code="2100", contributor_type="CNPJ", contributor_id=company.tax_id,
             contributor_name="Empresa Exemplo", competence="112026", tax_amount=Decimal("120.00"),

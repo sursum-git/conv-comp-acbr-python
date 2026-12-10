@@ -199,6 +199,8 @@ class IpvaPayment:
     payment_date: date
     payer_reference: str
     our_number: str
+    due_date: date | None = None
+    discount: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,6 +240,8 @@ class LicensingPayment:
     payment_date: date
     payer_reference: str
     our_number: str
+    due_date: date | None = None
+    payment_option: str = ""
 
 
 @dataclass(frozen=True, slots=True)

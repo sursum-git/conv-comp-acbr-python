@@ -1,11 +1,18 @@
 """Segmento N e trailer tributário do Itaú SISPAG."""
 
 from ._cnab240 import _InvalidField, _cents, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id
-from .models import DarfPayment, DarfSimplesPayment, GareSpPayment, GpsPayment
+from .models import (
+    DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, GareSpPayment, GpsPayment,
+    IpvaPayment, LicensingPayment,
+)
 
 
-_TAX_FORMS = {GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", GareSpPayment: "22"}
-_TaxGuide = GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment
+_TAX_FORMS = {
+    GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", GareSpPayment: "22",
+    IpvaPayment: "25", DpvatPayment: "27", LicensingPayment: "26", DarjPayment: "21",
+}
+_VehicleGuide = IpvaPayment | DpvatPayment | LicensingPayment
+_TaxGuide = GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | _VehicleGuide
 _DetailAmounts = tuple[str, tuple[int, int, int, int]]
 _GPS_IDS = {
     **dict.fromkeys(("1007", "1104", "1406", "1457", "1503", "1554"), ("NIT_PIS_PASEP", 11)),
@@ -21,7 +28,7 @@ def _month_year(value: str, field: str, last_month: str = "12") -> str:
     return digits
 
 
-def _document(payment: DarfPayment | DarfSimplesPayment | GareSpPayment) -> str:
+def _document(payment: DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | _VehicleGuide) -> str:
     number = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
     return ("1" if len(payment.taxpayer_tax_id) == 11 else "2") + number
 
@@ -84,6 +91,77 @@ def _gare(guide: GareSpPayment) -> _DetailAmounts:
     return fields, (principal, 0, interest + penalty, paid)
 
 
+def _darj(guide: DarjPayment) -> _DetailAmounts:
+    principal = _cents(guide.principal_amount, "principal_amount", integer_digits=12)
+    update = _cents(guide.monetary_update_amount, "monetary_update_amount", allow_zero=True, integer_digits=12)
+    mora = _cents(guide.mora_amount, "mora_amount", allow_zero=True, integer_digits=12)
+    penalty = _cents(guide.penalty_amount, "penalty_amount", allow_zero=True, integer_digits=12)
+    charges = update + mora + penalty
+    paid = principal + charges
+    fields = "".join((
+        "04", _digits(guide.revenue_code, 4, "revenue_code"), _document(guide),
+        _digits(guide.state_registration, 8, "state_registration"), _digits(guide.origin_document, 16, "origin_document"),
+        " ", _money_fields(principal, update, mora, penalty, paid), _date_field(guide.due_date, "due_date"),
+        _date_field(guide.payment_date, "payment_date"), _digits(guide.period_or_installment, 6, "period_or_installment"),
+        " " * 10,
+    ))
+    return fields, (principal, 0, charges, paid)
+
+
+def _renavam_fields(guide: _VehicleGuide) -> tuple[str, str]:
+    old = _digits("0" if guide.renavam == "" else guide.renavam, 9, "renavam")
+    new = _digits("0" if guide.new_renavam == "" else guide.new_renavam, 12, "new_renavam")
+    if bool(int(old)) == bool(int(new)):
+        raise _InvalidField("renavam", "Informe o RENAVAM em exatamente um dos dois campos.")
+    return old, new
+
+
+def _vehicle(guide: _VehicleGuide) -> _DetailAmounts:
+    if guide.revenue_code != "":
+        raise _InvalidField("revenue_code", "O Itaú reserva este campo. Informe uma string vazia.")
+    year = _digits(guide.exercise, 4, "exercise", exact=True)
+    old, new = _renavam_fields(guide)
+    state = guide.state
+    if not isinstance(state, str) or len(state) != 2 or not state.isascii() or not state.isalpha():
+        raise _InvalidField("state", "Informe a sigla da UF.")
+    state = state.upper()
+    if isinstance(guide, (IpvaPayment, DpvatPayment)) and state not in ("SP", "MG"):
+        raise _InvalidField("state", "O SISPAG documenta IPVA e DPVAT para SP e MG.")
+    plate = guide.plate
+    if not isinstance(plate, str) or len(plate) != 7 or not plate.isascii() or not plate.isalnum():
+        raise _InvalidField("plate", "Informe os sete caracteres da placa sem separadores.")
+    paid = _cents(guide.amount, "amount", integer_digits=12)
+    discount = 0
+    if isinstance(guide, DpvatPayment):
+        municipality = _digits("0" if guide.municipality == "" else guide.municipality, 5, "municipality")
+        if municipality != "00000":
+            raise _InvalidField("municipality", "Para DPVAT use município vazio ou zerado.")
+        tax, option, due = "08", "0", "00000000"
+    else:
+        municipality = _digits(guide.municipality, 5, "municipality")
+        due = _date_field(guide.due_date, "due_date")
+        if isinstance(guide, IpvaPayment):
+            tax = "07"
+            option = _digits(guide.payment_option, 1, "payment_option", exact=True)
+            if not "1" <= option <= "8" or (option == "2" and state == "MG"):
+                raise _InvalidField("payment_option", "Opção de pagamento de IPVA incompatível com a UF.")
+            discount = _cents(guide.discount, "discount", allow_zero=True, integer_digits=12)
+        else:
+            # TpTributoToStr(ttLicenciamento) retorna uma string vazia no ACBr.
+            tax = "  "
+            option = " " if guide.payment_option == "" else _identifier(guide.payment_option, 1, "payment_option")
+            if guide.withdrawal_option != "":
+                raise _InvalidField("withdrawal_option", "O Itaú usa payment_option. Deixe withdrawal_option vazio.")
+
+    principal = paid + discount
+    fields = "".join((
+        tax, " " * 4, _document(guide), year, old, state, municipality, plate.upper(), option,
+        _money_fields(principal, discount, paid), due, _date_field(guide.payment_date, "payment_date"),
+        " " * 29, new,
+    ))
+    return fields, (principal, discount, 0, paid)
+
+
 def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
     if guide.our_number != "":
         raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
@@ -91,7 +169,14 @@ def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
         fields, totals = _gps(guide)
         name, name_field = guide.contributor_name, "contributor_name"
     else:
-        fields, totals = _gare(guide) if isinstance(guide, GareSpPayment) else _darf(guide)
+        if isinstance(guide, GareSpPayment):
+            fields, totals = _gare(guide)
+        elif isinstance(guide, DarjPayment):
+            fields, totals = _darj(guide)
+        elif isinstance(guide, (IpvaPayment, DpvatPayment, LicensingPayment)):
+            fields, totals = _vehicle(guide)
+        else:
+            fields, totals = _darf(guide)
         name, name_field = guide.taxpayer_name, "taxpayer_name"
     line = _record(
         "34100013", f"{seq:05d}", "N000", fields,
@@ -105,16 +190,22 @@ def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
 def _tax_details(payments: tuple) -> tuple[list[str], str]:
     details = []
     totals = (0, 0, 0, 0)
+    standard_trailer = isinstance(payments[0], DarjPayment)
+    total_limit = 10**18 if standard_trailer else 10**14
     for seq, payment in enumerate(payments, start=1):
         try:
             if type(payment) is not type(payments[0]):
                 raise _InvalidField("payments", "Separe os tipos de guia em lotes distintos.")
             record, amounts = _tax_segment(payment, seq)
             totals = tuple(a + b for a, b in zip(totals, amounts))
-            if totals[3] >= 10**14:
-                raise _InvalidField("total", "O total do lote de tributos excede 14 posições em centavos.")
+            largest_total = totals[3] if standard_trailer else max(totals)
+            if largest_total >= total_limit:
+                raise _InvalidField("total", "O valor acumulado excede o campo do trailer do lote.")
         except _InvalidField as error:
             error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
             raise
         details.append(record)
+    if standard_trailer:
+        # GeraRegistro5 do ACBr não inclui flTributoDARJ na lista de quatro acumuladores.
+        return details, f"{totals[3]:018d}" + "0" * 18 + " " * 181
     return details, _money_fields(*totals) + " " * 161
