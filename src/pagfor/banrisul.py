@@ -6,8 +6,9 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
+from ._cnab240_boleto import _boleto_segments
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
 
 
 _BANK = "041"
@@ -61,6 +62,29 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
     return detail, identification, form, cents
 
 
+def _zero_padded_reference(value: str, width: int, field: str) -> str:
+    if not isinstance(value, str) or not value.isascii() or (value and not value.isprintable()):
+        raise _InvalidField(field, "Informe um identificador ASCII imprimível.")
+    value = value.strip(" ")
+    if len(value) > width:
+        raise _InvalidField(field, f"Informe um identificador de até {width} posições.")
+    return value.rjust(width, "0")
+
+
+def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    if payment.pix_key is not None or payment.pix_txid is not None:
+        field = "pix_key" if payment.pix_key is not None else "pix_txid"
+        raise _InvalidField(field, "O J52 convencional Banrisul não aceita dados PIX.")
+    records, cents = _boleto_segments(
+        payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
+        our_number_formatter=_zero_padded_reference, j52_movement="01",
+    )
+    if payment.barcode[3] != "9":
+        raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")
+    form = "30" if payment.barcode.startswith(_BANK) else "31"
+    return records, form, cents
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -73,7 +97,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
+        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
     company = _company_fields(remittance.company)
     header = _record(
         _BANK, "00000", " " * 9, company, "BANRISUL".ljust(30), " " * 10, "1",
@@ -83,18 +107,33 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     details = []
     batch_form = None
     total = 0
+    first = payments[0]
     for payment in payments:
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote Banrisul aceita somente pagamentos em conta.")
+        reference = None
         try:
-            a, b, form, cents = _segments(payment, len(details) + 1)
-            if details and payment.transfer_method != payments[0].transfer_method:
-                raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+            sequence = len(details) + 1
+            if isinstance(payment, BoletoPayment):
+                reference = payment.payer_reference
+                if not isinstance(first, BoletoPayment):
+                    raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+                records, form, cents = _boleto(payment, sequence)
+                if batch_form is not None and form != batch_form:
+                    raise _InvalidField("barcode", "Separe boletos próprios e de outros bancos em lotes distintos.")
+            elif isinstance(payment, AccountPayment):
+                reference = payment.reference
+                if not isinstance(first, AccountPayment):
+                    raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+                a, b, form, cents = _segments(payment, sequence)
+                records = (a, b)
+                if payment.transfer_method != first.transfer_method:
+                    raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+            else:
+                raise _InvalidField("payments", "O lote Banrisul aceita pagamentos em conta e boletos.")
         except _InvalidField as error:
-            error.reference = payment.reference
+            error.reference = reference
             raise
         batch_form = form
-        details.extend((a, b))
+        details.extend(records)
         total += cents
     batch = _record(
         _BANK, "00011C20", batch_form, "107 ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
@@ -103,7 +142,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
 
 
 class BanrisulPagForGenerator:
-    """Gera um lote Banrisul de pagamentos em conta com segmentos A e B."""
+    """Gera um lote Banrisul de pagamentos em conta ou boletos de fornecedores."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

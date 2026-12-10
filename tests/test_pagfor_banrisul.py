@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -18,6 +18,70 @@ def remittance():
 
 def generate(remittance):
     return pagfor.BanrisulPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        "0419" + "1" * 40, "Loja Gaúcha", date(2026, 12, 18), Decimal("20.19"), Decimal("0.25"),
+        Decimal("0.04"), date(2026, 12, 15), Decimal("19.98"), "ref-5", "nUm-7",
+        IdentifiedParty("Comércio Sul", "12345678000195"), IdentifiedParty("Ana", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("bank,form", [("041", "30"), ("341", "31")])
+def test_boleto_j_j52_fields_and_totals(remittance, boleto, bank, form):
+    first = replace(boleto, barcode=bank + boleto.barcode[3:])
+    second = replace(first, payment_amount=Decimal("9.81"), payer_reference="12345678901234567890", our_number="")
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    *lines, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in lines] == [240] * 8
+    _, batch, j, j52, j2, j52_2, subtotal, trailer = lines
+    assert batch[:17] == f"04100011C20{form}107 "
+    assert j[:61] == "0410001300001J000" + first.barcode
+    assert j[61:99] == "LOJA GAUCHA".ljust(30) + "18122026"
+    assert j[99:144] == "000000000002019000000000000025000000000000004"
+    assert j[144:182] == "15122026000000000001998" + "0" * 15
+    assert j[182:] == "0" * 15 + "ref-5" + "0" * 15 + "nUm-7" + "09" + " " * 16
+    assert j52[:75] == "0410001300002J 01522012345678000195" + "COMERCIO SUL".ljust(40)
+    assert j52[75:] == "1000001234567890" + "ANA".ljust(40) + "0" * 16 + " " * 93
+    assert j2[8:14] == "00003J"
+    assert j2[182:222] == "12345678901234567890" + "0" * 20
+    assert j52_2[8:19] == "00004J 0152"
+    assert subtotal[17:41] == "000006000000000000002979"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("change,field", [
+    ({"barcode": "0419" + "3" * 39}, "barcode"),
+    ({"barcode": "0412" + "3" * 40}, "barcode"),
+    ({"barcode": "3419" + "4" * 40}, "barcode"),
+    ({"title_amount": Decimal("1.001")}, "title_amount"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"beneficiary": IdentifiedParty("Ana", "123")}, "beneficiary.tax_id"),
+    ({"payer_reference": "x" * 21}, "payer_reference"),
+    ({"our_number": "á"}, "our_number"),
+    ({"our_number": "x\ny"}, "our_number"),
+    ({"pix_key": "conta@empresa.com", "pix_txid": "T-01"}, "pix_key"),
+    ({"pix_txid": "T-01"}, "pix_txid"),
+])
+def test_invalid_second_boleto_reports_field_and_reference(remittance, boleto, change, field):
+    second = replace(boleto, **{"payer_reference": "ref-2", **change})
+    result = generate(replace(remittance, payments=(boleto, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, second.payer_reference)
+
+
+@pytest.mark.parametrize("boleto_first", [False, True])
+def test_account_and_boleto_require_distinct_batches(remittance, boleto, boleto_first):
+    account, = remittance.payments
+    payments = (boleto, account) if boleto_first else (account, boleto)
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("payments", account.reference if boleto_first else boleto.payer_reference)
 
 
 def test_banrisul_layout_and_physical_totals(remittance):

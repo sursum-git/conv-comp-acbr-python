@@ -23,16 +23,17 @@ def _pix_field(value: str | None, width: int, field: str) -> str:
 _CONVENTIONAL_J52 = "0" * 16 + " " * 93
 
 
-def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_CONVENTIONAL_J52,)) -> list[str]:
+def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_CONVENTIONAL_J52,),
+                  *, movement: str = "00") -> list[str]:
     parties = _identified_party(payment.payer, "payer") + _identified_party(payment.beneficiary, "beneficiary")
-    return [_record(bank, "00013", f"{sequence:05d}", "J 0052", parties, complement)
+    return [_record(bank, "00013", f"{sequence:05d}", "J ", movement, "52", parties, complement)
             for sequence, complement in enumerate(complements, start=start)]
 
 
 def _boleto_segments(
     payment: BoletoPayment, index: int, bank: str, *, other_bank_only: bool = False,
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
-    optional_txid: bool = False,
+    optional_txid: bool = False, payer_reference_formatter=_text, j52_movement: str = "00",
 ) -> tuple[list[str], int]:
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if other_bank_only and barcode.startswith(bank):
@@ -46,7 +47,8 @@ def _boleto_segments(
         _text(payment.beneficiary_name, 30, "beneficiary_name"),
         _date_field(payment.due_date, "due_date"), f"{title:015d}", f"{discount:015d}", f"{addition:015d}",
         _date_field(payment.payment_date, "payment_date"), f"{paid:015d}", "0" * 15,
-        _text(payment.payer_reference, 20, "payer_reference"), our_number_formatter(payment.our_number, 20, "our_number"),
+        payer_reference_formatter(payment.payer_reference, 20, "payer_reference"),
+        our_number_formatter(payment.our_number, 20, "our_number"),
         "09", " " * 6, occurrence,
     )
     complements = [_CONVENTIONAL_J52]
@@ -58,4 +60,4 @@ def _boleto_segments(
             txid = _pix_field(payment.pix_txid, 30, "pix_txid")
         pix = key + txid
         complements = [*complements, pix] if additional_pix_j52 else [pix]
-    return [detail, *_j52_segments(payment, index + 1, bank, complements)], paid
+    return [detail, *_j52_segments(payment, index + 1, bank, complements, movement=j52_movement)], paid

@@ -1,20 +1,32 @@
-"""Gera uma remessa Banrisul de crédito em conta com dados fictícios."""
+"""Gera uma remessa Banrisul de crédito em conta ou boleto com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance, BanrisulPagForGenerator
+from pagfor import (
+    AccountPayment, BankAccount, BanrisulPagForGenerator, Beneficiary, BoletoPayment,
+    Company, IdentifiedParty, PaymentRemittance,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_banrisul.rem"))
+    parser.add_argument("--boleto", action="store_true", help="Gerar um boleto de outro banco.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("041", "1234", "0", "5378", "6"), "0142")
-    beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("041", "4321", "0", "321", "5"))
-    payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
+    day = date(2026, 12, 15)
+    if args.boleto:
+        beneficiary = IdentifiedParty("Fornecedor Exemplo", "01234567890")
+        payment = BoletoPayment(
+            "3419" + "0" * 40, beneficiary.name, day, Decimal("19.95"), Decimal("0"), Decimal("0"),
+            day, Decimal("19.95"), "NF-100", "", IdentifiedParty(company.name, company.tax_id), beneficiary,
+        )
+    else:
+        beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("041", "4321", "0", "321", "5"))
+        payment = AccountPayment(beneficiary, day, Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
     result = BanrisulPagForGenerator().generate(remittance)
     if result.content is None:

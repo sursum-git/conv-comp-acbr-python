@@ -138,7 +138,9 @@ Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leia
 
 Use uma modalidade por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/data/Contas_a_Pagar_BanriPag_-_Layout_FEBRABAN_CNAB_240_versao_29012025.pdf)
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar `pagamentos_banrisul.rem` ou passe o caminho de saída como argumento.
+Para pagar boletos, passe um lote de `BoletoPayment` com código de barras de 44 dígitos em reais, pagador e beneficiário. O serviço é `20`. O prefixo `041` seleciona a forma `30` e os demais bancos usam a forma `31`. Separe as duas formas em arquivos distintos. Cada boleto gera um J e um J52 convencional com movimento `01`. O gerador completa `payer_reference` e `our_number` com zeros à esquerda até 20 posições, preservando letras e dígitos. Informe `our_number=""` para enviar o campo zerado. Dados Pix são recusados nesse fluxo. [Leiaute BanriPag, seções 4.1.1.5 e 4.1.1.6](https://www.banrisul.com.br/BOB/data/Contas_a_Pagar_BRR_-_Layout_FEBRABAN_CNAB_240_versao_14_06_24.pdf?cache=59#page=19)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta ou `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para gerar um exemplo de boleto.
 
 ## PagFor CECRED (Ailos)
 
