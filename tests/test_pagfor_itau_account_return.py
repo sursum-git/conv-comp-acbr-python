@@ -113,8 +113,33 @@ def test_verified_document_movements_require_internal_account():
     assert not parse_itau_account_return(file(other), production=True).batches[0].payments[0].is_settled
 
 
+@pytest.mark.parametrize("details,refs,has_authentication", [
+    ((c("NF001", 12345),), ["NF001"], False),
+    ((c("NF001", 12000), c("NF002", 345), z()), ["NF001", "NF002"], True),
+])
+def test_direct_invoices_without_b_are_preserved_for_reconciliation(details, refs, has_authentication):
+    payment = parse_itau_account_return(file(lot(a(), *details)), production=True).batches[0].payments[0]
+    assert [invoice.reference for invoice in payment.invoices] == refs
+    assert (payment.authentication is not None) == has_authentication
+    assert payment.beneficiary_information is None and not payment.is_settled
+
+
+@pytest.mark.parametrize("segment,position", [("C", 30), ("C", 37), ("C", 231), ("C", 240),
+                                             ("Z", 99), ("Z", 103), ("Z", 119), ("Z", 240)])
+def test_reserved_positions_c_and_z_block_settlement_without_creating_occurrences(segment, position):
+    invoice = c("NF001", 12345)
+    auth = z()
+    if segment == "C":
+        invoice = change(invoice, position, "!")
+    else:
+        auth = change(auth, position, "!")
+    payment = parse_itau_account_return(file(lot(a(), b(), invoice, auth)), production=True).batches[0].payments[0]
+    assert payment.invoices[0].reference == "NF001" and payment.authentication.code == "A" * 64
+    assert payment.occurrences == ("00",) and not payment.is_settled
+
+
 @pytest.mark.parametrize("content", [
-    file(), file(lot()), file(lot(b())), file(lot(a(), b(), b())), file(lot(a(), c("N", 1))),
+    file(), file(lot()), file(lot(b())), file(lot(a(), b(), b())), file(lot(a(), c("N", 1), b())),
     file(lot(a(), b(), z(), c("N", 1))), file(lot(a(), change(z(), 9, "00002"))), file(lot(a(seq=2))),
     file(lot(a(), form="45")), file(lot(a(), form="31")), change(file(lot(a())), 143, "1"),
     file(lot(a()), version="999"), file(lot(a()))[:-8], file(lot(a())[:-1]),

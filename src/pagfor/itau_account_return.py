@@ -161,22 +161,26 @@ def _payment(sequence: int, rows: list[str], form: str, production: bool,
     invoices = []
     for detail in rows[1:]:
         segment = detail[13]
-        if segment == "B" and beneficiary is None and authentication is None and detail[14:17] == "   ":
+        if segment == "B" and beneficiary is None and not invoices and authentication is None and detail[14:17] == "   ":
             beneficiary = _beneficiary(detail, row[17:20])
             settled = (settled and beneficiary.occurrences is not None and set(beneficiary.occurrences) <= {"00"}
                        and beneficiary.registration_type in ("1", "2") and _positive(beneficiary.registration_number)
                        and (not _positive(row[203:217]) or row[203:217] == beneficiary.registration_number))
-        elif segment == "C" and beneficiary is not None and authentication is None:
+        elif segment == "C" and authentication is None:
             invoices.append(_invoice(detail))
+            settled = settled and detail[29:37] == " " * 8 and detail[230:240] == " " * 10
         elif segment == "Z" and authentication is None:
             authentication = ItauReturnAuthentication(detail[14:78].rstrip(" "), detail[78:98].rstrip(" "),
                                                        detail[103:118].rstrip(" "))
             settled = (settled and bool(authentication.code) and authentication.payer_reference == payer
-                       and authentication.our_number == ours)
+                       and authentication.our_number == ours and detail[98:103] == " " * 5
+                       and detail[118:240] == " " * 122)
         else:
             raise ValueError(f"Pagamento {sequence}: complemento {segment!r} duplicado, incompatível ou fora de ordem.")
     if invoices:
-        settled = settled and all(i._unadjusted() for i in invoices) and sum(i.nominal_amount for i in invoices) == amount
+        # O quadro geral permite C após A. A seção do retorno de B prevê B sempre que houver C.
+        settled = (settled and beneficiary is not None and all(i._unadjusted() for i in invoices)
+                   and sum(i.nominal_amount for i in invoices) == amount)
     return ItauAccountReturnPayment(
         sequence, row[14:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "), payer, ours,
         scheduled, amount, row[101:104], effective, paid, row[197:203], row[203:217], codes,
