@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from functools import partial
+import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
@@ -17,6 +18,7 @@ from .models import (
 
 
 _BANK = "041"
+_BANRIPAG_STATIC_KEY = re.compile(r"\+[1-9][0-9]{1,14}|" + _SISPAG_STATIC_KEY.pattern)
 
 
 def _company_fields(company: Company) -> str:
@@ -63,7 +65,8 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     name = " " * 30 if beneficiary.name == "" else _text(beneficiary.name, 30, "name")
     cents = _cents(payment.amount)
     detail = _detail_a(payment, sequence, chamber, "0" * 8 + " " + "0" * 12 + "  ", name, cents)
-    fields = _transfer_b_fields(payment, _registration(beneficiary.tax_id), static_keys=_SISPAG_STATIC_KEY,
+    registration = "0" * 15 if beneficiary.tax_id in (None, "") else _registration(beneficiary.tax_id)
+    fields = _transfer_b_fields(payment, registration, static_keys=_BANRIPAG_STATIC_KEY,
                                 reserved_width=35, message_width=60, key_width=99, allow_txid=True,
                                 document_in_registration_only=True, allow_ispb=True)
     identification = _record(_BANK, "00013", f"{sequence + 1:05d}", fields, " " * 6, ispb)

@@ -29,6 +29,7 @@ def pix(remittance):
 
 @pytest.mark.parametrize("key,tax_id,code,address", [
     ("+5551999999999", "01234567890", "01", "+5551999999999"),
+    ("+14155552671", "01234567890", "01", "+14155552671"),
     ("Financeiro@Exemplo.com", "01234567890", "02", "financeiro@exemplo.com"),
     ("01234567890", "01234567890", "03", ""),
     ("12345678000195", "12345678000195", "03", ""),
@@ -64,8 +65,29 @@ def test_pix_ispb_selects_chamber_888(remittance, pix):
     assert b[226:] == b"      01234567"
 
 
+@pytest.mark.parametrize("key,code", [
+    ("+14155552671", "01"),
+    ("+123456789012345", "01"),
+    ("Recebedor@Exemplo.com", "02"),
+    ("AABBCCDD-1122-3344-5566-778899AABBCC", "04"),
+])
+def test_pix_non_document_keys_allow_omitting_registration(remittance, pix, key, code):
+    payment = replace(pix, beneficiary=IdentifiedParty("", ""), pix_key=key)
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    a, b = result.content.decode("ascii").split("\r\n")[2:4]
+    assert a[43:73] == " " * 30
+    assert b[14:32] == code + " " + "0" * 15
+    assert b[127:226] == key.lower().ljust(99)
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"pix_key": "98765432109"}, "pix_key"),
+    ({"beneficiary": IdentifiedParty("", ""), "pix_key": "01234567890"}, "pix_key"),
+    ({"beneficiary": IdentifiedParty("", "12")}, "tax_id"),
+    ({"pix_key": "+01234567"}, "pix_key"),
+    ({"pix_key": "+1234567890123456"}, "pix_key"),
+    ({"pix_key": "+12 34567"}, "pix_key"),
     ({"pix_key": "beneficiario@local"}, "pix_key"),
     ({"message": "texto no campo de conta"}, "message"),
     ({"pix_txid": "X" * 36}, "pix_txid"),
