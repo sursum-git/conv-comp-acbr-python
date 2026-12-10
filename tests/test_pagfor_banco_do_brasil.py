@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
     PagForGenerator, PaymentRemittance,
 )
@@ -29,6 +29,51 @@ def remittance():
         "018", "TED", "00010",
     )
     return PaymentRemittance(company, 7, datetime(2026, 12, 5, 9, 3, 2), (payment,))
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment(
+        "816" + "0" * 41, "Água Municipal", date(2026, 12, 12), date(2026, 12, 8),
+        Decimal("19.95"), "conta-01", "bb-001",
+    )
+
+
+def test_concession_o_layout_and_totals(remittance, concession):
+    second = replace(concession, payment_amount=Decimal("0.05"), our_number="")
+    result = PagForGenerator().generate(replace(remittance, payments=(concession, second)))
+    assert result.errors == ()
+    header, batch, first, next_line, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, first, next_line, subtotal, trailer))
+    assert batch[:17] == "00100011C9811003 "
+    assert first == (
+        "0010001300001O000" + concession.barcode + "AGUA MUNICIPAL".ljust(30)
+        + "1212202608122026000000000001995" + "conta-01".ljust(20)
+        + "bb-001".ljust(20) + " " * 68 + "0" * 10
+    )
+    assert next_line[8:14] == "00002O"
+    assert next_line[142:162] == " " * 20
+    assert subtotal[17:41] == "000004000000000000002000"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("barcode", ["1" * 44, "8" * 48, "8" * 43 + "A"])
+def test_concession_rejects_invalid_second_barcode(remittance, concession, barcode):
+    invalid = replace(concession, barcode=barcode, payer_reference="conta-02")
+    result = PagForGenerator().generate(replace(remittance, payments=(concession, invalid)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("barcode", "conta-02")
+
+
+@pytest.mark.parametrize("concession_first", [True, False])
+def test_concession_requires_separate_batch(remittance, concession, concession_first):
+    transfer = remittance.payments[0]
+    payments = (concession, transfer) if concession_first else (transfer, concession)
+    result = PagForGenerator().generate(replace(remittance, payments=payments))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+    assert result.errors[0].reference == (transfer.reference if concession_first else concession.payer_reference)
 
 
 def test_public_ipva_payment_model_preserves_guide_data(remittance):

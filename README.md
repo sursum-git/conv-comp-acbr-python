@@ -18,6 +18,7 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 | --- | --- |
 | Crédito em conta | Segmento A |
 | Boleto de outro banco | Serviço `98`, forma `31`, segmentos J e J52 |
+| Conta de concessionária ou tributo com código de barras | Serviço `98`, forma `11`, um segmento O por pagamento |
 | DARF comum | Serviço `98`, forma `16`, um registro N com complemento N2 por guia |
 | GPS | Serviço `98`, forma `17`, um registro N com complemento N1 por guia |
 | DARF Simples | Serviço `98`, forma `18`, um registro N com complemento N3 por guia |
@@ -26,6 +27,8 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 | IPVA | Serviço `98`, forma `25`, um registro N com complemento N5 por guia |
 | DPVAT | Serviço `98`, forma `27`, um registro N com complemento N6 por guia |
 | Licenciamento | Serviço `98`, forma `26`, um registro N com complemento N7 por guia |
+
+Para arrecadação por código de barras, passe um lote exclusivo de `ConcessionPayment` com o código óptico de 44 dígitos iniciado por `8`, nome, vencimento, data de pagamento, valor e referência da empresa. O campo `our_number` é opcional. O gerador verifica o formato do código e grava a inclusão no leiaute `003`. Use essa modalidade para contas liquidadas apenas com O. As guias que exigem W ainda dependem desse complemento. O BB exclui o FGTS do convênio `0181` do pagamento por arquivo e reserva Z para retorno com autenticação. Execute `python examples/generate_pagfor_banco_do_brasil.py --concessionaria agua_bb.rem` para gerar um arquivo de teste. [Manual do Banco do Brasil, páginas 8 e 24–27](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24)
 
 Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno estão fora do escopo.
 

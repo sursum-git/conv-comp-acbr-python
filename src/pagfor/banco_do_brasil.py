@@ -9,9 +9,10 @@ from ._cnab240 import (
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_supplier import _concession_segment
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
     PaymentRemittance,
 )
@@ -156,6 +157,8 @@ def _build(remittance: PaymentRemittance) -> bytes:
         if len(remittance.payments) * 2 > 99999:
             raise _InvalidField("payments", "O lote de boletos excede 99999 registros de detalhe.")
         batch_type, batch_service, batch_method = BoletoPayment, "98", "31"
+    elif isinstance(first_payment, ConcessionPayment):
+        batch_type, batch_service, batch_method = ConcessionPayment, "98", "11"
     elif isinstance(first_payment, DarfPayment):
         batch_type, batch_service, batch_method = DarfPayment, "98", "16"
     elif isinstance(first_payment, DarfSimplesPayment):
@@ -179,13 +182,15 @@ def _build(remittance: PaymentRemittance) -> bytes:
     for index, payment in enumerate(remittance.payments, start=1):
         if not isinstance(
             payment,
-            (AccountPayment, BoletoPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
+            (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
              GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment),
         ):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
         reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
             if not isinstance(payment, batch_type):
+                if batch_type is ConcessionPayment or isinstance(payment, ConcessionPayment):
+                    raise _InvalidField("payments", "Pagamentos de arrecadação exigem um lote exclusivo.")
                 if batch_type is LicensingPayment or isinstance(payment, LicensingPayment):
                     if isinstance(first_payment, LicensingPayment):
                         reference = first_payment.payer_reference
@@ -217,6 +222,9 @@ def _build(remittance: PaymentRemittance) -> bytes:
                     occurrence="0" * 10, our_number_formatter=_text,
                 )
                 details.extend(records)
+            elif isinstance(payment, ConcessionPayment):
+                detail, cents = _concession_segment(payment, index, "001", occurrences="0" * 10)
+                details.append(detail)
             elif isinstance(payment, (DarfPayment, DarfSimplesPayment, GpsPayment)):
                 detail, cents = _bb_federal_tax_segment(payment, index)
                 details.append(detail)
