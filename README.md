@@ -195,10 +195,13 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperati
 | DOC histórico | `AccountPayment` | `03` | Modalidade `DOC`, câmara `700`, finalidade de dois dígitos e valor abaixo de R$ 5.000,00. |
 | Boleto | `BoletoPayment` | `30` ou `31` | O prefixo do código de barras seleciona título do Inter (`077`) ou de outro banco. |
 | Cobrança com QR Code Pix | `BoletoPayment` | `47` | Informe `pix_key` (chave ou URL, até 79 posições). O `pix_txid` é opcional, aceita até 30 posições e fica em branco quando omitido. Cada cobrança gera J, J52 convencional e J52 Pix. |
+| Conta de concessionária ou tributo com código de arrecadação | `ConcessionPayment` | `11` | Um segmento O por conta. Use o código de barras de 44 dígitos iniciado por `8`, o nome da concessionária, as datas de vencimento e pagamento, o valor e a referência da empresa. |
 
-O adaptador reproduz o escritor ACBr com versão de arquivo `103` e versão de lote `000`. O manual Inter V1.20 especifica arquivo `107` e lote `046`. A homologação bancária está pendente. O segmento O para pagamentos a concessionárias e tributos com código de barras também está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais) · [Manual de pagamentos consultado, seções 4, 5 e 7](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
+O lote da forma `11` admite até 99.999 contas. O código de barras é fornecido pelo chamador e a validação verifica o tamanho, os dígitos e o prefixo. `payer_reference` e `our_number` preservam maiúsculas e minúsculas e aceitam até 20 posições ASCII. Omita `our_number` para deixar o campo em branco.
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.rem` para gerar uma remessa fictícia de crédito em conta.
+O adaptador reproduz o escritor ACBr com versão de arquivo `103` e versão de lote `000`. O manual Inter V1.20 especifica arquivo `107` e lote `046` e descreve o nosso número do segmento O como numérico. O ACBr grava esse campo como texto. A homologação bancária está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais) · [Manual de pagamentos consultado, seções 4, 5, 7 e 8](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.rem` para gerar uma remessa fictícia de crédito em conta ou `python examples/generate_pagfor_inter.py --concessionaria agua.rem` para pagar uma conta de água fictícia.
 
 ## PagFor Safra
 

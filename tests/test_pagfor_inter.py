@@ -177,3 +177,72 @@ def test_example_creates_inter_remittance(tmp_path):
     lines = path.read_bytes().splitlines()
     assert [len(line) for line in lines] == [240] * 6
     assert lines[1][:17] == b"07700011C2001000 "
+
+
+def concession():
+    return pagfor.ConcessionPayment(
+        barcode="82640000000112500000000000000000000000000001", concessionaire_name="Água e Saneamento",
+        due_date=date(2026, 12, 20), payment_date=DAY, payment_amount=Decimal("11.25"), payer_reference="ref-Ab",
+    )
+
+
+def test_concession_segment_o_positions_and_physical_totals():
+    first = concession()
+    second = replace(first, our_number="Banco-0001")
+    header, batch, o, o2, subtotal, trailer = records(first, second)
+    assert header[163:166] == "103"
+    assert batch[:17] == "07700011C2011000 "
+    assert o == (
+        "0770001300001O00082640000000112500000000000000000000000000001" + "AGUA E SANEAMENTO".ljust(30)
+        + "2012202615122026000000000001125" + "ref-Ab".ljust(20) + " " * 98
+    )
+    assert o2[8:14] == "00002O"
+    assert o2[142:162] == "Banco-0001".ljust(20)
+    assert subtotal[17:41] == "000004000000000000002250"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("barcode", "8" * 43), ("barcode", "8" * 48), ("barcode", "8" * 43 + "９"), ("barcode", "3419" + "0" * 40),
+    ("concessionaire_name", ""), ("concessionaire_name", "a" * 31), ("due_date", None), ("payment_date", "20261215"),
+    ("payment_amount", Decimal("0")), ("payment_amount", Decimal("1.001")),
+    ("payment_amount", Decimal("10000000000000")), ("payer_reference", "X" * 21), ("our_number", "bad\n"),
+])
+def test_concession_rejects_invalid_second_item_atomically(field, value):
+    first = concession()
+    second = replace(first, **{"payer_reference": "Inv-2", field: value})
+    result = generate(remittance(first, second))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, second.payer_reference)
+
+
+@pytest.mark.parametrize("other,ref", [(ACCOUNT, ACCOUNT.reference), (BOLETO, BOLETO.payer_reference)])
+def test_concession_rejects_mixed_batches_in_either_order(other, ref):
+    bill = concession()
+    for second, payments in ((ref, (bill, other)), (bill.payer_reference, (other, bill))):
+        result = generate(remittance(*payments))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == ("payments", second)
+
+
+def test_concession_limit_is_one_record_per_payment():
+    # O código de barras inválido no primeiro pagamento permite testar o limite antes de alocar a remessa.
+    invalid = replace(concession(), barcode="inválido")
+    for count, field in ((99999, "barcode"), (100000, "payments")):
+        result = generate(replace(remittance(), payments=(invalid,) * count))
+        assert result.content is None
+        assert [error.field for error in result.errors] == [field]
+
+
+def test_example_creates_inter_concession_remittance(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    path = tmp_path / "contas.rem"
+    run = subprocess.run([sys.executable, str(root / "examples/generate_pagfor_inter.py"), "--concessionaria", str(path)],
+                         cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True)
+    assert run.returncode == 0, run.stderr
+    lines = path.read_bytes().splitlines()
+    assert [len(line) for line in lines] == [240] * 5
+    assert lines[1][:17] == b"07700011C2011000 "
+    assert lines[2][8:17] == b"00001O000"
