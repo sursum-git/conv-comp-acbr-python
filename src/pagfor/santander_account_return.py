@@ -83,15 +83,17 @@ def _origin(record: str) -> bool:
 
 def _destination(row: str, form: str, b: str | None) -> bool:
     bank, chamber = row[20:23], row[17:20]
-    if not (_positive_digits(row[23:28]) and _positive_digits(row[29:41]) and row[43:73].strip()):
+    digit = row[41]
+    if not (_positive_digits(row[23:28]) and _positive_digits(row[29:41]) and digit.isascii() and digit.isalnum()
+            and row[43:73].strip()):
         return False
+    identified = b is not None and _document(b[17], b[18:32])
     if form in ("01", "05"):
-        return bank == "033" and chamber == "000"
-    if form == "03" and b is not None and _document(b[17], b[18:32]):
-        if chamber == "888":
-            return bank == "000" and _positive_digits(b[232:240])
-        return bank != "033" and _positive_digits(bank) and chamber in ("018", "810")
-    return False
+        optional_document = b is None or (b[17] == "0" and b[18:32] in (" " * 14, "0" * 14))
+        return bank == "033" and chamber == "000" and (identified or optional_document)
+    # G029 assume N para indicador em branco. TED judicial ou para IF e a rota 888 ficam para conferência.
+    return (form == "03" and b is not None and identified and b[231] in (" ", "N") and bank != "033"
+            and _positive_digits(bank) and chamber in ("018", "810"))
 
 
 def _payment(rows: list[str], form: str, production: bool, generated_on: date | None) -> SantanderAccountReturnPayment:
@@ -149,14 +151,12 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
     total = _read_amount(trailer[23:41])
     production = (production and _origin(header) and header[17:52] == identity and set(head_codes + tail_codes) <= {"00"}
                   and trailer[41:59] == "0" * 18 and trailer[65:230] == " " * 165)
-    payments = [_payment(group, form, production, generated_on) for group in _groups(number, rows[1:-1])]
+    payments = tuple(_payment(group, form, production, generated_on) for group in _groups(number, rows[1:-1]))
     amounts = [payment.scheduled_amount for payment in payments]
-    totals_match = None not in amounts and total == sum(amounts)
-    numbers = Counter(payment.our_number for payment in payments)
-    reconciled = tuple(payment if totals_match and numbers[payment.our_number] == 1 else replace(payment, is_settled=False)
-                       for payment in payments)
+    if None in amounts or total != sum(amounts):
+        payments = tuple(replace(payment, is_settled=False) for payment in payments)
     return SantanderAccountReturnBatch(number, form, header[18:32], header[32:52], header[52:72], trailer[59:65],
-                                        head_codes, tail_codes, total, reconciled)
+                                        head_codes, tail_codes, total, payments)
 
 
 def parse_santander_account_return(content: bytes, *, production: bool = False) -> SantanderAccountReturn:
@@ -174,4 +174,10 @@ def parse_santander_account_return(content: bytes, *, production: bool = False) 
     confirmed = production and _origin(header) and set(codes) <= {"00"} and rows[-1][29:] == " " * 211
     batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=header[17:52]), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Santander.")
+    if confirmed:
+        numbers = Counter(payment.our_number for batch in batches for payment in batch.payments)
+        batches = tuple(replace(batch, payments=tuple(
+            replace(payment, is_settled=False) if payment.is_settled and numbers[payment.our_number] > 1 else payment
+            for payment in batch.payments
+        )) for batch in batches)
     return SantanderAccountReturn(version, int(sequence), generated_on, codes, batches)

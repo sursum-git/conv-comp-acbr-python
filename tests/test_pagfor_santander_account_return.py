@@ -18,7 +18,9 @@ def detail(sequence=1, lot=1, **changes):
         44: "Favorecida12345678901234567890",
         74: REFERENCE,
         94: "10122026BRL" + "0" * 15 + f"{12345:015d}",
-        135: OUR_NUMBER + "10122026" + f"{12345:015d}",
+        135: OUR_NUMBER,
+        155: "10122026",
+        163: f"{12345:015d}",
         230: "000",
     }
     fields.update((int(key[1:]), value) for key, value in changes.items())
@@ -49,8 +51,9 @@ def make_file(*batches, operation="2", version="060", codes="", count=None):
 
 
 def test_a_and_z_use_santander_offsets_and_independent_physical_sequences():
-    content = make_file(make_batch(detail(), auth(), detail(3, p135="OutroNumero".ljust(20) + "10122026" + f"{12345:015d}"),
-                                   total=24690), make_batch(detail(lot=2), lot=2))
+    first_batch = make_batch(detail(), auth(), detail(3, p135="OutroNumero".ljust(20)), total=24690)
+    second_batch = make_batch(detail(lot=2, p135="MaisUmNumero".ljust(20)), lot=2)
+    content = make_file(first_batch, second_batch)
     returned = pagfor.parse_santander_account_return(content, production=True)
     assert returned.file_version == "060"
     assert returned.file_sequence == 8
@@ -64,7 +67,16 @@ def test_a_and_z_use_santander_offsets_and_independent_physical_sequences():
     assert first.is_settled and second.is_settled and second.authentication is None
     assert (first.sequence, first.authentication.sequence, second.sequence) == (1, 2, 3)
     assert returned.batches[0].debit_notice == "000321"
-    assert returned.batches[1].payments[0].sequence == 1
+    assert returned.batches[1].payments[0].sequence == 1 and returned.batches[1].payments[0].is_settled
+
+
+def test_repeated_nosso_numero_in_separate_batches_keeps_both_for_review():
+    content = make_file(make_batch(detail()), make_batch(detail(lot=2, p74="OutraReferencia".ljust(20)), lot=2))
+    returned = pagfor.parse_santander_account_return(content, production=True)
+    first, second = (batch.payments[0] for batch in returned.batches)
+    assert first.our_number == second.our_number == OUR_NUMBER
+    assert first.payer_reference != second.payer_reference
+    assert not first.is_settled and not second.is_settled
 
 
 @pytest.mark.parametrize("row", [
@@ -74,6 +86,28 @@ def test_a_and_z_use_santander_offsets_and_independent_physical_sequences():
 def test_unconfirmed_a_is_preserved_without_settlement(row):
     payment = pagfor.parse_santander_account_return(make_file(make_batch(row)), production=True).batches[0].payments[0]
     assert not payment.is_settled
+
+
+@pytest.mark.parametrize("digit", [" ", "!", "é"])
+def test_credit_account_requires_a_printable_bank_check_digit(digit):
+    payment = pagfor.parse_santander_account_return(make_file(make_batch(detail(p42=digit))),
+                                                    production=True).batches[0].payments[0]
+    assert payment.beneficiary_account[18] == digit and not payment.is_settled
+
+
+@pytest.mark.parametrize("kind,document,settled", [
+    ("0", "0" * 14, True), ("0", " " * 14, True), ("0", "12345678000195", False),
+    ("1", "00012345678909", True), ("1", "12345678000195", False), ("1", "0" * 14, False),
+    ("2", "ABCDEF12345678", True), ("2", "0" * 14, False), ("2", "123456780001XX", False),
+    ("3", "12345678000195", False), (" ", " " * 14, False),
+])
+def test_credit_beneficiary_b_respects_document_type_and_keeps_raw_data(kind, document, settled):
+    receiver = record((1, "0330001300002B"), (18, kind + document))
+    item = pagfor.parse_santander_account_return(make_file(make_batch(detail(), receiver)),
+                                                 production=True).batches[0].payments[0]
+    assert (item.beneficiary_document_type, item.beneficiary_document) == (kind, document)
+    assert item.raw_b_complement == receiver[14:].decode("latin-1")
+    assert item.is_settled is settled
 
 
 @pytest.mark.parametrize("zrow", [auth(codes="PA"), auth(filler="X")])
@@ -101,6 +135,19 @@ def test_ted_reads_its_b_before_optional_z_and_requires_document_for_settlement(
     missing = pagfor.parse_santander_account_return(make_file(make_batch(ted, auth(), form="03")),
                                                     production=True).batches[0].payments[0]
     assert not missing.is_settled
+
+
+@pytest.mark.parametrize("chamber,bank,indicator,settled", [
+    ("018", "001", "N", True), ("810", "001", "N", True), ("810", "001", " ", True),
+    ("018", "001", "S", False), ("810", "001", "S", False), ("018", "001", "J", False),
+    ("810", "001", "X", False), ("888", "000", "N", False), ("888", "000", "S", False),
+])
+def test_ted_automatic_settlement_requires_a_confirmed_ordinary_chamber_and_indicator(chamber, bank, indicator, settled):
+    receiver = record((1, "0330001300002B"), (18, "212345678000195"), (232, indicator + "12345678"))
+    content = make_file(make_batch(detail(p18=chamber + bank), receiver, form="03"))
+    item = pagfor.parse_santander_account_return(content, production=True).batches[0].payments[0]
+    assert item.raw_b_complement == receiver[14:].decode("latin-1")
+    assert item.is_settled is settled
 
 
 def test_pix_keeps_a_b_z_for_manual_reconciliation():
