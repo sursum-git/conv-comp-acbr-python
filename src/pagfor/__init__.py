@@ -11,6 +11,10 @@ from .bb_concession_return import (
     BBReturnAuthentication, parse_bb_concession_return,
 )
 from .bradesco import BradescoPagForGenerator
+from .bradesco_account_return import (
+    BradescoAccountReturn, BradescoAccountReturnBatch, BradescoAccountReturnPayment, BradescoReturnAdditionalData,
+    BradescoReturnAuthentication, BradescoReturnDebitList, parse_bradesco_account_return,
+)
 from .caixa import CaixaPagForConfig, CaixaPagForGenerator
 from .cecred import CecredPagForGenerator
 from .cresol import CresolPagForGenerator
@@ -81,6 +85,13 @@ __all__ = [
     "Beneficiary",
     "BoletoPayment",
     "BradescoPagForGenerator",
+    "BradescoAccountReturn",
+    "BradescoAccountReturnBatch",
+    "BradescoAccountReturnPayment",
+    "BradescoReturnAdditionalData",
+    "BradescoReturnAuthentication",
+    "BradescoReturnDebitList",
+    "parse_bradesco_account_return",
     "CaixaPagForConfig",
     "CaixaPagForGenerator",
     "CecredPagForGenerator",

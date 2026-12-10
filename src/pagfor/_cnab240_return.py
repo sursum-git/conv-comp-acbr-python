@@ -1,6 +1,8 @@
 """Leitura de registros físicos e contagens de lotes em retornos CNAB 240."""
 
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from itertools import groupby
@@ -58,3 +60,33 @@ def _read_date(field: str) -> date | None:
 
 def _read_amount(cents: str) -> Decimal | None:
     return Decimal(f"{cents[:-2]}.{cents[-2:]}") if cents.isascii() and cents.isdigit() else None
+
+
+def _physical_groups(number: int, details: list[str], segments: str):
+    """Agrupa detalhes pelo principal e pela ordem dos complementos de cada banco."""
+    group = []
+    for sequence, row in enumerate(details, 1):
+        if row[7:13] != f"3{sequence:05d}":
+            raise ValueError(f"Lote {number}: esperado registro detalhe {sequence}.")
+        segment = row[13]
+        if segment == segments[0]:
+            if group:
+                yield group
+            group = [row]
+        elif group and segments.find(segment) > segments.index(group[-1][13]):
+            group.append(row)
+        else:
+            raise ValueError(f"Lote {number}: segmento {segment!r} sem {segments[0]}, duplicado ou fora de ordem.")
+    if group:
+        yield group
+
+
+def _check_bank_numbers(batches: tuple[_Batch, ...]) -> tuple[_Batch, ...]:
+    """Mantém lançamentos com Nosso Número repetido no arquivo para conferência."""
+    numbers = Counter(payment.our_number for batch in batches for payment in batch.payments)
+    if all(count == 1 for count in numbers.values()):
+        return batches
+    return tuple(replace(batch, payments=tuple(
+        replace(payment, is_settled=False) if payment.is_settled and numbers[payment.our_number] > 1 else payment
+        for payment in batch.payments
+    )) for batch in batches)

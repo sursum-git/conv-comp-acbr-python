@@ -123,6 +123,20 @@ No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de
 
 O Bradesco Multipag gera um arquivo CNAB 240 no leiaute `089`. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e pagamentos de uma única modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`. Para pagamentos em conta, use `AccountPayment`. O lote usa a versão `045` e contém os segmentos A e B.
 
+**Retorno de pagamentos em conta.** `parse_bradesco_account_return` lê os bytes de um arquivo Multipag 089 com lotes de fornecedores C/20 na versão 045. Aceita as formas 01, 03, 05, 41, 43 e 45. O resultado conserva as referências da empresa e do banco, datas e valores previstos e efetivos, inscrição do favorecido em B e autenticação em Z. As 25 posições do protocolo e as três posições seguintes, que indicam conversão para Pix, são campos distintos. [Manual Multipag, segmentos A a Z](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=18)
+
+```python
+from pathlib import Path
+from pagfor import parse_bradesco_account_return
+
+retorno = parse_bradesco_account_return(Path("bradesco.ret").read_bytes(), production=True)
+for lote in retorno.batches:
+    for pagamento in lote.payments:
+        print(pagamento.payer_reference, pagamento.effective_amount, pagamento.is_settled)
+```
+
+Informe `production=True` quando o arquivo vier do canal de produção. A baixa exige inclusão liberada com ocorrência `00`, confirmação da conta de destino, referências identificadas, datas válidas, pagamento integral e total do lote compatível. No crédito interno, a confirmação de efetivação pode vir sem B. Para TED ordinária, o leitor confere também o favorecido em B e a titularidade nas formas 41 e 43. Pix, DOC histórico, TED por ISPB, conversão em Pix e complementos C ou 5 ficam para conciliação manual. O C traz retenções e conta substituta. O 5 traz a lista de débito e os dados do documento. Duplicidade do Nosso Número no arquivo também requer conferência. Os testes usam arquivos sintéticos. A homologação do convênio está pendente. [Eventos de retorno](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=15) · [Trailers e autenticação](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=22)
+
 | Modalidade | Dados do `AccountPayment` |
 | --- | --- |
 | Crédito interno | Destino Bradesco (`237`) e `clearing_house_code="000"`. Omita `transfer_method` e `transfer_code`. |

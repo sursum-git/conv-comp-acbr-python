@@ -1,13 +1,12 @@
 """Leitura de retornos Santander de fornecedores em conta (A, B e Z)."""
 
-from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
 from re import fullmatch
 
-from ._cnab240_return import _occurrences, _read_amount, _read_date, _read_lots, _read_rows
+from ._cnab240_return import _check_bank_numbers, _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,25 +121,6 @@ def _payment(rows: list[str], form: str, production: bool, generated_on: date | 
     )
 
 
-def _groups(number: int, details: list[str]):
-    group = []
-    for sequence, row in enumerate(details, 1):
-        if row[7:13] != f"3{sequence:05d}":
-            raise ValueError(f"Lote {number}: esperado registro detalhe {sequence}.")
-        segment = row[13]
-        if segment == "A":
-            if group:
-                yield group
-            group = [row]
-        elif ((segment == "B" and len(group) == 1)
-              or (segment == "Z" and group and group[-1][13] in ("A", "B"))):
-            group.append(row)
-        else:
-            raise ValueError(f"Lote {number}: segmento {segment!r} sem A, duplicado ou fora de ordem.")
-    if group:
-        yield group
-
-
 def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, identity: str):
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
@@ -151,7 +131,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
     total = _read_amount(trailer[23:41])
     production = (production and _origin(header) and header[17:52] == identity and set(head_codes + tail_codes) <= {"00"}
                   and trailer[41:59] == "0" * 18 and trailer[65:230] == " " * 165)
-    payments = tuple(_payment(group, form, production, generated_on) for group in _groups(number, rows[1:-1]))
+    payments = tuple(_payment(group, form, production, generated_on) for group in _physical_groups(number, rows[1:-1], "ABZ"))
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or total != sum(amounts):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)
@@ -175,9 +155,5 @@ def parse_santander_account_return(content: bytes, *, production: bool = False) 
     batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=header[17:52]), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Santander.")
     if confirmed:
-        numbers = Counter(payment.our_number for batch in batches for payment in batch.payments)
-        batches = tuple(replace(batch, payments=tuple(
-            replace(payment, is_settled=False) if payment.is_settled and numbers[payment.our_number] > 1 else payment
-            for payment in batch.payments
-        )) for batch in batches)
+        batches = _check_bank_numbers(batches)
     return SantanderAccountReturn(version, int(sequence), generated_on, codes, batches)
