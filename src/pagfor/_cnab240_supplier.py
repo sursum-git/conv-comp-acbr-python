@@ -1,5 +1,6 @@
 """Lote de fornecedores com pagamentos em conta, boletos e concessionárias."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -7,7 +8,6 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
-from ._cnab240_boleto import _boleto_segments
 from .diagnostics import Diagnostic, GenerationResult
 from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
 
@@ -64,12 +64,6 @@ def _account_segments(payment: AccountPayment, sequence: int, layout: "_Supplier
     return detail, identification, form, cents
 
 
-def _boleto_form(payment: BoletoPayment, bank: str) -> str:
-    if payment.pix_key is not None:
-        return "47"
-    return "30" if payment.barcode.startswith(bank) else "31"
-
-
 def _concession_segment(payment: ConcessionPayment, sequence: int, bank: str) -> tuple[str, int]:
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if not barcode.startswith("8"):
@@ -94,7 +88,8 @@ class _SupplierBatch:
     debit_indicator: str
     ted_form: str
     ted_chambers: tuple[str, ...] = ("018",)
-    allow_boleto: bool = False
+    boleto_segments: Callable[[BoletoPayment, int], tuple[list[str], str, int]] | None = None
+    pix_detail_count: int = 0
     allow_empty_agreement: bool = False
     allow_concession: bool = False
 
@@ -105,6 +100,9 @@ class _SupplierBatch:
     @staticmethod
     def segment_b_tail(payment: AccountPayment, form: str) -> str:
         return "0" * 7 + " " * 8
+
+    def batch_fields(self, form: str) -> tuple[str, str]:
+        return self.batch_version, self.debit_indicator
 
     def _build(self, remittance: PaymentRemittance | None) -> bytes:
         if not isinstance(remittance, PaymentRemittance):
@@ -122,7 +120,7 @@ class _SupplierBatch:
             if len(payments) > 99999:
                 raise _InvalidField("payments", "O lote de concessionárias admite até 99999 pagamentos.")
         elif not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-            description = "pagamentos" if self.allow_boleto else "pagamentos em conta"
+            description = "pagamentos" if self.boleto_segments else "pagamentos em conta"
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
         company = _company_fields(remittance.company, self)
@@ -133,9 +131,9 @@ class _SupplierBatch:
         )
         details = []
         batch_form = None
-        if (self.allow_boleto and isinstance(first_payment, BoletoPayment)
-                and first_payment.pix_key is not None and len(payments) > 33333):
-            raise _InvalidField("payments", "O lote PIX admite até 33333 cobranças com três registros cada.")
+        if (self.pix_detail_count and isinstance(first_payment, BoletoPayment) and first_payment.pix_key is not None
+                and len(payments) * self.pix_detail_count > 99999):
+            raise _InvalidField("payments", f"O lote PIX admite até {99999 // self.pix_detail_count} cobranças.")
         total = 0
         for payment in payments:
             sequence = len(details) + 1
@@ -150,14 +148,11 @@ class _SupplierBatch:
                     # DOC e TED podem compartilhar a forma 03, mas exigem lotes distintos.
                     if payment.transfer_method != first_payment.transfer_method:
                         raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
-                elif self.allow_boleto and isinstance(payment, BoletoPayment):
+                elif self.boleto_segments is not None and isinstance(payment, BoletoPayment):
                     reference = payment.payer_reference
                     if not isinstance(first_payment, BoletoPayment):
                         raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-                    records, cents = _boleto_segments(
-                        payment, sequence, self.bank, additional_pix_j52=True, optional_txid=True,
-                    )
-                    form = _boleto_form(payment, self.bank)
+                    records, form, cents = self.boleto_segments(payment, sequence)
                     if batch_form is not None and form != batch_form:
                         raise _InvalidField("barcode", "Separe boletos próprios, de outros bancos e PIX em lotes distintos.")
                 elif self.allow_concession and isinstance(payment, ConcessionPayment):
@@ -169,7 +164,7 @@ class _SupplierBatch:
                 else:
                     if self.allow_concession:
                         raise _InvalidField("payments", f"Tipo de pagamento não suportado pelo lote {self.name}.")
-                    accepted = "pagamentos em conta e boletos" if self.allow_boleto else "pagamentos em conta"
+                    accepted = "pagamentos em conta e boletos" if self.boleto_segments else "pagamentos em conta"
                     raise _InvalidField("payments", f"O lote {self.name} aceita somente {accepted}.")
             except _InvalidField as error:
                 error.reference = reference
@@ -177,9 +172,10 @@ class _SupplierBatch:
             details.extend(records)
             batch_form = form
             total += cents
+        version, debit = self.batch_fields(batch_form)
         batch = _record(
-            self.bank, "00011C20", batch_form, self.batch_version, " ", company,
-            " " * 70, "00000", " " * 35, "00000000", "  ", self.debit_indicator, " " * 16,
+            self.bank, "00011C20", batch_form, version, " ", company,
+            " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,
         )
         return _finish_transfer_file(self.bank, header, batch, details, total)
 

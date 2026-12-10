@@ -1,20 +1,33 @@
-"""Gera uma remessa Cresol de crédito em conta com dados fictícios."""
+"""Gera uma remessa Cresol de crédito em conta ou boleto com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, CresolPagForGenerator, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, CresolPagForGenerator,
+    IdentifiedParty, PaymentRemittance,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_cresol.rem"))
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("133", "1234", "0", "5378", "6"), "1")
-    beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("133", "4321", "0", "321", "5"))
-    payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
+    if args.boleto:
+        payment = BoletoPayment(
+            barcode="0019" + "0" * 40, beneficiary_name="Fornecedor Exemplo", due_date=date(2026, 12, 15),
+            title_amount=Decimal("19.95"), discount=Decimal("0"), addition=Decimal("0"),
+            payment_date=date(2026, 12, 15), payment_amount=Decimal("19.95"), payer_reference="NF-100",
+            our_number="", payer=IdentifiedParty(company.name, company.tax_id),
+            beneficiary=IdentifiedParty("Fornecedor Exemplo", "01234567890"),
+        )
+    else:
+        beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("133", "4321", "0", "321", "5"))
+        payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
     result = CresolPagForGenerator().generate(remittance)
     if result.content is None:

@@ -202,7 +202,7 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para g
 
 ## PagFor Cresol
 
-`CresolPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `133`, com um par de segmentos A e B por `AccountPayment`. O arquivo usa a versão `087` e o lote usa a versão `045` de `PagFor.Cresol.GravarTxtRemessa.pas` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`. O convênio e a referência do pagamento aceitam até 20 caracteres ASCII.
+`CresolPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `133`, serviço `20` e arquivo `087`. Para pagamentos em conta, usa um par A/B por `AccountPayment` e a versão de lote `045`. Informe o convênio da cooperativa em `Company.agreement_code`. O convênio e a referência do pagamento em conta aceitam até 20 caracteres ASCII.
 
 | Modalidade | Forma do lote | Câmara | Dados do pagamento |
 | --- | --- | --- | --- |
@@ -212,7 +212,16 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para g
 
 Use uma modalidade por arquivo e `test_mode=False`. O DOC está disponível para reproduzir remessas históricas. A homologação com a Cresol está pendente.
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para gravar `pagamentos_cresol.rem` ou passe o caminho de saída como argumento.
+Para boletos em reais, forneça um `BoletoPayment` por título, com o código de barras de 44 dígitos, pagador, beneficiário e sacador/avalista opcional. Cada título gera um J e um J52 convencional com movimento de inclusão `00`. O adaptador rejeita campos de QR Pix nesse J52.
+
+| Emissor do boleto | Forma | Versão de lote | Indicador nas posições 223–224 |
+| --- | --- | --- | --- |
+| Outro banco | `31` | `040` | Espaços |
+| Cresol (`133`) | `30` | `000` | `01` |
+
+A forma `30` usa a versão padrão `000` do escritor Cresol no ACBr. Sua aceitação pela cooperativa precisa ser confirmada na homologação. [Escritor Cresol do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Cresol.GravarTxtRemessa.pas)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para gravar `pagamentos_cresol.rem` ou `python examples/generate_pagfor_cresol.py --boleto boletos_cresol.rem` para gerar um exemplo de boleto de outro banco.
 
 ## PagFor Unicred Cooperativa
 

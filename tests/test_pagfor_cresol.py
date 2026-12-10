@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -18,6 +18,63 @@ def remittance():
 
 def generate(remittance):
     return pagfor.CresolPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        barcode="3419" + "1" * 40, beneficiary_name="Café", due_date=date(2026, 12, 18),
+        title_amount=Decimal("10.00"), discount=Decimal("1.50"), addition=Decimal("0.05"),
+        payment_date=date(2026, 12, 15), payment_amount=Decimal("8.55"),
+        payer_reference="Fatura-á", our_number="tIT-9", payer=IdentifiedParty("Empresa", "12345678000195"),
+        beneficiary=IdentifiedParty("Café", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("issuer,form,version,debit", [("341", "31", "040", "  "), ("133", "30", "000", "01")])
+def test_cresol_boleto_layout_and_totals(remittance, boleto, issuer, form, version, debit):
+    first = replace(boleto, barcode=issuer + boleto.barcode[3:])
+    second = replace(
+        first, payer_reference="", our_number="", sacador_avalista=IdentifiedParty("Avalista", "01234567000189"),
+    )
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    header, batch, j, j52, j2, j52_2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(r) == 240 for r in (header, batch, j, j52, j2, j52_2, subtotal, trailer))
+    assert header[163:166] == "087"
+    assert batch[:17] == "13300011C20" + form + version + " "
+    assert batch[222:224] == debit
+    assert j[:99] == "1330001300001J000" + first.barcode + "CAFE".ljust(30) + "18122026"
+    assert j[99:182] == "00000000000100000000000000015000000000000000515122026000000000000855" + "0" * 15
+    assert j[182:] == "FATURA-A".ljust(20) + "tIT-9".ljust(20) + "09" + " " * 16
+    parties = "2012345678000195" + "EMPRESA".ljust(40) + "1000001234567890" + "CAFE".ljust(40)
+    assert j52 == "1330001300002J 0052" + parties + "0" * 16 + " " * 93
+    assert j2[8:14] == "00003J" and j2[182:222] == " " * 40
+    assert j52_2 == "1330001300004J 0052" + parties + "2001234567000189" + "AVALISTA".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000001710" and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "1339" + "1" * 40}, "barcode"),
+    ({"barcode": "3418" + "1" * 40}, "barcode"),
+    ({"pix_key": "cobranca@example.com"}, "pix_key"), ({"pix_txid": "Pix"}, "pix_txid"),
+    ({"sacador_avalista": IdentifiedParty("Avalista", "1")}, "sacador_avalista.tax_id"),
+])
+def test_second_invalid_boleto_rejects_file(remittance, boleto, changes, field):
+    second = replace(boleto, payer_reference="Fatura 2", **changes)
+    result = generate(replace(remittance, payments=(boleto, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "Fatura 2")
+
+
+def test_boleto_and_account_must_be_separate(remittance, boleto):
+    account, = remittance.payments
+    for payments, ref in [((account, boleto), boleto.payer_reference), ((boleto, account), account.reference)]:
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        error, = result.errors
+        assert (error.code, error.field, error.reference) == ("invalid_field", "payments", ref)
 
 
 def test_cresol_layout_and_physical_totals(remittance):
