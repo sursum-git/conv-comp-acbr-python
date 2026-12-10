@@ -1,0 +1,101 @@
+"""Formatação de campos e validações comuns aos adaptadores CNAB 240."""
+
+from datetime import date
+from decimal import Decimal
+from unicodedata import combining, normalize
+
+from .models import AccountPayment, BankAccount
+
+
+class _InvalidField(ValueError):
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
+        self.reference: str | None = None
+
+
+class _InvalidRecordWidth(ValueError):
+    """O registro gerado não possui a largura exigida pelo CNAB 240."""
+
+
+def _text(value: str, width: int, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise _InvalidField(field, "Texto obrigatório ausente.")
+    decomposed = normalize("NFD", value.upper())
+    text = "".join(char for char in decomposed if not combining(char))
+    if not text.strip() or not text.isascii() or not text.isprintable() or len(text) > width:
+        raise _InvalidField(field, f"Informe texto ASCII imprimível de até {width} posições.")
+    return text.ljust(width)
+
+
+def _digits(value: str | None, width: int, field: str, *, exact: bool = False) -> str:
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        raise _InvalidField(field, "Informe somente dígitos de 0 a 9.")
+    if len(value) > width or (exact and len(value) != width):
+        raise _InvalidField(field, f"Tamanho incompatível com campo numérico de {width} posições.")
+    return value.zfill(width)
+
+
+def _tax_id(value: str, field: str = "tax_id") -> str:
+    padded = _digits(value, 14, field)
+    if len(value) not in (11, 14):
+        raise _InvalidField(field, "Informe os 11 dígitos do CPF ou os 14 dígitos do CNPJ.")
+    return padded
+
+
+def _check_digit(value: str, field: str) -> str:
+    if not isinstance(value, str) or len(value) != 1 or not value.isascii() or not value.isalnum():
+        raise _InvalidField(field, "Informe um dígito verificador alfanumérico.")
+    return value.upper()
+
+
+def _cents(value: Decimal, field: str = "amount", *, allow_zero: bool = False, integer_digits: int = 13) -> int:
+    if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 10**integer_digits:
+        raise _InvalidField(field, f"Informe um Decimal não negativo de até {integer_digits} posições inteiras.")
+    if value == 0 and not allow_zero:
+        raise _InvalidField(field, "O valor deve ser positivo.")
+    fixed = format(value, ".2f")
+    if Decimal(fixed) != value:
+        raise _InvalidField(field, "O valor deve ser expresso em centavos inteiros.")
+    return int(fixed.replace(".", ""))
+
+
+def _record(*fields: str) -> str:
+    line = "".join(fields)
+    if len(line) != 240:
+        raise _InvalidRecordWidth(f"Registro CNAB com {len(line)} posições. Esperadas 240.")
+    return line
+
+
+def _account(account: BankAccount, combined_digit: str | None) -> str:
+    return "".join((
+        _digits(account.branch_number, 5, "branch_number"),
+        _check_digit(account.branch_digit, "branch_digit"),
+        _digits(account.account_number, 12, "account_number"),
+        _check_digit(account.account_digit, "account_digit"),
+        " " if combined_digit is None else _check_digit(combined_digit, "branch_account_digit"),
+    ))
+
+
+def _transfer(payment: AccountPayment, destination: str, origin: str) -> tuple[str, str, str]:
+    if destination == origin:
+        if payment.transfer_method is not None:
+            raise _InvalidField("transfer_method", "Crédito interno não admite modalidade TED/DOC.")
+        if payment.transfer_code is not None:
+            raise _InvalidField("transfer_code", "Crédito interno não admite finalidade TED/DOC.")
+        return "01", "  ", "     "
+    if payment.transfer_method == "DOC":
+        if payment.clearing_house_code != "700":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 700 para DOC.")
+        return "03", _digits(payment.transfer_code, 2, "transfer_code", exact=True), "     "
+    if payment.transfer_method == "TED":
+        if payment.clearing_house_code != "018":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED.")
+        return "03", "  ", _digits(payment.transfer_code, 5, "transfer_code", exact=True)
+    raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
+
+
+def _date_field(value: date, field: str) -> str:
+    if not isinstance(value, date):
+        raise _InvalidField(field, "Informe uma data válida.")
+    return f"{value.day:02d}{value.month:02d}{value.year:04d}"
