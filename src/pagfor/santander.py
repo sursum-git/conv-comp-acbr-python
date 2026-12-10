@@ -73,10 +73,13 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
         raise _InvalidField("beneficiary", "Informe o favorecido.")
     account = _account_fields(beneficiary.bank_account, beneficiary=True, pix=pix)
     destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
+    complementary_purpose = "  "
     if pix:
         if destination == "000":
             raise _InvalidField("bank_code", "Informe o banco do favorecido.")
         form, chamber, doc, ted = "45", "009", "  ", "     "
+        if beneficiary.bank_account.account_type == "03":
+            complementary_purpose = "PP"
         fields = _transfer_b_fields(payment, _pix_registration(beneficiary.tax_id), static_keys=_TRANSFER_KEYS,
                                     reserved_width=35, message_width=60, key_width=99)
         identification = _record("03300013", f"{sequence + 1:05d}", fields, " " * 6, "0" * 8)
@@ -95,7 +98,7 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
         "03300013", f"{sequence:05d}", "A000", chamber, destination, account,
         _text(beneficiary.name, 30, "name"), _identifier(payment.reference, 20, "reference"),
         _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
-        " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
+        " " * 20, "0" * 23, " " * 40, doc, ted, complementary_purpose, " " * 3, "0", " " * 10,
     )
     return detail, identification, cents, form
 

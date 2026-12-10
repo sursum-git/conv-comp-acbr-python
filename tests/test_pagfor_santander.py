@@ -59,6 +59,16 @@ def test_santander_pix_transfer_positions(remittance, key, document, code):
     assert subtotal[17:41] == "000006000000000000002520" and trailer[17:29] == "000001000008"
 
 
+@pytest.mark.parametrize("account_type,expected", [(None, "  "), ("01", "  "), ("03", "PP")])
+def test_santander_pix_transfer_account_type_in_segment_a(remittance, account_type, expected):
+    first = pix_transfer(remittance)
+    account = replace(first.beneficiary.bank_account, account_type=account_type)
+    item = replace(first, beneficiary=replace(first.beneficiary, bank_account=account))
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][224:229] == expected + "   "
+
+
 def test_santander_pix_transfer_replaces_account_letters_with_zero(remittance):
     first = pix_transfer(remittance)
     account = replace(first.beneficiary.bank_account, account_number="123X4", account_digit="X")
