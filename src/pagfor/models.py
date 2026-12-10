@@ -185,6 +185,25 @@ class IpvaPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class DpvatPayment:
+    """Pagamento de DPVAT com os dados informados pelo chamador."""
+
+    revenue_code: str
+    taxpayer_tax_id: str
+    taxpayer_name: str
+    exercise: str
+    renavam: str
+    state: str
+    municipality: str
+    plate: str
+    new_renavam: str
+    amount: Decimal
+    payment_date: date
+    payer_reference: str
+    our_number: str
+
+
+@dataclass(frozen=True, slots=True)
 class PaymentRemittance:
     """Remessa com um lote de pagamentos em ordem de geração."""
 
@@ -197,6 +216,7 @@ class PaymentRemittance:
         | DarfPayment
         | DarfSimplesPayment
         | DarjPayment
+        | DpvatPayment
         | GareSpPayment
         | GpsPayment
         | IpvaPayment,

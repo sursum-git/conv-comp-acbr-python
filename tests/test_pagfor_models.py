@@ -1,4 +1,4 @@
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import get_args, get_type_hints
@@ -356,3 +356,33 @@ def test_public_gare_sp_payment_model_is_accepted_in_remittance(remittance):
     assert not hasattr(payment, "__dict__")
     with pytest.raises(FrozenInstanceError):
         payment.tax_type = "DR"
+
+
+def test_public_dpvat_payment_model_is_accepted_in_remittance(remittance):
+    assert "DpvatPayment" in pagfor.__all__
+    payment = pagfor.DpvatPayment(
+        revenue_code="012345",
+        taxpayer_tax_id="01234567890",
+        taxpayer_name="João da Silva",
+        exercise="2026",
+        renavam="012345678",
+        state="CE",
+        municipality="01234",
+        plate="ABC1D23",
+        new_renavam="000123456789",
+        amount=Decimal("123.45"),
+        payment_date=date(2026, 12, 8),
+        payer_reference="DPVAT-01",
+        our_number="01",
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert pagfor.DpvatPayment in get_args(payment_types)
+    (guide,) = replace(remittance, payments=(payment,)).payments
+    assert guide is payment
+    assert guide.new_renavam == "000123456789"
+    assert guide.amount == Decimal("123.45")
+    assert not hasattr(guide, "__dict__")
+    assert not hasattr(guide, "payment_option")
+    with pytest.raises(FrozenInstanceError):
+        guide.amount = Decimal("100.00")
