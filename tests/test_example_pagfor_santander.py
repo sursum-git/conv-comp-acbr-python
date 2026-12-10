@@ -7,9 +7,10 @@ import pytest
 
 
 @pytest.mark.parametrize("args,filename,lot,segments", [
-    ([], "pagamentos_santander.rem", b"01031", b"AB"), (["exemplo.rem"], "exemplo.rem", b"01031", b"AB"),
-    (["--boleto", "titulos.rem"], "titulos.rem", b"31030", b"JJ"),
-    (["--pix", "qr.rem"], "qr.rem", b"47031", b"JJ"),
+    ([], "pagamentos_santander.rem", b"2001031", b"AB"), (["exemplo.rem"], "exemplo.rem", b"2001031", b"AB"),
+    (["--boleto", "titulos.rem"], "titulos.rem", b"2031030", b"JJ"),
+    (["--pix", "qr.rem"], "qr.rem", b"2047031", b"JJ"),
+    (["--concessionaria", "contas.rem"], "contas.rem", b"2211030", b"O"),
 ])
 def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segments):
     root = Path(__file__).resolve().parents[1]
@@ -20,8 +21,9 @@ def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segm
     assert run.returncode == 0, run.stderr.decode(errors="replace")
     *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
     assert end == b""
-    assert [len(line) for line in records] == [240] * 6
+    assert [len(line) for line in records] == [240] * (4 + len(segments))
     assert records[0][163:166] == b"060"
-    assert records[1][:17] == b"03300011C20" + lot + b" "
-    assert records[2][8:14] == b"00001" + segments[:1]
-    assert records[3][8:14] == b"00002" + segments[1:]
+    assert records[1][:17] == b"03300011C" + lot + b" "
+    for sequence, record in enumerate(records[2:-2], start=1):
+        assert record[8:13] == f"{sequence:05d}".encode("ascii")
+    assert bytes(record[13] for record in records[2:-2]) == segments

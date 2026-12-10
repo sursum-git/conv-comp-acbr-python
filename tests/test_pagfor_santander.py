@@ -5,7 +5,10 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -151,11 +154,60 @@ def test_invalid_qr_rejects_whole_file(remittance, qr, changes, field):
     assert (error.code, error.field, error.reference) == ("invalid_field", field, "ref-B")
 
 
-def test_santander_mixed_batches(remittance, boleto, qr):
+@pytest.fixture
+def concession():
+    return ConcessionPayment("836" + "7" * 41, "Águas do Ceará", date(2026, 12, 15),
+                             date(2026, 12, 11), Decimal("17.43"), "agua-1")
+
+
+def test_santander_concessions(remittance, concession):
+    second = replace(concession, payment_amount=Decimal("3.08"), payer_reference="agua-2")
+    result = generate(replace(remittance, payments=(concession, second)))
+    assert result.errors == ()
+    header, lot, detail, detail2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, lot, detail, detail2, subtotal, trailer))
+    assert header[163:166] == "060"
+    assert lot[:17] == "03300011C2211030 "
+    assert detail == ("0330001300001O000" + concession.barcode + "AGUAS DO CEARA".ljust(30)
+                      + "1512202611122026000000000001743" + "agua-1".ljust(20) + " " * 98)
+    assert detail2[8:17] == "00002O000"
+    assert detail2[107:142] == "000000000000308" + "agua-2".ljust(20)
+    assert subtotal[17:41] == "000004000000000000002051"
+    assert trailer[17:] == "000001000006" + " " * 211
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "1234"}, "barcode"), ({"barcode": "1" * 44}, "barcode"),
+    ({"barcode": "8" * 48}, "barcode"), ({"our_number": "bank-1"}, "our_number"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"), ({"due_date": None}, "due_date"),
+    ({"concessionaire_name": ""}, "concessionaire_name"),
+])
+def test_invalid_second_concession_rejects_whole_file(remittance, concession, changes, field):
+    second = replace(concession, payer_reference="agua-2", **changes)
+    result = generate(replace(remittance, payments=(concession, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, "agua-2")
+
+
+def test_santander_concession_detail_sequence_limit(remittance, concession):
+    too_many = (concession,) * 100000
+    result = generate(replace(remittance, payments=too_many))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+    within_limit = (replace(concession, barcode="invalid"),) + too_many[:99998]
+    result = generate(replace(remittance, payments=within_limit))
+    assert result.errors[0].field == "barcode"
+
+
+def test_santander_mixed_batches(remittance, boleto, qr, concession):
     account, = remittance.payments
     for first, second, field, reference in [
         (account, boleto, "payments", boleto.payer_reference), (boleto, account, "payments", account.reference),
         (boleto, qr, "barcode", qr.payer_reference), (qr, boleto, "barcode", boleto.payer_reference),
+        (concession, boleto, "payments", boleto.payer_reference), (boleto, concession, "payments", "agua-1"),
+        (account, concession, "payments", "agua-1"), (concession, account, "payments", account.reference),
     ]:
         result = generate(replace(remittance, payments=(first, second)))
         assert result.content is None

@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito em conta, boleto ou QR Pix com dados fictícios."""
+"""Gera uma remessa Santander de crédito em conta, boleto, QR Pix ou concessionária com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
     PaymentRemittance, SantanderPagForGenerator,
 )
 
@@ -16,6 +16,7 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--boleto", action="store_true", help="Gera boleto de outro banco.")
     group.add_argument("--pix", action="store_true", help="Gera cobrança por QR Pix dinâmico.")
+    group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
     company = Company(
@@ -31,6 +32,12 @@ def main() -> None:
             payer=IdentifiedParty(company.name, company.tax_id),
             beneficiary=IdentifiedParty("Fornecedor Exemplo", "01234567890"),
             pix_key="pix.exemplo.com.br/cob/abc" if args.pix else None,
+        )
+    elif args.concessionaria:
+        payment = ConcessionPayment(
+            barcode="82660000001234500010000000000000000000000000", concessionaire_name="Águas Exemplo",
+            due_date=date(2026, 12, 18), payment_date=date(2026, 12, 17),
+            payment_amount=Decimal("123.45"), payer_reference="AGUA-100",
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("033", "9876", " ", "456", "4"))

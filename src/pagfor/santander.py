@@ -8,8 +8,12 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
+from ._cnab240_supplier import _concession_segment
 from ._pix import _pix_address_kind
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, PaymentRemittance,
+)
 
 
 def _account_fields(account: BankAccount, *, beneficiary: bool) -> str:
@@ -110,8 +114,13 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(generated, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
-    if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    first = payments[0]
+    concession_batch = isinstance(first, ConcessionPayment)
+    limit = 99999 if concession_batch else 49999
+    if len(payments) > limit:
+        raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
     header = _record(
         "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",
@@ -120,7 +129,6 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     )
     details = []
     total = 0
-    first = payments[0]
     batch_form = None
     for payment in payments:
         reference = None
@@ -128,7 +136,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
             if isinstance(payment, AccountPayment):
                 reference = payment.reference
                 if not isinstance(first, AccountPayment):
-                    raise _InvalidField("payments", "Separe os boletos e pagamentos em conta em lotes distintos.")
+                    raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
                 a, b, cents, form = _segments(payment, len(details) + 1)
                 records = (a, b)
                 if payment.transfer_method != first.transfer_method:
@@ -136,27 +144,36 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
-                    raise _InvalidField("payments", "Separe os boletos e pagamentos em conta em lotes distintos.")
+                    raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
                 records, cents, form = _boleto(payment, len(details) + 1)
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("barcode", "Separe títulos Santander, de outros bancos e QR Pix por lote.")
+            elif isinstance(payment, ConcessionPayment):
+                reference = payment.payer_reference
+                if not concession_batch:
+                    raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
+                if payment.our_number != "":
+                    raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
+                segment, cents = _concession_segment(payment, len(details) + 1, "033")
+                records, form = (segment,), "11"
             else:
-                raise _InvalidField("payments", "Informe pagamento em conta ou boleto.")
+                raise _InvalidField("payments", "Informe um pagamento em conta, boleto ou arrecadação.")
         except _InvalidField as error:
             error.reference = reference
             raise
         details.extend(records)
         total += cents
         batch_form = form
-    version = "030" if batch_form in ("30", "31") else "031"
+    version = "030" if batch_form in ("11", "30", "31") else "031"
+    service = "22" if concession_batch else "20"
     batch = _record(
-        "03300011C20", batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        "03300011C", service, batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
 class SantanderPagForGenerator:
-    """Gera um lote Santander de pagamentos em conta, boletos ou cobranças Pix QR."""
+    """Gera um lote Santander de pagamentos em conta, boletos, cobranças Pix QR ou arrecadação."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

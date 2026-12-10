@@ -167,7 +167,12 @@ No QR dinâmico, use `beneficiary=IdentifiedParty("Nome do recebedor", "")` para
 ```bash
 python examples/generate_pagfor_santander.py --boleto boletos_santander.rem
 python examples/generate_pagfor_santander.py --pix qr_santander.rem
+python examples/generate_pagfor_santander.py --concessionaria contas_santander.rem
 ```
+
+Para incluir contas de concessionárias e tributos com código de barras, envie um lote de `ConcessionPayment`. Cada pagamento gera um segmento O no serviço `22`, forma `11`. Informe o código de arrecadação de 44 dígitos iniciado por `8`, o nome da concessionária ou órgão público, vencimento, data de pagamento, valor e referência da empresa de até 20 caracteres. Deixe `our_number` vazio. A validação do código verifica formato e comprimento. O FGTS do convênio Caixa `0181` nas modalidades `418` e `604` exige também o segmento W, ainda pendente.
+
+O gerador reproduz a versão de lote `030` do ACBr para a forma `11`. A seção 3.6 do manual Santander v11.7 especifica `010` nas posições 14–16. A aceitação do lote `030` depende de homologação com o banco. [Manual Santander, seção 3.6](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=33)
 
 ## PagFor Sicoob
 
