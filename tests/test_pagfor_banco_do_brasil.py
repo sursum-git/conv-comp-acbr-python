@@ -1,6 +1,9 @@
+import runpy
+import sys
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal, localcontext
+from pathlib import Path
 
 import pytest
 
@@ -816,9 +819,10 @@ def darj():
 def test_darj_layout_with_cnpj_and_zero_additions(remittance, darj):
     result = PagForGenerator().generate(replace(remittance, payments=(darj,)))
     assert result.errors == ()
-    header, batch, detail, subtotal, trailer, terminator = result.content.decode("ascii").split("\r\n")
-    assert terminator == ""
-    assert all(len(line) == 240 for line in (header, batch, detail, subtotal, trailer))
+    lines = result.content.decode("ascii").splitlines(keepends=True)
+    assert len(lines) == 5
+    assert all(len(line) == 242 and line.endswith("\r\n") for line in lines)
+    _, batch, detail, subtotal, trailer = lines
     assert batch[:17] == "00100011C9821003 "
     assert detail[:17] == "0010001300001N000"
     assert detail[17:37] == "DARJ-01".ljust(20)
@@ -838,6 +842,18 @@ def test_darj_layout_with_cnpj_and_zero_additions(remittance, darj):
     assert detail[230:240] == "0" * 10
     assert subtotal[17:41] == "000003000000000000001000"
     assert trailer[17:29] == "000001000005"
+
+
+def test_darj_example_writes_complete_remittance(tmp_path, monkeypatch):
+    example = Path(__file__).resolve().parents[1] / "examples" / "pagfor_bb_darj.py"
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", [str(example)])
+    runpy.run_path(str(example), run_name="__main__")
+
+    lines = (tmp_path / "pagfor_bb_darj.rem").read_bytes().splitlines()
+    assert [line[7:8] for line in lines] == [b"0", b"1", b"3", b"5", b"9"]
+    assert lines[1][9:13] == b"9821"
+    assert lines[2][13:14] == b"N"
 
 
 def test_two_darj_payments_use_physical_sequence_and_sum_cents(remittance, darj):
