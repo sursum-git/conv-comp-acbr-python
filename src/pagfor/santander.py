@@ -86,6 +86,9 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]
         "03300013", f"{sequence:05d}", "J000", barcode, _text(payment.beneficiary_name, 30, "beneficiary_name"),
         amounts, _identifier(payment.payer_reference, 20, "payer_reference"), " " * 38,
     )
+    payer = payment.payer
+    if isinstance(payer, IdentifiedParty) and payer.tax_id in ("0" * 11, "0" * 14):
+        raise _InvalidField("payer.tax_id", "Informe o CPF ou CNPJ do pagador.")
     receiver = payment.beneficiary
     beneficiary_field = None
     if isinstance(receiver, IdentifiedParty) and receiver.tax_id in ("", "0", "0" * 11, "0" * 14, "0" * 15):

@@ -84,6 +84,8 @@ def test_omission_is_rejected_on_boletos_and_static_qr(remittance, boleto, qr, t
     ({"beneficiary": IdentifiedParty("", "")}, "beneficiary.name"),
     ({"beneficiary": IdentifiedParty("José", "00ABC456000189")}, "beneficiary.tax_id"),
     ({"payer": IdentifiedParty("Empresa", "")}, "payer.tax_id"),
+    ({"payer": IdentifiedParty("Empresa", "0" * 11)}, "payer.tax_id"),
+    ({"payer": IdentifiedParty("Empresa", "0" * 14)}, "payer.tax_id"),
 ])
 def test_dynamic_qr_validates_other_party_fields(remittance, qr, changes, field):
     second = replace(qr, payer_reference="ref-B", **changes)
