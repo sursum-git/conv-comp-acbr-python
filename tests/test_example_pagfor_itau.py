@@ -12,6 +12,7 @@ import pytest
     (["--boleto", "boleto.rem"], "boleto.rem", b"30030", b"JJ"),
     (["--pix", "pix.rem"], "pix.rem", b"47030", b"JJ"),
     (["--concessionaria", "agua.rem"], "agua.rem", b"13030", b"O"),
+    (["--gps", "gps.rem"], "gps.rem", b"17030", b"N"),
 ])
 def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename, form, segments):
     root = Path(__file__).resolve().parents[1]
@@ -24,6 +25,7 @@ def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename, for
     assert end == b""
     assert [len(line) for line in records] == [240] * (4 + len(segments))
     assert records[0][:17] == b"34100000      081"
-    assert records[1][:17] == b"34100011C20" + form + b" "
+    service = b"22" if segments == b"N" else b"20"
+    assert records[1][:17] == b"34100011C" + service + form + b" "
     assert b"".join(line[13:14] for line in records[2:-2]) == segments
     assert all(line[8:13] == b"00001" for line in records[2:-2])

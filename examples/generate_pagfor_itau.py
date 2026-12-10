@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, ItauPagForGenerator, PaymentRemittance,
+    GpsPayment, IdentifiedParty, ItauPagForGenerator, PaymentRemittance,
 )
 
 
@@ -18,6 +18,7 @@ def main() -> None:
     operation.add_argument("--boleto", action="store_true", help="Pagar boleto Itaú")
     operation.add_argument("--pix", action="store_true", help="Pagar QR Pix")
     operation.add_argument("--concessionaria", action="store_true", help="Pagar conta de concessionária")
+    operation.add_argument("--gps", action="store_true", help="Gerar guia de Previdência Social em um segmento N")
     args = parser.parse_args()
     company = Company(
         name="Comércio Modelo", tax_id="12345678000195",
@@ -27,7 +28,14 @@ def main() -> None:
         name="Fornecedor Exemplo", tax_id="01234567890", bank_account=BankAccount("341", "4321", " ", "54321", "7"),
     )
     day = date(2026, 12, 18)
-    if args.concessionaria:
+    if args.gps:
+        payment = GpsPayment(
+            revenue_code="2100", contributor_type="CNPJ", contributor_id=company.tax_id,
+            contributor_name="Empresa Exemplo", competence="112026", tax_amount=Decimal("120.00"),
+            other_entities_amount=Decimal("10.00"), monetary_update_amount=Decimal("1.50"),
+            payment_date=day, payer_reference="gps-42", our_number="",
+        )
+    elif args.concessionaria:
         payment = ConcessionPayment(
             "84610000000362700060002000102000000457986595", "Agua Exemplo", day, day,
             Decimal("36.27"), "fat-42",

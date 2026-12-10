@@ -3,12 +3,13 @@
 from datetime import datetime
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _cents, _check_digit, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _assemble_batch, _cents, _check_digit, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
 from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind
+from ._itau_tributos import _TAX_FORMS, _tax_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, PaymentRemittance,
@@ -141,6 +142,12 @@ def _concession(payment: ConcessionPayment, sequence: int) -> tuple[list[str], s
     return [detail], "13", cents
 
 
+def _batch_header(company: str, service: str, form: str, version: str) -> str:
+    return _record(
+        "34100011C", service, form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+    )
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
@@ -159,12 +166,19 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         "34100000", " " * 6, "081", company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), "0" * 14, " " * 69,
     )
+    tax_form = _TAX_FORMS.get(type(payments[0]))
+    if tax_form is not None:
+        details, totals = _tax_details(payments)
+        batch = _batch_header(company, "22", tax_form, "030")
+        return _assemble_batch("341", header, batch, details, totals, " " * 211)
     details = []
     total = 0
     batch_form = None
     for index, payment in enumerate(payments, start=1):
         if not isinstance(payment, (AccountPayment, BoletoPayment, ConcessionPayment)):
-            raise _InvalidField("payments", "Informe pagamento em conta, boleto ou concessionária.")
+            error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
+            error.reference = getattr(payment, "payer_reference", None)
+            raise error
         reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
             if type(payment) is not type(payments[0]):
@@ -186,9 +200,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         total += cents
         batch_form = form
     version = "040" if isinstance(payments[0], AccountPayment) else "030"
-    batch = _record(
-        "34100011C20", batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
-    )
+    batch = _batch_header(company, "20", batch_form, version)
     reserved = "0" * 15 + " " * 184 if batch_form == "13" else "0" * 18 + " " * 181
     return _finish_transfer_file(
         "341", header, batch, details, total, batch_reserved=reserved, file_reserved=" " * 211,
@@ -196,7 +208,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
 
 
 class ItauPagForGenerator:
-    """Gera um lote SISPAG de transferências, boletos, QR Pix ou contas de concessionárias."""
+    """Gera um lote SISPAG de fornecedores ou tributos."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

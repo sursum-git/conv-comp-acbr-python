@@ -120,6 +120,7 @@ class DarfSimplesPayment:
     payment_date: date
     payer_reference: str
     our_number: str
+    due_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)

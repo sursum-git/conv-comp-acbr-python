@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from unicodedata import combining, normalize
 
-from .models import AccountPayment, BankAccount
+from .models import AccountPayment, BankAccount, DarfPayment, DarfSimplesPayment
 
 
 class _InvalidField(ValueError):
@@ -81,16 +81,29 @@ def _record(*fields: str) -> str:
     return line
 
 
+def _darf_amounts(payment: DarfPayment | DarfSimplesPayment, width: int = 15) -> tuple[int, int, int, int]:
+    principal = _cents(payment.principal_amount, "principal_amount", integer_digits=width - 2)
+    penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True, integer_digits=width - 2)
+    interest = _cents(payment.interest_amount, "interest_amount", allow_zero=True, integer_digits=width - 2)
+    total = principal + penalty + interest
+    if total >= 10**width:
+        raise _InvalidField("total", f"Total do DARF excede {width} posições em centavos.")
+    return principal, penalty, interest, total
+
+
 def _finish_transfer_file(
     bank: str, header: str, batch: str, details: list[str], total: int, *,
     batch_reserved: str = "0" * 24 + " " * 175, file_reserved: str = "000000" + " " * 205,
 ) -> bytes:
     if total >= 10**18:
         raise _InvalidField("total", "Total do lote excede 18 posições em centavos.")
+    return _assemble_batch(bank, header, batch, details, f"{total:018d}" + batch_reserved, file_reserved)
+
+
+def _assemble_batch(bank: str, header: str, batch: str, details: list[str],
+                    batch_totals: str, file_reserved: str) -> bytes:
     count = len(details)
-    subtotal = _record(
-        bank, "00015", " " * 9, f"{count + 2:06d}", f"{total:018d}", batch_reserved,
-    )
+    subtotal = _record(bank, "00015", " " * 9, f"{count + 2:06d}", batch_totals)
     trailer = _record(bank, "99999", " " * 9, "000001", f"{count + 4:06d}", file_reserved)
     return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
 

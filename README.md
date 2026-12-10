@@ -94,7 +94,7 @@ O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite re
 
 ## PagFor Itaú
 
-`ItauPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) por arquivo, na versão ACBr `081`. Transferências usam lote `040`. Boletos, QR Pix e contas de concessionárias usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
+`ItauPagForGenerator().generate(remittance)` gera um lote por arquivo, na versão ACBr `081`. Pagamentos a fornecedores usam o serviço `20` e tributos sem código de barras usam o serviço `22`. Transferências usam lote `040`. Boletos, QR Pix, contas de concessionárias e tributos usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
 
 | Modalidade | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
@@ -111,6 +111,19 @@ Para boletos, informe `BoletoPayment` com código de barras de 44 dígitos em re
 Como chave estática, o perfil SISPAG aceita CPF de 11 dígitos, CNPJ de 14 dígitos, chave aleatória em formato UUID, e-mail com domínio completo ou celular com `+`, dois dígitos de país, dois de DDD e nove de número, como `+5511991234567`.
 
 Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 dígitos da leitura óptica ou os 48 da representação digitável. No segmento O, a leitura óptica recebe quatro espaços à direita. A validação dos códigos é estrutural. Para J e O, informe `our_number=""`, pois o Itaú atribui o nosso número no retorno. Execute `python examples/generate_pagfor_itau.py --boleto boleto.rem`, `--pix pix.rem` ou `--concessionaria conta.rem` para gerar cada exemplo. [Manual SISPAG, segmentos J, J52 e O](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
+
+### Tributos sem código de barras no Itaú
+
+Informe uma guia por objeto em `PaymentRemittance.payments`. Cada lote contém um único tipo de guia e um registro N por pagamento. O trailer soma separadamente principal, outras entidades, acréscimos e total arrecadado. Use valores em `Decimal` e `our_number=""`.
+
+| Guia | Modelo | Forma | Campo específico |
+| --- | --- | --- | --- |
+| GPS | `GpsPayment` | `17` | Informe o código de pagamento do ACBr e o identificador correspondente (CNPJ, CEI ou NIT/PIS/PASEP). |
+| DARF normal | `DarfPayment` | `16` | Informe a receita, o período de apuração, o vencimento e a referência da guia. |
+| DARF Simples histórico | `DarfSimplesPayment` | `18` | Use a receita `6106` implícita no modelo e informe `due_date` com o vencimento da guia. |
+| GARE-SP ICMS | `GareSpPayment` | `22` | Informe `tax_type="ICMS"` e a referência em `MMAAAA`. |
+
+Para gerar uma GPS fictícia, execute `python examples/generate_pagfor_itau.py --gps gps.rem`. O exemplo gera apenas o arquivo. Veículos, DARJ, FGTS e complementos B/W de tributos seguem pendentes no Itaú. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
 
 ## PagFor Santander
 

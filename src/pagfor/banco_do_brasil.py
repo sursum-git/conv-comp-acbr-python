@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _account, _cents, _darf_amounts, _date_field, _digits,
     _record, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments
@@ -78,16 +78,6 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
         " " * 5, "0" * 11,
     )
     return line, cents, method
-
-
-def _darf_amounts(payment: DarfPayment | DarfSimplesPayment) -> tuple[int, int, int, int]:
-    principal = _cents(payment.principal_amount, "principal_amount")
-    penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True)
-    interest = _cents(payment.interest_amount, "interest_amount", allow_zero=True)
-    total = principal + penalty + interest
-    if total >= 10**15:
-        raise _InvalidField("total", "Total do DARF excede 15 posições em centavos.")
-    return principal, penalty, interest, total
 
 
 def _darf_segment(payment: DarfPayment, index: int) -> tuple[str, int]:
