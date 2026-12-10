@@ -800,3 +800,103 @@ def test_darj_payment_model_exposes_state_registration():
         date(2026, 12, 20), "122026", date(2026, 12, 18), "DARJ-1", "1",
     )
     assert payment.state_registration == "12345678"
+
+
+@pytest.fixture
+def darj():
+    return DarjPayment(
+        revenue_code="1234", taxpayer_tax_id="01234567000189", taxpayer_name="Comércio José",
+        state_registration="01234567", origin_document="98765", principal_amount=Decimal("10.00"),
+        monetary_update_amount=Decimal("0"), mora_amount=Decimal("0"), penalty_amount=Decimal("0"),
+        due_date=date(2026, 12, 20), period_or_installment="122026", payment_date=date(2026, 12, 18),
+        payer_reference="darj-01", our_number="num-01",
+    )
+
+
+def test_darj_layout_with_cnpj_and_zero_additions(remittance, darj):
+    result = PagForGenerator().generate(replace(remittance, payments=(darj,)))
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, terminator = result.content.decode("ascii").split("\r\n")
+    assert terminator == ""
+    assert all(len(line) == 240 for line in (header, batch, detail, subtotal, trailer))
+    assert batch[:17] == "00100011C9821003 "
+    assert detail[:17] == "0010001300001N000"
+    assert detail[17:37] == "DARJ-01".ljust(20)
+    assert detail[37:57] == "NUM-01".ljust(20)
+    assert detail[57:87] == "COMERCIO JOSE".ljust(30)
+    assert detail[87:95] == "18122026"
+    assert detail[95:110] == "000000000001000"
+    assert detail[110:116] == "001234"
+    assert detail[116:118] == "01"
+    assert detail[118:132] == "01234567000189"
+    assert detail[132:140] == "01234567"
+    assert detail[140:156] == "0000000000098765"
+    assert detail[156:171] == "000000000001000"
+    assert detail[171:216] == "0" * 45
+    assert detail[216:224] == "20122026"
+    assert detail[224:230] == "122026"
+    assert detail[230:240] == "0" * 10
+    assert subtotal[17:41] == "000003000000000000001000"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_two_darj_payments_use_physical_sequence_and_sum_cents(remittance, darj):
+    second = replace(
+        darj, taxpayer_tax_id="01234567890", payer_reference="darj-02", period_or_installment="012027",
+        principal_amount=Decimal("1234.56"), monetary_update_amount=Decimal("1.23"),
+        mora_amount=Decimal("4.56"), penalty_amount=Decimal("7.89"),
+    )
+    with localcontext() as context:
+        context.prec = 3
+        result = PagForGenerator().generate(replace(remittance, payments=(darj, second)))
+    assert result.errors == ()
+    _, _, first_detail, detail, subtotal, trailer = result.content.splitlines()
+    assert first_detail[8:17] == b"00001N000"
+    assert detail[8:17] == b"00002N000"
+    assert detail[17:37] == b"DARJ-02".ljust(20)
+    assert detail[95:110] == b"000000000124824"
+    assert detail[116:132] == b"0200001234567890"
+    assert detail[156:171] == b"000000000123456"
+    assert detail[171:186] == b"000000000000123"
+    assert detail[186:201] == b"000000000000456"
+    assert detail[201:216] == b"000000000000789"
+    assert detail[224:230] == b"012027"
+    assert subtotal[17:41] == b"000004000000000000125824"
+    assert trailer[17:29] == b"000001000006"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("revenue_code", "12X4"), ("revenue_code", "1234567"), ("taxpayer_tax_id", "012.345.678-90"),
+    ("state_registration", "1234567"), ("state_registration", "123456789"), ("state_registration", "1234567X"),
+    ("origin_document", "12X4"), ("origin_document", "1" * 17),
+    ("period_or_installment", "12026"), ("period_or_installment", "12202X"),
+    ("period_or_installment", "002026"), ("period_or_installment", "132026"),
+    ("principal_amount", Decimal("0")), ("principal_amount", Decimal("0.001")),
+    ("monetary_update_amount", Decimal("-0.01")), ("mora_amount", Decimal("NaN")),
+    ("penalty_amount", Decimal("10000000000000")), ("due_date", "20122026"), ("payment_date", None),
+])
+def test_invalid_darj_returns_field_and_payer_reference(remittance, darj, field, value):
+    invalid = replace(darj, payer_reference="darj-invalido", **{field: value})
+    assert_error(replace(remittance, payments=(darj, invalid)), field, invalid.payer_reference)
+
+
+def test_darj_total_must_fit_payment_amount_field(remittance, darj):
+    payment = replace(darj, principal_amount=Decimal("9999999999999.99"), mora_amount=Decimal("0.01"))
+    assert_error(replace(remittance, payments=(payment,)), "total", payment.payer_reference)
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "darf", "simples", "gps", "gare_sp"])
+@pytest.mark.parametrize("darj_first", [True, False])
+def test_darj_requires_exclusive_batch(
+    remittance, darj, boleto, darf, darf_simples, gps, gare_sp, other_kind, darj_first,
+):
+    other = {
+        "account": remittance.payments[0], "boleto": boleto, "darf": darf, "simples": darf_simples,
+        "gps": gps, "gare_sp": gare_sp,
+    }[other_kind]
+    payments = (darj, other) if darj_first else (other, darj)
+    result = PagForGenerator().generate(replace(remittance, payments=payments))
+    assert result.content is None
+    assert [(error.field, error.reference, error.message) for error in result.errors] == [
+        ("payments", darj.payer_reference, "Guias DARJ exigem um lote exclusivo."),
+    ]
