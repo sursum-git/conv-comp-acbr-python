@@ -9,6 +9,7 @@ from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
 from .inter import InterPagForGenerator
 from .itau import ItauPagForGenerator
+from .safra import SafraPagForGenerator
 from .santander import SantanderPagForGenerator
 from .sicoob import SicoobPagForGenerator
 from .sicredi import SicrediPagForGenerator
@@ -58,6 +59,7 @@ __all__ = [
     "LicensingPayment",
     "PagForGenerator",
     "PaymentRemittance",
+    "SafraPagForGenerator",
     "SantanderPagForGenerator",
     "SicoobPagForGenerator",
     "SicrediPagForGenerator",

@@ -13,6 +13,7 @@ class BankAccount:
     account_number: str
     account_digit: str
     branch_account_digit: str | None = None
+    account_type: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +42,7 @@ class AccountPayment:
     clearing_house_code: str
     transfer_method: str | None = None
     transfer_code: str | None = None
+    ispb: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

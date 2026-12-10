@@ -30,7 +30,7 @@ def _company_fields(company: Company, layout: "_SupplierBatch") -> str:
                        else _identifier(agreement, 20, "agreement_code"))
     return "".join((
         _registration(company.tax_id), agreement_field,
-        _account_fields(account), _text(company.name, 30, "name"),
+        layout.origin_account_fields(account), _text(company.name, 30, "name"),
     ))
 
 
@@ -59,7 +59,7 @@ def _account_segments(payment: AccountPayment, sequence: int, layout: "_Supplier
     )
     identification = _record(
         layout.bank, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
-        " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, "0" * 7, " " * 8,
+        " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, layout.segment_b_tail(payment, form),
     )
     return detail, identification, form, cents
 
@@ -81,6 +81,14 @@ class _SupplierBatch:
     ted_chambers: tuple[str, ...] = ("018",)
     allow_boleto: bool = False
     allow_empty_agreement: bool = False
+
+    @staticmethod
+    def origin_account_fields(account: BankAccount) -> str:
+        return _account_fields(account)
+
+    @staticmethod
+    def segment_b_tail(payment: AccountPayment, form: str) -> str:
+        return "0" * 7 + " " * 8
 
     def _build(self, remittance: PaymentRemittance | None) -> bytes:
         if not isinstance(remittance, PaymentRemittance):

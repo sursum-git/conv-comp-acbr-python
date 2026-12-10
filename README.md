@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -199,6 +199,22 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperati
 O adaptador reproduz o escritor ACBr com versão de arquivo `103` e versão de lote `000`. O manual Inter V1.20 especifica arquivo `107` e lote `046`. A homologação bancária está pendente. O segmento O para pagamentos a concessionárias e tributos com código de barras também está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais) · [Manual de pagamentos consultado, seções 4, 5 e 7](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.rem` para gerar uma remessa fictícia de crédito em conta.
+
+## PagFor Safra
+
+`SafraPagForGenerator().generate(remittance)` gera um lote de fornecedores do banco `422` com segmentos A e B por pagamento. O adaptador segue o escritor ACBr `PagFor.Safra.GravarTxtRemessa.pas` com versão de arquivo `103`, lote `000` e serviço `20`. Informe o convênio em `Company.agreement_code`. Na conta da empresa, informe `BankAccount.account_type` e `account_number` com um a seis dígitos cada. O número da conta do favorecido aceita até doze dígitos.
+
+| Modalidade | Forma | Câmara | Finalidade em `AccountPayment.transfer_code` |
+| --- | --- | --- | --- |
+| Crédito em conta Safra | `01` | `000` | Omita a modalidade e a finalidade. |
+| TED | `03` | `018` | Informe `transfer_method="TED"` e a finalidade de cinco dígitos. |
+| DOC histórico | `03` | `700` | Informe `transfer_method="DOC"`, a finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
+
+Para crédito interno, o segmento B grava `AccountPayment.ispb` nas posições 233–240, completando o campo com zeros à esquerda. O valor padrão é `00000000`. Para TED e DOC, o campo fica em branco conforme o ACBr. Use uma modalidade por arquivo e `test_mode=False`. A homologação com o Safra está pendente. [Leiautes publicados pelo banco](https://www.safra.com.br/servicos/pessoa-juridica/cash-management.htm)
+
+```text
+python examples/generate_pagfor_safra.py pagamentos_safra.rem
+```
 
 ## Executar os exemplos
 
