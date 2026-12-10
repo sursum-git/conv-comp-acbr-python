@@ -78,6 +78,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     records, cents = _boleto_segments(
         payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
         our_number_formatter=_zero_padded_reference, j52_movement="01",
+        j52_sacador_avalista=payment.sacador_avalista,
     )
     if payment.barcode[3] != "9":
         raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")

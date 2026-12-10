@@ -53,6 +53,18 @@ def test_boleto_j_j52_fields_and_totals(remittance, boleto, bank, form):
     assert trailer[17:29] == "000001000008"
 
 
+@pytest.mark.parametrize("document,expected", [
+    ("98765432100", b"1000098765432100"),
+    ("01234567000189", b"2001234567000189"),
+])
+def test_boleto_j52_writes_sacador_avalista(remittance, boleto, document, expected):
+    payment = replace(boleto, sacador_avalista=IdentifiedParty("Emissão Gaúcha", document))
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    j52 = result.content.split(b"\r\n")[3]
+    assert j52[131:] == expected + b"EMISSAO GAUCHA".ljust(40) + b" " * 53
+
+
 @pytest.mark.parametrize("change,field", [
     ({"barcode": "0419" + "3" * 39}, "barcode"),
     ({"barcode": "0412" + "3" * 40}, "barcode"),
@@ -60,6 +72,8 @@ def test_boleto_j_j52_fields_and_totals(remittance, boleto, bank, form):
     ({"title_amount": Decimal("1.001")}, "title_amount"),
     ({"payment_amount": Decimal("0")}, "payment_amount"),
     ({"beneficiary": IdentifiedParty("Ana", "123")}, "beneficiary.tax_id"),
+    ({"sacador_avalista": IdentifiedParty("Emissor", "123")}, "sacador_avalista.tax_id"),
+    ({"sacador_avalista": IdentifiedParty("", "01234567000189")}, "sacador_avalista.name"),
     ({"payer_reference": "x" * 21}, "payer_reference"),
     ({"our_number": "á"}, "our_number"),
     ({"our_number": "x\ny"}, "our_number"),

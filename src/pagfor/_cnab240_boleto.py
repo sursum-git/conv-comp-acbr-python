@@ -34,6 +34,7 @@ def _boleto_segments(
     payment: BoletoPayment, index: int, bank: str, *, other_bank_only: bool = False,
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
     optional_txid: bool = False, payer_reference_formatter=_text, j52_movement: str = "00",
+    j52_sacador_avalista: IdentifiedParty | None = None,
 ) -> tuple[list[str], int]:
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if other_bank_only and barcode.startswith(bank):
@@ -51,7 +52,10 @@ def _boleto_segments(
         our_number_formatter(payment.our_number, 20, "our_number"),
         "09", " " * 6, occurrence,
     )
-    complements = [_CONVENTIONAL_J52]
+    conventional = _CONVENTIONAL_J52
+    if j52_sacador_avalista is not None:
+        conventional = _identified_party(j52_sacador_avalista, "sacador_avalista") + " " * 53
+    complements = [conventional]
     if payment.pix_key is not None or payment.pix_txid is not None:
         key = _pix_field(payment.pix_key, 79, "pix_key")
         if optional_txid and payment.pix_txid in (None, ""):

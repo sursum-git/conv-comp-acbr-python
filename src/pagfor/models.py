@@ -71,6 +71,7 @@ class BoletoPayment:
     beneficiary: IdentifiedParty
     pix_key: str | None = None
     pix_txid: str | None = None
+    sacador_avalista: IdentifiedParty | None = None
 
 
 @dataclass(frozen=True, slots=True)
