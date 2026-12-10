@@ -87,6 +87,16 @@ class _TransferBatch042:
         )
         return a, b, form, cents
 
+    def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
+        payments = remittance.payments
+        boleto_batch = self.boleto_segments is not None and isinstance(payments[0], BoletoPayment)
+        if boleto_batch and len(payments) > self.boleto_limit:
+            raise _InvalidField("payments", f"O lote de cobranças admite até {self.boleto_limit} pagamentos.")
+        details, form, total = _account_or_boleto_details(
+            payments, partial(self._segments, company_tax_id=remittance.company.tax_id), self.boleto_segments,
+        )
+        return details, self.boleto_service if boleto_batch else "20", form, total
+
     def _build(self, remittance: PaymentRemittance | None) -> bytes:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa.")
@@ -100,9 +110,6 @@ class _TransferBatch042:
         payments = remittance.payments
         if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
             raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
-        boleto_batch = self.boleto_segments is not None and isinstance(payments[0], BoletoPayment)
-        if boleto_batch and len(payments) > self.boleto_limit:
-            raise _InvalidField("payments", f"O lote de cobranças admite até {self.boleto_limit} pagamentos.")
 
         company_fields = self._company_fields(remittance.company)
         header = _record(
@@ -110,12 +117,10 @@ class _TransferBatch042:
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
             f"{remittance.sequence:06d}", self.file_layout, "01600", " " * 69,
         )
-        details, batch_form, total = _account_or_boleto_details(
-            payments, partial(self._segments, company_tax_id=remittance.company.tax_id), self.boleto_segments,
-        )
+        details, service, batch_form, total = self._batch_details(remittance)
 
         batch = _record(
-            self.bank_code, "00011C", self.boleto_service if boleto_batch else "20", batch_form, "042 ", company_fields,
+            self.bank_code, "00011C", service, batch_form, "042 ", company_fields,
             " " * 70, "00000", " " * 35, "00000000", " " * 20,
         )
         return _finish_transfer_file(self.bank_code, header, batch, details, total)

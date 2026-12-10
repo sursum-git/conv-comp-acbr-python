@@ -197,6 +197,10 @@ Para pagar títulos, passe um lote de até 10.000 objetos `BoletoPayment`. O ser
 
 Para QR dinâmico informe a URL extraída do QR em `pix_key`, o vencimento, os valores da guia e `barcode=""` ou 44 zeros. O TXID é opcional. Se enviado, deve conter de 26 a 30 caracteres alfanuméricos. Para um identificador maior, omita o TXID e mantenha a URL. O guia orienta pagar QR estático em outro canal. Na homologação, confirme o movimento nas posições 16–17 do J52. O ACBr grava `01` e as tabelas 5.7 e 5.11 do guia indicam `00`. [Guia PagFor Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
+Para tributos federais sem código de barras, envie até 10.000 guias do mesmo tipo em `PaymentRemittance.payments`. O serviço `22` gera um registro N por guia. Use `GpsPayment` para GPS (forma `17`), `DarfPayment` para DARF (forma `16`) e `DarfSimplesPayment` para DARF Simples histórico (forma `18`, receita `6106`). Informe `our_number=""` e os valores em `Decimal`. A GPS usa competência `MMAAAA` e exige zero nos campos de outras entidades e atualização monetária, conforme a tabela N1. Para experimentar com dados fictícios, execute `python examples/generate_pagfor_sicredi.py --gps gps.rem`.
+
+Na homologação dos tributos, confirme as versões de arquivo e lote. O escritor ACBr grava `082/042` e a nota de ocorrência HL do guia menciona `089/012`. A tabela de modalidades do Sicredi lista as três formas federais acima. Os complementos N4 a N9 presentes no código Delphi dependem de confirmação das modalidades pela cooperativa. [Guia PagFor Sicredi, seções 4.4 e 5.9](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+
 ```shell
 python examples/generate_pagfor_sicredi.py --boleto titulos.rem
 python examples/generate_pagfor_sicredi.py --pix qr.rem

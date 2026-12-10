@@ -1,11 +1,12 @@
 """Remessa Sicredi CNAB 240, versões 082 de arquivo e 042 de lote."""
 
 from ._cnab240_transfer_042 import _TransferBatch042
-from ._cnab240 import _InvalidField
+from ._cnab240 import _InvalidField, _digits, _identifier
+from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _pix_address_kind
 from .diagnostics import GenerationResult
-from .models import BoletoPayment, PaymentRemittance
+from .models import BoletoPayment, DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance
 
 
 def _bank_reference(value: str, width: int, field: str) -> str:
@@ -35,14 +36,58 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     return records, "47", cents
 
 
-_GENERATOR = _TransferBatch042(
+_TAX_FORMS = {GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18"}
+
+
+def _tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int) -> tuple[str, int]:
+    revenue = "6106" if isinstance(payment, DarfSimplesPayment) else _digits(payment.revenue_code, 4, "revenue_code")
+    reference = (" " * 20 if payment.payer_reference == ""
+                 else _identifier(payment.payer_reference, 20, "payer_reference"))
+    segment = _federal_tax_segment(payment, sequence, "748", revenue + "  ", reference,
+                                  _bank_reference(payment.our_number, 20, "our_number"), " " * 10)
+    if isinstance(payment, GpsPayment):
+        if payment.other_entities_amount != 0:
+            raise _InvalidField("other_entities_amount", "A GPS Sicredi exige zero para outras entidades.")
+        if payment.monetary_update_amount != 0:
+            raise _InvalidField("monetary_update_amount", "A GPS Sicredi exige atualização monetária zero.")
+        for kind, width in (("CNPJ", 14), ("CPF", 11), ("NIT_PIS_PASEP", 11), ("CEI", 12)):
+            if payment.contributor_type == kind:
+                _digits(payment.contributor_id, width, "contributor_id", exact=True)
+                break
+    return segment
+
+
+class _SicrediBatch(_TransferBatch042):
+    def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
+        payments = remittance.payments
+        first_type = next((kind for kind in _TAX_FORMS if isinstance(payments[0], kind)), None)
+        if first_type is None:
+            return super()._batch_details(remittance)
+        if len(payments) > 10000:
+            raise _InvalidField("payments", "O lote tributário Sicredi admite até 10000 guias.")
+        records = []
+        total = 0
+        for sequence, payment in enumerate(payments, 1):
+            try:
+                if not isinstance(payment, first_type):
+                    raise _InvalidField("payments", "Informe apenas um tipo de guia por lote tributário.")
+                record, cents = _tax_segment(payment, sequence)
+            except _InvalidField as error:
+                error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+                raise
+            records.append(record)
+            total += cents
+        return records, "22", _TAX_FORMS[first_type], total
+
+
+_GENERATOR = _SicrediBatch(
     bank_code="748", bank_name="Sicredi", file_layout="082",
     boleto_segments=_boleto, boleto_service="03", boleto_limit=10000,
 )
 
 
 class SicrediPagForGenerator:
-    """Gera um lote Sicredi de pagamentos em conta (A/B), boletos ou QR dinâmico (J/J52)."""
+    """Gera um lote Sicredi de pagamentos em conta, títulos, QR dinâmico ou tributos federais."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         return _GENERATOR.generate(remittance)

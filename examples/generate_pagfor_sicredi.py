@@ -1,4 +1,4 @@
-"""Gera uma remessa Sicredi de crédito em conta, boleto ou cobrança Pix dinâmica com dados fictícios."""
+"""Gera uma remessa Sicredi de crédito, boleto, QR Pix dinâmico ou GPS com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, GpsPayment, IdentifiedParty,
     PaymentRemittance, SicrediPagForGenerator,
 )
 
@@ -16,6 +16,7 @@ def main() -> None:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     modes.add_argument("--pix", action="store_true", help="Gera uma cobrança Pix por QR dinâmico.")
+    modes.add_argument("--gps", action="store_true", help="Gera uma GPS no segmento N.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicredi.rem"))
     args = parser.parse_args()
     company = Company("Cooperada Exemplo", "12345678000195", BankAccount("748", "1234", " ", "5378", "6"), "0142")
@@ -27,6 +28,13 @@ def main() -> None:
             payer_reference="NF-100", our_number="", payer=IdentifiedParty(company.name, company.tax_id),
             beneficiary=IdentifiedParty("Fornecedor Exemplo", "01234567890"),
             pix_key="pix.exemplo.com.br/cob/NF100" if args.pix else None,
+        )
+    elif args.gps:
+        payment = GpsPayment(
+            revenue_code="2100", contributor_type="CNPJ", contributor_id=company.tax_id,
+            contributor_name=company.name, competence="112026", tax_amount=Decimal("125.00"),
+            other_entities_amount=Decimal("0"), monetary_update_amount=Decimal("0"),
+            payment_date=date(2026, 12, 15), payer_reference="GPS-11", our_number="",
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("748", "4321", " ", "321", "5"))

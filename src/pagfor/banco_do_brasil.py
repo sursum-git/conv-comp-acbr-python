@@ -1,13 +1,13 @@
 """Remessa Banco do Brasil CNAB 240, versão 003, para crédito em conta, boletos e guias."""
 
 from datetime import datetime
-from decimal import Decimal
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _darf_amounts, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _record, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments
+from ._cnab240_federal_tax import _federal_tax_segment
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment,
@@ -16,26 +16,7 @@ from .models import (
 )
 
 
-_GPS_CONTRIBUTOR_CODES = {
-    "CNPJ": "01",
-    "CPF": "02",
-    "NIT_PIS_PASEP": "03",
-    "CEI": "04",
-    "NB": "06",
-    "TITLE": "07",
-    "DEBCAD": "08",
-    "REFERENCE": "09",
-}
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
-
-
-def _percentage_hundredths(value: Decimal) -> int:
-    if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 100_000:
-        raise _InvalidField("percentage", "Informe um percentual Decimal não negativo de até 5 posições inteiras.")
-    fixed = format(value, ".2f")
-    if Decimal(fixed) != value:
-        raise _InvalidField("percentage", "O percentual deve ter até duas casas decimais.")
-    return int(fixed.replace(".", ""))
 
 
 def _company_fields(remittance: PaymentRemittance) -> str:
@@ -80,70 +61,12 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
     return line, cents, method
 
 
-def _darf_segment(payment: DarfPayment, index: int) -> tuple[str, int]:
-    revenue = _digits(payment.revenue_code, 6, "revenue_code")
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
-    reference = _digits(payment.reference, 17, "reference")
-    principal, penalty, interest, total = _darf_amounts(payment)
-    detail = _record(
-        "00100013", f"{index:05d}", "N000",
-        _text(payment.payer_reference, 20, "payer_reference"),
-        _text(payment.our_number, 20, "our_number"),
-        _text(payment.taxpayer_name, 30, "taxpayer_name"),
-        _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
-        revenue, document_type, document, "16", _date_field(payment.period, "period"), reference,
-        f"{principal:015d}", f"{penalty:015d}", f"{interest:015d}",
-        _date_field(payment.due_date, "due_date"), " " * 18, "0" * 10,
+def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, index: int) -> tuple[str, int]:
+    revenue_code = "6106" if isinstance(payment, DarfSimplesPayment) else payment.revenue_code
+    return _federal_tax_segment(
+        payment, index, "001", _digits(revenue_code, 6, "revenue_code"),
+        _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"), "0" * 10,
     )
-    return detail, total
-
-
-def _darf_simples_segment(payment: DarfSimplesPayment, index: int) -> tuple[str, int]:
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
-    gross_revenue = _cents(payment.gross_revenue, "gross_revenue", allow_zero=True)
-    percentage = _percentage_hundredths(payment.percentage)
-    principal, penalty, interest, total = _darf_amounts(payment)
-    detail = _record(
-        "00100013", f"{index:05d}", "N000",
-        _text(payment.payer_reference, 20, "payer_reference"),
-        _text(payment.our_number, 20, "our_number"),
-        _text(payment.taxpayer_name, 30, "taxpayer_name"),
-        _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
-        "006106", document_type, document, "18", _date_field(payment.period, "period"),
-        f"{gross_revenue:015d}", f"{percentage:07d}", f"{principal:015d}", f"{penalty:015d}", f"{interest:015d}",
-        " " * 21, "0" * 10,
-    )
-    return detail, total
-
-
-def _gps_segment(payment: GpsPayment, index: int) -> tuple[str, int]:
-    revenue = _digits(payment.revenue_code, 6, "revenue_code")
-    contributor_type = payment.contributor_type
-    if not isinstance(contributor_type, str) or contributor_type not in _GPS_CONTRIBUTOR_CODES:
-        raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para GPS.")
-    contributor_code = _GPS_CONTRIBUTOR_CODES[contributor_type]
-    contributor_id = _digits(payment.contributor_id, 14, "contributor_id")
-    competence = _digits(payment.competence, 6, "competence", exact=True)
-    if not "01" <= competence[:2] <= "12":
-        raise _InvalidField("competence", "Informe a competência MMAAAA com mês de 01 a 12.")
-    tax = _cents(payment.tax_amount, "tax_amount")
-    other_entities = _cents(payment.other_entities_amount, "other_entities_amount", allow_zero=True)
-    monetary_update = _cents(payment.monetary_update_amount, "monetary_update_amount", allow_zero=True)
-    total = tax + other_entities + monetary_update
-    if total >= 10**15:
-        raise _InvalidField("total", "Total da GPS excede 15 posições em centavos.")
-    detail = _record(
-        "00100013", f"{index:05d}", "N000",
-        _text(payment.payer_reference, 20, "payer_reference"),
-        _text(payment.our_number, 20, "our_number"),
-        _text(payment.contributor_name, 30, "contributor_name"),
-        _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
-        revenue, contributor_code, contributor_id, "17", competence,
-        f"{tax:015d}", f"{other_entities:015d}", f"{monetary_update:015d}", " " * 45, "0" * 10,
-    )
-    return detail, total
 
 
 def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str) -> tuple[str, int]:
@@ -307,20 +230,14 @@ def _build(remittance: PaymentRemittance) -> bytes:
                     occurrence="0" * 10, our_number_formatter=_text,
                 )
                 details.extend(records)
-            elif isinstance(payment, DarfPayment):
-                detail, cents = _darf_segment(payment, index)
-                details.append(detail)
-            elif isinstance(payment, DarfSimplesPayment):
-                detail, cents = _darf_simples_segment(payment, index)
+            elif isinstance(payment, (DarfPayment, DarfSimplesPayment, GpsPayment)):
+                detail, cents = _bb_federal_tax_segment(payment, index)
                 details.append(detail)
             elif isinstance(payment, DarjPayment):
                 detail, cents = _darj_segment(payment, index)
                 details.append(detail)
             elif isinstance(payment, (IpvaPayment, DpvatPayment, LicensingPayment)):
                 detail, cents = _vehicle_tax_segment(payment, index, batch_method)
-                details.append(detail)
-            elif isinstance(payment, GpsPayment):
-                detail, cents = _gps_segment(payment, index)
                 details.append(detail)
             elif isinstance(payment, GareSpPayment):
                 tax_type = payment.tax_type
