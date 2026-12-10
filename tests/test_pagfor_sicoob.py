@@ -7,7 +7,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -26,6 +26,71 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SicoobPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def pix():
+    account = BankAccount("001", "1234", " ", "3456", "8", account_type="01")
+    return PixTransferPayment(Beneficiary("José", "01234567890", account), date(2026, 12, 15),
+                              Decimal("12.30"), "Pix-001", "Teste@Exemplo.com")
+
+
+@pytest.mark.parametrize("key,code,kind", [
+    ("+5585991234567", "01", "01"), ("Teste@Exemplo.com", "02", "02"),
+    ("01234567-89AB-4CDE-ABCD-0123456789AB", "04", "03"),
+])
+def test_sicoob_pix_positions_and_totals(remittance, pix, key, code, kind):
+    receiver = replace(pix.beneficiary, bank_account=replace(pix.beneficiary.bank_account, account_type=kind))
+    first = replace(pix, beneficiary=receiver, pix_key=key, pix_txid="Tx1")
+    result = generate(replace(remittance, payments=(first, replace(first, pix_txid=None))))
+    assert not result.errors
+    header, batch, a, b, a2, b2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(row) == 240 for row in (header, batch, a, b, a2, b2, subtotal, trailer))
+    assert header[163:166] == "087" and batch[:17] == "75600011C2045045 " and batch[222:224] == "01"
+    assert a[:43] == "7560001300001A00000900101234 0000000034568 "
+    assert a[43:93] == "JOSE".ljust(30) + "Pix-001".ljust(20)
+    assert a[93:134] == "15122026BRL" + "0" * 15 + f"{1230:015d}"
+    assert a[134:217] == " " * 20 + "0" * 23 + " " * 38 + kind
+    assert a[217:] == "  00000" + " " * 5 + "0" + " " * 10
+    assert b[:32] == "7560001300002B" + code + " " + "1" + "01234567890".zfill(14)
+    assert b[32:127] == "Tx1".ljust(35) + " " * 60 and b[127:226] == key.lower().ljust(99)
+    assert b[226:240] == "000000" + " " * 8
+    assert a2[8:13] == "00003" and b2[8:13] == "00004" and b2[32:67] == " " * 35
+    assert subtotal[17:41] == "000006000000000000002460" and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("bank_code", "000"), ("branch_number", "0"), ("account_number", "0"), ("account_digit", "X"),
+    ("account_digit", ""), ("account_type", None), ("account_type", "04"),
+])
+def test_sicoob_pix_rejects_incomplete_destination(remittance, pix, field, value):
+    receiver = replace(pix.beneficiary, bank_account=replace(pix.beneficiary.bank_account, **{field: value}))
+    result = generate(replace(remittance, payments=(replace(pix, beneficiary=receiver),)))
+    assert result.content is None and (result.errors[0].field, result.errors[0].reference) == (field, "Pix-001")
+
+
+@pytest.mark.parametrize("field,value,expected", [
+    ("beneficiary", IdentifiedParty("José", "01234567890"), "bank_account"),
+    ("pix_key", "01234567890", "pix_key"), ("pix_key", "12345678000195", "pix_key"),
+    ("pix_key", "chave@example", "pix_key"), ("pix_key", "5585991234567", "pix_key"),
+    ("message", "mensagem", "message"), ("ispb", "00000000", "ispb"), ("pix_txid", "x" * 36, "pix_txid"),
+])
+def test_sicoob_pix_rejects_unsupported_fields(remittance, pix, field, value, expected):
+    result = generate(replace(remittance, payments=(replace(pix, **{field: value}),)))
+    assert result.content is None and (result.errors[0].field, result.errors[0].reference) == (expected, "Pix-001")
+
+
+@pytest.mark.parametrize("tax_id", ["", "00000000000", "00000000000000"])
+def test_sicoob_pix_requires_document_for_every_key(remittance, pix, tax_id):
+    result = generate(replace(remittance, payments=(replace(pix, beneficiary=replace(pix.beneficiary, tax_id=tax_id)),)))
+    assert result.content is None and result.errors[0].field == "tax_id"
+
+
+def test_sicoob_pix_requires_own_batch(remittance, pix, boleto, concession):
+    for other in (remittance.payments[0], boleto, concession):
+        for items in ((other, pix), (pix, other)):
+            result = generate(replace(remittance, payments=items))
+            assert result.content is None and result.errors[0].field == "payments"
 
 
 @pytest.fixture
