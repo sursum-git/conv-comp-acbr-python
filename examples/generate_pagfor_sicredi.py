@@ -6,8 +6,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarjPayment, GpsPayment, IdentifiedParty,
-    PaymentRemittance, SicrediPagForGenerator,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, GpsPayment,
+    IdentifiedParty, PaymentRemittance, SicrediPagForGenerator,
 )
 
 
@@ -17,6 +17,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     modes.add_argument("--pix", action="store_true", help="Gera uma cobrança Pix por QR dinâmico.")
     modes.add_argument("--gps", action="store_true", help="Gera uma GPS no segmento N.")
+    modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta com código de barras no segmento O.")
     modes.add_argument("--darj-historico", action="store_true", help="Gera um DARJ N8 histórico para homologação.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicredi.rem"))
     args = parser.parse_args()
@@ -29,6 +30,12 @@ def main() -> None:
             payer_reference="NF-100", our_number="", payer=IdentifiedParty(company.name, company.tax_id),
             beneficiary=IdentifiedParty("Fornecedor Exemplo", "01234567890"),
             pix_key="pix.exemplo.com.br/cob/NF100" if args.pix else None,
+        )
+    elif args.concessionaria:
+        payment = ConcessionPayment(
+            barcode="82600000000199500010000000000000000000000001", concessionaire_name="Companhia de Água",
+            due_date=date(2026, 12, 17), payment_date=date(2026, 12, 15),
+            payment_amount=Decimal("19.95"), payer_reference="AGUA-12",
         )
     elif args.gps:
         payment = GpsPayment(

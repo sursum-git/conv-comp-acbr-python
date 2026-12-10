@@ -21,6 +21,66 @@ def generate(remittance):
 
 
 @pytest.fixture
+def concession():
+    return pagfor.ConcessionPayment(
+        "82680000000180700010000000000000000000000001", "Águas do Sul",
+        date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "guia-1",
+    )
+
+
+def test_sicredi_arrecadacao_writes_two_o_records_and_totals(remittance, concession):
+    second = replace(concession, barcode="82600000000000500010000000000000000000000001",
+                     payer_reference="", payment_amount=Decimal("0.05"))
+    result = generate(replace(remittance, payments=(concession, second)))
+    assert result.errors == ()
+    header, batch, first, other, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, first, other, subtotal, trailer))
+    assert header[163:166] == "082"
+    assert batch[:17] == "74800011C2211042 "
+    assert first == (
+        "7480001300001O000" + concession.barcode + "AGUAS DO SUL".ljust(30) +
+        "1812202615122026000000000001807" + "guia-1".ljust(20) + " " * 98
+    )
+    assert other[8:17] == "00002O000"
+    assert other[107:] == "000000000000005" + " " * 118
+    assert subtotal[17:41] == "000004000000000000001812"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "1" * 44}, "barcode"), ({"barcode": "8" * 48}, "barcode"),
+    ({"our_number": "99"}, "our_number"), ({"payer_reference": "a" * 21}, "payer_reference"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+])
+def test_sicredi_invalid_arrecadacao_is_atomic(remittance, concession, changes, field):
+    invalid = replace(concession, **{"payer_reference": "guia-2", **changes})
+    result = generate(replace(remittance, payments=(concession, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, invalid.payer_reference)
+
+
+def test_sicredi_arrecadacao_requires_separate_batch(remittance, concession, boleto):
+    gps = pagfor.GpsPayment("2100", "CNPJ", remittance.company.tax_id, "Empresa", "112026", Decimal("1"),
+                            Decimal("0"), Decimal("0"), date(2026, 12, 15), "gps-1", "")
+    for other in (boleto, remittance.payments[0], gps):
+        for payments in ((other, concession), (concession, other)):
+            result = generate(replace(remittance, payments=payments))
+            assert result.content is None
+            assert result.errors[0].field == "payments"
+
+
+def test_sicredi_arrecadacao_limit(remittance, concession):
+    allowed = generate(replace(remittance, payments=(concession,) * 10000))
+    assert allowed.errors == ()
+    assert allowed.content.split(b"\r\n")[-3][17:23] == b"010002"
+    result = generate(replace(remittance, payments=(concession,) * 10001))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payments", None)
+
+
+@pytest.fixture
 def boleto():
     return BoletoPayment(
         "7489" + "1" * 40, "Beneficiário", date(2026, 12, 17), Decimal("12.34"), Decimal("0.10"),

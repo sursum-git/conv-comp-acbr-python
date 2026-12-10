@@ -211,9 +211,11 @@ Para pagar títulos, passe um lote de até 10.000 objetos `BoletoPayment`. O ser
 
 Para QR dinâmico informe a URL extraída do QR em `pix_key`, o vencimento, os valores da guia e `barcode=""` ou 44 zeros. O TXID é opcional. Se enviado, deve conter de 26 a 30 caracteres alfanuméricos. Para um identificador maior, omita o TXID e mantenha a URL. O guia orienta pagar QR estático em outro canal. Na homologação, confirme o movimento nas posições 16–17 do J52. O ACBr grava `01` e as tabelas 5.7 e 5.11 do guia indicam `00`. [Guia PagFor Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
+Para pagar contas de concessionárias e tributos com código de barras, passe até 10.000 objetos `ConcessionPayment` no mesmo lote. Cada guia gera um segmento O de inclusão no serviço `22`, forma `11`. Informe o código de arrecadação de 44 dígitos iniciado por `8`, o nome da concessionária ou órgão, o vencimento, a data e o valor do pagamento. Para omitir a referência da empresa, passe `payer_reference=""`. O número do banco deve ficar em branco, como no padrão `our_number=""`. [Guia Sicredi, seções 4.4 e 5.8](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+
 Para tributos federais sem código de barras, envie até 10.000 guias do mesmo tipo em `PaymentRemittance.payments`. O serviço `22` gera um registro N por guia. Use `GpsPayment` para GPS (forma `17`), `DarfPayment` para DARF (forma `16`) e `DarfSimplesPayment` para DARF Simples histórico (forma `18`, receita `6106`). Informe `our_number=""` e os valores em `Decimal`. A GPS usa competência `MMAAAA` e exige zero nos campos de outras entidades e atualização monetária, conforme a tabela N1. Para o 13º salário, informe `13AAAA`, por exemplo `132026`. Para experimentar com dados fictícios, execute `python examples/generate_pagfor_sicredi.py --gps gps.rem`.
 
-Na homologação dos tributos, confirme as versões de arquivo e lote. O escritor ACBr grava `082/042` e a nota de ocorrência HL do guia menciona `089/012`. A tabela de modalidades do Sicredi lista as três formas federais acima. [Guia PagFor Sicredi, seções 4.4 e 5.9](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+Na homologação dos lotes de serviço `22`, confirme as versões de arquivo e lote com a cooperativa. O escritor ACBr grava `082/042`. As tabelas 5.1 e 5.2 do guia aceitam três dígitos numéricos em cada campo, e a nota da ocorrência HL especifica `089/012` para tributos. [Guia PagFor Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
 Para homologar o DARJ histórico (N8, forma `21`), passe uma tupla de `DarjPayment` em `PaymentRemittance.payments` e chame `SicrediPagForGenerator().generate(remittance, historical_taxes=True)`. Informe a receita com até seis dígitos, CPF ou CNPJ, inscrição estadual de até oito posições, documento de origem de até 16 posições, vencimento e período ou parcela de até seis dígitos. O total soma principal, atualização, mora e multa. O guia público da cooperativa omite a forma `21`. Confirme a aceitação do convênio antes de usar essa opção em produção. [Escritor N8 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L612-L647)
 
@@ -228,6 +230,7 @@ Os demais complementos históricos aguardam um leiaute da cooperativa que resolv
 ```shell
 python examples/generate_pagfor_sicredi.py --boleto titulos.rem
 python examples/generate_pagfor_sicredi.py --pix qr.rem
+python examples/generate_pagfor_sicredi.py --concessionaria contas.rem
 python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 ```
 

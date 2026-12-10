@@ -10,6 +10,7 @@ import pytest
     ([], "pagamentos_sicredi.rem", b"2001"), (["exemplo.rem"], "exemplo.rem", b"2001"),
     (["--boleto", "titulo.rem"], "titulo.rem", b"0331"), (["--pix", "qr.rem"], "qr.rem", b"0347"),
     (["--gps", "gps.rem"], "gps.rem", b"2217"),
+    (["--concessionaria", "contas.rem"], "contas.rem", b"2211"),
     (["--darj-historico", "darj.rem"], "darj.rem", b"2221"),
 ])
 def test_sicredi_example_writes_remittance(tmp_path, args, filename, service_form):
@@ -27,6 +28,8 @@ def test_sicredi_example_writes_remittance(tmp_path, args, filename, service_for
     if service_form == b"2001":
         assert records[2][8:14] == b"00001A"
         assert records[3][8:14] == b"00002B"
+    elif service_form == b"2211":
+        assert records[2][8:18] == b"00001O0008"
     elif service_form.startswith(b"22"):
         assert records[2][8:17] == b"00001N000"
     else:

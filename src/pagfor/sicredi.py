@@ -6,10 +6,13 @@ from ._cnab240_transfer_042 import _TransferBatch042
 from ._cnab240 import _InvalidField, _digits, _identifier, _zero_padded_reference
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_supplier import _concession_segment
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _pix_address_kind
 from .diagnostics import GenerationResult
-from .models import BoletoPayment, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance
+from .models import (
+    BoletoPayment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance,
+)
 
 
 def _bank_reference(value: str, width: int, field: str) -> str:
@@ -39,13 +42,17 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     return records, "47", cents
 
 
-_TAX_FORMS = {GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", DarjPayment: "21"}
+_TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", DarjPayment: "21"}
 
 
-def _tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment, sequence: int) -> tuple[str, int]:
+def _tax_segment(
+    payment: ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment, sequence: int,
+) -> tuple[str, int]:
     reference = (" " * 20 if payment.payer_reference == ""
                  else _identifier(payment.payer_reference, 20, "payer_reference"))
     our_number = _bank_reference(payment.our_number, 20, "our_number")
+    if isinstance(payment, ConcessionPayment):
+        return _concession_segment(payment, sequence, "748", payer_reference=reference, our_number=our_number)
     if isinstance(payment, DarjPayment):
         revenue_number = int(_digits(payment.revenue_code, 6, "revenue_code"))
         return _darj_segment(

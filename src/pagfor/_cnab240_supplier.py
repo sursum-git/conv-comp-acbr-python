@@ -64,17 +64,23 @@ def _account_segments(payment: AccountPayment, sequence: int, layout: "_Supplier
     return detail, identification, form, cents
 
 
-def _concession_segment(payment: ConcessionPayment, sequence: int, bank: str) -> tuple[str, int]:
+def _concession_segment(
+    payment: ConcessionPayment, sequence: int, bank: str, *,
+    payer_reference: str | None = None, our_number: str | None = None,
+) -> tuple[str, int]:
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if not barcode.startswith("8"):
         raise _InvalidField("barcode", "O código de barras de arrecadação deve iniciar com 8.")
     cents = _cents(payment.payment_amount, "payment_amount")
-    our_number = " " * 20 if payment.our_number == "" else _identifier(payment.our_number, 20, "our_number")
+    if our_number is None:
+        our_number = " " * 20 if payment.our_number == "" else _identifier(payment.our_number, 20, "our_number")
+    if payer_reference is None:
+        payer_reference = _identifier(payment.payer_reference, 20, "payer_reference")
     detail = _record(
         bank, "00013", f"{sequence:05d}", "O000", barcode,
         _text(payment.concessionaire_name, 30, "concessionaire_name"),
         _date_field(payment.due_date, "due_date"), _date_field(payment.payment_date, "payment_date"),
-        f"{cents:015d}", _identifier(payment.payer_reference, 20, "payer_reference"), our_number, " " * 78,
+        f"{cents:015d}", payer_reference, our_number, " " * 78,
     )
     return detail, cents
 
