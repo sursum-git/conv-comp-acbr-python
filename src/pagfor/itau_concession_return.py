@@ -1,5 +1,6 @@
 """Retorno SISPAG de contas e tributos com código de arrecadação (O/Z)."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -84,6 +85,10 @@ def _batch(number: int, rows: list[str], production: bool, *, generated_on: date
             or any(p.payment_amount is None or p.currency_quantity is None for p in included)
             or total != sum(p.payment_amount for p in included) or quantity != sum(p.currency_quantity for p in included)):
         payments = [replace(p, is_settled=False) for p in payments]
+    else:
+        bank_numbers = Counter(p.our_number for p in included)
+        payments = [replace(p, is_settled=False) if p.is_settled and bank_numbers[p.our_number] > 1 else p
+                    for p in payments]
     return ItauConcessionReturnBatch(number, form, header[18:32], header[52:72], head_codes, tail_codes,
                                     total, (total,), tuple(payments), service, quantity)
 

@@ -91,12 +91,36 @@ def test_conflicting_batch_data(row, position, value):
 
 def test_trailer_includes_planned_inclusions_and_excludes_cancellation():
     scheduled = change(change(change(o(), 9, "00002"), 231, "BD"), 145, "0" * 15)
+    scheduled = change(scheduled, 216, "000BancoNumero2")
     canceled = change(change(o(), 9, "00003"), 15, "999")
     assert [p.is_settled for p in read(batch(o(), z(), scheduled, canceled, total=7254)).payments] == [True, False, False]
     assert not read(batch(o(), total=3626)).payments[0].is_settled
     assert not read(batch(o(), quantity=1)).payments[0].is_settled
     assert not read(batch(o()), version="081").payments[0].is_settled
     assert not parse_itau_concession_return(file(batch(o()))).batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("movement", ["000", "001", "002", "003"])
+def test_duplicate_bank_number_blocks_both_inclusions_and_preserves_other_payments(movement):
+    repeated = change(change(change(o(), 9, "00002"), 15, movement), 175, "OutraReferencia")
+    unique = change(change(o(), 9, "00003"), 216, "000BancoNumero2")
+    first, second, third = read(batch(o(), z(), repeated, unique, total=10881)).payments
+    assert not first.is_settled and not second.is_settled and third.is_settled
+    assert first.authentication.code == "A" * 64 and first.our_number == second.our_number == "000BancoNumero1"
+    assert second.payer_reference == "OutraReferencia" and second.effective_amount == Decimal("36.27")
+
+
+@pytest.mark.parametrize("movement", ["519", "999"])
+def test_maintenance_with_same_bank_number_does_not_collide_with_inclusion(movement):
+    maintenance = change(change(o(), 9, "00002"), 15, movement)
+    inclusion, instruction = read(batch(o(), maintenance)).payments
+    assert inclusion.is_settled and not instruction.is_settled
+
+
+def test_bank_number_is_scoped_to_batch():
+    other = [change(row, 4, "0002") for row in batch(o())]
+    result = parse_itau_concession_return(file(batch(o()), other), production=True)
+    assert all(group.payments[0].is_settled for group in result.batches)
 
 
 @pytest.mark.parametrize("group", [
