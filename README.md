@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Bradesco, Caixa e Itaú, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Bradesco, Caixa, Itaú e Santander, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -90,6 +90,18 @@ Use `clearing_house_code="000"` nas três modalidades e uma única modalidade po
 
 O campo de convênio fica em branco e as posições de sequência do arquivo recebem zeros. O modelo aceita `agreement_code=""` e uma `sequence` de 1 a 999999 para controle local. Use `test_mode=False` e selecione o ambiente de teste no canal de transmissão Itaú. O manual público consultado indica `080` no cabeçalho de arquivo. Confirme com o banco a aceitação da versão ACBr `081` para o convênio antes de transmitir em produção. [Manual SISPAG Itaú, seções 3 a 5](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf)
 
+## PagFor Santander
+
+`SantanderPagForGenerator().generate(remittance)` gera um lote de fornecedores com um par de segmentos A e B por `AccountPayment`. O arquivo usa a versão `060` e o lote usa a versão `031` de `PagFor.Santander.GravarTxtRemessa.pas`. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
+
+| Modalidade do lote | Forma | Dados de `AccountPayment` |
+| --- | --- | --- |
+| Crédito em conta Santander | `01` | Banco `033`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
+| TED CIP | `03` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
+| DOC histórico | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
+
+Use `test_mode=False` e confirme o procedimento de homologação do seu convênio. Quando o convênio usa o sequencial para teste, o banco trata as sequências de 1 a 10 como teste e as seguintes como produção. A homologação Santander está pendente. [Manual de pagamento a fornecedores Santander, notas G009 e G010](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-de-arquivos-1/17-10-26_171722_258-37-pagamento%2Ba%2Bfornecedores%2Blayout%2Bcnab%2B240%2B-%2Bv10.pdf)
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
@@ -112,6 +124,7 @@ python examples/pagfor_bb_licenciamento.py
 python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
+python examples/generate_pagfor_santander.py
 ```
 
 **Bash**
@@ -132,9 +145,10 @@ python examples/pagfor_bb_licenciamento.py
 python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
+python examples/generate_pagfor_santander.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem` e `pagamentos_itau.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem`, `pagamentos_itau.rem` e `pagamentos_santander.rem`, respectivamente, no diretório atual.
 
 Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco, Caixa ou Itaú.
 
@@ -149,6 +163,7 @@ python examples/pagfor_bb_licenciamento.py minha_remessa_licenciamento.rem
 python examples/generate_pagfor_bradesco.py minha_remessa_bradesco.rem
 python examples/generate_pagfor_caixa.py minha_remessa_caixa.rem
 python examples/generate_pagfor_itau.py minha_remessa_itau.rem
+python examples/generate_pagfor_santander.py minha_remessa_santander.rem
 ```
 
 ## Validação e homologação
