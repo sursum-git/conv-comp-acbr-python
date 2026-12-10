@@ -160,6 +160,7 @@ def test_boleto_writes_j_and_j52_with_bradesco_headers_and_totals(remittance, bo
     ("chave@example.com", None), ("loja/setor@example.com", None), ("+5511999999999", None),
     ("01234567890", None), ("123e4567-e89b-12d3-a456-426655440000", None),
     ("pix.example.com/cob/123", "TxId45"), ("https://pix.example.com/cob/123", "TxId45"),
+    ("pix.example.xn--p1ai/cob/123", "TxId45"),
 ])
 def test_qr_has_pix_header_and_j52_pix(remittance, boleto, key, txid):
     pix = replace(boleto, pix_key=key, pix_txid=txid)
@@ -203,6 +204,7 @@ def test_mixed_account_boleto_is_atomic(remittance, boleto, boleto_first):
     "https://", "@", "texto arbitrario", "texto", "pix.example.com", "pix.example.com/",
     "pix.example.com/cob/1 2", "http://pix.example.com/abc", "https:///abc",
     "pix..example.com/p", "usuario@pix.example.com/cob/abc",
+    "127.0.0.1/cob/abc", "999.999.999.999/cob/abc", "pix.example.123/cob/abc",
     "chave@.com", "pix.example.com/cob\\xyz",
 ])
 def test_invalid_pix_address_rejects_entire_qr_batch(remittance, boleto, invalid_key):

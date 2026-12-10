@@ -20,8 +20,9 @@ _STATIC_KEY = re.compile(
     rf"[a-zA-Z0-9.!#$'*+/=?^_`{{|}}~-]+@{_DNS_LABEL}(?:\.{_DNS_LABEL})*"
 )
 # A location do BR Code contém o domínio do PSP e o caminho da cobrança.
+_DNS_TLD = rf"(?=[0-9-]*[a-zA-Z]){_DNS_LABEL}"
 _URL_SEGMENT = r"(?:[a-zA-Z0-9._~!$&'()*+,;=:@-]|%[a-fA-F0-9]{2})+"
-_DYNAMIC_LOCATION = re.compile(rf"(?i:https://)?(?:{_DNS_LABEL}\.)+{_DNS_LABEL}(?:/{_URL_SEGMENT})+")
+_DYNAMIC_LOCATION = re.compile(rf"(?i:https://)?(?:{_DNS_LABEL}\.)+{_DNS_TLD}(?:/{_URL_SEGMENT})+")
 
 
 def _company_fields(company: Company) -> str:
