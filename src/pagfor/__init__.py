@@ -1,6 +1,10 @@
 """Domínio de remessas de pagamento a fornecedores."""
 
 from .banrisul import BanrisulPagForGenerator
+from .bb_concession_return import (
+    BBConcessionReturn, BBConcessionReturnBatch, BBConcessionReturnPayment,
+    BBReturnAuthentication, parse_bb_concession_return,
+)
 from .bradesco import BradescoPagForGenerator
 from .caixa import CaixaPagForConfig, CaixaPagForGenerator
 from .cecred import CecredPagForGenerator
@@ -38,6 +42,10 @@ from .unicred_cooperativa import UnicredCooperativaPagForGenerator
 
 __all__ = [
     "AccountPayment",
+    "BBConcessionReturn",
+    "BBConcessionReturnBatch",
+    "BBConcessionReturnPayment",
+    "BBReturnAuthentication",
     "BankAccount",
     "BanrisulPagForGenerator",
     "Beneficiary",
@@ -72,4 +80,5 @@ __all__ = [
     "SicoobPagForGenerator",
     "SicrediPagForGenerator",
     "UnicredCooperativaPagForGenerator",
+    "parse_bb_concession_return",
 ]

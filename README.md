@@ -32,7 +32,25 @@ Para arrecadação por código de barras, passe um lote exclusivo de `Concession
 
 Para solicitar a exclusão de agendamentos, monte outra remessa com os dados originais das contas que deseja excluir e chame `PagForGenerator().generate(remessa, cancel_concessions=True)`. A opção vale para todo o lote e grava movimento `9` e instrução `99` em cada O. O exemplo `python examples/generate_pagfor_banco_do_brasil.py --excluir-concessionaria exclusao_bb.rem` gera a exclusão da mesma conta fictícia. Confirme o processamento pelo retorno do BB. [Movimentos do segmento O](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24)
 
-Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno estão fora do escopo.
+Para ler a resposta do BB, passe o arquivo completo em bytes para `parse_bb_concession_return`. O leitor aceita um ou mais lotes de arrecadação C/98/11 com O e autenticação Z opcional. Confere registros de 240 bytes, sequenciais e contagens dos trailers. Uma estrutura inválida ou um lote de outro serviço gera `ValueError`. [Manual BB, segmentos O e Z](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24)
+
+```python
+from pathlib import Path
+from pagfor import parse_bb_concession_return
+
+retorno = parse_bb_concession_return(Path("arrecadacao.ret").read_bytes())
+for lote in retorno.batches:
+    for conta in lote.payments:
+        print(retorno.kind, conta.payer_reference, conta.our_number, conta.occurrences)
+        if conta.is_settled:
+            print("Liquidado", conta.payment_amount, conta.payment_date)
+        if conta.authentication:
+            print(conta.authentication.legal_authentication, conta.authentication.bank_protocol)
+```
+
+`kind` identifica a fase pelo cabeçalho, inclusive quando o BB sobrescreve a posição 191 com `J`. Na prévia, `is_settled` é sempre falso. O indicador só confirma uma inclusão (`movement="000"`) no processamento de produção com ocorrências de efetivação `00` ou `03` no O. Ocorrências adicionais diferentes dessas no O, no lote ou no Z impedem a confirmação automática. Para conciliar uma exclusão, consulte o movimento `999` e a ocorrência `BF` (exclusão efetuada). A leitura mantém os zeros à esquerda nas referências e os códigos de ocorrência em pares. Datas ou valores inválidos na guia retornada ficam como `None`, permitindo consultar o motivo da rejeição. Testes usam retornos sintéticos. [Identificação do retorno](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=4) · [Ocorrências do BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=30)
+
+Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno de Pix estão fora do escopo.
 
 Para gerar uma remessa de DARF comum, use um lote exclusivo de DARFs. Informe o código de receita, o CPF ou CNPJ do contribuinte, o período, a referência, as datas de vencimento e pagamento e os valores de principal, multa e juros no `DarfPayment`. O complemento N2 registra `01` para CNPJ ou `02` para CPF. O gerador soma os três valores no detalhe e acumula o total financeiro no trailer do lote. O trailer do arquivo informa as contagens de lotes e registros.
 
