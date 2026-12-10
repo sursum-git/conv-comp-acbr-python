@@ -38,7 +38,7 @@ def pix_transfer(key, document="01234567890"):
     ("Loja@example.com", "01234567890", "02"),
     ("01234567890", "01234567890", "03"),
     ("98765432000101", "98765432000101", "03"),
-    ("a1b2c3d4-1234-5678-90ab-0123456789ab", "01234567890", "04"),
+    ("A1B2C3D4-1234-5678-90AB-0123456789Ab", "01234567890", "04"),
 ])
 def test_itau_pix_transfer_key_layout(remittance, key, document, code):
     first = pix_transfer(key, document)
@@ -55,7 +55,7 @@ def test_itau_pix_transfer_key_layout(remittance, key, document, code):
     assert a1[203:217] == document.zfill(14)
     registration = ("1" if len(document) == 11 else "2") + document.zfill(14)
     assert b1 == ("3410001300001B" + code + " " + registration + " " * 95
-                  + key.ljust(100) + " " * 13)
+                  + key.lower().ljust(100) + " " * 13)
     assert a2[8:14] == "00002A" and b2[8:14] == "00002B"
     assert b2[32:127] == " " * 30 + "Lote 123".ljust(65)
     assert subtotal[17:41] == "000006000000000000015010"
@@ -67,6 +67,25 @@ def test_itau_pix_transfer_with_bank_account_for_dict_validation(remittance):
     result = generate(replace(remittance, payments=(item,)))
     assert result.errors == ()
     assert result.content.decode().splitlines()[2][17:43] == "00934104321 000000112233 7"
+
+
+@pytest.mark.parametrize("first_digit,last_digit,expected", [("7", "0", "70"), ("0", "7", "07"), (" ", "0", " 0")])
+def test_pix_external_account_preserves_dac_for_dict(remittance, first_digit, last_digit, expected):
+    account = BankAccount("001", "123", first_digit, "456", last_digit)
+    payee = replace(remittance.payments[0].beneficiary, bank_account=account)
+    pix = replace(pix_transfer("a@b.com"), beneficiary=payee)
+    result = generate(replace(remittance, payments=(pix,)))
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][41:43] == expected
+
+
+def test_ted_keeps_acbr_dac_rule_when_external_account_digit_is_zero(remittance):
+    payment = external(remittance.payments[0], "TED")
+    account = replace(payment.beneficiary.bank_account, branch_digit="7", account_digit="0")
+    item = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][41:43] == " 0"
 
 
 @pytest.mark.parametrize("changes,field", [
@@ -257,7 +276,7 @@ def test_boleto_uses_itau_j_and_repeats_sequence_on_j52(remittance, boleto, bank
 @pytest.mark.parametrize("key,txid", [
     ("a@empresa.br", None), ("pix.example.br/cob/AbC", "Aa" * 16),
     ("+5511991234567", None), ("01234567000189", None), ("01234567890", None),
-    ("334ba431-f17c-4cad-bbce-fe7ea5a7ea20", None), ("cobranca+pix@filial.empresa.br", None),
+    ("334BA431-F17C-4cad-bbce-fe7ea5a7ea20", None), ("Cobranca+Pix@Filial.empresa.br", None),
 ])
 def test_qr_itau_77_plus_32_and_zero_barcode(remittance, boleto, key, txid):
     item = replace(boleto, barcode="", pix_key=key, pix_txid=txid)

@@ -130,6 +130,8 @@ Como chave estática, o perfil SISPAG aceita CPF de 11 dígitos, CNPJ de 14 díg
 
 Para transferir por chave Pix (forma `45`), use um arquivo exclusivo com objetos `PixTransferPayment` em `PaymentRemittance.payments`. O Itaú recebe os segmentos A e B com o mesmo sequencial. Informe o nome e CPF/CNPJ em `IdentifiedParty`. Se quiser enviar também os dados de conta corrente para conferência no DICT, use `Beneficiary` com a conta. A chave CPF/CNPJ deve corresponder ao documento do favorecido, o e-mail admite até 77 caracteres e a mensagem opcional admite até 65 caracteres ASCII imprimíveis. O campo 33–62 de B fica em branco conforme o manual. [Manual SISPAG, segmento B](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=18) · [Dados bancários opcionais, nota 11](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=51)
 
+Na transferência, e-mail e chave aleatória são gravados em minúsculas. Para conferir uma conta externa cujo DAC tem dois caracteres, informe ambos, inclusive o zero. Por exemplo, `branch_digit="7"` e `account_digit="0"` geram `70` nas posições 42–43 de A. Para um DAC simples, use espaço em `branch_digit`.
+
 ```python
 from datetime import date
 from decimal import Decimal

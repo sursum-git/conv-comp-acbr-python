@@ -16,7 +16,7 @@ from .models import (
 )
 
 
-def _account_fields(account: BankAccount) -> str:
+def _account_fields(account: BankAccount, *, pix_dict: bool = False) -> str:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
     bank = _digits(account.bank_code, 3, "bank_code", exact=True)
@@ -37,8 +37,9 @@ def _account_fields(account: BankAccount) -> str:
         if branch_digit not in (" ", "0"):
             raise _InvalidField("branch_digit", "Use espaço ou zero para a agência Itaú.")
         _digits(digit, 1, "account_digit", exact=True)
-    # O ACBr escreve o primeiro caractere do DAC à direita da conta somente para DAC duplo.
-    first_digit = branch_digit if branch_digit not in (" ", "0") and digit not in (" ", "0") else " "
+    # Na conferência de conta externa no DICT, zero também pode fazer parte do DAC.
+    ignored_digits = (" ",) if pix_dict and bank != "341" else (" ", "0")
+    first_digit = branch_digit if branch_digit not in ignored_digits and digit not in ignored_digits else " "
     return branch + " " + number + first_digit + digit
 
 
@@ -80,7 +81,7 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_
         raise _InvalidField("tax_id", "Informe uma conta de fornecedor de outra titularidade.")
     prefix = f"34100013{index:05d}"
     if isinstance(beneficiary, Beneficiary):
-        account = _account_fields(beneficiary.bank_account)
+        account = _account_fields(beneficiary.bank_account, pix_dict=pix)
         destination = beneficiary.bank_account.bank_code
     else:
         destination, account = "000", "00000 " + "0" * 12 + "  "

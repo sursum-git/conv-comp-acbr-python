@@ -61,5 +61,6 @@ def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static
                        reserved_width: int, message_width: int, key_width: int) -> str:
     """Campos de B desde o identificador do segmento até a chave, com larguras do banco."""
     code = _transfer_key_code(payment.pix_key, payment.beneficiary.tax_id, static_keys=static_keys)
+    key = payment.pix_key.lower() if code in ("02", "04") else payment.pix_key
     message = " " * message_width if payment.message == "" else _identifier(payment.message, message_width, "message")
-    return "B" + code + " " + registration + " " * reserved_width + message + payment.pix_key.ljust(key_width)
+    return "B" + code + " " + registration + " " * reserved_width + message + key.ljust(key_width)
