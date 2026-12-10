@@ -254,6 +254,25 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 
 Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leiaute histórico. A homologação com a cooperativa está pendente. [Documentação PagFor do Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Manual com o leiaute histórico de DOC](https://www.sicredi.com.br/media/produtos/filer_public/2024/09/12/manual_pagamentos_cnab_240_v34.pdf#page=32)
 
+Para transferir por chave Pix, monte um lote com até 10.000 objetos `PixTransferPayment` e passe a remessa ao gerador Sicredi. Use `IdentifiedParty` com nome e CPF/CNPJ. O par A/B sai no serviço `20`, forma `45`, câmara `009`. Aceita telefone, e-mail, CPF/CNPJ e chave aleatória. Para CPF/CNPJ, o Sicredi usa a inscrição do favorecido em B e exige espaços no campo da chave. Nas demais modalidades, lê a chave nas posições 128–226. O modelo também aceita `Beneficiary` com conta bancária. O banco identifica o destino pela chave. [Guia Sicredi, seção 5.5 e nota G024](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+
+No Sicredi, `pix_txid` admite até 30 posições e `message` até 65. Ambos são opcionais.
+
+```python
+from datetime import date
+from decimal import Decimal
+from pagfor import IdentifiedParty, PixTransferPayment
+
+pagamento = PixTransferPayment(
+    beneficiary=IdentifiedParty("Fornecedor Exemplo", "12345678000190"),
+    payment_date=date(2026, 12, 18),
+    amount=Decimal("150.09"),
+    reference="NF-32",
+    pix_key="financeiro@example.com",
+    pix_txid="NF32",
+)
+```
+
 Para pagar títulos, passe um lote de até 10.000 objetos `BoletoPayment`. O serviço é `03`, com formas `30` (boleto Sicredi), `31` (outro banco) ou `47` (QR Pix dinâmico). Cada cobrança gera um J e um J52. Informe as partes do título em `payer` e `beneficiary`. No boleto convencional, `sacador_avalista` é opcional. A referência do cliente é opcional e aceita até 20 posições. Use `our_number=""` para deixar o número do banco em branco.
 
 Para QR dinâmico informe a URL extraída do QR em `pix_key`, o vencimento, os valores da guia e `barcode=""` ou 44 zeros. O TXID é opcional. Se enviado, deve conter de 26 a 30 caracteres alfanuméricos. Para um identificador maior, omita o TXID e mantenha a URL. O guia orienta pagar QR estático em outro canal. Na homologação, confirme o movimento nas posições 16–17 do J52. O ACBr grava `01` e as tabelas 5.7 e 5.11 do guia indicam `00`. [Guia PagFor Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)

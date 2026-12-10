@@ -94,6 +94,7 @@ def test_ted_keeps_acbr_dac_rule_when_external_account_digit_is_zero(remittance)
     ({"pix_key": "98765432100"}, "pix_key"),
     ({"message": "x" * 66}, "message"),
     ({"message": "texto\r\n"}, "message"),
+    ({"pix_txid": "Ref123"}, "pix_txid"),
     ({"beneficiary": None}, "beneficiary"),
     ({"amount": Decimal("0")}, "amount"),
 ])

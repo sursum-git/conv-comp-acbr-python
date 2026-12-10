@@ -63,6 +63,7 @@ class PixTransferPayment:
     reference: str
     pix_key: str
     message: str = ""
+    pix_txid: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

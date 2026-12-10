@@ -3,15 +3,16 @@
 from dataclasses import dataclass, replace
 
 from ._cnab240_transfer_042 import _TransferBatch042
-from ._cnab240 import _InvalidField, _digits, _identifier, _zero_padded_reference
+from ._cnab240 import _InvalidField, _account, _cents, _digits, _identifier, _record, _registration, _zero_padded_reference
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
-from ._pix import _pix_address_kind
+from ._pix import _STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import GenerationResult
 from .models import (
-    BoletoPayment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance,
+    BankAccount, Beneficiary, BoletoPayment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment,
+    GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -81,27 +82,55 @@ def _tax_segment(
 class _SicrediBatch(_TransferBatch042):
     historical_taxes: bool = False
 
+    def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
+        beneficiary = payment.beneficiary
+        if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
+            raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
+        registration = _registration(beneficiary.tax_id)
+        destination = "0" * 8 + " " + "0" * 12 + "  "
+        if isinstance(beneficiary, Beneficiary):
+            account = beneficiary.bank_account
+            if not isinstance(account, BankAccount):
+                raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+            combined = None if account.branch_account_digit == " " else account.branch_account_digit
+            destination = _digits(account.bank_code, 3, "bank_code", exact=True) + _account(
+                account, combined, allow_blank_branch_digit=True,
+            )
+        cents = _cents(payment.amount)
+        a = self._segment_a(payment, sequence, cents, "009", destination, " " * 7)
+        fields = _transfer_b_fields(payment, registration, static_keys=_STATIC_KEY, reserved_width=30,
+                                    message_width=65, key_width=99, allow_txid=True, document_in_registration_only=True)
+        b = _record("74800013", f"{sequence + 1:05d}", fields, " " * 14)
+        return (a, b), cents
+
     def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
-        first_type = next((kind for kind in _TAX_FORMS if isinstance(payments[0], kind)), None)
+        first_type = next((kind for kind in (PixTransferPayment, *_TAX_FORMS) if isinstance(payments[0], kind)), None)
         if first_type is None:
             return super()._batch_details(remittance)
         if first_type is DarjPayment and not self.historical_taxes:
             raise _InvalidField("payments", "DARJ Sicredi exige a opção historical_taxes=True para o leiaute histórico.")
         if len(payments) > 10000:
-            raise _InvalidField("payments", "O lote tributário Sicredi admite até 10000 guias.")
+            raise _InvalidField("payments", "O lote Sicredi admite até 10000 pagamentos desta modalidade.")
         records = []
         total = 0
-        for sequence, payment in enumerate(payments, 1):
+        for payment in payments:
             try:
                 if not isinstance(payment, first_type):
-                    raise _InvalidField("payments", "Informe apenas um tipo de guia por lote tributário.")
-                record, cents = _tax_segment(payment, sequence)
+                    raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+                sequence = len(records) + 1
+                if isinstance(payment, PixTransferPayment):
+                    details, cents = self._pix_segments(payment, sequence)
+                    records.extend(details)
+                else:
+                    record, cents = _tax_segment(payment, sequence)
+                    records.append(record)
             except _InvalidField as error:
                 error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
                 raise
-            records.append(record)
             total += cents
+        if first_type is PixTransferPayment:
+            return records, "20", "45", total
         return records, "22", _TAX_FORMS[first_type], total
 
 

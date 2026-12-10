@@ -20,6 +20,71 @@ def generate(remittance):
     return pagfor.SicrediPagForGenerator().generate(remittance)
 
 
+def pix_transfer(key="Contato@Example.com", document="01234567890"):
+    return pagfor.PixTransferPayment(IdentifiedParty("José", document), date(2026, 12, 15),
+                                     Decimal("19.95"), "ref-123456789012", key)
+
+
+@pytest.mark.parametrize("key,doc,code,encoded", [
+    ("+5511991234567", "01234567890", "01", "+5511991234567"),
+    ("Contato@Example.com", "01234567890", "02", "contato@example.com"),
+    ("01234567890", "01234567890", "03", ""),
+    ("98765432000101", "98765432000101", "03", ""),
+    ("6ABCBDE0-1234-5678-90AB-112233445566", "01234567890", "04", "6abcbde0-1234-5678-90ab-112233445566"),
+])
+def test_pix_transfer_layout_sicredi(remittance, key, doc, code, encoded):
+    item = pix_transfer(key, doc)
+    second = replace(item, pix_txid="Ref123", message="Lote 2", amount=Decimal("0.05"))
+    result = generate(replace(remittance, payments=(item, second)))
+    assert result.errors == ()
+    lines = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in lines)
+    header, batch, a1, b1, a2, b2, subtotal, trailer = lines
+    assert header[163:166] == "082" and batch[:17] == "74800011C2045042 "
+    assert a1[:43] == "7480001300001A000009" + "0" * 8 + " " + "0" * 12 + "  "
+    assert a1[43:134] == ("JOSE".ljust(30) + item.reference.ljust(20) + "15122026BRL"
+                           + "0" * 15 + "000000000001995")
+    assert a1[177:217] == " " * 40
+    registration = ("1" if len(doc) == 11 else "2") + doc.zfill(14)
+    assert b1 == "7480001300002B" + code + " " + registration + " " * 95 + encoded.ljust(99) + " " * 14
+    assert a2[:14] == "7480001300003A" and b2[:14] == "7480001300004B"
+    assert b2[32:127] == "Ref123".ljust(30) + "Lote 2".ljust(65)
+    assert subtotal[17:41] == "000006000000000000002000" and trailer[17:29] == "000001000008"
+
+
+def test_pix_transfer_sicredi_accepts_optional_account(remittance):
+    item = replace(pix_transfer(), beneficiary=remittance.payments[0].beneficiary)
+    result = generate(replace(remittance, payments=(item,)))
+    assert result.errors == ()
+    assert result.content.decode().splitlines()[2][20:43] == "7480432150000000001238X"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"pix_key": "pix.example.com/cob/a"}, "pix_key"),
+    ({"pix_key": "98765432100"}, "pix_key"),
+    ({"message": "x" * 66}, "message"),
+    ({"pix_txid": "x" * 31}, "pix_txid"),
+    ({"reference": "x" * 17}, "reference"),
+    ({"beneficiary": None}, "beneficiary"),
+])
+def test_pix_transfer_sicredi_invalid_second_guide_is_atomic(remittance, changes, field):
+    first = pix_transfer()
+    second = replace(first, **{"reference": "item-2", **changes})
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.content is None
+    assert [(e.field, e.reference) for e in result.errors] == [(field, second.reference)]
+
+
+def test_pix_transfer_sicredi_batch_restrictions(remittance, boleto):
+    pix = pix_transfer()
+    for other in (boleto, remittance.payments[0]):
+        for pair in ((pix, other), (other, pix)):
+            result = generate(replace(remittance, payments=pair))
+            assert result.content is None and result.errors[0].field == "payments"
+    excess = generate(replace(remittance, payments=(pix,) * 10001))
+    assert excess.content is None and excess.errors[0].field == "payments"
+
+
 @pytest.fixture
 def concession():
     return pagfor.ConcessionPayment(

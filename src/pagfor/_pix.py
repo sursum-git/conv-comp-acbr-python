@@ -58,9 +58,17 @@ def _transfer_key_code(key: str, tax_id: str, *, static_keys: re.Pattern[str]) -
 
 
 def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static_keys: re.Pattern[str],
-                       reserved_width: int, message_width: int, key_width: int) -> str:
+                       reserved_width: int, message_width: int, key_width: int,
+                       allow_txid: bool = False, document_in_registration_only: bool = False) -> str:
     """Campos de B desde o identificador do segmento até a chave, com larguras do banco."""
     code = _transfer_key_code(payment.pix_key, payment.beneficiary.tax_id, static_keys=static_keys)
     key = payment.pix_key.lower() if code in ("02", "04") else payment.pix_key
+    if code == "03" and document_in_registration_only:
+        key = ""
+    txid = " " * reserved_width
+    if payment.pix_txid not in (None, ""):
+        if not allow_txid:
+            raise _InvalidField("pix_txid", "O banco reserva este campo em branco na transferência por chave.")
+        txid = _identifier(payment.pix_txid, reserved_width, "pix_txid")
     message = " " * message_width if payment.message == "" else _identifier(payment.message, message_width, "message")
-    return "B" + code + " " + registration + " " * reserved_width + message + key.ljust(key_width)
+    return "B" + code + " " + registration + txid + message + key.ljust(key_width)

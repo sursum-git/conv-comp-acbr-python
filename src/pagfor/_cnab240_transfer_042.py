@@ -11,7 +11,7 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _account_or_boleto_details
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance, PixTransferPayment
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,20 +72,23 @@ class _TransferBatch042:
             form = "41"
 
         combined_digit = None if account.branch_account_digit == " " else account.branch_account_digit
-        a = _record(
-            self.bank_code, "00013", f"{sequence:05d}", "A000", payment.clearing_house_code, destination,
-            _account(account, combined_digit, allow_blank_branch_digit=True),
-            _text(beneficiary.name, 30, "name"),
-            _identifier(payment.reference, 16, "reference"), " " * 4,
-            _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
-            " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
-        )
+        destination_fields = destination + _account(account, combined_digit, allow_blank_branch_digit=True)
+        a = self._segment_a(payment, sequence, cents, payment.clearing_house_code, destination_fields, doc + ted)
         b = _record(
             self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
             " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, "0",
             " " * 14,
         )
         return a, b, form, cents
+
+    def _segment_a(self, payment: AccountPayment | PixTransferPayment, sequence: int, cents: int,
+                   chamber: str, destination_fields: str, purpose: str) -> str:
+        return _record(
+            self.bank_code, "00013", f"{sequence:05d}", "A000", chamber, destination_fields,
+            _text(payment.beneficiary.name, 30, "name"), _identifier(payment.reference, 16, "reference"), " " * 4,
+            _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+            " " * 20, "0" * 23, " " * 40, purpose, " " * 5, "0", " " * 10,
+        )
 
     def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
