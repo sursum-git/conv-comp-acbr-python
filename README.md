@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Santander, Sicoob e Sicredi, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -167,6 +167,22 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para g
 Use uma modalidade por arquivo e `test_mode=False`. O DOC está disponível para reproduzir remessas históricas. A homologação com a Cresol está pendente.
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para gravar `pagamentos_cresol.rem` ou passe o caminho de saída como argumento.
+
+## PagFor Unicred Cooperativa
+
+`UnicredCooperativaPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `136`, com segmentos A e B por `AccountPayment`. O leiaute de arquivo é `103`, e o leiaute de lote é `042`, conforme `PagFor.UnicredCooperativa.GravarTxtRemessa.pas` do ACBr. O número do lote é `0001`, e a agência vem de `BankAccount.branch_number`.
+
+Informe o convênio em `Company.agreement_code`, com até 20 caracteres ASCII. A referência do pagamento aceita até 16 caracteres ASCII. Deixe o DV combinado da conta da empresa em branco.
+
+| Modalidade | Forma do lote | Câmara | Dados do pagamento |
+| --- | --- | --- | --- |
+| Crédito em conta Unicred | `01` | `000` | Omita `transfer_method` e `transfer_code`. |
+| TED para fornecedor em outro banco | `41` | `018` | Use `transfer_method="TED"` e informe a finalidade de cinco dígitos. |
+| DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
+
+Use uma modalidade por arquivo e `test_mode=False`. O DOC está disponível para reproduzir remessas históricas. A homologação com a Unicred está pendente.
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem` ou passe o caminho de saída como argumento.
 
 ## Executar os exemplos
 

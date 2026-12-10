@@ -28,6 +28,7 @@ from .models import (
     LicensingPayment,
     PaymentRemittance,
 )
+from .unicred_cooperativa import UnicredCooperativaPagForGenerator
 
 __all__ = [
     "AccountPayment",
@@ -58,4 +59,5 @@ __all__ = [
     "SantanderPagForGenerator",
     "SicoobPagForGenerator",
     "SicrediPagForGenerator",
+    "UnicredCooperativaPagForGenerator",
 ]

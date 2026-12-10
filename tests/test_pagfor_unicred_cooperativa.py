@@ -1,0 +1,159 @@
+from dataclasses import replace
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+
+import pagfor
+from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+
+
+@pytest.fixture
+def remittance():
+    company = Company(
+        "Comércio Exemplo", "12345678000195", BankAccount("136", "2143", " ", "8912", "3"), "Conv-94",
+    )
+    beneficiary = Beneficiary(
+        "José", "01234567890", BankAccount("136", "4321", "1", "123", "8", "X"),
+    )
+    payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "Ref-123456789012", "000")
+    return PaymentRemittance(company, 78, datetime(2026, 12, 10, 9, 5, 3), (payment,))
+
+
+def generate(remittance):
+    generator = getattr(pagfor, "UnicredCooperativaPagForGenerator", None)
+    assert generator is not None, "O adaptador público Unicred Cooperativa deve existir."
+    return generator().generate(remittance)
+
+
+def test_unicred_serializes_layout_and_physical_totals(remittance):
+    first, = remittance.payments
+    second = replace(
+        first, reference="NF-22", amount=Decimal("0.07"),
+        beneficiary=replace(first.beneficiary, tax_id="01234567000189"),
+    )
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert [len(record) for record in records] == [240] * 8
+
+    file_header, batch_header, a, b, a2, b2, subtotal, trailer = records
+    assert file_header[:17] == "13600000" + " " * 9
+    assert batch_header[:17] == "13600011C2001042 "
+    for header in (file_header, batch_header):
+        assert header[17:52] == "212345678000195" + "Conv-94".ljust(20)
+        assert header[52:72] == "02143 " + "000000008912" + "3 "
+        assert header[72:102] == "COMERCIO EXEMPLO".ljust(30)
+    assert file_header[102:142] == "UNICRED COOPERATIVA".ljust(40)
+    assert file_header[142:] == "11012202609050300007810301600" + " " * 69
+    assert batch_header[102:] == " " * 70 + "00000" + " " * 35 + "00000000" + " " * 20
+
+    assert a[:43] == "1360001300001A0000001360432110000000001238X"
+    assert a[43:93] == "JOSE".ljust(30) + "Ref-123456789012" + " " * 4
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000000001995"
+    assert a[134:] == " " * 20 + "0" * 23 + " " * 52 + "0" + " " * 10
+    assert a2[8:14] == "00003A"
+    assert a2[119:134] == "000000000000007"
+    b_reserved = " " * 30 + "00000" + " " * 50 + "00000000  " + "0" * 83 + " " * 15 + "0" + " " * 14
+    assert b == "1360001300002B   100001234567890" + b_reserved
+    assert b2 == "1360001300004B   201234567000189" + b_reserved
+    assert subtotal == "13600015" + " " * 9 + "000006000000000000002002" + "0" * 24 + " " * 175
+    assert trailer == "13699999" + " " * 9 + "000001000008" + "0" * 6 + " " * 205
+
+
+def external(payment, method, chamber, purpose):
+    account = replace(payment.beneficiary.bank_account, bank_code="341", branch_digit=" ")
+    return replace(
+        payment, beneficiary=replace(payment.beneficiary, bank_account=account),
+        transfer_method=method, clearing_house_code=chamber, transfer_code=purpose,
+    )
+
+
+@pytest.mark.parametrize("method,chamber,purpose,amount,form,expected", [
+    ("TED", "018", "00010", Decimal("5000"), "41", "  00010"),
+    ("DOC", "700", "07", Decimal("4999.99"), "03", "07     "),
+])
+def test_unicred_uses_form_chamber_and_purpose_for_external_transfer(
+    remittance, method, chamber, purpose, amount, form, expected,
+):
+    payment = replace(external(remittance.payments[0], method, chamber, purpose), amount=amount)
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    _, batch, a, *_ = result.content.decode("ascii").splitlines()
+    assert batch[11:16] == form + "042"
+    assert a[17:43] == chamber + "34104321 0000000001238X"
+    assert a[217:224] == expected
+
+
+@pytest.mark.parametrize("method,changes,field", [
+    (None, {"reference": "X" * 17}, "reference"),
+    (None, {"reference": "São-2"}, "reference"),
+    (None, {"clearing_house_code": "018"}, "clearing_house_code"),
+    (None, {"amount": Decimal("2.001")}, "amount"),
+    (None, {"transfer_code": "07"}, "transfer_code"),
+    ("TED", {"clearing_house_code": "700"}, "clearing_house_code"),
+    ("TED", {"transfer_code": "01"}, "transfer_code"),
+    ("DOC", {"transfer_code": "00010"}, "transfer_code"),
+    ("DOC", {"amount": Decimal("5000")}, "amount"),
+])
+def test_unicred_rejects_invalid_second_payment_without_writing_partial_file(remittance, method, changes, field):
+    first, = remittance.payments
+    if method == "TED":
+        first = external(first, method, "018", "00010")
+    elif method == "DOC":
+        first = external(first, method, "700", "07")
+    invalid = replace(first, **{"reference": "NF-2", **changes})
+    result = generate(replace(remittance, payments=(first, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
+
+
+def test_unicred_rejects_mixed_transfer_types_in_one_batch(remittance):
+    first, = remittance.payments
+    ted = replace(external(first, "TED", "018", "00010"), reference="NF-2")
+    result = generate(replace(remittance, payments=(first, ted)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "transfer_method", "NF-2")
+
+
+def test_unicred_rejects_invalid_beneficiary_document(remittance):
+    first, = remittance.payments
+    first = replace(first, beneficiary=replace(first.beneficiary, tax_id="12"))
+    result = generate(replace(remittance, payments=(first,)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "tax_id", first.reference)
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"test_mode": True}, "test_mode"),
+    ({"sequence": 1000000}, "sequence"),
+    ({"generated_at": None}, "generated_at"),
+    ({"payments": ()}, "payments"),
+    ({"payments": (None,)}, "payments"),
+])
+def test_unicred_rejects_invalid_remittance_fields(remittance, changes, field):
+    result = generate(replace(remittance, **changes))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", field)
+
+
+@pytest.mark.parametrize("agreement_code,account_changes,field", [
+    ("Convênio", {}, "agreement_code"),
+    ("X" * 21, {}, "agreement_code"),
+    ("Conv-94", {"bank_code": "756"}, "bank_code"),
+    ("Conv-94", {"branch_account_digit": "X"}, "branch_account_digit"),
+])
+def test_unicred_rejects_invalid_origin_fields(remittance, agreement_code, account_changes, field):
+    company = replace(
+        remittance.company, agreement_code=agreement_code,
+        bank_account=replace(remittance.company.bank_account, **account_changes),
+    )
+    result = generate(replace(remittance, company=company))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", field)
