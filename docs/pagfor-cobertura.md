@@ -26,7 +26,7 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 | [104 Caixa](../tests/test_pagfor_caixa.py) | I | I | — | — | I 22/11 |
 | [133 Cresol](../tests/test_pagfor_cresol.py) | I | I | H | — | H |
 | [136 Unicred Cooperativa](../tests/test_pagfor_unicred_cooperativa.py) | I | I | H | — | H |
-| [237 Bradesco](../tests/test_pagfor_bradesco.py) | I | I | H | I estático/dinâmico, 47 | I 22/11 |
+| [237 Bradesco](../tests/test_pagfor_bradesco.py) | I conta · H Pix por chave | I | H | I estático/dinâmico, 47 | I 22/11 |
 | [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
 | [341 Itaú](../tests/test_pagfor_itau.py) | I, inclui Pix por chave 45 | I | — | I estático/dinâmico, 47 | I 20/13 |
 | [422 Safra](../tests/test_pagfor_safra.py) | I | I | H | I estático/dinâmico, 47 | H |
@@ -36,6 +36,12 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 O J da classe base chama J52 e J53. Banco do Brasil, Banrisul, Caixa, HSBC, Itaú e Santander sobrescrevem J e chamam somente J52 entre esses dois complementos. Para os oito que herdam J, a lista de J53 pode estar vazia. A Ailos documenta quando incluir o vínculo DDA. No Inter e no Safra, a cobrança Pix gera três linhas físicas por pagamento (J, J52 convencional e J52 Pix). [Despacho dos complementos de J](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L493-L627) · [Orientação DDA da Ailos](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
 
 Na transferência Pix por chave do Itaú, a forma 45 usa câmara 009 e identificação 04 nas posições 113–114 de A. O segmento B indica o tipo de chave (01 a 04) nas posições 15–16 e a chave nas posições 128–227. O ACBr permite escrever TXID em 33–62, e o manual SISPAG reserva essas posições em branco. Banrisul, Bradesco, Santander, Sicredi e Unicred têm variantes Delphi de B pendentes de conversão. No Sicoob, o indicador do tipo de chave ainda requer confirmação dos demais campos. [Escritor Itaú](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas#L269-L388) · [SISPAG, segmentos A e B e notas 35–40](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=60) · [Escritores bancários](https://github.com/frones/ACBr/tree/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos)
+
+### Transferência Pix por chave no Bradesco
+
+O Multipag v6 confirma a forma `45`, a câmara `009` e a marca `PIX` em 172–174 do cabeçalho de arquivo. O Delphi gera lote `045`, indicador de débito `01` e um sequencial por linha física. Em B, o quadro da página 19 e o escritor reservam 33–67 ao TXID, 68–127 à mensagem e 128–226 à chave. O texto da nota G101 também cita 63–127 para a mensagem, com sobreposição ao TXID. [Manual Multipag, segmento B](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=19) · [Escritor Bradesco](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Bradesco.GravarTxtRemessa.pas#L98-L208)
+
+Para gerar A com apenas a chave e o CPF/CNPJ, falta definir como preencher a informação 2 em 178–217. A nota G031 descreve inscrição, ISPB e tipo de conta. O escritor Delphi recebe o campo pronto em `Informacao2`. O manual consultado não esclarece quando omitir o ISPB e o tipo de conta no pagamento por chave. Em B, a G101 orienta preencher 128–226 para telefone, e-mail e chave aleatória, mas não especifica o conteúdo para a iniciação `03` (CPF/CNPJ). Para fechar esses pontos, é suficiente uma orientação do banco sobre os dois campos, ou amostras aceitas de A/B com dados fictícios para chave CPF/CNPJ e outra chave, sem dados bancários do destino. [G031, informação 2 de A](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=85) · [G101, informação 12 de B](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=100) · [Escritor A herdado](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L356-L379)
 
 ## Guias tributárias e complemento W
 
