@@ -30,6 +30,33 @@ def remittance():
     return PaymentRemittance(company, 7, datetime(2026, 12, 5, 9, 3, 2), (payment,))
 
 
+def test_public_ipva_payment_model_preserves_guide_data(remittance):
+    from pagfor import IpvaPayment
+
+    payment = IpvaPayment(
+        revenue_code="012345",
+        taxpayer_tax_id="01234567890",
+        taxpayer_name="João da Silva",
+        exercise="2026",
+        renavam="012345678",
+        state="CE",
+        municipality="01234",
+        plate="ABC1D23",
+        payment_option="1",
+        new_renavam="000123456789",
+        amount=Decimal("123.45"),
+        payment_date=date(2026, 12, 8),
+        payer_reference="IPVA-01",
+        our_number="01",
+    )
+
+    remittance = replace(remittance, payments=(payment,))
+    (guide,) = remittance.payments
+    assert guide.renavam == "012345678"
+    assert guide.new_renavam == "000123456789"
+    assert guide.amount == Decimal("123.45")
+
+
 @pytest.mark.parametrize(
     "method, chamber, code, purposes, test_mode",
     [("TED", "018", "00010", "  00010", True), ("DOC", "700", "07", "07     ", False)],

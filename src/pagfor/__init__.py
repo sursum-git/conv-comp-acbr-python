@@ -14,6 +14,7 @@ from .models import (
     GareSpPayment,
     GpsPayment,
     IdentifiedParty,
+    IpvaPayment,
     PaymentRemittance,
 )
 
@@ -31,6 +32,7 @@ __all__ = [
     "GenerationResult",
     "GpsPayment",
     "IdentifiedParty",
+    "IpvaPayment",
     "PagForGenerator",
     "PaymentRemittance",
 ]
