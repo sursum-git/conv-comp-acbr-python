@@ -300,7 +300,7 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.
 
 ## PagFor Safra
 
-`SafraPagForGenerator().generate(remittance)` gera um lote de fornecedores do banco `422` com segmentos A e B por pagamento. O adaptador segue o escritor ACBr `PagFor.Safra.GravarTxtRemessa.pas` com versão de arquivo `103`, lote `000` e serviço `20`. Informe o convênio em `Company.agreement_code`. Na conta da empresa, informe `BankAccount.account_type` e `account_number` com um a seis dígitos cada. O número da conta do favorecido aceita até doze dígitos.
+`SafraPagForGenerator().generate(remittance)` gera um lote de fornecedores do banco `422` por arquivo. O adaptador segue o escritor ACBr `PagFor.Safra.GravarTxtRemessa.pas` com versão de arquivo `103`, lote `000` e serviço `20`. Informe o convênio em `Company.agreement_code`. Na conta da empresa, informe `BankAccount.account_type` e `account_number` com um a seis dígitos cada. Em pagamentos em conta (segmentos A e B), o número da conta do favorecido aceita até doze dígitos.
 
 | Modalidade | Forma | Câmara | Finalidade em `AccountPayment.transfer_code` |
 | --- | --- | --- | --- |
@@ -310,8 +310,16 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.
 
 Para crédito interno, o segmento B grava `AccountPayment.ispb` nas posições 233–240, completando o campo com zeros à esquerda. O valor padrão é `00000000`. Para TED e DOC, o campo fica em branco conforme o ACBr. Use uma modalidade por arquivo e `test_mode=False`. A homologação com o Safra está pendente. [Leiautes publicados pelo banco](https://www.safra.com.br/servicos/pessoa-juridica/cash-management.htm)
 
+Para boletos em reais, passe um `BoletoPayment` por título com o código de barras de 44 dígitos, pagador e beneficiário. O gerador escolhe a forma `30` para títulos do Safra e `31` para os de outros bancos. Cada pagamento gera J e J52. Use `sacador_avalista` se houver.
+
+Para cobranças Pix por QR Code (forma `47`), use `pix_key` para a chave do QR estático ou o endereço da cobrança dinâmica, e `pix_txid` quando informado no QR. Envie `barcode=""` para preencher o campo com espaços ou 44 zeros para preenchê-lo com zeros. Informe o valor a pagar em `payment_amount`. Um QR sem vencimento nem valor nominal aceita `due_date=None` e `title_amount=Decimal("0")`. A remessa contém J, J52 convencional e J52 Pix para cada cobrança, até 33.333 cobranças por lote.
+
+O manual FEBRABAN publicado pelo Safra especifica o lote `040` para títulos na página 29. A conversão preserva o lote `000` gravado pelo ACBr. Confirme a versão aceita pelo convênio na homologação de boletos e QR Pix. [Padrão FEBRABAN publicado pelo Safra, páginas 14 e 29–32](https://www.safra.com.br/data/files/88/B0/1D/5B/F40F09108C3282097FFDF9C2/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf)
+
 ```text
 python examples/generate_pagfor_safra.py pagamentos_safra.rem
+python examples/generate_pagfor_safra.py boletos_safra.rem --boleto
+python examples/generate_pagfor_safra.py pix_safra.rem --pix
 ```
 
 ## PagFor HSBC (leiaute legado)

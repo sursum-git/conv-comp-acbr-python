@@ -3,9 +3,23 @@
 from dataclasses import replace
 
 from ._cnab240 import _digits
+from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
 from ._cnab240_supplier import _SupplierBatch, _account_fields
+from ._pix import _pix_address_kind
 from .diagnostics import GenerationResult
-from .models import AccountPayment, BankAccount, PaymentRemittance
+from .models import AccountPayment, BankAccount, BoletoPayment, PaymentRemittance
+
+
+def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    if payment.pix_key is None and payment.pix_txid is None:
+        return _conventional_boleto(payment, sequence, "422", j52_movement="00")
+    _pix_address_kind(payment.pix_key, allow_https=True)
+    records, cents = _boleto_segments(
+        payment, sequence, "422", additional_pix_j52=True, optional_txid=True,
+        qr_blank_barcode=True, qr_optional_nominal=True, j52_sacador_avalista=payment.sacador_avalista,
+        payer_reference_formatter=_payer_reference, our_number_formatter=_our_number,
+    )
+    return records, "47", cents
 
 
 class _SafraBatch(_SupplierBatch):
@@ -28,11 +42,12 @@ class _SafraBatch(_SupplierBatch):
 
 _LAYOUT = _SafraBatch(
     bank="422", name="Banco Safra S.A", file_version="103", batch_version="000", debit_indicator="  ", ted_form="03",
+    boleto_segments=_boleto, pix_detail_count=3,
 )
 
 
 class SafraPagForGenerator:
-    """Gera um lote Safra de pagamentos a fornecedores em conta."""
+    """Gera um lote Safra de pagamentos em conta, boletos ou cobranças Pix por QR Code."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         return _LAYOUT.generate(remittance)

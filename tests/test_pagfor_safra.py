@@ -9,7 +9,7 @@ import sys
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 def remittance(*payments):
@@ -99,12 +99,85 @@ def test_test_mode_rejected():
     assert [error.field for error in result.errors] == ["test_mode"]
 
 
-def test_example_writes_a_safra_remittance(tmp_path):
+def boleto(bank="422", **changes):
+    first = BoletoPayment(bank + "9" + "2" * 40, "Comércio", date(2026, 12, 18),
+                          Decimal("12.34"), Decimal("0.15"), Decimal("0.01"), date(2026, 12, 15),
+                          Decimal("12.20"), "nf-a", "Ab12", IdentifiedParty("José", "01234567890"),
+                          IdentifiedParty("Comércio", "12345678000195"))
+    return replace(first, **changes)
+
+
+@pytest.mark.parametrize("bank,form", [("422", "30"), ("341", "31")])
+def test_boleto_uses_origin_and_two_details_per_payment(bank, form):
+    first = boleto(bank, sacador_avalista=IdentifiedParty("João", "01234567890"))
+    result = generate(remittance(first, boleto(bank, payer_reference="", our_number="")))
+    assert result.errors == ()
+    header, batch, j, j52, second, complement, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert header[163:166] == "103"
+    assert batch[:17] == "42200011C20" + form + "000 "
+    assert batch[58:72] == "0000270000453X"
+    assert j[:91] == "4220001300001J000" + first.barcode + "COMERCIO".ljust(30)
+    assert j[91:167] == ("18122026" + "000000000001234000000000000015000000000000001" +
+                         "15122026" + "000000000001220")
+    assert j[182:] == "NF-A".ljust(20) + "Ab12".ljust(20) + "09" + " " * 16
+    parties = "1" + "01234567890".zfill(15) + "JOSE".ljust(40)
+    parties += "2" + "12345678000195".zfill(15) + "COMERCIO".ljust(40)
+    assert j52 == ("4220001300002J 0052" + parties + "1" + "01234567890".zfill(15)
+                   + "JOAO".ljust(40) + " " * 53)
+    assert second[8:14] == "00003J" and second[182:222] == " " * 40
+    assert complement[8:19] == "00004J 0052" and complement[131:] == "0" * 16 + " " * 93
+    assert subtotal[17:41] == "000006000000000000002440"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("key,txid", [("fornecedor@example.com", None), ("pix.example.com/qr/AbC", "qrAbC9")])
+def test_pix_qr_emits_both_j52s_and_preserves_case(key, txid):
+    qr = boleto(barcode="", due_date=None, title_amount=Decimal(0), discount=Decimal(0), addition=Decimal(0),
+                pix_key=key, pix_txid=txid)
+    result = generate(remittance(qr, qr))
+    assert result.errors == ()
+    lines = result.content.decode("ascii").splitlines()
+    assert [len(line) for line in lines] == [240] * 10
+    assert lines[1][:17] == "42200011C2047000 "
+    assert [line[8:13] for line in lines[2:8]] == ["00001", "00002", "00003", "00004", "00005", "00006"]
+    assert lines[2][17:61] == " " * 44 and lines[2][91:144] == "0" * 53
+    for conventional, pix in [(lines[3], lines[4]), (lines[6], lines[7])]:
+        assert pix[13:131] == conventional[13:131]
+        assert conventional[131:] == "0" * 16 + " " * 93
+        assert pix[131:] == key.ljust(79) + (txid or "").ljust(30)
+    assert lines[-2][17:41] == "000008000000000000002440"
+
+
+@pytest.mark.parametrize("first,second,field", [
+    (payment(), boleto(), "payments"), (boleto(), payment(), "payments"),
+    (boleto(), boleto("104"), "barcode"), (boleto(), boleto(barcode="", pix_key="pix@example.com"), "barcode"),
+    (boleto(), boleto(barcode="4221" + "0"*40), "barcode"),
+    (boleto(), boleto(pix_txid="A1"), "pix_key"),
+    (boleto(), boleto(barcode="", pix_key="inválida"), "pix_key"),
+    (boleto(), boleto(barcode="", pix_key="pix@example.com", pix_txid="X"*31), "pix_txid"),
+])
+def test_boleto_diagnostics_discard_the_entire_file(first, second, field):
+    reference = second.payer_reference if isinstance(second, BoletoPayment) else second.reference
+    result = generate(remittance(first, second))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, reference)
+
+
+def test_pix_sequence_limit_accounts_for_both_j52s():
+    qr = boleto(barcode="", pix_key="pix@example.com")
+    result = generate(remittance(*((qr,) * 33334)))
+    assert result.content is None
+    assert [error.field for error in result.errors] == ["payments"]
+
+
+@pytest.mark.parametrize("args,form,count", [([], "01", 6), (["--boleto"], "30", 6), (["--pix"], "47", 7)])
+def test_example_writes_a_safra_remittance(tmp_path, args, form, count):
     root = Path(__file__).resolve().parents[1]
     output = tmp_path / "safra.rem"
-    run = subprocess.run([sys.executable, str(root / "examples/generate_pagfor_safra.py"), str(output)],
+    run = subprocess.run([sys.executable, str(root / "examples/generate_pagfor_safra.py"), str(output), *args],
                          cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True)
     assert run.returncode == 0, run.stderr
     lines = output.read_bytes().splitlines()
-    assert [len(line) for line in lines] == [240] * 6
-    assert lines[1][:17] == b"42200011C2001000 "
+    assert [len(line) for line in lines] == [240] * count
+    assert lines[1][:17] == ("42200011C20" + form + "000 ").encode("ascii")

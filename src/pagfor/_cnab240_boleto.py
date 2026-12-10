@@ -118,6 +118,7 @@ def _boleto_segments(
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
     optional_txid: bool = False, payer_reference_formatter=_text, j52_movement: str = "00",
     j52_sacador_avalista: IdentifiedParty | None = None, qr_blank_barcode: bool = False,
+    qr_optional_nominal: bool = False,
 ) -> tuple[list[str], int]:
     if qr_blank_barcode:
         if payment.barcode not in ("", " " * 44, "0" * 44):
@@ -127,7 +128,7 @@ def _boleto_segments(
         barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if other_bank_only and barcode.startswith(bank):
         raise _InvalidField("barcode", "A forma 31 exige um boleto emitido por outro banco.")
-    amounts, paid = _j_amounts(payment)
+    amounts, paid = _j_amounts(payment, qr=qr_optional_nominal, require_zero_nominal=False)
     detail = _record(
         bank, "00013", f"{index:05d}", "J000", barcode,
         _text(payment.beneficiary_name, 30, "beneficiary_name"),
