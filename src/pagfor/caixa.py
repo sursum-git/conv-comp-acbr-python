@@ -126,12 +126,18 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
     for payment in payments:
         if not isinstance(payment, (AccountPayment, BoletoPayment)):
             raise _InvalidField("payments", "O lote Caixa aceita pagamentos em conta e boletos.")
-        reference = payment.payer_reference if isinstance(payment, BoletoPayment) else payment.reference
+        is_boleto = isinstance(payment, BoletoPayment)
+        reference, field = ((payment.payer_reference, "payer_reference") if is_boleto
+                            else (payment.reference, "reference"))
         try:
-            if isinstance(payment, BoletoPayment) != isinstance(payments[0], BoletoPayment):
+            if is_boleto != isinstance(payments[0], BoletoPayment):
                 raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
+            document = _digits(reference, 6, field)
+            number = int(document)
+            if number == 0 or (previous_document is not None and number != previous_document + 1):
+                raise _InvalidField(field, "Use números de documento positivos e consecutivos no arquivo.")
             sequence = len(details) + 1
-            if isinstance(payment, BoletoPayment):
+            if is_boleto:
                 records, form, cents = _conventional_boleto(
                     payment, sequence, "104", payer_reference_formatter=_boleto_reference,
                     our_number_formatter=_boleto_our_number, j52_movement="  ",
@@ -139,19 +145,15 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
             else:
-                document = _digits(reference, 6, "reference")
-                number = int(document)
-                if number == 0 or (previous_document is not None and number != previous_document + 1):
-                    raise _InvalidField("reference", "Use números de documento positivos e consecutivos no arquivo.")
                 a, b, form, cents = _segments(payment, sequence, document)
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
                 records = (a, b)
-                previous_document = number
         except _InvalidField as error:
             error.reference = reference
             raise
         details.extend(records)
+        previous_document = number
         batch_form = form
         total += cents
     header, batch = _headers(remittance, config, batch_form)

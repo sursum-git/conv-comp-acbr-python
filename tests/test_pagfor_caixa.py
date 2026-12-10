@@ -105,6 +105,17 @@ def test_mixed_account_and_boleto_is_atomic(remittance, boleto, first_boleto):
     assert (error.code, error.field, error.reference) == ("invalid_field", "payments", "28")
 
 
+@pytest.mark.parametrize("references", [
+    ("000000",), ("28", "000028"), ("28", "30"), ("28", "27"), ("999999", "000000"),
+])
+def test_boleto_requires_positive_consecutive_scheduling_numbers(remittance, boleto, references):
+    payments = tuple(replace(boleto, payer_reference=reference) for reference in references)
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payer_reference", references[-1])
+
+
 def test_internal_credit_generates_caixa_headers_details_and_totals(remittance):
     first = remittance.payments[0]
     second = replace(first, reference="29", amount=Decimal("1.01"),
