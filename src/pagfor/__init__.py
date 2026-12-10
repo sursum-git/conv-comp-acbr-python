@@ -3,6 +3,7 @@
 from .banrisul import BanrisulPagForGenerator
 from .bradesco import BradescoPagForGenerator
 from .caixa import CaixaPagForConfig, CaixaPagForGenerator
+from .cecred import CecredPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
 from .itau import ItauPagForGenerator
@@ -36,6 +37,7 @@ __all__ = [
     "BradescoPagForGenerator",
     "CaixaPagForConfig",
     "CaixaPagForGenerator",
+    "CecredPagForGenerator",
     "Company",
     "DarfPayment",
     "DarfSimplesPayment",
