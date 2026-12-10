@@ -26,6 +26,77 @@ def generate(remittance):
     return BradescoPagForGenerator().generate(remittance)
 
 
+@pytest.mark.parametrize("kind,form,date_start,number_start", [
+    ("account", "01", 93, 134), ("TED", "03", 93, 134), ("DOC", "03", 93, 134),
+    ("own", "30", 144, 202), ("other", "31", 144, 202),
+])
+def test_schedule_commands_preserve_original_primary_and_total(remittance, boleto, kind, form, date_start, number_start):
+    from pagfor import BradescoScheduleInstruction
+
+    original = remittance.payments[0]
+    if kind in ("TED", "DOC"):
+        original = external(original, kind)
+    elif kind in ("own", "other"):
+        original = replace(boleto, our_number="", barcode=("237" if kind == "own" else "341") + boleto.barcode[3:])
+    inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()
+    cancel = BradescoScheduleInstruction(original, "000Ab-7", "cancel")
+    change = BradescoScheduleInstruction(original, "000Ab-8", "reschedule", date(2027, 1, 4))
+    result = generate(replace(remittance, payments=(cancel, change)))
+    assert not result.errors
+    header, batch, first, second, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert header == inclusion[0] and batch == inclusion[1] and batch[11:13] == form
+    for record, command, movement, sequence in ((first, cancel, "999", "00001"), (second, change, "519", "00002")):
+        expected = list(inclusion[2])
+        expected[8:13] = sequence
+        expected[14:17] = movement
+        expected[number_start:number_start + 20] = command.our_number.ljust(20)
+        if command.new_payment_date:
+            expected[date_start:date_start + 8] = "04012027"
+        assert record == "".join(expected) and len(record) == 240
+    assert subtotal[17:23] == "000004" and int(subtotal[23:41]) == 2 * int(inclusion[-2][23:41])
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"our_number": ""}, "our_number"), ({"our_number": "0 00 "}, "our_number"),
+    ({"our_number": "A" * 21}, "our_number"), ({"action": "release"}, "action"),
+    ({"new_payment_date": date(2027, 1, 1)}, "new_payment_date"),
+    ({"action": "reschedule"}, "new_payment_date"),
+    ({"action": "reschedule", "new_payment_date": "2027-01-01"}, "new_payment_date"),
+])
+def test_schedule_rejects_invalid_instruction(remittance, changes, field):
+    from pagfor import BradescoScheduleInstruction
+
+    command = replace(BradescoScheduleInstruction(remittance.payments[0], "001", "cancel"), **changes)
+    result = generate(replace(remittance, payments=(command,)))
+    assert result.content is None and result.errors[0].field == field
+
+
+def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto, pix, concession):
+    from pagfor import BradescoScheduleInstruction, GpsPayment
+
+    account = remittance.payments[0]
+    cmd = BradescoScheduleInstruction(account, "001", "cancel")
+    j = BradescoScheduleInstruction(boleto, boleto.our_number, "cancel")
+    gps = GpsPayment("2100", "2", "01234567000189", "Comércio", "122026", Decimal("100"), Decimal("0"),
+                     Decimal("0"), date(2026, 12, 17), "Folha", "")
+    for payments, field in [
+        ((cmd, replace(cmd, our_number="001 ")), "our_number"),
+        ((account, cmd), "payments"), ((cmd, account), "payments"),
+        ((cmd, j), "payments"), ((replace(j, our_number="002"),), "our_number"),
+        ((replace(cmd, original_payment=external(account, "DOC")),
+          replace(cmd, original_payment=external(account, "TED"), our_number="002")), "transfer_method"),
+        ((replace(cmd, original_payment=pix),), "original_payment"),
+        ((replace(cmd, original_payment=concession),), "original_payment"),
+        ((replace(cmd, original_payment=gps),), "original_payment"),
+        ((replace(j, original_payment=replace(boleto, pix_key="user@example.com")),), "original_payment"),
+        ((replace(j, original_payment=replace(boleto, pix_txid="a")),), "original_payment"),
+        ((replace(cmd, original_payment=None),), "original_payment"),
+    ]:
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None and result.errors[0].field == field
+
+
 @pytest.fixture
 def pix(remittance):
     other = BankAccount("001", "34", "X", "765", "2", None, "01")

@@ -123,6 +123,24 @@ No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de
 
 O Bradesco Multipag gera um arquivo CNAB 240 no leiaute `089`. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e pagamentos de uma única modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`. Para pagamentos em conta, use `AccountPayment`. O lote usa a versão `045` e contém os segmentos A e B.
 
+**Excluir ou reagendar.** Use o pagamento da remessa original e o Nosso Número que o Bradesco atribuiu no retorno. A manutenção cobre crédito em conta (01), TED ou DOC histórico (03) e boletos convencionais (30/31). Monte um lote exclusivo de comandos da mesma modalidade, com uma instrução por Nosso Número. O cancelamento conserva a data original. No reagendamento, informe a nova data.
+
+```python
+from dataclasses import replace
+from datetime import date
+from pagfor import BradescoPagForGenerator, BradescoScheduleInstruction
+
+comando = BradescoScheduleInstruction(
+    original_payment=pagamento_original,
+    our_number=nosso_numero_do_retorno,
+    action="reschedule",
+    new_payment_date=date(2027, 1, 4),
+)
+resultado = BradescoPagForGenerator().generate(replace(nova_remessa, payments=(comando,)))
+```
+
+Para excluir, use `action="cancel"` e omita `new_payment_date`. Cada instrução gera um único A ou J. O trailer soma os valores dos pagamentos originais. O arquivo solicita a operação e o retorno do banco informa o resultado. A homologação desses comandos no convênio está pendente. [Multipag, eventos de remessa](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=14) · [Identificação do lançamento, G043](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=88)
+
 **Retorno de pagamentos em conta.** `parse_bradesco_account_return` lê os bytes de um arquivo Multipag 089 com lotes de fornecedores C/20 na versão 045. Aceita as formas 01, 03, 05, 41, 43 e 45. O resultado conserva as referências da empresa e do banco, datas e valores previstos e efetivos, inscrição do favorecido em B e autenticação em Z. As 25 posições do protocolo e as três posições seguintes, que indicam conversão para Pix, são campos distintos. [Manual Multipag, segmentos A a Z](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=18)
 
 ```python

@@ -279,6 +279,16 @@ class LicensingPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoScheduleInstruction:
+    """Manutenção Multipag de um pagamento original identificado pelo banco."""
+
+    original_payment: AccountPayment | BoletoPayment
+    our_number: str
+    action: Literal["cancel", "reschedule"]
+    new_payment_date: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class ItauScheduleInstruction:
     """Comando SISPAG para um pagamento já identificado pelo banco no retorno."""
 
@@ -299,6 +309,7 @@ class PaymentRemittance:
         AccountPayment
         | PixTransferPayment
         | BoletoPayment
+        | BradescoScheduleInstruction
         | ConcessionPayment
         | DarfPayment
         | DarfSimplesPayment

@@ -11,8 +11,8 @@ from ._cnab240_supplier import _concession_segment
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
-    PaymentRemittance, PixTransferPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoScheduleInstruction, Company,
+    ConcessionPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -102,6 +102,35 @@ def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], 
     return records, "47", cents
 
 
+def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, sequence: int, seen: set[str]) -> str:
+    number = _identifier(instruction.our_number, 20, "our_number")
+    if not number.strip("0 "):
+        raise _InvalidField("our_number", "Informe o Nosso Número atribuído pelo Bradesco.")
+    if number in seen:
+        raise _InvalidField("our_number", "O lote contém mais de uma instrução para o mesmo Nosso Número.")
+    seen.add(number)
+    if primary[13] == "A":
+        date_start, number_start = 93, 134
+    else:
+        date_start, number_start = 144, 202
+        original_number = primary[number_start:number_start + 20]
+        if original_number.strip() and original_number != number:
+            raise _InvalidField("our_number", "O Nosso Número do boleto diverge do identificador da instrução.")
+    fields = list(primary)
+    fields[8:13] = f"{sequence:05d}"
+    fields[number_start:number_start + 20] = number
+    if instruction.action == "reschedule":
+        fields[14:17] = "519"
+        fields[date_start:date_start + 8] = _date_field(instruction.new_payment_date, "new_payment_date")
+    elif instruction.action == "cancel":
+        if instruction.new_payment_date is not None:
+            raise _InvalidField("new_payment_date", "A exclusão usa a data do agendamento original.")
+        fields[14:17] = "999"
+    else:
+        raise _InvalidField("action", "Informe cancel ou reschedule.")
+    return "".join(fields)
+
+
 def _build(remittance: PaymentRemittance) -> bytes:
     if remittance.test_mode is not False:
         raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
@@ -112,9 +141,10 @@ def _build(remittance: PaymentRemittance) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com pelo menos um pagamento.")
-    first = payments[0]
+    maintenance = isinstance(payments[0], BradescoScheduleInstruction)
+    first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
-    limit = 99999 if concession_batch else 49999
+    limit = 99999 if concession_batch or maintenance else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
@@ -122,15 +152,26 @@ def _build(remittance: PaymentRemittance) -> bytes:
     batch_method = None
     mixed_batch = "Separe pagamentos em conta, Pix por chave, boletos e concessionárias em lotes distintos."
     total = 0
-    for payment in payments:
+    seen_numbers = set()
+    for entry in payments:
         reference = None
         try:
+            instruction = isinstance(entry, BradescoScheduleInstruction)
+            if maintenance != instruction:
+                raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
+            payment = entry.original_payment if instruction else entry
+            if instruction and not (isinstance(payment, AccountPayment) or (
+                isinstance(payment, BoletoPayment) and payment.pix_key is None and payment.pix_txid is None
+            )):
+                raise _InvalidField("original_payment", "Informe um pagamento em conta ou boleto convencional.")
+            # A manutenção transmite só o registro principal. Seu sequencial é atribuído após a seleção.
+            sequence = 1 if instruction else len(details) + 1
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
                 payment_class = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
                 if not isinstance(first, payment_class):
                     raise _InvalidField("payments", mixed_batch)
-                a, b, cents, method = _segments(payment, len(details) + 1)
+                a, b, cents, method = _segments(payment, sequence)
                 records = (a, b)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
@@ -138,7 +179,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
                     raise _InvalidField("payments", mixed_batch)
-                records, method, cents = _bradesco_boleto(payment, len(details) + 1)
+                records, method, cents = _bradesco_boleto(payment, sequence)
                 if batch_method is not None and method != batch_method:
                     raise _InvalidField("barcode", "Separe os títulos próprios, de outros bancos e Pix em lotes distintos.")
             elif isinstance(payment, ConcessionPayment):
@@ -149,6 +190,8 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 records, method = (detail,), "11"
             else:
                 raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto ou concessionária.")
+            if instruction:
+                records = (_schedule_record(entry, records[0], len(details) + 1, seen_numbers),)
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -174,7 +217,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
 
 
 class BradescoPagForGenerator:
-    """Gera um lote Multipag de pagamentos em conta, Pix por chave, boletos, cobranças Pix QR ou concessionárias."""
+    """Gera um lote Multipag de pagamentos ou instruções de manutenção."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
