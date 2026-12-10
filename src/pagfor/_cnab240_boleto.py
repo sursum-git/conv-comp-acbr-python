@@ -20,6 +20,15 @@ def _pix_field(value: str | None, width: int, field: str) -> str:
     return value.ljust(width)
 
 
+_CONVENTIONAL_J52 = "0" * 16 + " " * 93
+
+
+def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_CONVENTIONAL_J52,)) -> list[str]:
+    parties = _identified_party(payment.payer, "payer") + _identified_party(payment.beneficiary, "beneficiary")
+    return [_record(bank, "00013", f"{sequence:05d}", "J 0052", parties, complement)
+            for sequence, complement in enumerate(complements, start=start)]
+
+
 def _boleto_segments(
     payment: BoletoPayment, index: int, bank: str, *, other_bank_only: bool = False,
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
@@ -40,7 +49,7 @@ def _boleto_segments(
         _text(payment.payer_reference, 20, "payer_reference"), our_number_formatter(payment.our_number, 20, "our_number"),
         "09", " " * 6, occurrence,
     )
-    complements = ["0" * 16 + " " * 93]
+    complements = [_CONVENTIONAL_J52]
     if payment.pix_key is not None or payment.pix_txid is not None:
         key = _pix_field(payment.pix_key, 79, "pix_key")
         if optional_txid and payment.pix_txid in (None, ""):
@@ -49,8 +58,4 @@ def _boleto_segments(
             txid = _pix_field(payment.pix_txid, 30, "pix_txid")
         pix = key + txid
         complements = [*complements, pix] if additional_pix_j52 else [pix]
-    parties = _identified_party(payment.payer, "payer") + _identified_party(payment.beneficiary, "beneficiary")
-    records = [detail]
-    for sequence, complement in enumerate(complements, start=index + 1):
-        records.append(_record(bank, "00013", f"{sequence:05d}", "J 0052", parties, complement))
-    return records, paid
+    return [detail, *_j52_segments(payment, index + 1, bank, complements)], paid

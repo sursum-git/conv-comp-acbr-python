@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -217,6 +217,27 @@ Para crédito interno, o segmento B grava `AccountPayment.ispb` nas posições 2
 
 ```text
 python examples/generate_pagfor_safra.py pagamentos_safra.rem
+```
+
+## PagFor HSBC (leiaute legado)
+
+`HsbcPagForGenerator().generate(remittance)` usa o arquivo e o lote versão `020`, com serviço de fornecedores `20`. No ACBr, o provedor `pagHSBC` corresponde a HSBC Banco de Investimento, código `269`. O código `399` corresponde a `pagKirtonBank`. A origem deve usar o código `269`.
+
+| Entrada | Forma | Registros por pagamento |
+| --- | --- | --- |
+| `AccountPayment`, crédito interno, câmara `000` | `01` | A e B |
+| `AccountPayment`, TED (câmara `018`) ou DOC histórico (câmara `700`) | `03` | A e B |
+| `BoletoPayment`, boleto convencional próprio ou de outro banco | `30` ou `31` | J e J52 com pagador e beneficiário |
+| `ConcessionPayment`, arrecadação de concessionária | `13` | O |
+
+Use uma modalidade por arquivo. Em pagamentos em conta, informe a referência com até 16 caracteres. O leiaute preserva o DV da conta e reserva espaços para os DVs de agência e combinado. Para TED e DOC, use as finalidades de cinco e dois dígitos, respectivamente. O DOC histórico aceita até R$ 4.999,99.
+
+O J reserva espaços para o nosso número. O O aceita `our_number` opcional de até 19 posições e preserva maiúsculas e minúsculas no nome ASCII da concessionária. Os valores monetários no A e no J ocupam 13 dígitos em centavos. O valor no O e o total do lote ocupam 15. A validação do código de barras é estrutural.
+
+Este adaptador gera remessas do leiaute legado com `test_mode=False`. A homologação bancária e o suporte a Pix seguem pendentes.
+
+```text
+python examples/generate_pagfor_hsbc.py concessionaria_hsbc.rem
 ```
 
 ## Executar os exemplos

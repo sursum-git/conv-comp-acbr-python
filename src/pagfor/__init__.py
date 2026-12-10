@@ -7,6 +7,7 @@ from .cecred import CecredPagForGenerator
 from .cresol import CresolPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
+from .hsbc import HsbcPagForGenerator
 from .inter import InterPagForGenerator
 from .itau import ItauPagForGenerator
 from .safra import SafraPagForGenerator
@@ -54,6 +55,7 @@ __all__ = [
     "GareSpPayment",
     "GenerationResult",
     "GpsPayment",
+    "HsbcPagForGenerator",
     "IdentifiedParty",
     "InterPagForGenerator",
     "IpvaPayment",
