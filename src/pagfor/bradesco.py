@@ -4,7 +4,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _record, _tax_id, _text, _transfer,
+    _finish_transfer_file, _record, _registration, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
@@ -15,11 +15,6 @@ def _identifier(value: str, width: int, field: str) -> str:
             or not value.isascii() or not value.isprintable()):
         raise _InvalidField(field, f"Informe um identificador ASCII imprimível de até {width} posições.")
     return value.ljust(width)
-
-
-def _registration(tax_id: str) -> str:
-    number = _tax_id(tax_id)
-    return ("1" if len(tax_id) == 11 else "2") + number
 
 
 def _company_fields(company: Company) -> str:
@@ -94,18 +89,11 @@ def _build(remittance: PaymentRemittance) -> bytes:
             raise
         details.extend((detail, identification))
         total += cents
-    if total >= 10**18:
-        raise _InvalidField("total", "Total do lote excede 18 posições em centavos.")
     batch = _record(
         "23700011C20", method, "045 ", company, " " * 70, "00000", " " * 35,
         "0" * 8, " " * 2, "01", " " * 16,
     )
-    count = len(details)
-    subtotal = _record(
-        "23700015", " " * 9, f"{count + 2:06d}", f"{total:018d}", "0" * 24, " " * 175,
-    )
-    trailer = _record("23799999", " " * 9, "000001", f"{count + 4:06d}", "000000", " " * 205)
-    return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
+    return _finish_transfer_file("237", header, batch, details, total)
 
 
 class BradescoPagForGenerator:

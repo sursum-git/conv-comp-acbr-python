@@ -1,0 +1,159 @@
+from dataclasses import replace
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, CaixaPagForConfig, CaixaPagForGenerator, Company, PaymentRemittance,
+)
+
+
+@pytest.fixture
+def remittance():
+    company = Company(
+        "Serviços Ceará", "01234567000189",
+        BankAccount("104", "123", "4", "000300000133", "5"), "001234010098",
+    )
+    beneficiary = Beneficiary("João", "01234567890", BankAccount("104", "12", "3", "000100000456", "7"))
+    payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("123.45"), "28", "000")
+    return PaymentRemittance(company, 7, datetime(2026, 12, 10, 9, 3, 2), (payment,), True)
+
+
+def generate(remittance, parameter="07", environment="T"):
+    config = CaixaPagForConfig(transmission_parameter=parameter, environment=environment)
+    return CaixaPagForGenerator(config).generate(remittance)
+
+
+def external(payment, method):
+    account = replace(payment.beneficiary.bank_account, bank_code="001")
+    return replace(
+        payment, beneficiary=replace(payment.beneficiary, bank_account=account),
+        transfer_method=method, clearing_house_code="018" if method == "TED" else "700",
+        transfer_code=None if method == "TED" else "07",
+    )
+
+
+def test_internal_credit_generates_caixa_headers_details_and_totals(remittance):
+    first = remittance.payments[0]
+    second = replace(first, reference="29", amount=Decimal("1.01"),
+                     beneficiary=replace(first.beneficiary, tax_id="12345678000195"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    header, batch, a1, b1, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, a1, b1, a2, b2, subtotal, trailer))
+    assert header[:17] == "10400000" + " " * 9
+    assert batch[:17] == "10400011C2001041 "
+    for line in (header, batch):
+        assert line[17:38] == "201234567000189001234"
+        assert line[52:72] == "0012340003000001335 "
+        assert line[72:102] == "SERVICOS CEARA".ljust(30)
+    assert header[38:52] == "07T    0000   "
+    assert header[102:142] == "CAIXA".ljust(40)
+    assert header[142:171] == "11012202609030200000708001600"
+    assert header[171:] == " " * 54 + "000" + " " * 12
+    assert batch[38:52] == "01009807      "
+    assert batch[102:] == " " * 70 + "00000" + " " * 35 + "00000000" + " " * 20
+    assert a1[:43] == "1040001300001A0000001040001230001000004567 "
+    assert a1[43:73] == "JOAO".ljust(30)
+    assert a1[73:93] == "000028" + " " * 13 + "1"
+    assert a1[93:134] == "15122026BRL" + "0" * 15 + "000000000012345"
+    assert a1[134:146] == " " * 12
+    assert a1[146:177] == "01N11500" + "0" * 23
+    assert a1[177:] == " " * 40 + "00" + " " * 10 + "0" + " " * 10
+    assert a2[:14] == "1040001300003A"
+    assert a2[73:79] == "000029"
+    assert b1[:32] == "1040001300002B   100001234567890"
+    assert b2[:32] == "1040001300004B   212345678000195"
+    assert b1[32:] == " " * 30 + "00000" + " " * 50 + "0" * 8 + "  15122026" + "0" * 75 + " " * 30
+    assert subtotal == "10400015" + " " * 9 + "000006000000000000012446" + "0" * 24 + " " * 175
+    assert trailer == "10499999" + " " * 9 + "000001000008000000" + " " * 205
+
+
+@pytest.mark.parametrize("method,form,chamber,purpose", [("TED", "41", "018", "00"), ("DOC", "03", "700", "07")])
+def test_external_transfer_in_production(remittance, method, form, chamber, purpose):
+    payment = external(remittance.payments[0], method)
+    result = generate(replace(remittance, payments=(payment,), test_mode=False), environment="P")
+    assert result.errors == ()
+    header, batch, a, *_ = result.content.decode("ascii").splitlines()
+    assert header[40] == "P"
+    assert batch[11:16] == form + "041"
+    assert a[17:23] == chamber + "001"
+    assert a[217:229] == purpose + " " * 10
+
+
+def test_external_beneficiary_can_have_no_account_check_digit(remittance):
+    payment = external(remittance.payments[0], "TED")
+    beneficiary = payment.beneficiary
+    account = replace(beneficiary.bank_account, account_digit=" ")
+    payment = replace(payment, beneficiary=replace(beneficiary, bank_account=account))
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][41:43] == "  "
+
+
+def test_batch_total_cannot_overflow_18_digits(remittance):
+    first = replace(remittance.payments[0], amount=Decimal("9999999999999.99"))
+    payments = tuple(replace(first, reference=str(i + 1)) for i in range(1001))
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    assert result.errors[0].field == "total"
+
+
+@pytest.mark.parametrize("method,changes,field", [
+    (None, {"clearing_house_code": "018"}, "clearing_house_code"),
+    (None, {"transfer_method": "TED"}, "transfer_method"),
+    ("TED", {"clearing_house_code": "700"}, "clearing_house_code"),
+    ("TED", {"transfer_code": "00010"}, "transfer_code"),
+    ("DOC", {"transfer_code": "99"}, "transfer_code"),
+    (None, {"amount": Decimal("0.001")}, "amount"),
+    (None, {"reference": "1000000"}, "reference"),
+    (None, {"reference": "0"}, "reference"),
+    (None, {"reference": "NF-1"}, "reference"),
+])
+def test_invalid_detail_rejects_whole_remittance(remittance, method, changes, field):
+    first = remittance.payments[0]
+    if method:
+        first = external(first, method)
+    invalid = replace(replace(first, reference="29"), **changes)
+    result = generate(replace(remittance, payments=(first, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
+
+
+def test_mixed_modalities_or_nonconsecutive_numbers_reject_whole_remittance(remittance):
+    payment = remittance.payments[0]
+    for first, second, field in [
+        (payment, replace(external(payment, "DOC"), reference="29"), "transfer_method"),
+        (external(payment, "DOC"), replace(external(payment, "TED"), reference="29"), "transfer_method"),
+        (payment, replace(payment, reference="31"), "reference"),
+        (payment, payment, "reference"),
+    ]:
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == (field, second.reference)
+
+
+def test_invalid_envelope_and_bank_configuration(remittance):
+    company = remittance.company
+    for invalid, parameter, environment, field in [
+        (None, "07", "T", "remittance"),
+        (remittance, "7", "T", "transmission_parameter"),
+        (remittance, "07", "X", "environment"),
+        (remittance, "07", "P", "test_mode"),
+        (replace(remittance, test_mode=False), "07", "T", "test_mode"),
+        (replace(remittance, test_mode=1), "07", "T", "test_mode"),
+        (replace(remittance, sequence=0), "07", "T", "sequence"),
+        (replace(remittance, payments=()), "07", "T", "payments"),
+        (replace(remittance, payments=(None,)), "07", "T", "payments"),
+        (replace(remittance, payments=remittance.payments * 50000), "07", "T", "payments"),
+        (replace(remittance, company=replace(company, agreement_code="12345")), "07", "T", "agreement_code"),
+        (replace(remittance, company=replace(company, agreement_code="001234020001")), "07", "T", "agreement_code"),
+        (replace(remittance, company=replace(company, bank_account=replace(company.bank_account, bank_code="237"))),
+         "07", "T", "bank_code"),
+    ]:
+        result = generate(invalid, parameter, environment)
+        assert result.content is None
+        assert result.errors[0].field == field

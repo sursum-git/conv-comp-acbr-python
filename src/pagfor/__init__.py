@@ -1,6 +1,7 @@
 """Domínio de remessas de pagamento a fornecedores."""
 
 from .bradesco import BradescoPagForGenerator
+from .caixa import CaixaPagForConfig, CaixaPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
 from .models import (
@@ -27,6 +28,8 @@ __all__ = [
     "Beneficiary",
     "BoletoPayment",
     "BradescoPagForGenerator",
+    "CaixaPagForConfig",
+    "CaixaPagForGenerator",
     "Company",
     "DarfPayment",
     "DarfSimplesPayment",

@@ -1,0 +1,151 @@
+"""Remessa Caixa CNAB 240 de pagamento a fornecedor, arquivo 080 e lote 041."""
+
+from dataclasses import dataclass
+from datetime import datetime
+
+from ._cnab240 import (
+    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
+    _finish_transfer_file, _record, _registration, _text, _transfer,
+)
+from .diagnostics import Diagnostic, GenerationResult
+from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+
+
+@dataclass(frozen=True, slots=True)
+class CaixaPagForConfig:
+    """Parâmetro de transmissão fornecido pela Caixa e ambiente P ou T."""
+
+    transmission_parameter: str
+    environment: str
+
+
+def _account_fields(account: BankAccount) -> str:
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária.")
+    if account.branch_account_digit not in (None, " "):
+        raise _InvalidField("branch_account_digit", "O DV combinado deve estar em branco no arquivo Caixa.")
+    return _account(account, None, allow_blank_account_digit=account.bank_code != "104")
+
+
+def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str) -> tuple[str, str]:
+    company = remittance.company
+    if not isinstance(company, Company):
+        raise _InvalidField("company", "Informe a empresa.")
+    account = _account_fields(company.bank_account)
+    if company.bank_account.bank_code != "104":
+        raise _InvalidField("bank_code", "A conta da empresa deve pertencer à Caixa (104).")
+    agreement = _digits(company.agreement_code, 12, "agreement_code", exact=True)
+    if agreement[6:8] != "01":
+        raise _InvalidField("agreement_code", "O tipo de compromisso deve ser 01 para fornecedores.")
+    registration = _registration(company.tax_id)
+    name = _text(company.name, 30, "name")
+    if not isinstance(config, CaixaPagForConfig):
+        raise _InvalidField("config", "Informe a configuração da Caixa.")
+    parameter = _digits(config.transmission_parameter, 2, "transmission_parameter", exact=True)
+    if config.environment not in ("P", "T"):
+        raise _InvalidField("environment", "Informe P para produção ou T para teste.")
+    if remittance.test_mode is not (config.environment == "T"):
+        raise _InvalidField("test_mode", "O modo de teste deve corresponder ao ambiente do convênio.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    header = _record(
+        "10400000", " " * 9, registration, agreement[:6], parameter, config.environment,
+        "    0000   ", account, name, "CAIXA".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "08001600", " " * 54, "000", " " * 12,
+    )
+    batch = _record(
+        "10400011C20", form, "041 ", registration, agreement, parameter, " " * 6,
+        account, name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+    )
+    return header, batch
+
+
+def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, str]:
+    if destination != "104" and payment.transfer_method == "TED":
+        if payment.clearing_house_code != "018":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED.")
+        if payment.transfer_code is not None:
+            raise _InvalidField("transfer_code", "A TED Caixa não possui campo para finalidade de transferência.")
+        return "41", "00"
+    form, doc, _ = _transfer(payment, destination, "104")
+    if form == "01":
+        if payment.clearing_house_code != "000":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+        return form, "00"
+    if not "01" <= doc <= "11":
+        raise _InvalidField("transfer_code", "Informe uma finalidade DOC entre 01 e 11.")
+    return form, doc
+
+
+def _segments(payment: AccountPayment, sequence: int, document: str) -> tuple[str, str, str, int]:
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o favorecido.")
+    account = _account_fields(beneficiary.bank_account)
+    destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
+    form, purpose = _transfer_fields(payment, destination)
+    payment_date = _date_field(payment.payment_date, "payment_date")
+    cents = _cents(payment.amount)
+    account_type = "2" if purpose == "11" else "1"
+    detail = _record(
+        "10400013", f"{sequence:05d}", "A000", payment.clearing_house_code, destination, account,
+        _text(beneficiary.name, 30, "name"), document, " " * 13, account_type, payment_date, "BRL",
+        "0" * 15, f"{cents:015d}", " " * 12, "01N1", payment_date[:2], "00",
+        "0" * 23, " " * 40, purpose, " " * 10, "0", " " * 10,
+    )
+    identification = _record(
+        "10400013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+        " " * 30, "00000", " " * 50, "0" * 8, "  ", payment_date, "0" * 75, " " * 30,
+    )
+    return detail, identification, form, cents
+
+
+def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
+        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
+    details = []
+    batch_form = None
+    previous_document = None
+    total = 0
+    for payment in payments:
+        if not isinstance(payment, AccountPayment):
+            raise _InvalidField("payments", "O lote Caixa aceita somente pagamentos em conta.")
+        try:
+            document = _digits(payment.reference, 6, "reference")
+            number = int(document)
+            if number == 0 or (previous_document is not None and number != previous_document + 1):
+                raise _InvalidField("reference", "Use números de documento positivos e consecutivos no arquivo.")
+            a, b, form, cents = _segments(payment, len(details) + 1, document)
+            if batch_form is not None and batch_form != form:
+                raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
+        except _InvalidField as error:
+            error.reference = payment.reference
+            raise
+        details.extend((a, b))
+        previous_document = number
+        batch_form = form
+        total += cents
+    header, batch = _headers(remittance, config, batch_form)
+    return _finish_transfer_file("104", header, batch, details, total)
+
+
+class CaixaPagForGenerator:
+    """Gera um único lote Caixa de pagamentos em conta com segmentos A e B."""
+
+    def __init__(self, config: CaixaPagForConfig):
+        self.config = config
+
+    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        try:
+            return GenerationResult(content=_build(remittance, self.config))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))

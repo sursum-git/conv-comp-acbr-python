@@ -43,7 +43,14 @@ def _tax_id(value: str, field: str = "tax_id") -> str:
     return padded
 
 
-def _check_digit(value: str, field: str) -> str:
+def _registration(tax_id: str) -> str:
+    number = _tax_id(tax_id)
+    return ("1" if len(tax_id) == 11 else "2") + number
+
+
+def _check_digit(value: str, field: str, *, allow_blank: bool = False) -> str:
+    if allow_blank and value == " ":
+        return value
     if not isinstance(value, str) or len(value) != 1 or not value.isascii() or not value.isalnum():
         raise _InvalidField(field, "Informe um dígito verificador alfanumérico.")
     return value.upper()
@@ -67,12 +74,23 @@ def _record(*fields: str) -> str:
     return line
 
 
-def _account(account: BankAccount, combined_digit: str | None) -> str:
+def _finish_transfer_file(bank: str, header: str, batch: str, details: list[str], total: int) -> bytes:
+    if total >= 10**18:
+        raise _InvalidField("total", "Total do lote excede 18 posições em centavos.")
+    count = len(details)
+    subtotal = _record(
+        bank, "00015", " " * 9, f"{count + 2:06d}", f"{total:018d}", "0" * 24, " " * 175,
+    )
+    trailer = _record(bank, "99999", " " * 9, "000001", f"{count + 4:06d}", "000000", " " * 205)
+    return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
+
+
+def _account(account: BankAccount, combined_digit: str | None, *, allow_blank_account_digit: bool = False) -> str:
     return "".join((
         _digits(account.branch_number, 5, "branch_number"),
         _check_digit(account.branch_digit, "branch_digit"),
         _digits(account.account_number, 12, "account_number"),
-        _check_digit(account.account_digit, "account_digit"),
+        _check_digit(account.account_digit, "account_digit", allow_blank=allow_blank_account_digit),
         " " if combined_digit is None else _check_digit(combined_digit, "branch_account_digit"),
     ))
 
