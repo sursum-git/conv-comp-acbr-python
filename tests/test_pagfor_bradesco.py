@@ -205,6 +205,7 @@ def test_mixed_account_boleto_is_atomic(remittance, boleto, boleto_first):
     "pix.example.com/cob/1 2", "http://pix.example.com/abc", "https:///abc",
     "pix..example.com/p", "usuario@pix.example.com/cob/abc",
     "127.0.0.1/cob/abc", "999.999.999.999/cob/abc", "pix.example.123/cob/abc",
+    "0x7f.0x0.0x0.0x1/cob/abc",
     "chave@.com", "pix.example.com/cob\\xyz",
 ])
 def test_invalid_pix_address_rejects_entire_qr_batch(remittance, boleto, invalid_key):
