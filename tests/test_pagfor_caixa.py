@@ -26,6 +26,13 @@ def generate(remittance, parameter="07", environment="T"):
     return CaixaPagForGenerator(config).generate(remittance)
 
 
+def cancel_account(remittance, *, agreement="001234010098", last_sequence=6):
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    return generator.generate_account_cancellation(
+        remittance, original_agreement_code=agreement, last_file_sequence=last_sequence,
+    )
+
+
 def external(payment, method):
     account = replace(payment.beneficiary.bank_account, bank_code="001")
     return replace(
@@ -163,6 +170,72 @@ def test_external_transfer_in_production(remittance, method, form, chamber, purp
     assert batch[11:16] == form + "041"
     assert a[17:23] == chamber + "001"
     assert a[217:229] == purpose + " " * 10
+
+
+@pytest.mark.parametrize("method,form", [(None, "01"), ("TED", "41"), ("DOC", "03")])
+def test_cancel_account_preserves_sparse_original_selection_and_clears_financial_total(remittance, method, form):
+    original = remittance.payments[0]
+    if method:
+        original = external(original, method)
+    later = replace(original, reference="000037", amount=Decimal("54.32"), payment_date=date(2026, 12, 17))
+    result = cancel_account(replace(remittance, payments=(later, original)))
+
+    assert result.errors == ()
+    header, batch, first, first_b, second, second_b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, first, first_b, second, second_b, subtotal, trailer))
+    assert header[157:163] == "000007"
+    assert batch[9:16] == "20" + form + "041" and batch[32:44] == "001234010098"
+    for position, a, b, payment in ((1, first, first_b, later), (3, second, second_b, original)):
+        original_a, original_b = generate(replace(remittance, payments=(payment,))).content.decode("ascii").splitlines()[2:4]
+        assert a[:17] == f"10400013{position:05d}A900"
+        assert a[17:] == original_a[17:]
+        assert b[:14] == f"10400013{position + 1:05d}B" and b[14:] == original_b[14:]
+    assert (first[73:79], first[93:101], first[119:134]) == ("000037", "17122026", "000000000005432")
+    assert (second[73:79], second[93:101], second[119:134]) == ("000028", "15122026", "000000000012345")
+    assert subtotal[17:41] == "000006" + "0" * 18
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("agreement,last_sequence,field", [
+    ("001234010099", 6, "original_agreement_code"), ("001234020098", 6, "original_agreement_code"),
+    ("001234", 6, "original_agreement_code"), ("00123401 098", 6, "original_agreement_code"),
+    ("001234010098", 7, "sequence"), ("001234010098", 5, "sequence"),
+    ("001234010098", 999999, "last_file_sequence"), ("001234010098", True, "last_file_sequence"),
+])
+def test_cancel_account_requires_original_agreement_and_successor_nsa(remittance, agreement, last_sequence, field):
+    result = cancel_account(remittance, agreement=agreement, last_sequence=last_sequence)
+    assert result.content is None and [error.field for error in result.errors] == [field]
+
+
+@pytest.mark.parametrize("change,field", [
+    ({"reference": "000000"}, "reference"), ({"reference": "NF-1"}, "reference"),
+    ({"reference": "1000000"}, "reference"), ({"payment_date": None}, "payment_date"),
+    ({"amount": Decimal("0")}, "amount"), ({"amount": Decimal("123.451")}, "amount"),
+])
+def test_cancel_account_rejects_invalid_original_identifiers(remittance, change, field):
+    original = replace(remittance.payments[0], **change)
+    result = cancel_account(replace(remittance, payments=(original,)))
+    assert result.content is None and [error.field for error in result.errors] == [field]
+
+
+def test_cancel_account_rejects_duplicate_reference_for_the_original_date(remittance):
+    original = remittance.payments[0]
+    repeated = replace(original, reference="000028", amount=Decimal("54.32"))
+    result = cancel_account(replace(remittance, payments=(original, repeated)))
+    assert result.content is None and [error.field for error in result.errors] == ["reference"]
+    other_day = replace(repeated, payment_date=date(2026, 12, 17))
+    assert cancel_account(replace(remittance, payments=(original, other_day))).errors == ()
+
+
+def test_cancel_account_rejects_other_segments_and_mixed_account_forms(remittance, boleto):
+    original = remittance.payments[0]
+    for payments in ((boleto,), (original, boleto), ()):
+        result = cancel_account(replace(remittance, payments=payments))
+        assert result.content is None and [error.field for error in result.errors] == ["payments"]
+    ted = replace(external(original, "TED"), reference="33")
+    result = cancel_account(replace(remittance, payments=(original, ted)))
+    assert result.content is None and [error.field for error in result.errors] == ["transfer_method"]
 
 
 def test_external_beneficiary_can_have_no_account_check_digit(remittance):

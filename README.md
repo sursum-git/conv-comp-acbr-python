@@ -169,6 +169,10 @@ Para boletos, informe em `payer_reference` um número de agendamento de 1 a 9999
 
 Cada lote admite uma única modalidade e pagamentos em parcela única. O campo A.23 (número do banco) fica em branco na remessa, conforme o manual da Caixa. Em caso de erro, consulte `result.errors`. Homologue o arquivo com a Caixa para o convênio antes do uso em produção. [Manual Caixa MO37270](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf)
 
+**Excluir agendamentos em conta.** Chame `CaixaPagForGenerator(config).generate_account_cancellation(remittance, original_agreement_code=convenio_original, last_file_sequence=ultimo_nsa)` para crédito em conta (`01`), TED (`41`) ou DOC histórico (`03`). Use em `remittance.payments` os `AccountPayment` selecionados do agendamento, com o número original de documento, a data agendada e o valor. Informe o convênio completo de 12 dígitos da inclusão, incluindo o compromisso, e use em `remittance.sequence` o NSA imediatamente posterior ao último enviado à Caixa. [Manual Caixa MO37270, §§ 3.5–3.5.1](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=9)
+
+O gerador preserva os números originais mesmo quando há lacunas na seleção e rejeita repetição do mesmo documento na mesma data. A leva movimento `900`, B acompanha o detalhe e o trailer conta as linhas físicas com total financeiro zero. A Caixa confirma a exclusão no retorno com a ocorrência `BF`. [Manual Caixa MO37270, campos A.06/A.07 e trailer 5](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=16) · [Tabela de ocorrências](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=43)
+
 O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite reproduzir o leiaute histórico. [Febraban](https://portal.febraban.org.br/noticia/4069/pt-br/)
 
 ## PagFor Itaú

@@ -37,7 +37,7 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 | [041 Banrisul](../tests/test_pagfor_banrisul.py) | I, inclui Pix por chave 45 | I | — | — | I 22/11 |
 | [077 Inter](../tests/test_pagfor_inter.py) | I, inclui Pix por chave 45 (107/046) | I | H | I estático/dinâmico, 47 | I 20/11 |
 | [085 CECRED/Ailos](../tests/test_pagfor_cecred.py) | I | I | I com `dda=True` | H | H |
-| [104 Caixa](../tests/test_pagfor_caixa.py) | I | I | — | — | I 22/11 |
+| [104 Caixa](../tests/test_pagfor_caixa.py) | I inclusão e exclusão de A, formas 01/41/03 | I | — | — | I 22/11 |
 | [133 Cresol](../tests/test_pagfor_cresol.py) | I | I | H | — | H |
 | [136 Unicred Cooperativa](../tests/test_pagfor_unicred_cooperativa.py) | I conta · H Pix por chave | I | H | — | H |
 | [237 Bradesco](../tests/test_pagfor_bradesco.py) | I conta e Pix 01/02/04 com conta e ISPB · H Pix 03 ou sem conta | I | H | I estático/dinâmico, 47 | I 22/11 |

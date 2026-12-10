@@ -21,6 +21,23 @@ class CaixaPagForConfig:
     environment: str
 
 
+@dataclass(frozen=True, slots=True)
+class _AccountCancellation:
+    original_agreement_code: str
+    last_file_sequence: int
+
+    def validate(self, remittance: PaymentRemittance) -> None:
+        agreement = _digits(self.original_agreement_code, 12, "original_agreement_code", exact=True)
+        if not isinstance(remittance.company, Company):
+            raise _InvalidField("company", "Informe a empresa.")
+        if agreement != remittance.company.agreement_code:
+            raise _InvalidField("original_agreement_code", "Use o mesmo convênio e compromisso da inclusão original.")
+        if type(self.last_file_sequence) is not int or not 1 <= self.last_file_sequence < 999999:
+            raise _InvalidField("last_file_sequence", "Informe o último NSA enviado à Caixa, de 1 a 999998.")
+        if remittance.sequence != self.last_file_sequence + 1:
+            raise _InvalidField("sequence", "Use o NSA imediatamente posterior ao último enviado à Caixa.")
+
+
 def _account_fields(account: BankAccount) -> str:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
@@ -83,7 +100,7 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
     return form, doc
 
 
-def _segments(payment: AccountPayment, sequence: int, document: str) -> tuple[str, str, str, int]:
+def _segments(payment: AccountPayment, sequence: int, document: str, *, movement: str = "000") -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -94,7 +111,7 @@ def _segments(payment: AccountPayment, sequence: int, document: str) -> tuple[st
     cents = _cents(payment.amount)
     account_type = "2" if purpose == "11" else "1"
     detail = _record(
-        "10400013", f"{sequence:05d}", "A000", payment.clearing_house_code, destination, account,
+        "10400013", f"{sequence:05d}", "A", movement, payment.clearing_house_code, destination, account,
         _text(beneficiary.name, 30, "name"), document, " " * 13, account_type, payment_date, "BRL",
         "0" * 15, f"{cents:015d}", " " * 12, "01N1", payment_date[:2], "00",
         "0" * 23, " " * 40, purpose, " " * 10, "0", " " * 10,
@@ -114,13 +131,18 @@ def _boleto_our_number(value: str, width: int, field: str) -> str:
     return (" " * width if value == "" else _identifier(value, 9, field).ljust(width))
 
 
-def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
+def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
+           cancellation: _AccountCancellation | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
-    payment_types = (AccountPayment, BoletoPayment, ConcessionPayment)
+    if cancellation is not None:
+        cancellation.validate(remittance)
+        payment_types = (AccountPayment,)
+    else:
+        payment_types = (AccountPayment, BoletoPayment, ConcessionPayment)
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
     limit = 99999 if batch_type is ConcessionPayment else 49999
     if len(payments) > limit:
@@ -128,9 +150,12 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
     details = []
     batch_form = None
     previous_document = None
+    cancellation_keys: set[tuple[str, str]] = set()
     total = 0
     for payment in payments:
         if not isinstance(payment, payment_types):
+            if cancellation is not None:
+                raise _InvalidField("payments", "A exclusão Caixa aceita apenas pagamentos em conta.")
             raise _InvalidField("payments", "Informe um pagamento em conta, boleto ou conta de arrecadação.")
         reference, field = ((payment.reference, "reference") if isinstance(payment, AccountPayment)
                             else (payment.payer_reference, "payer_reference"))
@@ -139,7 +164,12 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
             document = _digits(reference, 20 if batch_type is ConcessionPayment else 6, field)
             number = int(document)
-            if number == 0 or (previous_document is not None and number != previous_document + 1):
+            if cancellation is not None:
+                key = (document, _date_field(payment.payment_date, "payment_date"))
+                if number == 0 or key in cancellation_keys:
+                    raise _InvalidField(field, "Informe número original positivo e sem repetição na mesma data.")
+                cancellation_keys.add(key)
+            elif number == 0 or (previous_document is not None and number != previous_document + 1):
                 raise _InvalidField(field, "Use números de documento positivos e consecutivos no arquivo.")
             sequence = len(details) + 1
             if isinstance(payment, ConcessionPayment):
@@ -155,7 +185,7 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
             else:
-                a, b, form, cents = _segments(payment, sequence, document)
+                a, b, form, cents = _segments(payment, sequence, document, movement="900" if cancellation else "000")
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
                 records = (a, b)
@@ -165,7 +195,8 @@ def _build(remittance: PaymentRemittance, config: CaixaPagForConfig) -> bytes:
         details.extend(records)
         previous_document = number
         batch_form = form
-        total += cents
+        if cancellation is None:
+            total += cents
     header, batch = _headers(remittance, config, batch_form)
     return _finish_transfer_file("104", header, batch, details, total)
 
@@ -177,8 +208,17 @@ class CaixaPagForGenerator:
         self.config = config
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        return self._generate(remittance)
+
+    def generate_account_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                      last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões A com os pagamentos originais e um novo NSA após o último enviado."""
+        return self._generate(remittance, cancellation=_AccountCancellation(original_agreement_code, last_file_sequence))
+
+    def _generate(self, remittance: PaymentRemittance | None, *,
+                  cancellation: _AccountCancellation | None = None) -> GenerationResult:
         try:
-            return GenerationResult(content=_build(remittance, self.config))
+            return GenerationResult(content=_build(remittance, self.config, cancellation=cancellation))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
