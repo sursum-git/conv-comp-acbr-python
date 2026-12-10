@@ -122,6 +122,8 @@ Para boletos, passe `BoletoPayment` com o código de barras em reais de 44 dígi
 
 Para QR Pix, use `BoletoPayment` com `barcode=""`, `our_number=""` e valores zero em `title_amount`, `discount` e `addition`. Em `pix_key`, informe a chave do QR estático ou a URL do QR dinâmico no formato do BR Code (`dominio/caminho`). Omita `pix_txid` e `sacador_avalista`. Use `due_date=None` para enviar vencimento zerado. A forma `47` usa lote `031` e um par J/J52 Pix por cobrança. Informe `payment_amount` positivo para indicar o valor a pagar. **No QR dinâmico, passar zero autoriza o banco a pagar o valor registrado pelo emissor.** O ACBr grava brancos nas posições 223–224 do J, onde a tabela de QR dinâmico do manual indica zeros. Valide essa diferença na homologação. [Manual Santander, seções 3.2.1 e 3.4 e notas G036–G041](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf)
 
+No QR dinâmico, use `beneficiary=IdentifiedParty("Nome do recebedor", "")` para omitir o documento conforme a nota G040. O gerador grava zeros nas posições 76–91 do J52 e preserva o nome nas posições 92–131. Para conferir o CPF ou CNPJ no pagamento, informe o documento. No QR estático e no boleto, o documento do recebedor é obrigatório. O adaptador aceita somente CPF e CNPJ numéricos. O CNPJ alfanumérico está fora do escopo desta versão.
+
 ```bash
 python examples/generate_pagfor_santander.py --boleto boletos_santander.rem
 python examples/generate_pagfor_santander.py --pix qr_santander.rem

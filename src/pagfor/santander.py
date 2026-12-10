@@ -9,7 +9,7 @@ from ._cnab240 import (
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
 from ._pix import _pix_address_kind
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 def _account_fields(account: BankAccount, *, beneficiary: bool) -> str:
@@ -65,6 +65,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]
         raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
     if payment.pix_txid not in (None, ""):
         raise _InvalidField("pix_txid", "Deixe o TXID em branco na remessa Santander.")
+    dynamic_qr = False
     if payment.pix_key is None:
         barcode = _digits(payment.barcode, 44, "barcode", exact=True)
         if barcode[3] != "9":
@@ -77,15 +78,22 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]
             raise _InvalidField("barcode", "Deixe o campo de código de barras vazio para QR Code.")
         if payment.sacador_avalista is not None:
             raise _InvalidField("sacador_avalista", "O J52 Pix reserva esta posição para a chave ou URL.")
-        kind = _pix_address_kind(payment.pix_key, allow_https=False)
+        dynamic_qr = _pix_address_kind(payment.pix_key, allow_https=False) == "dynamic"
         complement = _identifier(payment.pix_key, 79, "pix_key") + " " * 30
-        amounts, paid = _j_amounts(payment, qr=True, allow_zero_payment=kind == "dynamic")
+        amounts, paid = _j_amounts(payment, qr=True, allow_zero_payment=dynamic_qr)
         form, barcode = "47", " " * 44
     detail = _record(
         "03300013", f"{sequence:05d}", "J000", barcode, _text(payment.beneficiary_name, 30, "beneficiary_name"),
         amounts, _identifier(payment.payer_reference, 20, "payer_reference"), " " * 38,
     )
-    return [detail, *_j52_segments(payment, sequence + 1, "033", (complement,))], paid, form
+    receiver = payment.beneficiary
+    beneficiary_field = None
+    if isinstance(receiver, IdentifiedParty) and receiver.tax_id in ("", "0", "0" * 11, "0" * 14, "0" * 15):
+        if not dynamic_qr:
+            raise _InvalidField("beneficiary.tax_id", "Informe o CPF ou CNPJ do recebedor.")
+        beneficiary_field = "0" * 16 + _text(receiver.name, 40, "beneficiary.name")
+    j52 = _j52_segments(payment, sequence + 1, "033", (complement,), beneficiary_field=beneficiary_field)
+    return [detail, *j52], paid, form
 
 
 def _build(remittance: PaymentRemittance | None) -> bytes:

@@ -40,8 +40,11 @@ def _j_amounts(payment: BoletoPayment, *, qr: bool = False, allow_zero_payment: 
 
 
 def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_CONVENTIONAL_J52,),
-                  *, movement: str = "00") -> list[str]:
-    parties = _identified_party(payment.payer, "payer") + _identified_party(payment.beneficiary, "beneficiary")
+                  *, movement: str = "00", beneficiary_field: str | None = None) -> list[str]:
+    payer = _identified_party(payment.payer, "payer")
+    if beneficiary_field is None:
+        beneficiary_field = _identified_party(payment.beneficiary, "beneficiary")
+    parties = payer + beneficiary_field
     return [_record(bank, "00013", f"{sequence:05d}", "J ", movement, "52", parties, complement)
             for sequence, complement in enumerate(complements, start=start)]
 
