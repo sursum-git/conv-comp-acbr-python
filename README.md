@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Bradesco e Caixa, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Bradesco, Caixa e Itaú, com um único lote por arquivo.
 
 ## PagFor Banco do Brasil
 
@@ -76,6 +76,20 @@ Cada lote admite uma única modalidade e pagamentos em parcela única. O campo A
 
 O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite reproduzir o leiaute histórico. [Febraban](https://portal.febraban.org.br/noticia/4069/pt-br/)
 
+## PagFor Itaú
+
+`ItauPagForGenerator().generate(remittance)` gera um lote de pagamentos a fornecedores de outra titularidade. O arquivo segue a versão `081` de `PagFor.Itau.GravarTxtRemessa.pas` do ACBr e o lote usa a versão `040`. Cada pagamento tem registros A e B com o mesmo número sequencial. Os trailers contam as linhas físicas, incluindo os dois segmentos.
+
+| Modalidade | Forma | Dados de `AccountPayment` |
+| --- | --- | --- |
+| Crédito em conta corrente Itaú | `01` | Banco `341`. Omita `transfer_method` e `transfer_code`. |
+| TED para outro banco | `41` | `transfer_method="TED"` e finalidade de cinco dígitos em `transfer_code`. |
+| DOC C histórico | `03` | Outro banco, `transfer_method="DOC"` e finalidade de `01` a `13` ou `99` em `transfer_code`. |
+
+Use `clearing_house_code="000"` nas três modalidades e uma única modalidade por arquivo. Em contas Itaú, use espaço em `branch_digit` e informe o DAC em `account_digit`. Em contas externas com DAC de dois caracteres, o ACBr usa `branch_digit` para o primeiro e `account_digit` para o segundo quando ambos são diferentes de zero. Para o DAC simples, use espaço em `branch_digit`.
+
+O campo de convênio fica em branco e as posições de sequência do arquivo recebem zeros. O modelo aceita `agreement_code=""` e uma `sequence` de 1 a 999999 para controle local. Use `test_mode=False` e selecione o ambiente de teste no canal de transmissão Itaú. O manual público consultado indica `080` no cabeçalho de arquivo. Confirme com o banco a aceitação da versão ACBr `081` para o convênio antes de transmitir em produção. [Manual SISPAG Itaú, seções 3 a 5](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf)
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
@@ -97,6 +111,7 @@ python examples/pagfor_bb_dpvat.py
 python examples/pagfor_bb_licenciamento.py
 python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
+python examples/generate_pagfor_itau.py
 ```
 
 **Bash**
@@ -116,11 +131,12 @@ python examples/pagfor_bb_dpvat.py
 python examples/pagfor_bb_licenciamento.py
 python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
+python examples/generate_pagfor_itau.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem` e `pagamentos_caixa.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem` e `pagamentos_itau.rem`, respectivamente, no diretório atual.
 
-Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco ou Caixa.
+Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco, Caixa ou Itaú.
 
 ```text
 python examples/generate_pagfor_darf_banco_do_brasil.py minha_remessa_darf.cnab
@@ -132,6 +148,7 @@ python examples/pagfor_bb_dpvat.py minha_remessa_dpvat.rem
 python examples/pagfor_bb_licenciamento.py minha_remessa_licenciamento.rem
 python examples/generate_pagfor_bradesco.py minha_remessa_bradesco.rem
 python examples/generate_pagfor_caixa.py minha_remessa_caixa.rem
+python examples/generate_pagfor_itau.py minha_remessa_itau.rem
 ```
 
 ## Validação e homologação

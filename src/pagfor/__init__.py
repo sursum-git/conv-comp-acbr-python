@@ -4,6 +4,7 @@ from .bradesco import BradescoPagForGenerator
 from .caixa import CaixaPagForConfig, CaixaPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
+from .itau import ItauPagForGenerator
 from .models import (
     AccountPayment,
     BankAccount,
@@ -41,6 +42,7 @@ __all__ = [
     "GpsPayment",
     "IdentifiedParty",
     "IpvaPayment",
+    "ItauPagForGenerator",
     "LicensingPayment",
     "PagForGenerator",
     "PaymentRemittance",

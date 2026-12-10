@@ -28,6 +28,13 @@ def _text(value: str, width: int, field: str) -> str:
     return text.ljust(width)
 
 
+def _identifier(value: str, width: int, field: str) -> str:
+    if (not isinstance(value, str) or not value.strip() or len(value) > width
+            or not value.isascii() or not value.isprintable()):
+        raise _InvalidField(field, f"Informe um identificador ASCII imprimível de até {width} posições.")
+    return value.ljust(width)
+
+
 def _digits(value: str | None, width: int, field: str, *, exact: bool = False) -> str:
     if not isinstance(value, str) or not value.isascii() or not value.isdigit():
         raise _InvalidField(field, "Informe somente dígitos de 0 a 9.")
@@ -74,14 +81,17 @@ def _record(*fields: str) -> str:
     return line
 
 
-def _finish_transfer_file(bank: str, header: str, batch: str, details: list[str], total: int) -> bytes:
+def _finish_transfer_file(
+    bank: str, header: str, batch: str, details: list[str], total: int, *,
+    batch_reserved: str = "0" * 24 + " " * 175, file_reserved: str = "000000" + " " * 205,
+) -> bytes:
     if total >= 10**18:
         raise _InvalidField("total", "Total do lote excede 18 posições em centavos.")
     count = len(details)
     subtotal = _record(
-        bank, "00015", " " * 9, f"{count + 2:06d}", f"{total:018d}", "0" * 24, " " * 175,
+        bank, "00015", " " * 9, f"{count + 2:06d}", f"{total:018d}", batch_reserved,
     )
-    trailer = _record(bank, "99999", " " * 9, "000001", f"{count + 4:06d}", "000000", " " * 205)
+    trailer = _record(bank, "99999", " " * 9, "000001", f"{count + 4:06d}", file_reserved)
     return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
 
 

@@ -4,17 +4,10 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
-
-
-def _identifier(value: str, width: int, field: str) -> str:
-    if (not isinstance(value, str) or not value.strip() or len(value) > width
-            or not value.isascii() or not value.isprintable()):
-        raise _InvalidField(field, f"Informe um identificador ASCII imprimível de até {width} posições.")
-    return value.ljust(width)
 
 
 def _company_fields(company: Company) -> str:
