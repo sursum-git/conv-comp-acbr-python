@@ -1,0 +1,59 @@
+# Cobertura das remessas ACBrPagFor em Python
+
+A comparação cobre os 14 escritores bancários de remessa do ACBr na revisão `2784a56` e as operações públicas do pacote Python. Os arquivos de retorno, o envio ao banco e as APIs Pix são fluxos separados. A homologação de uma remessa depende do convênio, da versão do leiaute e de uma resposta do banco. [Escritores Delphi por banco](https://github.com/frones/ACBr/tree/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos) · [Adaptadores Python](../src/pagfor) · [Modelos de entrada](../src/pagfor/models.py)
+
+| Estado | Como interpretar |
+| --- | --- |
+| I | Implementado. O adaptador gera a variante indicada, coberta por testes locais. |
+| P | Pendente de conversão. Há código específico ou documentação bancária identificada para iniciar o trabalho. |
+| H | Pendente de confirmação do leiaute ou de homologação. Falta evidência suficiente para habilitar a operação nesse banco. |
+| F | Fonte defeituosa ou incompleta para essa variante. A conversão precisa de um leiaute que resolva a lacuna. |
+| — | Não aplicável ao caminho Delphi analisado. O escritor do banco omite a chamada ao complemento ou só grava a variante convencional. |
+
+## Conta, boleto, Pix e arrecadação
+
+A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 identifica o vínculo DDA. A coluna Pix trata da cobrança paga pela remessa com dados do QR no J52. Em O, os números indicam serviço/forma de lançamento e a cobertura se limita a guias liquidadas com o próprio O. Cada banco na tabela aponta para seus testes.
+
+| Banco | A/B | J e J52 | J53 | Pix no J52 | O |
+| --- | --- | --- | --- | --- | --- |
+| [001 Banco do Brasil](../tests/test_pagfor_banco_do_brasil.py) | I A · P B | I outros bancos, 31 | — | I chave + TXID no boleto 31 | P |
+| [033 Santander](../tests/test_pagfor_santander.py) | I | I | — | I estático/dinâmico, 47 | I 22/11 |
+| [041 Banrisul](../tests/test_pagfor_banrisul.py) | I | I | — | — | I 22/11 |
+| [077 Inter](../tests/test_pagfor_inter.py) | I | I | H | I estático/dinâmico, 47 | I 20/11 |
+| [085 CECRED/Ailos](../tests/test_pagfor_cecred.py) | I | I | I com `dda=True` | H | H |
+| [104 Caixa](../tests/test_pagfor_caixa.py) | I | I | — | — | I 22/11 |
+| [133 Cresol](../tests/test_pagfor_cresol.py) | I | I | H | — | H |
+| [136 Unicred Cooperativa](../tests/test_pagfor_unicred_cooperativa.py) | I | I | H | — | H |
+| [237 Bradesco](../tests/test_pagfor_bradesco.py) | I | I | H | I estático/dinâmico, 47 | I 22/11 |
+| [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
+| [341 Itaú](../tests/test_pagfor_itau.py) | I | I | — | I estático/dinâmico, 47 | I 20/13 |
+| [422 Safra](../tests/test_pagfor_safra.py) | I | I | H | I estático/dinâmico, 47 | H |
+| [748 Sicredi](../tests/test_pagfor_sicredi.py) | I | I | H | I dinâmico, 47 | I 22/11 |
+| [756 Sicoob](../tests/test_pagfor_sicoob.py) | I | I | H | — | I 22/11 |
+
+O J da classe base chama J52 e J53. Banco do Brasil, Banrisul, Caixa, HSBC, Itaú e Santander sobrescrevem J e chamam somente J52 entre esses dois complementos. Para os oito que herdam J, a lista de J53 pode estar vazia. A Ailos documenta quando incluir o vínculo DDA. No Inter e no Safra, a cobrança Pix gera três linhas físicas por pagamento (J, J52 convencional e J52 Pix). [Despacho dos complementos de J](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L493-L627) · [Orientação DDA da Ailos](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
+
+O Pix por transferência usa outros campos em A/B. O Python implementa as modalidades em conta listadas no README de cada banco. A conversão do Pix por chave em A/B está pendente. Há variantes Delphi explícitas no B de Banrisul, Bradesco, Itaú, Santander, Sicredi e Unicred. O Sicoob também escreve o indicador do tipo de chave, o que por si só é insuficiente para definir toda a transferência. [Escritores bancários](https://github.com/frones/ACBr/tree/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos) · [Modalidades e restrições por banco](../README.md)
+
+## Guias tributárias e complemento W
+
+N1 é GPS, N2 DARF, N3 DARF Simples, N4 GARE-SP, N5 IPVA, N6 DPVAT, N7 licenciamento, N8 DARJ e N9 FGTS. Cada guia gera um registro do tipo N com os campos do complemento correspondente. W é uma linha adicional que pode acompanhar O ou N. A tabela agrupa os bancos cujos escritores herdam os mesmos métodos para essas operações.
+
+| Bancos | N1 | N2 | N3 | N4 | N5 | N6 | N7 | N8 | N9 | W FGTS / W informativo |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 001 Banco do Brasil | I | I | I | I ICMS, DR, ITCMD | I | I | I | I | F | H / F |
+| 341 Itaú | I | I | I | I ICMS | I | I | I | I histórico | I | Ver nota Itaú |
+| 748 Sicredi | I | I | I | F | F | F | F | I histórico, por opção | F | H / F |
+| 033 Santander, 237 Bradesco, 756 Sicoob | H | H | H | F | F | F | F | H | F | P / F |
+| 041 Banrisul, 077 Inter, 085 CECRED/Ailos, 104 Caixa, 133 Cresol, 136 Unicred, 269 HSBC, 422 Safra | H | H | H | F | F | F | F | H | F | H / F |
+
+- **N4.** O N4 genérico e o do Sicredi obtêm o indicador de `idTributo`. A enumeração omite GARE 22/23/24. O adaptador BB serializa os três tipos pela modalidade informada. O Itaú aceita GARE ICMS. [Conversão do indicador em Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/ACBrPagForConversao.pas#L963-L969) · [Implementação BB](../src/pagfor/banco_do_brasil.py) · [Testes tributários Itaú](../tests/test_pagfor_itau_tributos.py)
+- **N5–N7.** O escritor genérico e o do Sicredi somam 110 posições da parte comum, 119 do complemento e 10 finais, totalizando 239. A remessa exige 240. BB e Itaú têm implementações específicas. **N8 Sicredi** exige `historical_taxes=True` para habilitar DARJ. **N9.** A base e o Sicredi gravam 120 espaços no lugar dos dados do FGTS. O Itaú tem escritor próprio. [Base N4–N9](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L762-L929) · [Escritor Sicredi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L510-L674) · [Testes tributários Sicredi](../tests/test_pagfor_sicredi_tributos.py)
+- **W genérico.** O ramo FGTS soma 240 posições (16 + 160 + 52 + 12). No ramo informativo, o escritor substitui as 52 posições do bloco FGTS por 50 espaços, o que produz 238 posições. Bradesco, Santander e Sicoob têm guias de FGTS com indicação de O + W documentada no README. O Python cobre apenas o O isolado nesses bancos. [Base O/W](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932-L1020) · [Convênios e fontes bancárias](../README.md)
+- **W Itaú.** A variante informativa própria está pendente de conversão (P). Ela grava quatro mensagens de 40 posições, preserva o sequencial do pagamento e soma 240 posições. O ramo específico de W FGTS da base não se aplica (—). FGTS em N9 já está implementado. [Escritor W Itaú](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas#L946-L979)
+
+## Ordem de implementação
+
+1. Completar o B opcional de conta e a arrecadação O do BB, que têm escritores específicos. Confirmar serviço, forma, cabeçalho e campos adicionais do convênio com o manual e uma remessa de referência. [Escritor BB](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L709-L749)
+2. Reaproveitar o serializador de J53 da Ailos nos bancos que herdam J conforme se confirmar a exigência de DDA, a identidade do agregador e o sequenciamento. Para O + W de FGTS, validar agência arrecadadora, convênio e modalidade com o manual de cada banco, e testar sequenciais, quantidades e somas do lote.
+3. Nos perfis marcados H, obter manual do convênio ou remessa aceita e anonimizada antes de escolher versões e formas. Para O, a Cresol diferencia 11/012 de 13/000, a Unicred tem divergência de cabeçalho e a Ailos recebe serviço e forma do chamador. O Safra também herda O. Nos itens F, conferir com o manual os campos faltantes e usar arquivos de referência em testes posicionais. [Pendências por banco](../README.md)

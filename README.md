@@ -10,6 +10,8 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 O [Project de conversão](https://github.com/users/sursum-git/projects/3) e o [guia de rastreabilidade](docs/traceability.md) ligam cada capacidade ao contexto, às decisões, aos commits e à validação.
 
+Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identificar as operações disponíveis por banco, a revisão Delphi comparada e as pendências de conversão e homologação.
+
 ## PagFor Banco do Brasil
 
 | Pagamento | Leiaute |
@@ -19,6 +21,7 @@ O [Project de conversão](https://github.com/users/sursum-git/projects/3) e o [g
 | DARF comum | Serviço `98`, forma `16`, um registro N com complemento N2 por guia |
 | GPS | Serviço `98`, forma `17`, um registro N com complemento N1 por guia |
 | DARF Simples | Serviço `98`, forma `18`, um registro N com complemento N3 por guia |
+| GARE-SP | Serviço `98`, formas `22` (ICMS), `23` (DR) e `24` (ITCMD), um registro N com complemento N4 por guia |
 | DARJ do Rio de Janeiro | Serviço `98`, forma `21`, um registro N com complemento N8 por guia |
 | IPVA | Serviço `98`, forma `25`, um registro N com complemento N5 por guia |
 | DPVAT | Serviço `98`, forma `27`, um registro N com complemento N6 por guia |
