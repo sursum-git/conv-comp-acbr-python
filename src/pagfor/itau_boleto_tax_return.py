@@ -72,7 +72,7 @@ class ItauTaxReturnPayment(_Payment):
     raw_b_complement: str | None
 
 
-_Item = TypeVar("_Item", ItauTaxReturnPayment, ItauBoletoReturnPayment)
+_Item = TypeVar("_Item", bound=_Payment)
 
 
 @dataclass(frozen=True, slots=True)

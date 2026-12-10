@@ -220,6 +220,10 @@ Quando uma ou mais faturas C seguem diretamente o segmento A, o leitor preserva 
 
 **Retorno de boletos e tributos.** Use o leitor correspondente ao tipo de lote do arquivo. O resultado expõe os lotes em `batches` e os pagamentos de cada lote em `payments`.
 
+**Retorno de arrecadação O/Z.** Chame `parse_itau_concession_return(conteudo, production=True)` com os bytes recebidos pelo canal de produção. O leitor atende concessionárias (serviço 20 ou 98, forma 13), tributos municipais (22/19) e GNRE ou outros tributos com código de barras (22/91). Cada pagamento informa o código de arrecadação, a nota fiscal, o valor previsto em `payment_amount`, o valor pago em `effective_amount` e a autenticação Z quando presente. [Manual SISPAG, segmentos O e Z](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=34)
+
+A baixa automática exige arquivo 080, inclusão com ocorrência 00, valor integral em reais e conciliação do código de arrecadação e dos totais de lote. Com 48 dígitos, a conferência automática contempla o identificador 6 e os quatro dígitos locais. A forma 91 fica para conferência da receita e da nota fiscal. A validação usa arquivos sintéticos e os exemplos do manual. A homologação bancária está pendente. [Totais e código de barras](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=54) · [Regra da nota fiscal](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=59)
+
 ```python
 from pathlib import Path
 from pagfor import parse_itau_boleto_return, parse_itau_tax_return
