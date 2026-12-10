@@ -9,7 +9,7 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, DarjPayment,
-    GareSpPayment, GpsPayment, IdentifiedParty, PagForGenerator, PaymentRemittance,
+    GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, PagForGenerator, PaymentRemittance,
 )
 
 
@@ -31,8 +31,6 @@ def remittance():
 
 
 def test_public_ipva_payment_model_preserves_guide_data(remittance):
-    from pagfor import IpvaPayment
-
     payment = IpvaPayment(
         revenue_code="012345",
         taxpayer_tax_id="01234567890",
@@ -943,3 +941,95 @@ def test_darj_requires_exclusive_batch(
     assert [(error.field, error.reference, error.message) for error in result.errors] == [
         ("payments", darj.payer_reference, "Guias DARJ exigem um lote exclusivo."),
     ]
+
+
+@pytest.fixture
+def ipva():
+    return IpvaPayment(
+        revenue_code="1234", taxpayer_tax_id="01234567890", taxpayer_name="João da Silva",
+        exercise="2026", renavam="12345678", state="ce", municipality="1234", plate="abc1d23",
+        payment_option="1", new_renavam="123456789", amount=Decimal("123.45"),
+        payment_date=date(2026, 12, 8), payer_reference="ipva-01", our_number="num-01",
+    )
+
+
+def test_ipva_layout_embeds_n5_in_single_n_with_cpf(remittance, ipva):
+    result = PagForGenerator().generate(replace(remittance, payments=(ipva,)))
+    assert result.errors == ()
+    *lines, terminator = result.content.decode("ascii").split("\r\n")
+    assert terminator == ""
+    assert [line[7] for line in lines] == ["0", "1", "3", "5", "9"]
+    assert all(len(line) == 240 for line in lines)
+    _, batch, detail, subtotal, trailer = lines
+    assert batch[:17] == "00100011C9825003 "
+    assert detail[:17] == "0010001300001N000"
+    assert detail[17:37] == "IPVA-01".ljust(20)
+    assert detail[37:57] == "NUM-01".ljust(20)
+    assert detail[57:87] == "JOAO DA SILVA".ljust(30)
+    assert detail[87:95] == "08122026"
+    assert detail[95:110] == "000000000012345"
+    assert detail[110:116] == "001234"
+    assert detail[116:132] == "0200001234567890"
+    assert detail[132:134] == "25"
+    assert detail[134:138] == "2026"
+    assert detail[138:147] == "012345678"
+    assert detail[147:149] == "CE"
+    assert detail[149:154] == "01234"
+    assert detail[154:161] == "ABC1D23"
+    assert detail[161:162] == "1"
+    assert detail[162:174] == "000123456789"
+    assert detail[174:229] == " " * 55
+    assert detail[229] == " "
+    assert detail[230:240] == "0" * 10
+    assert subtotal[17:41] == "000003000000000000012345"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_two_ipva_payments_keep_cnpj_and_total_exact_cents(remittance, ipva):
+    second = replace(
+        ipva, taxpayer_tax_id="01234567000189", payer_reference="ipva-02", amount=Decimal("876.56"),
+        payment_option="2", renavam="987654321", new_renavam="123456789012",
+    )
+    with localcontext() as context:
+        context.prec = 3
+        result = PagForGenerator().generate(replace(remittance, payments=(ipva, second)))
+    assert result.errors == ()
+    _, batch, first_detail, second_detail, subtotal, trailer = result.content.splitlines()
+    assert batch[9:13] == b"9825"
+    assert first_detail[8:17] == b"00001N000"
+    assert second_detail[8:17] == b"00002N000"
+    assert second_detail[95:110] == b"000000000087656"
+    assert second_detail[116:132] == b"0101234567000189"
+    assert second_detail[138:147] == b"987654321"
+    assert second_detail[161:174] == b"2123456789012"
+    assert subtotal[17:41] == b"000004000000000000100001"
+    assert trailer[17:29] == b"000001000006"
+
+
+@pytest.mark.parametrize("field, value", [
+    ("revenue_code", "1234567"), ("revenue_code", "12X4"),
+    ("taxpayer_tax_id", "0123456789"), ("taxpayer_tax_id", "012.345.678-90"),
+    ("taxpayer_name", ""), ("exercise", "202"), ("exercise", "20261"), ("exercise", "202A"),
+    ("renavam", "1234567890"), ("renavam", "12345678A"),
+    ("state", "CEA"), ("state", ""), ("municipality", "123456"), ("municipality", "1234A"),
+    ("plate", "ABC-1234"), ("plate", "ABC\n123"), ("payment_option", "12"), ("payment_option", " "),
+    ("new_renavam", "1234567890123"), ("new_renavam", "12345678901A"), ("new_renavam", ""),
+    ("amount", Decimal("0")), ("amount", Decimal("-0.01")), ("amount", Decimal("1.001")),
+    ("amount", Decimal("NaN")), ("amount", Decimal("10000000000000")), ("amount", 10),
+    ("payment_date", "08122026"), ("our_number", "x" * 21),
+])
+def test_invalid_ipva_diagnoses_field_without_partial_content(remittance, ipva, field, value):
+    invalid = replace(ipva, payer_reference="ipva-invalido", **{field: value})
+    assert_error(replace(remittance, payments=(ipva, invalid)), field, invalid.payer_reference)
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "darf", "darf_simples", "darj", "gps", "gare_sp"])
+@pytest.mark.parametrize("ipva_first", [True, False])
+def test_ipva_requires_exclusive_batch(remittance, ipva, request, other_kind, ipva_first):
+    other = remittance.payments[0] if other_kind == "account" else request.getfixturevalue(other_kind)
+    payments = (ipva, other) if ipva_first else (other, ipva)
+    result = PagForGenerator().generate(replace(remittance, payments=payments))
+    assert result.content is None
+    (error,) = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", ipva.payer_reference)
+    assert "IPVA" in error.message
