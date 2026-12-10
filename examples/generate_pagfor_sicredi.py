@@ -1,20 +1,36 @@
-"""Gera uma remessa Sicredi de crédito em conta com dados fictícios."""
+"""Gera uma remessa Sicredi de crédito em conta, boleto ou cobrança Pix dinâmica com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance, SicrediPagForGenerator
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
+    PaymentRemittance, SicrediPagForGenerator,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
+    modes.add_argument("--pix", action="store_true", help="Gera uma cobrança Pix por QR dinâmico.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicredi.rem"))
     args = parser.parse_args()
     company = Company("Cooperada Exemplo", "12345678000195", BankAccount("748", "1234", " ", "5378", "6"), "0142")
-    beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("748", "4321", " ", "321", "5"))
-    payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
+    if args.boleto or args.pix:
+        payment = BoletoPayment(
+            barcode="" if args.pix else "0019" + "0" * 40, beneficiary_name="Fornecedor Exemplo",
+            due_date=date(2026, 12, 15), title_amount=Decimal("19.95"), discount=Decimal("0"),
+            addition=Decimal("0"), payment_date=date(2026, 12, 15), payment_amount=Decimal("19.95"),
+            payer_reference="NF-100", our_number="", payer=IdentifiedParty(company.name, company.tax_id),
+            beneficiary=IdentifiedParty("Fornecedor Exemplo", "01234567890"),
+            pix_key="pix.exemplo.com.br/cob/NF100" if args.pix else None,
+        )
+    else:
+        beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("748", "4321", " ", "321", "5"))
+        payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
     result = SicrediPagForGenerator().generate(remittance)
     if result.content is None:

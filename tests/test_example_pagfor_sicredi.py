@@ -6,8 +6,11 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("args,filename", [([], "pagamentos_sicredi.rem"), (["exemplo.rem"], "exemplo.rem")])
-def test_sicredi_example_writes_remittance(tmp_path, args, filename):
+@pytest.mark.parametrize("args,filename,service_form", [
+    ([], "pagamentos_sicredi.rem", b"2001"), (["exemplo.rem"], "exemplo.rem", b"2001"),
+    (["--boleto", "titulo.rem"], "titulo.rem", b"0331"), (["--pix", "qr.rem"], "qr.rem", b"0347"),
+])
+def test_sicredi_example_writes_remittance(tmp_path, args, filename, service_form):
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_sicredi.py"), *args], cwd=tmp_path,
@@ -18,6 +21,10 @@ def test_sicredi_example_writes_remittance(tmp_path, args, filename):
     assert end == b""
     assert [len(line) for line in records] == [240] * 6
     assert records[0][163:166] == b"082"
-    assert records[1][:17] == b"74800011C2001042 "
-    assert records[2][8:14] == b"00001A"
-    assert records[3][8:14] == b"00002B"
+    assert records[1][:17] == b"74800011C" + service_form + b"042 "
+    if service_form == b"2001":
+        assert records[2][8:14] == b"00001A"
+        assert records[3][8:14] == b"00002B"
+    else:
+        assert records[2][8:17] == b"00001J000"
+        assert records[3][8:19] == b"00002J 0152"

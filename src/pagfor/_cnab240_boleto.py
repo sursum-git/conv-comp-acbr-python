@@ -78,13 +78,13 @@ def _account_or_boleto_details(payments, account_segments, boleto_segments):
         sequence = len(details) + 1
         reference = None
         try:
-            if isinstance(payment, BoletoPayment):
+            if isinstance(payment, BoletoPayment) and boleto_segments is not None:
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
                     raise _InvalidField("payments", "Separe boletos e pagamentos em conta em lotes distintos.")
                 records, form, cents = boleto_segments(payment, sequence)
                 if batch_form is not None and form != batch_form:
-                    raise _InvalidField("barcode", "Separe boletos próprios e de outros bancos em lotes distintos.")
+                    raise _InvalidField("barcode", "Separe as formas de lançamento em lotes distintos.")
             elif isinstance(payment, AccountPayment):
                 reference = payment.reference
                 if not isinstance(first, AccountPayment):
@@ -94,7 +94,7 @@ def _account_or_boleto_details(payments, account_segments, boleto_segments):
                 if payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
             else:
-                raise _InvalidField("payments", "Informe pagamentos em conta ou boletos.")
+                raise _InvalidField("payments", "Informe um tipo de pagamento aceito pelo lote.")
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -108,9 +108,14 @@ def _boleto_segments(
     payment: BoletoPayment, index: int, bank: str, *, other_bank_only: bool = False,
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
     optional_txid: bool = False, payer_reference_formatter=_text, j52_movement: str = "00",
-    j52_sacador_avalista: IdentifiedParty | None = None,
+    j52_sacador_avalista: IdentifiedParty | None = None, qr_blank_barcode: bool = False,
 ) -> tuple[list[str], int]:
-    barcode = _digits(payment.barcode, 44, "barcode", exact=True)
+    if qr_blank_barcode:
+        if payment.barcode not in ("", " " * 44, "0" * 44):
+            raise _InvalidField("barcode", "No QR Pix, informe o código de barras em branco ou com 44 zeros.")
+        barcode = payment.barcode or " " * 44
+    else:
+        barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if other_bank_only and barcode.startswith(bank):
         raise _InvalidField("barcode", "A forma 31 exige um boleto emitido por outro banco.")
     amounts, paid = _j_amounts(payment)

@@ -159,6 +159,15 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 
 Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leiaute histórico. A homologação com a cooperativa está pendente. [Documentação PagFor do Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Manual com o leiaute histórico de DOC](https://www.sicredi.com.br/media/produtos/filer_public/2024/09/12/manual_pagamentos_cnab_240_v34.pdf#page=32)
 
+Para pagar títulos, passe um lote de até 10.000 objetos `BoletoPayment`. O serviço é `03`, com formas `30` (boleto Sicredi), `31` (outro banco) ou `47` (QR Pix dinâmico). Cada cobrança gera um J e um J52. Informe as partes do título em `payer` e `beneficiary`. No boleto convencional, `sacador_avalista` é opcional. A referência do cliente é opcional e aceita até 20 posições. Use `our_number=""` para deixar o número do banco em branco.
+
+Para QR dinâmico informe a URL extraída do QR em `pix_key`, o vencimento, os valores da guia e `barcode=""` ou 44 zeros. O TXID é opcional. Se enviado, deve conter de 26 a 30 caracteres alfanuméricos. Para um identificador maior, omita o TXID e mantenha a URL. O guia orienta pagar QR estático em outro canal. Na homologação, confirme o movimento nas posições 16–17 do J52. O ACBr grava `01` e as tabelas 5.7 e 5.11 do guia indicam `00`. [Guia PagFor Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+
+```shell
+python examples/generate_pagfor_sicredi.py --boleto titulos.rem
+python examples/generate_pagfor_sicredi.py --pix qr.rem
+```
+
 ## PagFor Banrisul
 
 `BanrisulPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `041`. O arquivo e o lote usam a versão `107` do ACBr. Cada `AccountPayment` gera um segmento A com a referência de até 20 caracteres ASCII e um B com o CPF ou CNPJ do favorecido. Informe o convênio numérico de até seis dígitos e use `"0"` para o DV da agência da empresa. O gerador completa o convênio com zeros à esquerda.

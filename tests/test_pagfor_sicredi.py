@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -18,6 +18,95 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SicrediPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment(
+        "7489" + "1" * 40, "Beneficiário", date(2026, 12, 17), Decimal("12.34"), Decimal("0.10"),
+        Decimal("0.01"), date(2026, 12, 16), Decimal("12.25"), "ref-a", "",
+        IdentifiedParty("Pagadora", "12345678000195"), IdentifiedParty("José", "01234567890"),
+    )
+
+
+@pytest.mark.parametrize("issuer,form", [("748", "30"), ("001", "31")])
+def test_sicredi_titles_write_service_03_j_and_j52(remittance, boleto, issuer, form):
+    first = replace(boleto, barcode=issuer + boleto.barcode[3:])
+    second = replace(first, payer_reference="", sacador_avalista=IdentifiedParty("Ával", "12345678901"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    header, batch, j, j52, j2, j52b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(r) == 240 for r in (header, batch, j, j52, j2, j52b, subtotal, trailer))
+    assert header[163:166] == "082"
+    assert batch[:17] == "74800011C03" + form + "042 "
+    assert j[:61] == "7480001300001J000" + first.barcode
+    assert j[61:99] == "BENEFICIARIO".ljust(30) + "17122026"
+    assert j[99:167] == "00000000000123400000000000001000000000000000116122026000000000001225"
+    assert j[167:] == "0" * 15 + "REF-A".ljust(20) + " " * 20 + "09" + " " * 16
+    assert j52 == ("7480001300002J 0152" + "2012345678000195" + "PAGADORA".ljust(40) +
+                   "1000001234567890" + "JOSE".ljust(40) + "0" * 16 + " " * 93)
+    assert j2[8:14] == "00003J" and j2[182:202] == " " * 20
+    assert j52b[8:19] == "00004J 0152"
+    assert j52b[131:] == "1000012345678901" + "AVAL".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000002450"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("barcode,wire,txid", [
+    ("", " " * 44, None), ("0" * 44, "0" * 44, "abc123ABC12345678901234567"),
+])
+def test_sicredi_dynamic_qr(remittance, boleto, barcode, wire, txid):
+    location = "pix.exemplo.com.br/qr/Ref123"
+    qr = replace(boleto, barcode=barcode, pix_key=location, pix_txid=txid)
+    result = generate(replace(remittance, payments=(qr,)))
+    assert result.errors == ()
+    _, batch, j, j52, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "74800011C0347042 "
+    assert j[17:61] == wire
+    assert j[99:114] == "000000000001234"
+    assert j52[8:19] == "00002J 0152"
+    assert j52[131:] == location.ljust(79) + (txid or "").ljust(30)
+    assert subtotal[17:41] == "000004000000000000001225"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "0019" + "2" * 40}, "barcode"),
+    ({"barcode": "7480" + "2" * 40}, "barcode"),
+    ({"barcode": "", "pix_key": "contato@exemplo.com.br"}, "pix_key"),
+    ({"barcode": "", "pix_txid": "ABC"}, "pix_key"),
+    ({"barcode": "", "pix_key": "invalid"}, "pix_key"),
+    ({"pix_key": "pix.exemplo.br/cob/1"}, "barcode"),
+    ({"barcode": "", "pix_key": "pix.exemplo.br/cob/1", "pix_txid": "X" * 31}, "pix_txid"),
+    ({"barcode": "", "pix_key": "pix.exemplo.br/cob/1", "pix_txid": "abc"}, "pix_txid"),
+    ({"barcode": "", "pix_key": "pix.exemplo.br/cob/1", "pix_txid": "?" * 26}, "pix_txid"),
+    ({"barcode": "", "pix_key": "pix.exemplo.br/cob/1", "sacador_avalista": IdentifiedParty("Aval", "01234567890")}, "sacador_avalista"),
+    ({"sacador_avalista": IdentifiedParty("Aval", "12")}, "sacador_avalista.tax_id"),
+    ({"our_number": "123"}, "our_number"),
+])
+def test_sicredi_invalid_title_is_atomic(remittance, boleto, changes, field):
+    invalid = replace(boleto, payer_reference="ref-b", **changes)
+    first = replace(boleto, barcode="", pix_key="pix.exemplo.br/cob/2") if "pix_key" in changes else boleto
+    result = generate(replace(remittance, payments=(first, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "ref-b")
+
+
+def test_sicredi_titles_and_account_cannot_mix(remittance, boleto):
+    account, = remittance.payments
+    for payments, reference in [((account, boleto), "ref-a"), ((boleto, account), account.reference)]:
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == ("payments", reference)
+
+
+def test_sicredi_title_limit(remittance, boleto):
+    result = generate(replace(remittance, payments=(boleto,) * 10001))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
 
 
 def test_sicredi_cnab240_two_payments(remittance):

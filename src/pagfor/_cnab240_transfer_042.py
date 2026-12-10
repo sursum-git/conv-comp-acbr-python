@@ -1,14 +1,17 @@
-"""Gerador compartilhado de lotes de transferência A+B no leiaute 042."""
+"""Gerador compartilhado de lotes com leiaute 042."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from ._cnab240_boleto import _account_or_boleto_details
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,6 +20,7 @@ class _TransferBatch042:
     bank_name: str
     file_layout: str
     reject_same_holder_ted: bool = False
+    boleto_segments: Callable[[BoletoPayment, int], tuple[list[str], str, int]] | None = None
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
@@ -93,7 +97,10 @@ class _TransferBatch042:
             raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
         payments = remittance.payments
         if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-            raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
+            raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
+        boleto_batch = self.boleto_segments is not None and isinstance(payments[0], BoletoPayment)
+        if boleto_batch and len(payments) > 10000:
+            raise _InvalidField("payments", "O lote de cobranças admite até 10000 pagamentos.")
 
         company_fields = self._company_fields(remittance.company)
         header = _record(
@@ -101,25 +108,12 @@ class _TransferBatch042:
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
             f"{remittance.sequence:06d}", self.file_layout, "01600", " " * 69,
         )
-        details = []
-        batch_form = None
-        total = 0
-        for payment in payments:
-            if not isinstance(payment, AccountPayment):
-                raise _InvalidField("payments", f"O lote {self.bank_name} aceita somente pagamentos em conta.")
-            try:
-                a, b, form, cents = self._segments(payment, len(details) + 1, remittance.company.tax_id)
-                if batch_form is not None and batch_form != form:
-                    raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
-            except _InvalidField as error:
-                error.reference = payment.reference
-                raise
-            batch_form = form
-            details.extend((a, b))
-            total += cents
+        details, batch_form, total = _account_or_boleto_details(
+            payments, partial(self._segments, company_tax_id=remittance.company.tax_id), self.boleto_segments,
+        )
 
         batch = _record(
-            self.bank_code, "00011C20", batch_form, "042 ", company_fields,
+            self.bank_code, "00011C", "03" if boleto_batch else "20", batch_form, "042 ", company_fields,
             " " * 70, "00000", " " * 35, "00000000", " " * 20,
         )
         return _finish_transfer_file(self.bank_code, header, batch, details, total)
