@@ -33,6 +33,8 @@ _LAYOUTS = {
 
 def _detail(instruction: ItauScheduleInstruction, sequence: int, layout: _ScheduleLayout) -> str:
     number = _identifier(instruction.our_number, 15, "our_number")
+    if not number.strip(" 0"):
+        raise _InvalidField("our_number", "Informe o Nosso Número atribuído pelo Itaú no retorno.")
     line = [" "] * 240
     for start, end in layout.numeric_fields:
         line[start - 1:end] = "0" * (end - start + 1)

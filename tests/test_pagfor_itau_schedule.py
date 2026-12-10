@@ -53,6 +53,7 @@ def test_cancel_and_reschedule_have_one_physical_record_each(form, segment, serv
 
 @pytest.mark.parametrize("changes,field", [
     ({"our_number": ""}, "our_number"), ({"our_number": " " * 15}, "our_number"),
+    ({"our_number": "0" * 15}, "our_number"), ({"our_number": " 000 00 "}, "our_number"),
     ({"our_number": "A" * 16}, "our_number"), ({"our_number": "x\ny"}, "our_number"),
     ({"payment_form": "99"}, "payment_form"), ({"payment_form": "21"}, "payment_form"),
     ({"payment_form": "26"}, "payment_form"), ({"action": "517"}, "action"),
