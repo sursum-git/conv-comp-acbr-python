@@ -4,15 +4,7 @@ from decimal import Decimal
 import pytest
 
 from pagfor import parse_bb_concession_return
-
-
-def record(*fields):
-    row = bytearray(b" " * 240)
-    for position, text in fields:
-        value = text.encode("latin-1")
-        row[position - 1:position - 1 + len(value)] = value
-    assert len(row) == 240
-    return bytes(row)
+from pagfor_bb_return_fixtures import contents, record, z
 
 
 def payment(batch=1, sequence=1, movement="000", codes="00", reference="00000000000000000001"):
@@ -21,22 +13,25 @@ def payment(batch=1, sequence=1, movement="000", codes="00", reference="00000000
                   (108, "000000000012345"), (123, reference), (143, "ABC-0000000000000001"), (231, codes))
 
 
-def z(batch=1, sequence=2, codes=""):
-    return record((1, f"001{batch:04d}3{sequence:05d}Z"), (15, "A" * 64),
-                  (79, "P" * 25), (231, codes))
-
-
 def lot(*details, batch=1, codes="", test_mode=False):
     return [record((1, f"001{batch:04d}1C9811003"), (51, "TS" if test_mode else "")),
             *details, record((1, f"001{batch:04d}5"), (18, f"{len(details) + 2:06d}"), (231, codes))]
 
 
-def contents(*batches, stage="PROCESSAMEJ", sep=b"\r\n"):
-    rows = [record((1, "00100000"), (143, "2"), (181, stage))]
-    for batch in batches:
-        rows.extend(batch)
-    rows.append(record((1, "00199999"), (18, f"{len(batches):06d}{len(rows) + 1:06d}")))
-    return sep.join(rows) + sep
+@pytest.mark.parametrize("data,error,message", [
+    ("", TypeError, "Informe o conteúdo do arquivo de retorno em bytes."),
+    (b"001", ValueError, "Linha 1: esperado registro BB de 240 bytes."),
+    (b"", ValueError, "Esperados cabeçalho de retorno do BB e trailer de arquivo."),
+    (contents(stage="INVALID"), ValueError, "Tipo de retorno BB desconhecido nas posições 181–191: 'INVALID    '."),
+    (contents(), ValueError, "Esperado ao menos um lote de arrecadação."),
+    (contents(lot(payment(batch=2), batch=2)), ValueError, "Esperado lote 0001, encontrado '0002'."),
+    (contents(lot(payment())).replace(b"000001000005", b"000001000004"), ValueError,
+     "Quantidade de lotes ou registros divergente no trailer de arquivo."),
+])
+def test_preserves_concession_envelope_errors(data, error, message):
+    with pytest.raises(error) as raised:
+        parse_bb_concession_return(data)
+    assert str(raised.value) == message
 
 
 def test_reads_two_batches_and_associates_optional_z_with_only_the_preceding_payment():

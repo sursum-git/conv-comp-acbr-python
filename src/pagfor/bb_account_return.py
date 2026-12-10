@@ -1,0 +1,117 @@
+"""Retorno BB de pagamentos a fornecedores em conta, segmento A."""
+
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+
+from ._bb_return import _read_batches
+from .bb_concession_return import BBReturnAuthentication, _CONFIRMED, _occurrences, _read_date
+from .models import BankAccount
+
+
+_COMPLEMENTS_AFTER = {"A": ("B", "C", "Z"), "B": ("C", "Z"), "C": ("Z",)}
+
+
+@dataclass(frozen=True, slots=True)
+class BBAccountReturnPayment:
+    sequence: int
+    movement: str
+    clearing_house_code: str
+    bank_account: BankAccount
+    beneficiary_name: str
+    payer_reference: str
+    our_number: str
+    payment_date: date | None
+    payment_amount: Decimal | None
+    currency: str
+    effective_date: date | None
+    effective_amount: Decimal | None
+    occurrences: tuple[str, ...]
+    is_settled: bool
+    registration_type: str | None = None
+    registration_number: str | None = None
+    ispb: str | None = None
+    credited_payment_account: str | None = None
+    authentication: BBReturnAuthentication | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BBAccountReturnBatch:
+    number: int
+    form: str
+    header_occurrences: tuple[str, ...]
+    trailer_occurrences: tuple[str, ...]
+    payments: tuple[BBAccountReturnPayment, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BBAccountReturn:
+    kind: str
+    batches: tuple[BBAccountReturnBatch, ...]
+
+
+def _read_amount(cents: str) -> Decimal | None:
+    return Decimal(f"{cents[:-2]}.{cents[-2:]}") if cents.isascii() and cents.isdigit() else None
+
+
+def _payment(row: str, sequence: int, processing: bool) -> BBAccountReturnPayment:
+    payment_date, effective_date = _read_date(row[93:101]), _read_date(row[154:162])
+    amount, effective = _read_amount(row[119:134]), _read_amount(row[162:177])
+    codes = _occurrences(row)
+    movement, currency = row[14:17], row[101:104]
+    settled = (processing and movement == "000" and currency == "BRL" and bool(codes) and set(codes) <= _CONFIRMED
+               and payment_date is not None and effective_date is not None and effective is not None
+               and effective > 0 and amount == effective)
+    return BBAccountReturnPayment(
+        sequence=sequence, movement=movement, clearing_house_code=row[17:20],
+        bank_account=BankAccount(row[20:23], row[23:28], row[28], row[29:41], row[41], row[42]),
+        beneficiary_name=row[43:73].rstrip(" "), payer_reference=row[73:93].rstrip(" "),
+        our_number=row[134:154].rstrip(" "), payment_date=payment_date, payment_amount=amount, currency=currency,
+        effective_date=effective_date, effective_amount=effective, occurrences=codes, is_settled=settled,
+    )
+
+
+def _complement(payment: BBAccountReturnPayment, segment: str, row: str) -> BBAccountReturnPayment:
+    if segment == "B":
+        return replace(payment, registration_type=row[17].rstrip(" "), registration_number=row[18:32].rstrip(" "),
+                       ispb=row[232:240].rstrip(" "))
+    if segment == "C":
+        return replace(payment, credited_payment_account=row[127:147].rstrip(" "))
+    codes = _occurrences(row)
+    auth = BBReturnAuthentication(row[14:78].rstrip(" "), row[78:103].rstrip(" "), codes)
+    return replace(payment, authentication=auth, is_settled=payment.is_settled and set(codes) <= _CONFIRMED)
+
+
+def _parse_batch(number: int, records: list[str], processing: bool) -> BBAccountReturnBatch:
+    header, trailer = records[0], records[-1]
+    form = header[11:13]
+    if header[7:11] != "1C20" or form not in ("01", "03", "05", "41", "43") or trailer[7] != "5":
+        raise ValueError(f"Lote {number}: esperados cabeçalho de fornecedores em conta e trailer tipo 5.")
+    if trailer[17:23] != f"{len(records):06d}":
+        raise ValueError(f"Lote {number}: quantidade de registros divergente no trailer.")
+    header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
+    may_settle = processing and header[50:52] == "  " and set(header_codes + trailer_codes) <= _CONFIRMED
+    payments = []
+    previous_segment = ""
+    for sequence, row in enumerate(records[1:-1], 1):
+        segment = row[13]
+        blank_sequence = segment in ("B", "C") and row[8:13] == "     "
+        if row[7] != "3" or (not blank_sequence and row[8:13] != f"{sequence:05d}"):
+            raise ValueError(f"Lote {number}: esperado detalhe com sequencial {sequence}.")
+        if segment == "A":
+            payments.append(_payment(row, sequence, may_settle))
+        elif segment in _COMPLEMENTS_AFTER.get(previous_segment, ()):
+            payments[-1] = _complement(payments[-1], segment, row)
+        else:
+            raise ValueError(f"Lote {number}, detalhe {sequence}: esperado A com complementos opcionais B/C/Z em ordem.")
+        previous_segment = segment
+    if not payments:
+        raise ValueError(f"Lote {number}: esperado ao menos um pagamento no segmento A.")
+    return BBAccountReturnBatch(number, form, header_codes, trailer_codes, tuple(payments))
+
+
+def parse_bb_account_return(content: bytes) -> BBAccountReturn:
+    """Lê o arquivo completo de fornecedores em conta. Estruturas incompatíveis geram ValueError."""
+    kind, batches = _read_batches(content, _parse_batch, allow_j_marker=False,
+                                  empty_message="Esperado ao menos um lote de fornecedores em conta.")
+    return BBAccountReturn(kind, batches)

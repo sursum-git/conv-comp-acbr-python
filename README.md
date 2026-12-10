@@ -54,6 +54,21 @@ for lote in retorno.batches:
 
 `kind` identifica a fase pelo cabeçalho, inclusive quando o BB sobrescreve a posição 191 com `J`. Na prévia, `is_settled` é sempre falso. O indicador só confirma uma inclusão (`movement="000"`) no processamento com data de pagamento válida, valor positivo e ocorrências de efetivação `00` ou `03` no O. A identificação de produção exige dois espaços nas posições 51–52 dos cabeçalhos de arquivo e de lote. Qualquer outro indicador permite a leitura, mas bloqueia a baixa automática. Ocorrências adicionais diferentes dessas no O, no lote ou no Z impedem a confirmação automática. Para conciliar uma exclusão, consulte o movimento `999` e a ocorrência `BF` (exclusão efetuada). A leitura mantém os zeros à esquerda nas referências e os códigos de ocorrência em pares. Datas ou valores inválidos na guia retornada ficam como `None`, permitindo consultar o motivo da rejeição. O arquivo deve conter ao menos um lote e cada lote deve conter ao menos um O. Arquivos sem pagamentos geram `ValueError`. Testes usam retornos sintéticos. [Identificação do retorno](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=4) · [Ocorrências do BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=30)
 
+Para conciliar pagamentos em conta de fornecedores, use `parse_bb_account_return` com o arquivo completo. A função lê lotes C/20 nas formas 01, 03, 05, 41 e 43. Cada A traz as referências da empresa e do banco, o favorecido, a conta, a câmara, o movimento e as ocorrências. Os complementos opcionais B, C e Z acrescentam a inscrição e o ISPB, a conta de pagamento creditada e a autenticação, respectivamente. Um arquivo com estrutura incompatível gera `ValueError`. [Manual do BB, páginas 5 e 9–12](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=9)
+
+```python
+from pathlib import Path
+from pagfor import parse_bb_account_return
+
+retorno = parse_bb_account_return(Path("fornecedores.ret").read_bytes())
+for lote in retorno.batches:
+    for pagamento in lote.payments:
+        if pagamento.is_settled:
+            print(pagamento.payer_reference, pagamento.effective_date, pagamento.effective_amount)
+```
+
+`payment_date` e `payment_amount` são os dados agendados. `effective_date` e `effective_amount` vêm das posições 155–177 do A. O leitor só indica liquidação automática no processamento de produção de uma inclusão em reais, com ocorrências de confirmação (00 ou 03), datas válidas e valor efetivado positivo igual ao agendado. Ocorrências divergentes no lote ou no Z também impedem a baixa. Valores, movimentos e ocorrências continuam disponíveis para conciliação manual. A verificação usa arquivos sintéticos e a homologação bancária está pendente. [Segmento A e ocorrências](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=9)
+
 Para incluir dados PIX no J52 de um boleto de outro banco, informe `pix_key` e `pix_txid` juntos no `BoletoPayment`. A chave aceita até 79 caracteres ASCII e o TXID, até 30. Ao omitir os dois campos, a remessa usa o J52 convencional. O escopo PIX se limita à geração da remessa. A integração via API PIX, a geração de QR Code dinâmico e o processamento do arquivo de retorno de Pix estão fora do escopo.
 
 Para gerar uma remessa de DARF comum, use um lote exclusivo de DARFs. Informe o código de receita, o CPF ou CNPJ do contribuinte, o período, a referência, as datas de vencimento e pagamento e os valores de principal, multa e juros no `DarfPayment`. O complemento N2 registra `01` para CNPJ ou `02` para CPF. O gerador soma os três valores no detalhe e acumula o total financeiro no trailer do lote. O trailer do arquivo informa as contagens de lotes e registros.

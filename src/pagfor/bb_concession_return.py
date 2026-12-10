@@ -3,7 +3,8 @@
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
-from itertools import groupby
+
+from ._bb_return import _read_batches
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,16 +44,7 @@ class BBConcessionReturn:
     batches: tuple[BBConcessionReturnBatch, ...]
 
 
-_RETURN_KINDS = ("PREVIA", "PROCESSAMEN", "CONSOLIDADO", "RECUSADO", "ESPORADICO", "INTRADIA")
 _CONFIRMED = {"00", "03"}
-
-
-def _return_kind(field: str) -> str:
-    for kind in _RETURN_KINDS:
-        plain = kind.ljust(11)
-        if field in (plain, plain[:10] + "J"):
-            return kind
-    raise ValueError(f"Tipo de retorno BB desconhecido nas posições 181–191: {field!r}.")
 
 
 def _occurrences(record: str) -> tuple[str, ...]:
@@ -117,28 +109,6 @@ def _parse_batch(number: int, records: list[str], processing: bool) -> BBConcess
 
 def parse_bb_concession_return(content: bytes) -> BBConcessionReturn:
     """Lê um arquivo completo de lotes O/Z. Levanta ValueError se a estrutura for inválida."""
-    if not isinstance(content, bytes):
-        raise TypeError("Informe o conteúdo do arquivo de retorno em bytes.")
-    lines = content.split(b"\n")
-    if lines[-1] == b"":
-        lines.pop()
-    rows = []
-    for line_number, raw in enumerate(lines, 1):
-        line = raw.removesuffix(b"\r")
-        if len(line) != 240 or not line.startswith(b"001") or b"\r" in line:
-            raise ValueError(f"Linha {line_number}: esperado registro BB de 240 bytes.")
-        rows.append(line.decode("latin-1"))
-    if len(rows) < 2 or rows[0][:8] != "00100000" or rows[0][142] != "2" or rows[-1][:8] != "00199999":
-        raise ValueError("Esperados cabeçalho de retorno do BB e trailer de arquivo.")
-    kind = _return_kind(rows[0][180:191])
-    processing = kind == "PROCESSAMEN" and rows[0][50:52] == "  "
-    batches = []
-    for number, (batch, records) in enumerate(groupby(rows[1:-1], key=lambda row: row[3:7]), 1):
-        if batch != f"{number:04d}":
-            raise ValueError(f"Esperado lote {number:04d}, encontrado {batch!r}.")
-        batches.append(_parse_batch(number, list(records), processing))
-    if not batches:
-        raise ValueError("Esperado ao menos um lote de arrecadação.")
-    if rows[-1][17:29] != f"{len(batches):06d}{len(rows):06d}":
-        raise ValueError("Quantidade de lotes ou registros divergente no trailer de arquivo.")
-    return BBConcessionReturn(kind, tuple(batches))
+    kind, batches = _read_batches(content, _parse_batch, allow_j_marker=True,
+                                  empty_message="Esperado ao menos um lote de arrecadação.")
+    return BBConcessionReturn(kind, batches)
