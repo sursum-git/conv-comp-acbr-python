@@ -4,7 +4,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _record, _tax_id, _text, _transfer,
+    _identifier, _record, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
@@ -63,15 +63,21 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
     return line, cents, method
 
 
-def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, index: int) -> tuple[str, int]:
+def _tax_references(payment, movement: str) -> tuple[str, str]:
+    bank_reference = _identifier if movement == "999" else _text
+    return _text(payment.payer_reference, 20, "payer_reference"), bank_reference(payment.our_number, 20, "our_number")
+
+
+def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, index: int,
+                            movement: str) -> tuple[str, int]:
     revenue_code = "6106" if isinstance(payment, DarfSimplesPayment) else payment.revenue_code
     return _federal_tax_segment(
         payment, index, "001", _digits(revenue_code, 6, "revenue_code"),
-        _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"), "0" * 10,
+        *_tax_references(payment, movement), "0" * 10, movement=movement,
     )
 
 
-def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str) -> tuple[str, int]:
+def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str, movement: str) -> tuple[str, int]:
     if payment.receipt_messages != ():
         raise _InvalidField("receipt_messages", "O gerador do Banco do Brasil não oferece mensagens na GARE-SP.")
     revenue_code = _digits(payment.revenue_code, 6, "revenue_code")
@@ -87,8 +93,8 @@ def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str) -> tuple
     if total >= 10**15:
         raise _InvalidField("total", "Total da GARE-SP excede 15 posições em centavos.")
     detail = _record(
-        "00100013", f"{index:05d}", "N000",
-        _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"),
+        "00100013", f"{index:05d}", "N", movement,
+        *_tax_references(payment, movement),
         _text(payment.taxpayer_name, 30, "taxpayer_name"),
         _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
         revenue_code, document_type, document, tax_code, _date_field(payment.due_date, "due_date"),
@@ -99,22 +105,23 @@ def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str) -> tuple
     return detail, total
 
 
-def _bb_darj_segment(payment: DarjPayment, index: int) -> tuple[str, int]:
+def _bb_darj_segment(payment: DarjPayment, index: int, movement: str) -> tuple[str, int]:
     revenue = _digits(payment.revenue_code, 6, "revenue_code")
     registration = _digits(payment.state_registration, 8, "state_registration", exact=True)
     origin = _digits(payment.origin_document, 16, "origin_document")
     period = _digits(payment.period_or_installment, 6, "period_or_installment", exact=True)
     if not "01" <= period[:2] <= "12":
         raise _InvalidField("period_or_installment", "Informe o período MMAAAA com mês de 01 a 12.")
+    payer_reference, our_number = _tax_references(payment, movement)
     return _darj_segment(
-        payment, index, "001", revenue=revenue, payer_reference=_text(payment.payer_reference, 20, "payer_reference"),
-        our_number=_text(payment.our_number, 20, "our_number"), registration=registration, origin=origin,
-        period=period, occurrences="0" * 10,
+        payment, index, "001", revenue=revenue, payer_reference=payer_reference,
+        our_number=our_number, registration=registration, origin=origin,
+        period=period, occurrences="0" * 10, movement=movement,
     )
 
 
 def _vehicle_tax_segment(
-    payment: IpvaPayment | DpvatPayment | LicensingPayment, index: int, form: str,
+    payment: IpvaPayment | DpvatPayment | LicensingPayment, index: int, form: str, movement: str,
 ) -> tuple[str, int]:
     revenue = _digits(payment.revenue_code, 6, "revenue_code")
     document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
@@ -124,8 +131,8 @@ def _vehicle_tax_segment(
         _text(payment.withdrawal_option, 1, "withdrawal_option") if isinstance(payment, LicensingPayment) else ""
     )
     detail = _record(
-        "00100013", f"{index:05d}", "N000",
-        _text(payment.payer_reference, 20, "payer_reference"), _text(payment.our_number, 20, "our_number"),
+        "00100013", f"{index:05d}", "N", movement,
+        *_tax_references(payment, movement),
         _text(payment.taxpayer_name, 30, "taxpayer_name"),
         _date_field(payment.payment_date, "payment_date"), f"{cents:015d}",
         revenue, document_type, document, form, _digits(payment.exercise, 4, "exercise", exact=True),
@@ -139,9 +146,12 @@ def _vehicle_tax_segment(
     return detail, cents
 
 
-def _build(remittance: PaymentRemittance, *, cancel_concessions: bool) -> bytes:
+def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_scheduled: bool) -> bytes:
     if not isinstance(cancel_concessions, bool):
         raise _InvalidField("cancel_concessions", "A opção de exclusão de arrecadações deve ser booleana.")
+    if not isinstance(cancel_scheduled, bool):
+        raise _InvalidField("cancel_scheduled", "A opção de exclusão de agendamentos deve ser booleana.")
+    movement = "999" if cancel_scheduled or cancel_concessions else "000"
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
         raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
     if not isinstance(remittance.generated_at, datetime):
@@ -194,6 +204,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool) -> bytes:
         try:
             if cancel_concessions and not isinstance(payment, ConcessionPayment):
                 raise _InvalidField("payments", "A exclusão de arrecadações exige um lote exclusivo de concessionárias.")
+            if cancel_scheduled and isinstance(payment, AccountPayment):
+                raise _InvalidField("payments", "A exclusão de agendamentos exige um lote de boletos, tributos ou arrecadações.")
             if not isinstance(payment, batch_type):
                 if batch_type is ConcessionPayment or isinstance(payment, ConcessionPayment):
                     raise _InvalidField("payments", "Pagamentos de arrecadação exigem um lote exclusivo.")
@@ -225,22 +237,24 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool) -> bytes:
             if isinstance(payment, BoletoPayment):
                 records, cents = _boleto_segments(
                     payment, len(details) + 1, "001", other_bank_only=True,
-                    occurrence="0" * 10, our_number_formatter=_text,
+                    occurrence="0" * 10, our_number_formatter=_identifier if cancel_scheduled else _text,
+                    movement=movement, j52_movement=movement[1:],
+                    j52_sacador_avalista=payment.sacador_avalista if payment.pix_key is None else None,
                 )
                 details.extend(records)
             elif isinstance(payment, ConcessionPayment):
                 detail, cents = _concession_segment(
-                    payment, index, "001", occurrences="0" * 10, movement="999" if cancel_concessions else "000",
+                    payment, index, "001", occurrences="0" * 10, movement=movement,
                 )
                 details.append(detail)
             elif isinstance(payment, (DarfPayment, DarfSimplesPayment, GpsPayment)):
-                detail, cents = _bb_federal_tax_segment(payment, index)
+                detail, cents = _bb_federal_tax_segment(payment, index, movement)
                 details.append(detail)
             elif isinstance(payment, DarjPayment):
-                detail, cents = _bb_darj_segment(payment, index)
+                detail, cents = _bb_darj_segment(payment, index, movement)
                 details.append(detail)
             elif isinstance(payment, (IpvaPayment, DpvatPayment, LicensingPayment)):
-                detail, cents = _vehicle_tax_segment(payment, index, batch_method)
+                detail, cents = _vehicle_tax_segment(payment, index, batch_method, movement)
                 details.append(detail)
             elif isinstance(payment, GareSpPayment):
                 tax_type = payment.tax_type
@@ -250,7 +264,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool) -> bytes:
                 if batch_method and tax_code != batch_method:
                     raise _InvalidField("payments", "Guias GARE-SP de tributos diferentes exigem lotes distintos.")
                 batch_method = tax_code
-                detail, cents = _gare_sp_segment(payment, index, tax_code)
+                detail, cents = _gare_sp_segment(payment, index, tax_code, movement)
                 details.append(detail)
             else:
                 detail, cents, method = _segment(payment, index)
@@ -279,11 +293,14 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool) -> bytes:
     return "\r\n".join((header, batch_header, *details, batch_trailer, trailer, "")).encode("ascii")
 
 
-def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool = False) -> GenerationResult:
+def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool = False,
+             cancel_scheduled: bool = False) -> GenerationResult:
     try:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
-        return GenerationResult(content=_build(remittance, cancel_concessions=cancel_concessions))
+        return GenerationResult(content=_build(
+            remittance, cancel_concessions=cancel_concessions, cancel_scheduled=cancel_scheduled,
+        ))
     except _InvalidField as error:
         return GenerationResult(errors=(
             Diagnostic("invalid_field", str(error), error.field, error.reference),

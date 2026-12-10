@@ -63,6 +63,7 @@ def _darf_complement(payment: DarfPayment | DarfSimplesPayment) -> tuple[str, in
 def _federal_tax_segment(
     payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int, bank: str,
     revenue: str, payer_reference: str, our_number: str, occurrences: str, *, allow_thirteenth_salary: bool = False,
+    movement: str = "000",
 ) -> tuple[str, int]:
     if isinstance(payment, GpsPayment):
         complement, total = _gps_complement(payment, allow_thirteenth_salary)
@@ -70,6 +71,6 @@ def _federal_tax_segment(
     else:
         complement, total = _darf_complement(payment)
         name = _text(payment.taxpayer_name, 30, "taxpayer_name")
-    return _record(bank, "00013", f"{sequence:05d}", "N000", payer_reference, our_number, name,
+    return _record(bank, "00013", f"{sequence:05d}", "N", movement, payer_reference, our_number, name,
                    _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
                    revenue, complement, occurrences), total

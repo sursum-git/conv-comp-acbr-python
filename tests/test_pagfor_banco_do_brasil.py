@@ -94,6 +94,82 @@ def test_cancel_concessions_requires_explicit_boolean(remittance, concession, in
     assert result.errors[0].field == "cancel_concessions"
 
 
+@pytest.mark.parametrize("with_pix", [False, True])
+def test_cancel_scheduled_bb_boleto_and_j52_preserve_original_fields(remittance, boleto, with_pix):
+    boleto = replace(boleto, our_number="00000000000000000001")
+    if with_pix:
+        boleto = replace(boleto, pix_key="destino@example.com", pix_txid="R123")
+    batch = replace(remittance, payments=(boleto, boleto))
+    normal = PagForGenerator().generate(batch).content.decode().splitlines()
+    result = PagForGenerator().generate(batch, cancel_scheduled=True)
+    assert result.errors == ()
+    rows = result.content.decode().splitlines()
+    assert all(len(line) == 240 for line in rows)
+    assert rows[:2] == normal[:2] and rows[-2:] == normal[-2:]
+    for index in (2, 4):
+        assert rows[index] == normal[index][:14] + "999" + normal[index][17:]
+        assert rows[index][202:222] == boleto.our_number
+        assert rows[index + 1] == normal[index + 1][:14] + " 99" + normal[index + 1][17:]
+        assert rows[index + 1][13:19] == "J 9952"
+
+
+@pytest.mark.parametrize("fixture", ["gps", "darf", "darf_simples", "gare_sp", "ipva", "dpvat", "licensing", "darj"])
+def test_cancel_scheduled_bb_all_tax_segments(remittance, request, fixture):
+    payment = replace(request.getfixturevalue(fixture), our_number="00000000000000000001")
+    batch = replace(remittance, payments=(payment, payment))
+    normal = PagForGenerator().generate(batch).content.decode().splitlines()
+    result = PagForGenerator().generate(batch, cancel_scheduled=True)
+    assert result.errors == ()
+    rows = result.content.decode().splitlines()
+    assert rows[:2] == normal[:2] and rows[-2:] == normal[-2:]
+    for index in (2, 3):
+        assert len(rows[index]) == 240
+        assert rows[index] == normal[index][:14] + "999" + normal[index][17:]
+        assert rows[index][37:57] == payment.our_number
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_bb_conventional_boleto_preserves_guarantor_in_j52(remittance, boleto, cancel):
+    item = replace(boleto, sacador_avalista=IdentifiedParty("Empresa avalista", "12345678000195"))
+    result = PagForGenerator().generate(replace(remittance, payments=(item,)), cancel_scheduled=cancel)
+    assert result.errors == ()
+    j52 = result.content.splitlines()[3]
+    assert j52[131:187] == b"2012345678000195" + b"EMPRESA AVALISTA".ljust(40)
+
+
+@pytest.mark.parametrize("fixture,offset", [("boleto", 202), ("gps", 37), ("gare_sp", 37), ("ipva", 37), ("darj", 37)])
+def test_bb_cancellation_preserves_bank_assigned_reference_and_validates_every_item(remittance, request, fixture, offset):
+    item = replace(request.getfixturevalue(fixture), our_number="00Ab-123xy")
+    result = PagForGenerator().generate(replace(remittance, payments=(item,)), cancel_scheduled=True)
+    assert result.errors == ()
+    assert result.content.splitlines()[2][offset:offset + 20] == b"00Ab-123xy".ljust(20)
+    second = replace(item, our_number="", payer_reference="sem-numero")
+    invalid = PagForGenerator().generate(replace(remittance, payments=(item, second)), cancel_scheduled=True)
+    assert invalid.content is None
+    assert (invalid.errors[0].field, invalid.errors[0].reference) == ("our_number", "sem-numero")
+
+
+def test_cancel_scheduled_bb_rejects_account_or_mixed_operations(remittance, boleto, gps):
+    for items in (remittance.payments, (boleto, gps), (gps, boleto)):
+        result = PagForGenerator().generate(replace(remittance, payments=items), cancel_scheduled=True)
+        assert result.content is None and result.errors[0].field == "payments"
+
+
+def test_cancel_scheduled_bb_keeps_concession_compatibility(remittance, concession, boleto):
+    batch = replace(remittance, payments=(concession,))
+    original = PagForGenerator().generate(batch, cancel_concessions=True)
+    assert PagForGenerator().generate(batch, cancel_scheduled=True) == original
+    assert PagForGenerator().generate(batch, cancel_concessions=True, cancel_scheduled=True) == original
+    limited = PagForGenerator().generate(replace(batch, payments=(boleto,)), cancel_concessions=True)
+    assert limited.content is None and limited.errors[0].field == "payments"
+
+
+@pytest.mark.parametrize("invalid", [1, None, "false"])
+def test_cancel_scheduled_bb_requires_boolean(remittance, boleto, invalid):
+    result = PagForGenerator().generate(replace(remittance, payments=(boleto,)), cancel_scheduled=invalid)
+    assert result.content is None and result.errors[0].field == "cancel_scheduled"
+
+
 def test_concession_cancellation_example(tmp_path, monkeypatch):
     example = Path(__file__).resolve().parents[1] / "examples" / "generate_pagfor_banco_do_brasil.py"
     output = tmp_path / "exclusao.rem"

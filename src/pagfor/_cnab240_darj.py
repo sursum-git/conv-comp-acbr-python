@@ -6,7 +6,7 @@ from .models import DarjPayment
 
 def _darj_segment(
     payment: DarjPayment, sequence: int, bank: str, *, revenue: str, payer_reference: str,
-    our_number: str, registration: str, origin: str, period: str, occurrences: str,
+    our_number: str, registration: str, origin: str, period: str, occurrences: str, movement: str = "000",
 ) -> tuple[str, int]:
     document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
     document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
@@ -18,7 +18,7 @@ def _darj_segment(
     if total >= 10**15:
         raise _InvalidField("total", "Total do DARJ excede 15 posições em centavos.")
     return _record(
-        bank, "00013", f"{sequence:05d}", "N000", payer_reference, our_number,
+        bank, "00013", f"{sequence:05d}", "N", movement, payer_reference, our_number,
         _text(payment.taxpayer_name, 30, "taxpayer_name"),
         _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
         revenue, document_type, document, registration, origin,
