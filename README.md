@@ -62,6 +62,10 @@ Para boletos, use `BoletoPayment` em um lote do serviço `20`, versão `040`. O 
 
 Para um pagamento de boleto por QR Code, informe em `pix_key` a chave estática ou a URL da cobrança dinâmica (até 79 posições). Informe `pix_txid` na cobrança dinâmica (até 30 posições). O TXID é opcional no QR estático. O gerador usa a forma `47`, identifica o arquivo com `PIX` e grava os dados do QR nas posições 132–240 do J52. Envie essa modalidade em arquivo próprio. [Manual Multipag Bradesco, páginas 24–27 e campo G102](https://wspf.banco.bradesco/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=24)
 
+A URL dinâmica deve identificar o domínio do PSP e o caminho da cobrança, como `pix.example.com/cob/123`. O adaptador aceita também o prefixo `https://`. A validação verifica a estrutura do endereço localmente.
+
+Confirme com o banco as posições 223–224 do cabeçalho de lote na homologação do convênio. O adaptador segue o ACBr e grava espaços para boletos e `01` para Pix. A tabela de títulos do manual reserva as posições 223–230 para espaços, enquanto a orientação do banco para a ocorrência AB indica `01`. [Manual Multipag, p. 24](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=24) · [Tabela de ocorrências, p. 3](https://assets.bradesco/content/dam/portal-bradesco/assets/pessoajuridica/pdf/multipag-tabela-de-ocorrencias-com-pix.pdf#page=3)
+
 ```bash
 python examples/generate_pagfor_bradesco.py --boleto boletos_bradesco.rem
 python examples/generate_pagfor_bradesco.py --pix pix_bradesco.rem

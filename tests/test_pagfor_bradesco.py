@@ -159,7 +159,7 @@ def test_boleto_writes_j_and_j52_with_bradesco_headers_and_totals(remittance, bo
 @pytest.mark.parametrize("key,txid", [
     ("chave@example.com", None), ("loja/setor@example.com", None), ("+5511999999999", None),
     ("01234567890", None), ("123e4567-e89b-12d3-a456-426655440000", None),
-    ("pix.example.com/cob/123", "TxId45"),
+    ("pix.example.com/cob/123", "TxId45"), ("https://pix.example.com/cob/123", "TxId45"),
 ])
 def test_qr_has_pix_header_and_j52_pix(remittance, boleto, key, txid):
     pix = replace(boleto, pix_key=key, pix_txid=txid)
@@ -175,7 +175,7 @@ def test_qr_has_pix_header_and_j52_pix(remittance, boleto, key, txid):
 @pytest.mark.parametrize("invalid,field", [
     ({"pix_txid": "SEMCHAVE"}, "pix_key"), ({"pix_key": "k" * 80}, "pix_key"),
     ({"pix_key": "pix.example.com/cobranca"}, "pix_txid"),
-    ({"pix_key": "pix.example.com"}, "pix_txid"),
+    ({"pix_key": "pix.example.com"}, "pix_key"),
     ({"pix_key": "k@example.com", "pix_txid": "A" * 31}, "pix_txid"),
     ({"pix_key": "k@example.com", "sacador_avalista": IdentifiedParty("Terceiro", "12345678901")}, "sacador_avalista"),
     ({"barcode": "2370" + "0" * 40}, "barcode"), ({"barcode": "3419" + "1" * 40}, "barcode"),
@@ -197,3 +197,17 @@ def test_mixed_account_boleto_is_atomic(remittance, boleto, boleto_first):
     assert (result.errors[0].field, result.errors[0].reference) == (
         "payments", account.reference if boleto_first else boleto.payer_reference,
     )
+
+
+@pytest.mark.parametrize("invalid_key", [
+    "https://", "@", "texto arbitrario", "texto", "pix.example.com", "pix.example.com/",
+    "pix.example.com/cob/1 2", "http://pix.example.com/abc", "https:///abc",
+    "pix..example.com/p", "usuario@pix.example.com/cob/abc",
+    "chave@.com", "pix.example.com/cob\\xyz",
+])
+def test_invalid_pix_address_rejects_entire_qr_batch(remittance, boleto, invalid_key):
+    first = replace(boleto, pix_key="chave@example.com", pix_txid="ref1")
+    second = replace(first, payer_reference="ref2", pix_key=invalid_key, pix_txid="ref2")
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("pix_key", "ref2")
