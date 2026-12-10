@@ -306,6 +306,20 @@ O complemento tributário B segue pendente. Para DARF de pessoa física, o ACBr 
 
 Use `test_mode=False` e confirme o procedimento de homologação do seu convênio. Quando o convênio usa o sequencial para teste, o banco trata as sequências de 1 a 10 como teste e as seguintes como produção. A homologação Santander está pendente. [Manual de pagamento a fornecedores Santander, notas G009 e G010](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-de-arquivos-1/17-10-26_171722_258-37-pagamento%2Ba%2Bfornecedores%2Blayout%2Bcnab%2B240%2B-%2Bv10.pdf)
 
+**Retorno em conta.** `parse_santander_account_return(content, production=False)` lê os bytes de um retorno Santander `060`, com lotes de fornecedores `C/20`, versão `031` e formas `01`, `03`, `05` e `45`. O A expõe as referências da empresa e do banco, ambas com até 20 caracteres, além das datas e dos valores previstos e efetivos. Se presentes, B preserva os dados do favorecido e Z expõe a autenticação de 64 caracteres e o protocolo de 25. O leitor vincula os complementos ao A anterior na sequência física do lote. [Manual Santander v11.7, seções 3.1 e 3.2](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=8)
+
+```python
+from pathlib import Path
+from pagfor import parse_santander_account_return
+
+retorno = parse_santander_account_return(Path("pagamentos.ret").read_bytes(), production=True)
+for lote in retorno.batches:
+    for pagamento in lote.payments:
+        print(pagamento.our_number, pagamento.effective_amount, pagamento.is_settled)
+```
+
+Informe `production=True` somente quando a origem confirmar um retorno de produção. A baixa das formas `01/03/05` exige inclusão liberada, ocorrência `00`, convênio identificado, referências preenchidas, Nosso Número distinto no lote, datas e valores compatíveis e total do lote conferido. TED também exige a identificação do favorecido no B. Pix da forma `45` fica para conferência, assim como estornos, exclusões e divergências. O sequencial do retorno identifica o arquivo e não substitui a confirmação da origem. O leitor rejeita lotes de outras famílias e os complementos fora de ordem. [Notas G004, G010–G012 e seção 5](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=41)
+
 Para boletos, passe `BoletoPayment` com o código de barras em reais de 44 dígitos, `payer_reference` de até 20 caracteres e `our_number=""`. As formas `30` (Santander) e `31` (outros bancos) usam lote `030`, com J e J52 para cada boleto. O J52 aceita `sacador_avalista` opcional. As partes usam CPF ou CNPJ numérico.
 
 Para transferir por chave Pix Santander, passe objetos `PixTransferPayment` com `Beneficiary` informando nome, CPF/CNPJ e conta de crédito. O adaptador gera os segmentos A/B com serviço `20`, forma `45`, câmara `009` e lote `031`. A tabela de A identifica o banco do favorecido como obrigatório. Esta implementação cobre a transferência com dados de conta corrente ou poupança em A. Contas de pagamento exigem o segmento C. A geração com apenas a chave e o documento depende de confirmação do banco sobre como preencher A. [Manual Santander v11.7, pp. 14–16 e nota G003](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=15)

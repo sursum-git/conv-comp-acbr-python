@@ -32,6 +32,10 @@ from .itau_account_return import (
 )
 from .safra import SafraPagForGenerator
 from .santander import SantanderPagForGenerator
+from .santander_account_return import (
+    SantanderAccountReturn, SantanderAccountReturnBatch, SantanderAccountReturnPayment,
+    SantanderReturnAuthentication, parse_santander_account_return,
+)
 from .sicoob import SicoobPagForGenerator
 from .sicredi import SicrediPagForGenerator
 from .models import (
@@ -118,7 +122,12 @@ __all__ = [
     "PaymentRemittance",
     "PixTransferPayment",
     "SafraPagForGenerator",
+    "SantanderAccountReturn",
+    "SantanderAccountReturnBatch",
+    "SantanderAccountReturnPayment",
     "SantanderPagForGenerator",
+    "SantanderReturnAuthentication",
+    "parse_santander_account_return",
     "SicoobPagForGenerator",
     "SicrediPagForGenerator",
     "UnicredCooperativaPagForGenerator",
