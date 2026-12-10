@@ -8,8 +8,8 @@ from typing import Generic, TypeVar
 
 from ._bb_return import _read_batches
 from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES
-from .bb_account_return import _read_amount
-from .bb_concession_return import BBReturnAuthentication, _CONFIRMED, _occurrences, _read_date
+from ._cnab240_return import _occurrences, _read_amount, _read_date
+from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
 
 
 @dataclass(frozen=True, slots=True)

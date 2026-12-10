@@ -183,6 +183,22 @@ Use `clearing_house_code="000"` nas três modalidades e uma única modalidade po
 
 O campo de convênio fica em branco e as posições de sequência do arquivo recebem zeros. O modelo aceita `agreement_code=""` e uma `sequence` de 1 a 999999 para controle local. Use `test_mode=False` e selecione o ambiente de teste no canal de transmissão Itaú. O manual público consultado indica `080` no cabeçalho de arquivo. Confirme com o banco a aceitação da versão ACBr `081` para o convênio antes de transmitir em produção. [Manual SISPAG Itaú, seções 3 a 5](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf)
 
+**Retorno de pagamentos em conta.** `parse_itau_account_return` recebe os bytes do arquivo SISPAG e lê lotes de fornecedores C/20, versão 040, com crédito interno (01, 05 e 06), DOC histórico (03 e 07) ou TED (41 e 43). O ambiente é escolhido no canal de transmissão. A leitura padrão serve para conferência. Informe `production=True` quando a integração tiver recebido o arquivo pelo canal de produção. [Manual SISPAG, implantação](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=63)
+
+```python
+from pathlib import Path
+from pagfor import parse_itau_account_return
+
+retorno = parse_itau_account_return(Path("producao/fornecedores.ret").read_bytes(), production=True)
+for lote in retorno.batches:
+    for pagamento in lote.payments:
+        print(lote.company_tax_id, pagamento.payer_reference, pagamento.our_number, pagamento.occurrences)
+        if pagamento.is_settled:
+            print(pagamento.effective_date, pagamento.effective_amount)
+```
+
+O A preserva as datas e valores previstos e efetivos, os 20 caracteres do campo de conta e as referências da empresa e do banco. Os complementos B, C e Z repetem o número do A. Um B pode acompanhar várias faturas C. O Z traz a autenticação e ambas as referências. `BD` indica agendamento e `CE`, cancelamento. A baixa exige versão 080, ocorrência de efetivação `00`, inclusão, origem e destino identificados, valores positivos e coincidentes, datas válidas e total do lote compatível. Havendo Z, as referências devem coincidir com o A. Faturas com retenções ou acréscimos, TED especial de câmara 888 e retornos na versão 081 ficam para conciliação manual. A leitura rejeita estrutura inválida, sequências divergentes e lotes de modalidades fora dessas sete formas. Os testes usam arquivos sintéticos. A homologação no convênio está pendente. [Segmentos A e B](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=15) · [Segmento C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=19) · [Segmento Z](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=23) · [Ocorrências](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=47)
+
 Para boletos, informe `BoletoPayment` com código de barras de 44 dígitos em reais, pagador, beneficiário e, se aplicável, `sacador_avalista`. A forma é `30` para títulos Itaú e `31` para outros bancos. Para QR Pix (forma `47`), use o mesmo modelo com `barcode=""` e informe em `pix_key` a chave estática ou o domínio e caminho da cobrança dinâmica, sem o prefixo `https://`. O J recebe o código de barras zerado. O J52 reserva 77 posições para chave/URL e 32 para `pix_txid`, opcional.
 
 Como chave estática, o perfil SISPAG aceita CPF de 11 dígitos, CNPJ de 14 dígitos, chave aleatória em formato UUID, e-mail com domínio completo ou celular com `+`, dois dígitos de país, dois de DDD e nove de número, como `+5511991234567`.

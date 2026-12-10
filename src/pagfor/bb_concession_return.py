@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from ._bb_return import _read_batches
+from ._cnab240_return import _occurrences, _read_amount, _read_date
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,27 +48,9 @@ class BBConcessionReturn:
 _CONFIRMED = {"00", "03"}
 
 
-def _occurrences(record: str) -> tuple[str, ...]:
-    fields = (record[pos:pos + 2] for pos in range(230, 240, 2))
-    codes = tuple(code for code in fields if code != "  ")
-    if any(not code.isascii() or not code.isalnum() for code in codes):
-        raise ValueError("Ocorrência inválida nas posições 231–240.")
-    return codes
-
-
-def _read_date(field: str) -> date | None:
-    if field.isascii() and field.isdigit():
-        try:
-            return date(int(field[4:]), int(field[2:4]), int(field[:2]))
-        except ValueError:
-            pass
-    return None
-
-
 def _payment(row: str, sequence: int, may_settle: bool, codes: tuple[str, ...]) -> BBConcessionReturnPayment:
     movement = row[14:17]
-    cents = row[107:122]
-    amount = Decimal(f"{cents[:-2]}.{cents[-2:]}") if cents.isascii() and cents.isdigit() else None
+    amount = _read_amount(row[107:122])
     payment_date = _read_date(row[99:107])
     settled = (may_settle and movement == "000" and bool(codes) and set(codes) <= _CONFIRMED
                and payment_date is not None and amount is not None and amount > 0)

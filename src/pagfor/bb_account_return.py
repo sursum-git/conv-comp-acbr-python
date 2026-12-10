@@ -5,7 +5,8 @@ from datetime import date
 from decimal import Decimal
 
 from ._bb_return import _read_batches
-from .bb_concession_return import BBReturnAuthentication, _CONFIRMED, _occurrences, _read_date
+from ._cnab240_return import _occurrences, _read_amount, _read_date
+from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
 from .models import BankAccount
 
 
@@ -48,10 +49,6 @@ class BBAccountReturnBatch:
 class BBAccountReturn:
     kind: str
     batches: tuple[BBAccountReturnBatch, ...]
-
-
-def _read_amount(cents: str) -> Decimal | None:
-    return Decimal(f"{cents[:-2]}.{cents[-2:]}") if cents.isascii() and cents.isdigit() else None
 
 
 def _payment(row: str, sequence: int, processing: bool) -> BBAccountReturnPayment:

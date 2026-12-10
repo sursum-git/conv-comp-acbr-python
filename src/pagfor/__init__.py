@@ -19,6 +19,10 @@ from .generator import PagForGenerator
 from .hsbc import HsbcPagForGenerator
 from .inter import InterPagForGenerator
 from .itau import ItauPagForGenerator
+from .itau_account_return import (
+    ItauAccountReturn, ItauAccountReturnBatch, ItauAccountReturnPayment, ItauReturnAuthentication,
+    ItauReturnBeneficiary, ItauReturnInvoice, parse_itau_account_return,
+)
 from .safra import SafraPagForGenerator
 from .santander import SantanderPagForGenerator
 from .sicoob import SicoobPagForGenerator
@@ -85,6 +89,12 @@ __all__ = [
     "InterPagForGenerator",
     "IpvaPayment",
     "ItauPagForGenerator",
+    "ItauAccountReturn",
+    "ItauAccountReturnBatch",
+    "ItauAccountReturnPayment",
+    "ItauReturnAuthentication",
+    "ItauReturnBeneficiary",
+    "ItauReturnInvoice",
     "LicensingPayment",
     "PagForGenerator",
     "PaymentRemittance",
@@ -98,4 +108,5 @@ __all__ = [
     "parse_bb_account_return",
     "parse_bb_boleto_return",
     "parse_bb_tax_return",
+    "parse_itau_account_return",
 ]

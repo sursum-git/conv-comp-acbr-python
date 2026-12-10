@@ -1,0 +1,129 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+from pagfor import parse_itau_account_return
+from pagfor_bb_return_fixtures import record
+
+
+def change(line, position, value):
+    return line[:position - 1] + value.encode() + line[position - 1 + len(value):]
+
+
+def file(*lots, version="080"):
+    header = record((1, "34100000"), (15, version), (18, "212345678000195"),
+                    (53, "01234 000000001234 7"), (143, "211122026"))
+    rows = [header, *(item for lot in lots for item in lot)]
+    rows.append(record((1, "34199999"), (18, f"{len(lots):06d}{len(rows) + 1:06d}")))
+    return b"\r\n".join(rows) + b"\r\n"
+
+
+def lot(*details, number=1, form="01", total=12345, codes=""):
+    header = record((1, f"341{number:04d}1C20{form}040"), (18, "212345678000195"),
+                    (53, "01234 000000001234 7"))
+    return [header, *details, record((1, f"341{number:04d}5"), (18, f"{len(details)+2:06d}{total:018d}"),
+                                     (231, codes))]
+
+
+def a(seq=1, number=1, codes="00", movement="000"):
+    return record((1, f"341{number:04d}3{seq:05d}A{movement}000341"),
+                  (24, "01234 000000012345 0"), (44, "Favorecido com trinta posicoes"), (74, "000Abc"),
+                  (94, "10122026REA"), (120, "000000000012345"), (135, "000BancoNumero1"),
+                  (155, "10122026000000000012345"), (198, "00000712345678000195"), (231, codes))
+
+
+def b(codes=""):
+    return record((1, "3410001300001B"), (18, "212345678000195"), (33, "Rua A"), (128, "Caixa@empresa.com"), (231, codes))
+
+
+def c(ref, cents):
+    return record((1, "3410001300001C"), (15, "0" * 15), (38, "11122026"), (46, f"{cents:015d}" + "0" * 150),
+                  (211, ref))
+
+
+def z():
+    return record((1, "3410001300001Z"), (15, "A" * 64), (79, "000Abc"), (104, "000BancoNumero1"))
+
+
+def test_repeated_logical_sequence_invoices_authentication_and_totals():
+    first = lot(a(), b(), c("NF001", 12000), c("NF002", 345), z(), a(seq=2, codes="BD"), total=24690)
+    second = lot(change(a(number=2), 21, "033"), form="41", number=2)
+    result = parse_itau_account_return(file(first, second), production=True)
+    assert result.file_version == "080" and result.batches[0].number == 1
+    paid, scheduled = result.batches[0].payments
+    assert paid.is_settled and not scheduled.is_settled and scheduled.occurrences == ("BD",)
+    assert paid.beneficiary_name == "Favorecido com trinta posicoes" and paid.beneficiary_bank == "341"
+    assert paid.destination_account == "01234 000000012345 0"
+    assert (paid.payer_reference, paid.our_number, paid.bank_document) == ("000Abc", "000BancoNumero1", "000007")
+    assert paid.payment_date == paid.effective_date == date(2026, 12, 10)
+    assert paid.payment_amount == paid.effective_amount == Decimal("123.45")
+    assert paid.beneficiary_information.email == "Caixa@empresa.com"
+    assert paid.beneficiary_information.occurrences == ()
+    assert [(i.reference, i.nominal_amount) for i in paid.invoices] == [("NF001", Decimal("120")), ("NF002", Decimal("3.45"))]
+    assert paid.authentication.payer_reference == "000Abc" and paid.authentication.code == "A" * 64
+    assert result.batches[1].payments[0].is_settled and result.batches[1].total_amount == Decimal("123.45")
+
+
+@pytest.mark.parametrize("line", [
+    a(codes="BD"), a(codes="CE"), a(codes="03"), a(codes="00RJ"), a(codes=""), a(movement="999"),
+    change(a(), 155, "00000000"), change(a(), 163, "0" * 15), change(a(), 163, "000000000012346"),
+    change(a(), 102, "USD"), change(a(), 135, " " * 15), change(a(), 24, "0" * 20),
+    change(a(), 18, "009"), change(a(), 21, "033"),
+    change(a(), 94, "12122026"), change(a(), 155, "12122026"),
+])
+def test_invalid_evidence_stays_available_without_automatic_settlement(line):
+    item = parse_itau_account_return(file(lot(line)), production=True).batches[0].payments[0]
+    assert not item.is_settled and item.payer_reference == "000Abc"
+
+
+def test_unknown_origin_batch_errors_value_difference_or_divergent_complements_do_not_settle():
+    assert not parse_itau_account_return(file(lot(a()))).batches[0].payments[0].is_settled
+    for group in (lot(a(), total=0), lot(a(), codes="TA"), lot(a(), b("RJ")),
+                  lot(a(), change(z(), 104, "OutroNumero")), lot(a(), change(z(), 15, " " * 64))):
+        payment = parse_itau_account_return(file(group), production=True).batches[0].payments[0]
+        assert not payment.is_settled
+
+
+@pytest.mark.parametrize("details", [
+    (a(), b(), c("NF001", 12344)), (a(), b(), change(c("NF001", 12345), 61, " " * 15)),
+    (a(), change(b(), 19, "00000000000000"), c("NF001", 12345)), (change(a(), 113, "04"),),
+    (change(a(movement="001"), 204, "0" * 14),),
+])
+def test_uncertain_identification_and_unreconciled_invoice_stay_manual(details):
+    p = parse_itau_account_return(file(lot(*details)), production=True).batches[0].payments[0]
+    assert not p.is_settled
+
+
+@pytest.mark.parametrize("form,bank", [("01", "341"), ("05", "341"), ("06", "341"), ("03", "033"),
+                                       ("07", "033"), ("41", "033"), ("43", "033")])
+def test_public_account_forms_and_legacy_version(form, bank):
+    line = change(change(a(), 21, bank), 102, "009")
+    if bank != "341":
+        line = change(line, 42, "X7")
+    group = lot(line, form=form)
+    assert parse_itau_account_return(file(group), production=True).batches[0].payments[0].is_settled
+    assert not parse_itau_account_return(file(group, version="081"), production=True).batches[0].payments[0].is_settled
+
+
+def test_verified_document_movements_require_internal_account():
+    line = change(a(movement="001"), 204, "00001234567890")
+    assert parse_itau_account_return(file(lot(line)), production=True).batches[0].payments[0].is_settled
+    other = lot(change(line, 21, "033"), form="41")
+    assert not parse_itau_account_return(file(other), production=True).batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("content", [
+    file(), file(lot()), file(lot(b())), file(lot(a(), b(), b())), file(lot(a(), c("N", 1))),
+    file(lot(a(), b(), z(), c("N", 1))), file(lot(a(), change(z(), 9, "00002"))), file(lot(a(seq=2))),
+    file(lot(a(), form="45")), file(lot(a(), form="31")), change(file(lot(a())), 143, "1"),
+    file(lot(a()), version="999"), file(lot(a()))[:-8], file(lot(a())[:-1]),
+])
+def test_invalid_file_has_no_partial_results(content):
+    with pytest.raises(ValueError):
+        parse_itau_account_return(content, production=True)
+
+
+def test_production_requires_a_real_boolean():
+    with pytest.raises(TypeError):
+        parse_itau_account_return(file(lot(a())), production="true")
