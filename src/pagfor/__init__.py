@@ -16,6 +16,10 @@ from .bradesco_account_return import (
     BradescoReturnAuthentication, BradescoReturnDebitList, parse_bradesco_account_return,
 )
 from .caixa import CaixaPagForConfig, CaixaPagForGenerator
+from .caixa_account_return import (
+    CaixaAccountReturn, CaixaAccountReturnBatch, CaixaAccountReturnPayment, CaixaReturnAuthentication,
+    parse_caixa_account_return,
+)
 from .cecred import CecredPagForGenerator
 from .cresol import CresolPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
@@ -96,8 +100,13 @@ __all__ = [
     "parse_bradesco_account_return",
     "CaixaPagForConfig",
     "CaixaPagForGenerator",
+    "CaixaAccountReturn",
+    "CaixaAccountReturnBatch",
+    "CaixaAccountReturnPayment",
     "CecredPagForGenerator",
     "Company",
+    "CaixaReturnAuthentication",
+    "parse_caixa_account_return",
     "ConcessionPayment",
     "CresolPagForGenerator",
     "DarfPayment",

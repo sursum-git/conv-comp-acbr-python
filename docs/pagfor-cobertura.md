@@ -36,6 +36,8 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 
 | Banco | A/B | J e J52 | J53 | Pix no J52 | O |
 | --- | --- | --- | --- | --- | --- |
+O retorno Caixa C/20 lê arquivo 080 e lote 041 nas formas 01, 03, 05 e 41. O MO37270 reserva seis posições (74–79) ao documento da empresa e devolve em branco o documento bancário (135–143). O leitor Delphi Caixa herda o genérico, que trata 74–93 como uma só referência e lê 135–154 como Nosso Número, incluindo os campos de parcelamento. Em Z, o protocolo ocupa 79–103, e a descrição Caixa orienta devolver 15–78 e 104–240 em branco. A baixa usa ocorrência 00 e dados efetivos de A, com B identificado. DOC histórico, crítica de agendamento e teste ficam para conferência. [Manual Caixa MO37270, pp. 16–20 e 40](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=16) · [Leitor Caixa Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Caixa.LerTxtRetorno.pas#L45-L100) · [Base Delphi, A](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.LerTxtRetorno.pas#L527-L590) · [Testes do retorno Caixa](../tests/test_pagfor_caixa_account_return.py)
+
 | [001 Banco do Brasil](../tests/test_pagfor_banco_do_brasil.py) | I A inclusão · H A exclusão · P B | I outros bancos, 31 | — | I chave + TXID no boleto 31 | I 98/11, inclusão e exclusão |
 | [033 Santander](../tests/test_pagfor_santander.py) | I, inclui Pix por chave 45 com conta | I | — | I estático/dinâmico, 47 | I 22/11 |
 | [041 Banrisul](../tests/test_pagfor_banrisul.py) | I, inclui Pix por chave 45 | I | — | — | I 22/11 |
