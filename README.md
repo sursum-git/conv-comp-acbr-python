@@ -4,7 +4,9 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 no leiaute do Banco do Brasil, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil e Bradesco, com um único lote por arquivo.
+
+## PagFor Banco do Brasil
 
 | Pagamento | Leiaute |
 | --- | --- |
@@ -46,6 +48,18 @@ Para gerar uma remessa de licenciamento, monte um `PaymentRemittance` com um lot
 
 No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de retirada de uma posição e o novo RENAVAM, nessa ordem. O valor informado vai para o detalhe e compõe o total no trailer do lote. O cálculo do valor e o processamento do arquivo de retorno ficam a cargo da integração.
 
+## PagFor Bradesco
+
+O suporte parcial ao Bradesco Multipag cobre remessas CNAB 240 de crédito em conta, com segmentos A e B por pagamento, leiaute `089` no arquivo e `045` no lote. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e um lote de `AccountPayment` da mesma modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`.
+
+| Modalidade | Dados do `AccountPayment` |
+| --- | --- |
+| Crédito interno | Destino Bradesco (`237`) e `clearing_house_code="000"`. Omita `transfer_method` e `transfer_code`. |
+| TED | Destino em outro banco, `transfer_method="TED"`, `clearing_house_code="018"` e `transfer_code` com cinco dígitos. |
+| DOC | Destino em outro banco, `transfer_method="DOC"`, `clearing_house_code="700"` e `transfer_code` com dois dígitos. |
+
+Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no campo `test_mode`. Combine o procedimento de teste com o Bradesco para o convênio que será usado.
+
 ## Executar os exemplos
 
 Na raiz do repositório, execute os comandos para o seu terminal.
@@ -65,6 +79,7 @@ python examples/pagfor_bb_darj.py
 python examples/pagfor_bb_ipva.py
 python examples/pagfor_bb_dpvat.py
 python examples/pagfor_bb_licenciamento.py
+python examples/generate_pagfor_bradesco.py
 ```
 
 **Bash**
@@ -82,11 +97,12 @@ python examples/pagfor_bb_darj.py
 python examples/pagfor_bb_ipva.py
 python examples/pagfor_bb_dpvat.py
 python examples/pagfor_bb_licenciamento.py
+python examples/generate_pagfor_bradesco.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem` e `pagfor_bb_licenciamento.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem` e `pagamentos_bradesco.rem`, respectivamente, no diretório atual.
 
-Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT ou licenciamento.
+Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento ou Bradesco.
 
 ```text
 python examples/generate_pagfor_darf_banco_do_brasil.py minha_remessa_darf.cnab
@@ -96,12 +112,15 @@ python examples/pagfor_bb_darj.py minha_remessa_darj.rem
 python examples/pagfor_bb_ipva.py minha_remessa_ipva.rem
 python examples/pagfor_bb_dpvat.py minha_remessa_dpvat.rem
 python examples/pagfor_bb_licenciamento.py minha_remessa_licenciamento.rem
+python examples/generate_pagfor_bradesco.py minha_remessa_bradesco.rem
 ```
 
 ## Validação e homologação
 
 A validação da EFD no PVA está pendente. Importe o arquivo gerado em uma base de testes do PVA e confira os registros, a apuração e o inventário antes de considerar o uso fiscal.
 
-As remessas de exemplo são geradas em modo de teste. A homologação bancária está pendente e deve ser feita com o Banco do Brasil para o convênio que será usado em produção. A aceitação de dados PIX no J52 com a forma 31 depende dessa homologação.
+As remessas de exemplo do Banco do Brasil são geradas em modo de teste. A homologação bancária está pendente e deve ser feita com o Banco do Brasil para o convênio que será usado em produção. A aceitação de dados PIX no J52 com a forma 31 depende dessa homologação.
 
 A homologação das remessas de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT e licenciamento com o Banco do Brasil é obrigatória antes do uso em produção.
+
+A homologação da remessa Multipag Bradesco está pendente. Homologue o arquivo e as modalidades com o Bradesco para o convênio antes do uso em produção.
