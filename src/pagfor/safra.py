@@ -5,7 +5,7 @@ from dataclasses import replace
 from ._cnab240 import _digits
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
 from ._cnab240_supplier import _SupplierBatch, _account_fields
-from ._pix import _pix_address_kind
+from ._pix import _pix_address_kind, _static_txid
 from .diagnostics import GenerationResult
 from .models import AccountPayment, BankAccount, BoletoPayment, PaymentRemittance
 
@@ -13,7 +13,8 @@ from .models import AccountPayment, BankAccount, BoletoPayment, PaymentRemittanc
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(payment, sequence, "422", j52_movement="00")
-    _pix_address_kind(payment.pix_key, allow_https=True)
+    if _pix_address_kind(payment.pix_key, allow_https=True) == "static":
+        payment = replace(payment, pix_txid=_static_txid(payment.pix_txid))
     records, cents = _boleto_segments(
         payment, sequence, "422", additional_pix_j52=True, optional_txid=True,
         qr_blank_barcode=True, qr_optional_nominal=True, j52_sacador_avalista=payment.sacador_avalista,

@@ -171,6 +171,32 @@ def test_pix_sequence_limit_accounts_for_both_j52s():
     assert [error.field for error in result.errors] == ["payments"]
 
 
+@pytest.mark.parametrize("txid,expected", [
+    (None, ""), ("", ""), ("***", ""), ("a", "a"), ("Aa123" * 5, "Aa123" * 5),
+])
+def test_static_pix_txid_preserves_identifiers_and_leaves_absence_blank(txid, expected):
+    qr = boleto(barcode="", pix_key="pix@example.com", pix_txid=txid)
+    result = generate(remittance(qr))
+    assert result.errors == ()
+    assert result.content.splitlines()[4][210:240] == expected.encode("ascii").ljust(30)
+
+
+@pytest.mark.parametrize("txid", ["x y", "x" * 26, "é", "a-b", "**", 123])
+def test_invalid_static_txid_discards_previous_valid_pix(txid):
+    qr = boleto(barcode="", pix_key="pix@example.com", pix_txid="Ab1")
+    result = generate(remittance(qr, replace(qr, payer_reference="NF-2", pix_txid=txid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("pix_txid", "NF-2")
+
+
+def test_dynamic_pix_keeps_thirty_position_txid():
+    txid = "Ab123" * 6
+    result = generate(remittance(boleto(barcode="", pix_key="pix.example.com/qr/1", pix_txid=txid)))
+    assert result.errors == ()
+    assert result.content.splitlines()[4][210:240] == txid.encode("ascii")
+
+
 @pytest.mark.parametrize("args,form,count", [([], "01", 6), (["--boleto"], "30", 6), (["--pix"], "47", 7)])
 def test_example_writes_a_safra_remittance(tmp_path, args, form, count):
     root = Path(__file__).resolve().parents[1]

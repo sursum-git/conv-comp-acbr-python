@@ -316,6 +316,8 @@ Para cobranças Pix por QR Code (forma `47`), use `pix_key` para a chave do QR e
 
 O manual FEBRABAN publicado pelo Safra especifica o lote `040` para títulos na página 29. A conversão preserva o lote `000` gravado pelo ACBr. Confirme a versão aceita pelo convênio na homologação de boletos e QR Pix. [Padrão FEBRABAN publicado pelo Safra, páginas 14 e 29–32](https://www.safra.com.br/data/files/88/B0/1D/5B/F40F09108C3282097FFDF9C2/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf)
 
+No QR estático, informe até 25 letras ASCII ou dígitos em `pix_txid`. O gerador preserva maiúsculas e minúsculas. Se o BR Code trouxer o marcador `***`, ou se o TXID for omitido ou vazio, as 30 posições do J52 Pix ficam em branco. No QR dinâmico, o campo CNAB aceita até 30 posições. [Manual de Padrões para Iniciação do Pix, seção 2.6.2](https://www.bcb.gov.br/content/estabilidadefinanceira/pix/Regulamento_Pix/II_ManualdePadroesparaIniciacaodoPix.pdf)
+
 ```text
 python examples/generate_pagfor_safra.py pagamentos_safra.rem
 python examples/generate_pagfor_safra.py boletos_safra.rem --boleto

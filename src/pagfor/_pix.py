@@ -30,3 +30,12 @@ def _pix_address_kind(key: str | None, *, allow_https: bool, static_keys: re.Pat
         if _DYNAMIC_LOCATION.fullmatch(location):
             return "dynamic"
     raise _InvalidField("pix_key", "Informe uma chave Pix ou o endereço da cobrança com domínio e caminho.")
+
+
+def _static_txid(value: str | None) -> str | None:
+    """Normaliza o marcador de ausência do BR Code e valida o identificador estático."""
+    if value in (None, "", "***"):
+        return None
+    if isinstance(value, str) and value.isascii() and value.isalnum() and len(value) <= 25:
+        return value
+    raise _InvalidField("pix_txid", "Informe no QR estático até 25 letras ASCII ou dígitos.")
