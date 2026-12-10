@@ -254,6 +254,8 @@ O gerador reproduz a versão de lote `030` do ACBr para a forma `11`. A seção 
 | TED para fornecedor de outra titularidade | `41` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
 | DOC histórico do ACBr | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
 
+O Pix por chave do Sicoob está pendente. O guia bancário define o lote `045` e campos próprios para a chave. Na forma `45`, o Delphi grava lote `000` e preenche a área da chave com campos de pagamento convencional. [Comparação do guia Sicoob com o escritor Delphi](docs/pagfor-cobertura.md#transferência-pix-por-chave-no-sicoob)
+
 Para boletos em reais, passe um lote de `BoletoPayment` com o código de barras de 44 dígitos. O gerador usa o serviço `20`, o lote `040` e um par J/J52 por boleto. Separe boletos Sicoob (forma `30`) e de outros bancos (forma `31`). O J52 aceita `sacador_avalista=IdentifiedParty(nome, documento)`. Para omitir a referência do sacado ou o nosso número, informe `""`. Os campos Pix geram diagnóstico porque o escritor Sicoob do ACBr emite o J52 convencional. O capítulo 8 do guia Sicoob reserva as posições 223–230 do cabeçalho de lote para brancos. Para homologação, confira a forma `30`, na qual o ACBr grava `01` nas posições 223–224.
 
 ```bash
