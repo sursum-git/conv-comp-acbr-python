@@ -43,6 +43,7 @@ class CaixaAccountReturnPayment:
     raw_b_complement: str | None
     authentication: CaixaReturnAuthentication | None
     is_settled: bool
+    beneficiary_notice: str = "0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +93,7 @@ def _destination(row: str, form: str) -> bool:
     if not _account(row[23:43], external=bank != "104") or not row[43:73].strip():
         return False
     if form in ("01", "05"):
-        return chamber == "000" and bank == "104" and kind == ("1" if form == "01" else "2")
+        return chamber == "000" and bank == "104" and row[28] != " " and kind == ("1" if form == "01" else "2")
     return form == "41" and chamber == "018" and bank != "104" and _positive(bank) and kind in ("1", "2")
 
 
@@ -118,13 +119,14 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
                and scheduled <= effective <= generated_on and row[150:152] == row[93:95]
                and amount is not None and amount > 0 and amount == paid and _beneficiary_matches(b, scheduled)
                and row[177:217] == " " * 40 and row[217:219] == "00" and row[219:229] == " " * 10
+               and row[229] in "02567"
                and (auth is None or (not auth.tax_authentication and len(auth.protocol) == 25 and _positive(auth.protocol)
                                      and auth.raw_reserved == " " * 137)))
     return CaixaAccountReturnPayment(
         int(row[8:13]), row[14], row[15:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "),
         row[73:79], row[134:143].rstrip(" "), row[92], scheduled, amount, row[146:148], row[152:154], effective, paid,
         row[177:217], row[217:219], codes, b[17] if b else None, b[18:32] if b else None, b[14:] if b else None,
-        auth, settled,
+        auth, settled, beneficiary_notice=row[229],
     )
 
 

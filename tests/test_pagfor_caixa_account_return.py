@@ -87,6 +87,30 @@ def test_conflicting_or_incomplete_a_remains_for_review(offset, value):
     assert not item.is_settled
 
 
+@pytest.mark.parametrize("form,kind", [("01", "1"), ("05", "2")])
+def test_internal_credit_with_missing_destination_agency_digit_keeps_the_account_for_review(form, kind):
+    row = change(change(a(), 29, " "), 93, kind)
+    item = read(row, b(), form=form)
+    assert item.beneficiary_account[5] == " " and not item.is_settled
+
+
+def test_origin_agency_digit_remains_optional():
+    rows = list(batch(a(), b()))
+    rows[0] = change(rows[0], 58, " ")
+    file_rows = content(rows).split(b"\r\n")
+    file_rows[0] = change(file_rows[0], 58, " ")
+    result = pagfor.parse_caixa_account_return(b"\r\n".join(file_rows), production=True)
+    assert result.batches[0].debit_account[5] == " " and result.batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("notice,settled", [("0", True), ("2", True), ("5", True), ("6", True), ("7", True),
+                                            ("3", False), ("X", False), (" ", False)])
+def test_beneficiary_notice_is_preserved_and_must_match_p006(notice, settled):
+    item = read(change(a(), 230, notice), b())
+    assert item.is_settled is settled
+    assert item.beneficiary_notice == notice and item.occurrences == ("00",)
+
+
 def test_requires_valid_b_and_preserves_unexpected_z_data():
     assert not read(a()).is_settled
     assert not read(a(), b(document="200000000000000")).is_settled
