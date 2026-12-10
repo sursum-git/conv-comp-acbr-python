@@ -1,4 +1,4 @@
-"""Remessa Santander CNAB 240 para fornecedores, arquivo 060 e lote 031."""
+"""Remessa Santander CNAB 240 para fornecedores, arquivo 060 e lotes 030 ou 031."""
 
 from datetime import datetime
 
@@ -7,7 +7,9 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
+from ._pix import _pix_address_kind
+from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
 
 
 def _account_fields(account: BankAccount, *, beneficiary: bool) -> str:
@@ -58,6 +60,34 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, int, st
     return detail, identification, cents, form
 
 
+def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]:
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
+    if payment.pix_txid not in (None, ""):
+        raise _InvalidField("pix_txid", "Deixe o TXID em branco na remessa Santander.")
+    if payment.pix_key is None:
+        barcode = _digits(payment.barcode, 44, "barcode", exact=True)
+        if barcode[3] != "9":
+            raise _InvalidField("barcode", "Informe o código de barras do boleto em reais.")
+        form = "30" if barcode.startswith("033") else "31"
+        complement = _conventional_complement(payment.sacador_avalista)
+        amounts, paid = _j_amounts(payment)
+    else:
+        if payment.barcode != "":
+            raise _InvalidField("barcode", "Deixe o campo de código de barras vazio para QR Code.")
+        if payment.sacador_avalista is not None:
+            raise _InvalidField("sacador_avalista", "O J52 Pix reserva esta posição para a chave ou URL.")
+        kind = _pix_address_kind(payment.pix_key, allow_https=False)
+        complement = _identifier(payment.pix_key, 79, "pix_key") + " " * 30
+        amounts, paid = _j_amounts(payment, qr=True, allow_zero_payment=kind == "dynamic")
+        form, barcode = "47", " " * 44
+    detail = _record(
+        "03300013", f"{sequence:05d}", "J000", barcode, _text(payment.beneficiary_name, 30, "beneficiary_name"),
+        amounts, _identifier(payment.payer_reference, 20, "payer_reference"), " " * 38,
+    )
+    return [detail, *_j52_segments(payment, sequence + 1, "033", (complement,))], paid, form
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -70,7 +100,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos em conta.")
+        raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
     company = _company_fields(remittance.company)
     header = _record(
         "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",
@@ -79,26 +109,43 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     )
     details = []
     total = 0
+    first = payments[0]
+    batch_form = None
     for payment in payments:
-        if not isinstance(payment, AccountPayment):
-            raise _InvalidField("payments", "O lote Santander aceita somente pagamentos em conta.")
+        reference = None
         try:
-            a, b, cents, form = _segments(payment, len(details) + 1)
-            if details and payment.transfer_method != payments[0].transfer_method:
-                raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+            if isinstance(payment, AccountPayment):
+                reference = payment.reference
+                if not isinstance(first, AccountPayment):
+                    raise _InvalidField("payments", "Separe os boletos e pagamentos em conta em lotes distintos.")
+                a, b, cents, form = _segments(payment, len(details) + 1)
+                records = (a, b)
+                if payment.transfer_method != first.transfer_method:
+                    raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+            elif isinstance(payment, BoletoPayment):
+                reference = payment.payer_reference
+                if not isinstance(first, BoletoPayment):
+                    raise _InvalidField("payments", "Separe os boletos e pagamentos em conta em lotes distintos.")
+                records, cents, form = _boleto(payment, len(details) + 1)
+                if batch_form is not None and batch_form != form:
+                    raise _InvalidField("barcode", "Separe títulos Santander, de outros bancos e QR Pix por lote.")
+            else:
+                raise _InvalidField("payments", "Informe pagamento em conta ou boleto.")
         except _InvalidField as error:
-            error.reference = payment.reference
+            error.reference = reference
             raise
-        details.extend((a, b))
+        details.extend(records)
         total += cents
+        batch_form = form
+    version = "030" if batch_form in ("30", "31") else "031"
     batch = _record(
-        "03300011C20", form, "031 ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        "03300011C20", batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
 class SantanderPagForGenerator:
-    """Gera um único lote Santander de pagamentos em conta com segmentos A e B."""
+    """Gera um lote Santander de pagamentos em conta, boletos ou cobranças Pix QR."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

@@ -108,7 +108,7 @@ O campo de convênio fica em branco e as posições de sequência do arquivo rec
 
 ## PagFor Santander
 
-`SantanderPagForGenerator().generate(remittance)` gera um lote de fornecedores com um par de segmentos A e B por `AccountPayment`. O arquivo usa a versão `060` e o lote usa a versão `031` de `PagFor.Santander.GravarTxtRemessa.pas`. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
+`SantanderPagForGenerator().generate(remittance)` gera uma remessa de fornecedores com um lote por modalidade. O arquivo usa a versão `060` do ACBr. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. Cada `AccountPayment` gera A e B no lote `031`. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
@@ -117,6 +117,15 @@ O campo de convênio fica em branco e as posições de sequência do arquivo rec
 | DOC histórico | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
 
 Use `test_mode=False` e confirme o procedimento de homologação do seu convênio. Quando o convênio usa o sequencial para teste, o banco trata as sequências de 1 a 10 como teste e as seguintes como produção. A homologação Santander está pendente. [Manual de pagamento a fornecedores Santander, notas G009 e G010](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-de-arquivos-1/17-10-26_171722_258-37-pagamento%2Ba%2Bfornecedores%2Blayout%2Bcnab%2B240%2B-%2Bv10.pdf)
+
+Para boletos, passe `BoletoPayment` com o código de barras em reais de 44 dígitos, `payer_reference` de até 20 caracteres e `our_number=""`. As formas `30` (Santander) e `31` (outros bancos) usam lote `030`, com J e J52 para cada boleto. O J52 aceita `sacador_avalista` opcional. As partes usam CPF ou CNPJ numérico.
+
+Para QR Pix, use `BoletoPayment` com `barcode=""`, `our_number=""` e valores zero em `title_amount`, `discount` e `addition`. Em `pix_key`, informe a chave do QR estático ou a URL do QR dinâmico no formato do BR Code (`dominio/caminho`). Omita `pix_txid` e `sacador_avalista`. Use `due_date=None` para enviar vencimento zerado. A forma `47` usa lote `031` e um par J/J52 Pix por cobrança. Informe `payment_amount` positivo para indicar o valor a pagar. **No QR dinâmico, passar zero autoriza o banco a pagar o valor registrado pelo emissor.** O ACBr grava brancos nas posições 223–224 do J, onde a tabela de QR dinâmico do manual indica zeros. Valide essa diferença na homologação. [Manual Santander, seções 3.2.1 e 3.4 e notas G036–G041](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf)
+
+```bash
+python examples/generate_pagfor_santander.py --boleto boletos_santander.rem
+python examples/generate_pagfor_santander.py --pix qr_santander.rem
+```
 
 ## PagFor Sicoob
 

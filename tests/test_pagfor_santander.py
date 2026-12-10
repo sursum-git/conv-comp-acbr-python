@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
 
 
 @pytest.fixture
@@ -19,6 +19,113 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SantanderPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def boleto():
+    return BoletoPayment("0339" + "2" * 40, "José Ltda", date(2026, 12, 15), Decimal("20"),
+                         Decimal("1.12"), Decimal("2.30"), date(2026, 12, 11), Decimal("21.18"),
+                         "ref-A", "", IdentifiedParty("Empresa", "01234567000189"),
+                         IdentifiedParty("José", "01234567890"))
+
+
+@pytest.mark.parametrize("bank,form", [("033", "30"), ("341", "31")])
+def test_santander_boletos(remittance, boleto, bank, form):
+    first = replace(boleto, barcode=bank + boleto.barcode[3:])
+    second = replace(first, sacador_avalista=IdentifiedParty("Maria", "98765432109"))
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    header, lot, j, j52, j2, j52_2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, lot, j, j52, j2, j52_2, subtotal, trailer))
+    assert header[163:166] == "060"
+    assert lot[:17] == "03300011C20" + form + "030 "
+    assert j[:61] == "0330001300001J000" + first.barcode
+    assert j[61:99] == "JOSE LTDA".ljust(30) + "15122026"
+    assert j[99:144] == "000000000002000000000000000112000000000000230"
+    assert j[144:182] == "11122026000000000002118" + "0" * 15
+    assert j[182:] == "ref-A".ljust(20) + " " * 38
+    assert j52[:75] == "0330001300002J 0052" + "2001234567000189" + "EMPRESA".ljust(40)
+    assert j52[75:] == "1000001234567890" + "JOSE".ljust(40) + "0" * 16 + " " * 93
+    assert j2[8:14] == "00003J"
+    assert j52_2[8:19] == "00004J 0052"
+    assert j52_2[131:] == "1000098765432109" + "MARIA".ljust(40) + " " * 53
+    assert subtotal[17:41] == "000006000000000000004236"
+    assert trailer[17:] == "000001000008" + " " * 211
+
+
+@pytest.fixture
+def qr(boleto):
+    return replace(boleto, barcode="", title_amount=Decimal("0"), discount=Decimal("0"),
+                   addition=Decimal("0"), pix_key="pix.exemplo.com.br/qr/abc")
+
+
+@pytest.mark.parametrize("key,amount,due,due_field", [
+    ("pix.exemplo.com.br/qr/abc", "0", None, "00000000"),
+    ("nome@dominio.com", "27.08", date(2026, 12, 15), "15122026"),
+])
+def test_santander_qr(remittance, qr, key, amount, due, due_field):
+    payment = replace(qr, pix_key=key, payment_amount=Decimal(amount), due_date=due)
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    _, lot, j, j52, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert lot[8:16] == "C2047031"
+    assert j[13:61] == "J000" + " " * 44
+    assert j[91:152] == due_field + "0" * 45 + "11122026"
+    wire_amount = "000000000000000" if amount == "0" else "000000000002708"
+    assert j[152:182] == wire_amount + "0" * 15
+    assert j[202:] == " " * 38
+    assert j52[8:19] == "00002J 0052"
+    assert j52[131:] == key.ljust(79) + " " * 30
+    assert subtotal[17:41] == "000004000" + wire_amount
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "12345"}, "barcode"),
+    ({"barcode": "0330" + "1" * 40}, "barcode"),
+    ({"barcode": "3419" + "2" * 40}, "barcode"),
+    ({"our_number": "BANCO"}, "our_number"),
+    ({"beneficiary": IdentifiedParty("José", "123")}, "beneficiary.tax_id"),
+    ({"sacador_avalista": IdentifiedParty("Maria", "123")}, "sacador_avalista.tax_id"),
+    ({"payer_reference": "x" * 21}, "payer_reference"),
+    ({"due_date": None}, "due_date"),
+])
+def test_invalid_second_boleto_rejects_whole_file(remittance, boleto, changes, field):
+    second = replace(boleto, **{"payer_reference": "ref-B", **changes})
+    result = generate(replace(remittance, payments=(boleto, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, second.payer_reference)
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "0339" + "1" * 40}, "barcode"), ({"pix_txid": "txid"}, "pix_txid"),
+    ({"pix_key": "localhost/abc"}, "pix_key"), ({"pix_key": "192.0.2.1/abc"}, "pix_key"),
+    ({"pix_key": "https://pix.exemplo.com/abc"}, "pix_key"),
+    ({"title_amount": Decimal("1")}, "title_amount"), ({"discount": Decimal("1")}, "discount"),
+    ({"addition": Decimal("1")}, "addition"),
+    ({"pix_key": "nome@dominio.com", "payment_amount": Decimal("0")}, "payment_amount"),
+    ({"sacador_avalista": IdentifiedParty("Maria", "98765432109")}, "sacador_avalista"),
+])
+def test_invalid_qr_rejects_whole_file(remittance, qr, changes, field):
+    second = replace(qr, payer_reference="ref-B", **changes)
+    result = generate(replace(remittance, payments=(qr, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "ref-B")
+
+
+def test_santander_mixed_batches(remittance, boleto, qr):
+    account, = remittance.payments
+    for first, second, field, reference in [
+        (account, boleto, "payments", boleto.payer_reference), (boleto, account, "payments", account.reference),
+        (boleto, qr, "barcode", qr.payer_reference), (qr, boleto, "barcode", boleto.payer_reference),
+    ]:
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == (field, reference)
 
 
 def test_two_payments_fill_santander_records_and_trailers(remittance):

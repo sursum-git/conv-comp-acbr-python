@@ -1,28 +1,15 @@
 """Remessa Bradesco Multipag CNAB 240, arquivo 089 e lotes 045 ou 040."""
 
 from datetime import datetime
-import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
+from ._pix import _pix_address_kind
 from .diagnostics import Diagnostic, GenerationResult
 from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance
-
-
-_DNS_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
-# Formatos das chaves DICT usadas no QR estático (CPF, CNPJ, telefone, EVP e e-mail).
-_STATIC_KEY = re.compile(
-    r"[0-9]{11}|[A-Z0-9]{12}[0-9]{2}|\+[1-9][0-9]{1,14}|"
-    r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}|"
-    rf"[a-zA-Z0-9.!#$'*+/=?^_`{{|}}~-]+@{_DNS_LABEL}(?:\.{_DNS_LABEL})*"
-)
-# A location do BR Code contém o domínio do PSP e o caminho da cobrança.
-_DNS_TLD = rf"(?=[a-zA-Z]){_DNS_LABEL}"
-_URL_SEGMENT = r"(?:[a-zA-Z0-9._~!$&'()*+,;=:@-]|%[a-fA-F0-9]{2})+"
-_DYNAMIC_LOCATION = re.compile(rf"(?i:https://)?(?:{_DNS_LABEL}\.)+{_DNS_TLD}(?:/{_URL_SEGMENT})+")
 
 
 def _company_fields(company: Company) -> str:
@@ -79,10 +66,7 @@ def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], 
     if payment.sacador_avalista is not None:
         raise _InvalidField("sacador_avalista", "A identificação do sacador ocupa o mesmo campo da chave Pix.")
     # O G102 permite omitir o TXID do QR estático. O QR dinâmico contém a URL da cobrança.
-    key = payment.pix_key
-    static_key = isinstance(key, str) and _STATIC_KEY.fullmatch(key) is not None
-    if not static_key and (not isinstance(key, str) or not _DYNAMIC_LOCATION.fullmatch(key)):
-        raise _InvalidField("pix_key", "Informe uma chave Pix ou o endereço da cobrança com domínio e caminho.")
+    static_key = _pix_address_kind(payment.pix_key, allow_https=True) == "static"
     records, cents = _boleto_segments(
         payment, sequence, "237", our_number_formatter=_our_number, optional_txid=static_key,
     )

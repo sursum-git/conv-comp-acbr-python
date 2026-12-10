@@ -23,6 +23,22 @@ def _pix_field(value: str | None, width: int, field: str) -> str:
 _CONVENTIONAL_J52 = "0" * 16 + " " * 93
 
 
+def _conventional_complement(sacador: IdentifiedParty | None) -> str:
+    return _CONVENTIONAL_J52 if sacador is None else _identified_party(sacador, "sacador_avalista") + " " * 53
+
+
+def _j_amounts(payment: BoletoPayment, *, qr: bool = False, allow_zero_payment: bool = False) -> tuple[str, int]:
+    amounts = []
+    for field in ("title_amount", "discount", "addition"):
+        cents = _cents(getattr(payment, field), field, allow_zero=qr or field != "title_amount")
+        if qr and cents:
+            raise _InvalidField(field, "Informe zero neste campo para o QR Code.")
+        amounts.append(f"{cents:015d}")
+    paid = _cents(payment.payment_amount, "payment_amount", allow_zero=allow_zero_payment)
+    due = "00000000" if qr and payment.due_date is None else _date_field(payment.due_date, "due_date")
+    return "".join((due, *amounts, _date_field(payment.payment_date, "payment_date"), f"{paid:015d}", "0" * 15)), paid
+
+
 def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_CONVENTIONAL_J52,),
                   *, movement: str = "00") -> list[str]:
     parties = _identified_party(payment.payer, "payer") + _identified_party(payment.beneficiary, "beneficiary")
@@ -58,22 +74,16 @@ def _boleto_segments(
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if other_bank_only and barcode.startswith(bank):
         raise _InvalidField("barcode", "A forma 31 exige um boleto emitido por outro banco.")
-    title = _cents(payment.title_amount, "title_amount")
-    discount = _cents(payment.discount, "discount", allow_zero=True)
-    addition = _cents(payment.addition, "addition", allow_zero=True)
-    paid = _cents(payment.payment_amount, "payment_amount")
+    amounts, paid = _j_amounts(payment)
     detail = _record(
         bank, "00013", f"{index:05d}", "J000", barcode,
         _text(payment.beneficiary_name, 30, "beneficiary_name"),
-        _date_field(payment.due_date, "due_date"), f"{title:015d}", f"{discount:015d}", f"{addition:015d}",
-        _date_field(payment.payment_date, "payment_date"), f"{paid:015d}", "0" * 15,
+        amounts,
         payer_reference_formatter(payment.payer_reference, 20, "payer_reference"),
         our_number_formatter(payment.our_number, 20, "our_number"),
         "09", " " * 6, occurrence,
     )
-    conventional = _CONVENTIONAL_J52
-    if j52_sacador_avalista is not None:
-        conventional = _identified_party(j52_sacador_avalista, "sacador_avalista") + " " * 53
+    conventional = _conventional_complement(j52_sacador_avalista)
     complements = [conventional]
     if payment.pix_key is not None or payment.pix_txid is not None:
         key = _pix_field(payment.pix_key, 79, "pix_key")

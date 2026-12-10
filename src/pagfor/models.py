@@ -59,7 +59,7 @@ class BoletoPayment:
 
     barcode: str
     beneficiary_name: str
-    due_date: date
+    due_date: date | None
     title_amount: Decimal
     discount: Decimal
     addition: Decimal
