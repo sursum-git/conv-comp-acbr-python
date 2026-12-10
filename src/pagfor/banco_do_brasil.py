@@ -137,7 +137,9 @@ def _vehicle_tax_segment(
     return detail, cents
 
 
-def _build(remittance: PaymentRemittance) -> bytes:
+def _build(remittance: PaymentRemittance, *, cancel_concessions: bool) -> bytes:
+    if not isinstance(cancel_concessions, bool):
+        raise _InvalidField("cancel_concessions", "A opção de exclusão de arrecadações deve ser booleana.")
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
         raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
     if not isinstance(remittance.generated_at, datetime):
@@ -188,6 +190,8 @@ def _build(remittance: PaymentRemittance) -> bytes:
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
         reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
         try:
+            if cancel_concessions and not isinstance(payment, ConcessionPayment):
+                raise _InvalidField("payments", "A exclusão de arrecadações exige um lote exclusivo de concessionárias.")
             if not isinstance(payment, batch_type):
                 if batch_type is ConcessionPayment or isinstance(payment, ConcessionPayment):
                     raise _InvalidField("payments", "Pagamentos de arrecadação exigem um lote exclusivo.")
@@ -223,7 +227,9 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 )
                 details.extend(records)
             elif isinstance(payment, ConcessionPayment):
-                detail, cents = _concession_segment(payment, index, "001", occurrences="0" * 10)
+                detail, cents = _concession_segment(
+                    payment, index, "001", occurrences="0" * 10, movement="999" if cancel_concessions else "000",
+                )
                 details.append(detail)
             elif isinstance(payment, (DarfPayment, DarfSimplesPayment, GpsPayment)):
                 detail, cents = _bb_federal_tax_segment(payment, index)
@@ -271,11 +277,11 @@ def _build(remittance: PaymentRemittance) -> bytes:
     return "\r\n".join((header, batch_header, *details, batch_trailer, trailer, "")).encode("ascii")
 
 
-def generate(remittance: PaymentRemittance | None) -> GenerationResult:
+def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool = False) -> GenerationResult:
     try:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
-        return GenerationResult(content=_build(remittance))
+        return GenerationResult(content=_build(remittance, cancel_concessions=cancel_concessions))
     except _InvalidField as error:
         return GenerationResult(errors=(
             Diagnostic("invalid_field", str(error), error.field, error.reference),

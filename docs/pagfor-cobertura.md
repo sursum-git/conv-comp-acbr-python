@@ -16,7 +16,7 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 
 | Banco | A/B | J e J52 | J53 | Pix no J52 | O |
 | --- | --- | --- | --- | --- | --- |
-| [001 Banco do Brasil](../tests/test_pagfor_banco_do_brasil.py) | I A · P B | I outros bancos, 31 | — | I chave + TXID no boleto 31 | I 98/11 |
+| [001 Banco do Brasil](../tests/test_pagfor_banco_do_brasil.py) | I A · P B | I outros bancos, 31 | — | I chave + TXID no boleto 31 | I 98/11, inclusão e exclusão |
 | [033 Santander](../tests/test_pagfor_santander.py) | I | I | — | I estático/dinâmico, 47 | I 22/11 |
 | [041 Banrisul](../tests/test_pagfor_banrisul.py) | I | I | — | — | I 22/11 |
 | [077 Inter](../tests/test_pagfor_inter.py) | I | I | H | I estático/dinâmico, 47 | I 20/11 |
@@ -54,6 +54,6 @@ N1 é GPS, N2 DARF, N3 DARF Simples, N4 GARE-SP, N5 IPVA, N6 DPVAT, N7 licenciam
 
 ## Ordem de implementação
 
-1. Completar o B opcional de conta do BB. Para a arrecadação em O, resta a homologação por convênio. A remessa Python cobre a inclusão de contas com O isolado. [Escritor BB](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L710-L749) · [Manual do BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24)
+1. Completar o B opcional de conta do BB. A inclusão e a exclusão de agendamentos de arrecadação com O isolado aguardam homologação por convênio. [Escritor BB](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L710-L749) · [Manual do BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24)
 2. Reaproveitar o serializador de J53 da Ailos nos bancos que herdam J conforme se confirmar a exigência de DDA, a identidade do agregador e o sequenciamento. Para O + W de FGTS, validar agência arrecadadora, convênio e modalidade com o manual de cada banco, e testar sequenciais, quantidades e somas do lote.
 3. Nos perfis marcados H, obter manual do convênio ou remessa aceita e anonimizada antes de escolher versões e formas. Para O, a Cresol diferencia 11/012 de 13/000, a Unicred tem divergência de cabeçalho e a Ailos recebe serviço e forma do chamador. O Safra também herda O. Nos itens F, conferir com o manual os campos faltantes e usar arquivos de referência em testes posicionais. [Pendências por banco](../README.md)

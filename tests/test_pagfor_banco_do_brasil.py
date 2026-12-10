@@ -39,29 +39,31 @@ def concession():
     )
 
 
-def test_concession_o_layout_and_totals(remittance, concession):
+@pytest.mark.parametrize("options, movement", [({}, "000"), ({"cancel_concessions": True}, "999")])
+def test_concession_o_layout_and_totals(remittance, concession, options, movement):
     second = replace(concession, payment_amount=Decimal("0.05"), our_number="")
-    result = PagForGenerator().generate(replace(remittance, payments=(concession, second)))
+    result = PagForGenerator().generate(replace(remittance, payments=(concession, second)), **options)
     assert result.errors == ()
     header, batch, first, next_line, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
     assert end == ""
     assert all(len(line) == 240 for line in (header, batch, first, next_line, subtotal, trailer))
     assert batch[:17] == "00100011C9811003 "
     assert first == (
-        "0010001300001O000" + concession.barcode + "AGUA MUNICIPAL".ljust(30)
+        "0010001300001O" + movement + concession.barcode + "AGUA MUNICIPAL".ljust(30)
         + "1212202608122026000000000001995" + "conta-01".ljust(20)
         + "bb-001".ljust(20) + " " * 68 + "0" * 10
     )
-    assert next_line[8:14] == "00002O"
+    assert next_line[8:17] == "00002O" + movement
     assert next_line[142:162] == " " * 20
     assert subtotal[17:41] == "000004000000000000002000"
     assert trailer[17:29] == "000001000006"
 
 
 @pytest.mark.parametrize("barcode", ["1" * 44, "8" * 48, "8" * 43 + "A"])
-def test_concession_rejects_invalid_second_barcode(remittance, concession, barcode):
+@pytest.mark.parametrize("cancel", [False, True])
+def test_concession_rejects_invalid_second_barcode(remittance, concession, barcode, cancel):
     invalid = replace(concession, barcode=barcode, payer_reference="conta-02")
-    result = PagForGenerator().generate(replace(remittance, payments=(concession, invalid)))
+    result = PagForGenerator().generate(replace(remittance, payments=(concession, invalid)), cancel_concessions=cancel)
     assert result.content is None
     assert (result.errors[0].field, result.errors[0].reference) == ("barcode", "conta-02")
 
@@ -74,6 +76,33 @@ def test_concession_requires_separate_batch(remittance, concession, concession_f
     assert result.content is None
     assert result.errors[0].field == "payments"
     assert result.errors[0].reference == (transfer.reference if concession_first else concession.payer_reference)
+
+
+@pytest.mark.parametrize("items", ["transfer", "transfer_first", "transfer_last"])
+def test_cancel_concessions_rejects_other_payments(remittance, concession, items):
+    transfer = remittance.payments[0]
+    payments = {"transfer": (transfer,), "transfer_first": (transfer, concession), "transfer_last": (concession, transfer)}
+    result = PagForGenerator().generate(replace(remittance, payments=payments[items]), cancel_concessions=True)
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payments", transfer.reference)
+
+
+@pytest.mark.parametrize("invalid", ["false", 1, None])
+def test_cancel_concessions_requires_explicit_boolean(remittance, concession, invalid):
+    result = PagForGenerator().generate(replace(remittance, payments=(concession,)), cancel_concessions=invalid)
+    assert result.content is None
+    assert result.errors[0].field == "cancel_concessions"
+
+
+def test_concession_cancellation_example(tmp_path, monkeypatch):
+    example = Path(__file__).resolve().parents[1] / "examples" / "generate_pagfor_banco_do_brasil.py"
+    output = tmp_path / "exclusao.rem"
+    monkeypatch.setattr(sys, "argv", [str(example), "--excluir-concessionaria", str(output)])
+    runpy.run_path(str(example), run_name="__main__")
+    records = output.read_bytes().splitlines()
+    assert len(records) == 5
+    assert records[1][:17] == b"00100011C9811003 "
+    assert records[2][8:17] == b"00001O999"
 
 
 def test_public_ipva_payment_model_preserves_guide_data(remittance):

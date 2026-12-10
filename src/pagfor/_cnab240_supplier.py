@@ -67,6 +67,7 @@ def _account_segments(payment: AccountPayment, sequence: int, layout: "_Supplier
 def _concession_segment(
     payment: ConcessionPayment, sequence: int, bank: str, *,
     payer_reference: str | None = None, our_number: str | None = None, occurrences: str = " " * 10,
+    movement: str = "000",
 ) -> tuple[str, int]:
     barcode = _digits(payment.barcode, 44, "barcode", exact=True)
     if not barcode.startswith("8"):
@@ -77,7 +78,7 @@ def _concession_segment(
     if payer_reference is None:
         payer_reference = _identifier(payment.payer_reference, 20, "payer_reference")
     detail = _record(
-        bank, "00013", f"{sequence:05d}", "O000", barcode,
+        bank, "00013", f"{sequence:05d}", "O", movement, barcode,
         _text(payment.concessionaire_name, 30, "concessionaire_name"),
         _date_field(payment.due_date, "due_date"), _date_field(payment.payment_date, "payment_date"),
         f"{cents:015d}", payer_reference, our_number, " " * 68, occurrences,

@@ -46,7 +46,9 @@ def example_transfer() -> AccountPayment:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--concessionaria", type=Path, metavar="ARQUIVO", help="Gera uma conta de água de exemplo.")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--concessionaria", type=Path, metavar="ARQUIVO", help="Gera a inclusão de uma conta de água.")
+    group.add_argument("--excluir-concessionaria", type=Path, metavar="ARQUIVO", help="Gera a exclusão da conta de água.")
     args = parser.parse_args()
     company = Company(
         name="Indústria Modelo",
@@ -54,7 +56,9 @@ def main() -> None:
         bank_account=BankAccount("001", "1234", "5", "123456", "7"),
         agreement_code="123456789",
     )
-    if args.concessionaria:
+    output = args.concessionaria or args.excluir_concessionaria
+    cancellation = args.excluir_concessionaria is not None
+    if output:
         payment = ConcessionPayment(
             barcode="82630000012500000000000000000000000000000000",
             concessionaire_name="Companhia de Água", due_date=date(2027, 1, 20),
@@ -64,21 +68,20 @@ def main() -> None:
         payment = example_transfer()
     remittance = PaymentRemittance(
         company=company,
-        sequence=1,
+        sequence=2 if cancellation else 1,
         generated_at=datetime(2027, 1, 14, 9, 30),
         payments=(payment,),
         test_mode=True,
     )
 
-    result = PagForGenerator().generate(remittance)
+    result = PagForGenerator().generate(remittance, cancel_concessions=cancellation)
     diagnostics = result.errors + result.warnings
     if diagnostics:
         details = "\n".join(f"{item.code}: {item.message}" for item in diagnostics)
         raise SystemExit(f"Falha na geração da remessa PagFor Banco do Brasil.\n{details}")
     if result.content is None:
         raise SystemExit("A geração da remessa PagFor Banco do Brasil retornou sem conteúdo.")
-    output = args.concessionaria or Path("pagamentos_bb.rem")
-    output.write_bytes(result.content)
+    (output or Path("pagamentos_bb.rem")).write_bytes(result.content)
 
 
 if __name__ == "__main__":
