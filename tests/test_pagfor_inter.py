@@ -32,6 +32,80 @@ def generate(envelope):
     return pagfor.InterPagForGenerator().generate(envelope)
 
 
+def pix_remittance(*payments):
+    company = replace(COMPANY, bank_account=replace(ORIGIN, branch_account_digit=None))
+    return replace(remittance(*payments), company=company)
+
+
+PIX = pagfor.PixTransferPayment(IdentifiedParty("João", "01234567890"), DAY, Decimal("10.19"),
+                                "Pedido42", "01234567890")
+
+
+@pytest.mark.parametrize("key,document,code,address", [
+    ("+14155552671", "01234567890", "01", "+14155552671"),
+    ("Caixa@Exemplo.com", "01234567890", "02", "caixa@exemplo.com"),
+    ("01234567890", "01234567890", "03", ""),
+    ("12ABC34501DE35", "12ABC34501DE35", "03", ""),
+    ("AABBCCDD-1122-3344-5566-778899AABBCC", "12345678000195", "04", "aabbccdd-1122-3344-5566-778899aabbcc"),
+])
+def test_pix_uses_official_inter_v121_file_and_batch(key, document, code, address):
+    first = replace(PIX, beneficiary=IdentifiedParty("João", document), pix_key=key, pix_txid="Z" * 35,
+                    ispb="01234567", reference="")
+    second = replace(PIX, beneficiary=BENEFICIARY, amount=Decimal("0.81"))
+    envelope = pix_remittance(first, second)
+    envelope = replace(envelope, company=replace(envelope.company, tax_id="12ABC34501DE35"))
+    result = generate(envelope)
+    assert result.errors == ()
+    *rows, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in rows)
+    header, batch, a, b, a2, b2, subtotal, trailer = rows
+    assert header[163:171] == "10701600" and batch[:17] == "07700011C2045046 "
+    assert header[17:72] == batch[17:72] == "212ABC34501DE35" + " " * 20 + "0000190000000032458 "
+    assert a[:93] == "0770001300001A000" + "0" * 25 + " " + "0" * 30 + " " * 20
+    assert a[93:177] == "15122026BRL" + "0" * 15 + "000000000001019" + " " * 20 + "0" * 23
+    padded = document.zfill(14)
+    assert a[177:] == padded + "0" * 10 + " " * 39
+    assert b[:18] == "0770001300002B" + code + " " + ("1" if len(document) == 11 else "2")
+    assert b[18:32] == (padded if code == "03" else " " * 14)
+    assert b[32:] == "Z" * 35 + " " * 60 + address.ljust(99) + " " * 6 + "01234567"
+    assert a2[8:73] == "00003" + a[13:73] and a2[73:93] == "Pedido42".ljust(20)
+    assert b2[8:17] == "00004B03 " and b2[32:] == " " * 200 + "00000000"
+    assert subtotal[17:] == "000006000000000000001100" + "0" * 18 + " " * 181
+    assert trailer[17:] == "000001000008" + " " * 211
+
+
+@pytest.mark.parametrize("field,value", [
+    ("pix_txid", "X" * 36), ("message", "Mensagem"), ("ispb", "1234"),
+    ("pix_key", "98765432100"), ("pix_key", "a@b"), ("beneficiary", IdentifiedParty("", "inválido")),
+])
+def test_pix_invalid_second_payment(field, value):
+    second = replace(PIX, reference="invalido", **{field: value})
+    result = generate(pix_remittance(PIX, second))
+    expected = "tax_id" if field == "beneficiary" else field
+    assert result.content is None and [(e.field, e.reference) for e in result.errors] == [(expected, "invalido")]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"tax_id": "01234567890"}, "tax_id"), ({"agreement_code": "123"}, "agreement_code"),
+    ({"bank_account": replace(ORIGIN, branch_number="2")}, "branch_number"),
+    ({"bank_account": replace(ORIGIN, branch_digit="X")}, "branch_digit"),
+    ({"bank_account": replace(ORIGIN, account_digit="X")}, "account_digit"),
+    ({"bank_account": ORIGIN}, "branch_account_digit"),
+])
+def test_pix_checks_inter_origin(changes, field):
+    base = pix_remittance(PIX)
+    result = generate(replace(base, company=replace(base.company, **changes)))
+    assert result.content is None and result.errors[0].field == field
+
+
+@pytest.mark.parametrize("payments", [(PIX, ACCOUNT), (ACCOUNT, PIX), (PIX, BOLETO), (BOLETO, PIX)])
+def test_pix_rejects_mixed_batches(payments):
+    result = generate(pix_remittance(*payments))
+    last = payments[-1]
+    reference = last.payer_reference if isinstance(last, BoletoPayment) else last.reference
+    assert result.content is None and [(e.field, e.reference) for e in result.errors] == [("payments", reference)]
+
+
 def records(*payments):
     result = generate(remittance(*payments))
     assert result.errors == ()

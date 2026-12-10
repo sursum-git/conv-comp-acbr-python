@@ -1,9 +1,65 @@
 """Remessa Banco Inter CNAB 240 para pagamentos em conta, cobranças e concessionárias."""
 
+from functools import partial
+import re
+
+from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _finish_transfer_file, _identifier, _record
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_supplier import _SupplierBatch
 from .diagnostics import GenerationResult
-from .models import BoletoPayment, PaymentRemittance
+from ._pix import _CNPJ, _INTERNATIONAL_STATIC_KEY, _pix_registration, _transfer_b_fields
+from .models import BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance, PixTransferPayment
+
+
+_TRANSFER_KEYS = re.compile(_INTERNATIONAL_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
+
+
+class _InterPixBatch(_SupplierBatch):
+    """Cabeçalhos e trailers do manual Inter V1.21, seção 6."""
+
+    finish_file = staticmethod(partial(_finish_transfer_file, batch_reserved="0" * 18 + " " * 181,
+                                       file_reserved=" " * 211))
+
+    def registration_and_agreement(self, company: Company) -> str:
+        registration = _pix_registration(company.tax_id)
+        if registration[0] != "2":
+            raise _InvalidField("tax_id", "Informe o CNPJ da empresa titular da conta Inter.")
+        if company.agreement_code != "":
+            raise _InvalidField("agreement_code", "Deixe o convênio em branco na remessa Pix Inter.")
+        return registration + " " * 20
+
+    @staticmethod
+    def origin_account_fields(account: BankAccount) -> str:
+        if _digits(account.branch_number, 5, "branch_number") != "00001":
+            raise _InvalidField("branch_number", "Informe a agência 00001 do Inter.")
+        if account.branch_digit != "9":
+            raise _InvalidField("branch_digit", "Informe o dígito 9 da agência do Inter.")
+        number = _digits(account.account_number, 12, "account_number")
+        digit = _digits(account.account_digit, 1, "account_digit", exact=True)
+        if account.branch_account_digit not in (None, " "):
+            raise _InvalidField("branch_account_digit", "Deixe o DV combinado em branco na remessa Pix Inter.")
+        return "000019" + number + digit + " "
+
+
+def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], str, int]:
+    if not isinstance(payment.beneficiary, (IdentifiedParty, Beneficiary)):
+        raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
+    if payment.message != "":
+        raise _InvalidField("message", "O Inter reserva o campo da mensagem em branco.")
+    registration = _pix_registration(payment.beneficiary.tax_id)
+    reference = " " * 20 if payment.reference == "" else _identifier(payment.reference, 20, "reference")
+    cents = _cents(payment.amount)
+    detail = _record(
+        "07700013", f"{sequence:05d}", "A000", "0" * 25, " ", "0" * 30,
+        reference, _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+        " " * 20, "0" * 23, registration[1:], "0" * 10, " " * 39,
+    )
+    fields = _transfer_b_fields(payment, registration, static_keys=_TRANSFER_KEYS, reserved_width=35,
+                                message_width=60, key_width=99, allow_txid=True, allow_ispb=True,
+                                document_in_registration_only=True, registration_number_only_for_document_key=True)
+    ispb = "0" * 8 if payment.ispb is None else _digits(payment.ispb, 8, "ispb", exact=True)
+    identification = _record("07700013", f"{sequence + 1:05d}", fields, " " * 6, ispb)
+    return (detail, identification), "45", cents
 
 
 def _inter_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
@@ -15,12 +71,17 @@ def _inter_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str
 _LAYOUT = _SupplierBatch(
     bank="077", name="Banco Inter", file_version="103", batch_version="000", debit_indicator="  ",
     ted_form="03", ted_chambers=("000", "018"), boleto_segments=_inter_boleto, allow_empty_agreement=True,
-    allow_concession=True, pix_detail_count=3,
+    allow_concession=True, pix_detail_count=3, pix_segments=_pix_segments,
 )
+_PIX_LAYOUT = _InterPixBatch(bank="077", name="Banco Inter", file_version="107", batch_version="046",
+                             debit_indicator="  ", ted_form="03", pix_segments=_pix_segments)
 
 
 class InterPagForGenerator:
     """Remessa Banco Inter CNAB 240 para pagamentos em conta, cobranças e concessionárias."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        if (isinstance(remittance, PaymentRemittance) and isinstance(remittance.payments, tuple)
+                and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment)):
+            return _PIX_LAYOUT.generate(remittance)
         return _LAYOUT.generate(remittance)

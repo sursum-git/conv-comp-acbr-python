@@ -2,7 +2,7 @@
 
 import re
 
-from ._cnab240 import _InvalidField, _identifier
+from ._cnab240 import _InvalidField, _identifier, _registration
 from .models import PixTransferPayment
 
 
@@ -19,8 +19,16 @@ _SISPAG_STATIC_KEY = re.compile(
     r"[0-9]{11}|[0-9]{14}|\+[1-9][0-9][1-9][0-9]{10}|"
     rf"{_UUID_KEY}|{_EMAIL_ATOM}(?:\.{_EMAIL_ATOM})*@(?:{_DNS_LABEL}\.)+{_DNS_TLD}"
 )
+_INTERNATIONAL_STATIC_KEY = re.compile(r"\+[1-9][0-9]{1,14}|" + _SISPAG_STATIC_KEY.pattern)
+_CNPJ = re.compile(r"[A-Z0-9]{12}[0-9]{2}")
 _URL_SEGMENT = r"(?:[a-zA-Z0-9._~!$&'()*+,;=:@-]|%[a-fA-F0-9]{2})+"
 _DYNAMIC_LOCATION = re.compile(rf"(?:{_DNS_LABEL}\.)+{_DNS_TLD}(?:/{_URL_SEGMENT})+")
+
+
+def _pix_registration(document: str) -> str:
+    if isinstance(document, str) and _CNPJ.fullmatch(document):
+        return "2" + document
+    return _registration(document)
 
 
 def _pix_address_kind(key: str | None, *, allow_https: bool, static_keys: re.Pattern[str] = _STATIC_KEY) -> str:
@@ -60,7 +68,7 @@ def _transfer_key_code(key: str, tax_id: str, *, static_keys: re.Pattern[str]) -
 def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static_keys: re.Pattern[str],
                        reserved_width: int, message_width: int, key_width: int,
                        allow_txid: bool = False, document_in_registration_only: bool = False,
-                       allow_ispb: bool = False) -> str:
+                       allow_ispb: bool = False, registration_number_only_for_document_key: bool = False) -> str:
     """Campos de B desde o identificador do segmento até a chave, com larguras do banco."""
     if payment.ispb is not None and not allow_ispb:
         raise _InvalidField("ispb", "O gerador deste banco não aceita ISPB na transferência por chave.")
@@ -68,6 +76,8 @@ def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static
     key = payment.pix_key.lower() if code in ("02", "04") else payment.pix_key
     if code == "03" and document_in_registration_only:
         key = ""
+    if registration_number_only_for_document_key and code != "03":
+        registration = registration[0] + " " * 14
     txid = " " * reserved_width
     if payment.pix_txid not in (None, ""):
         if not allow_txid:

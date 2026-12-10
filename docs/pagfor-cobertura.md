@@ -25,7 +25,7 @@ A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 ide
 | [001 Banco do Brasil](../tests/test_pagfor_banco_do_brasil.py) | I A · P B | I outros bancos, 31 | — | I chave + TXID no boleto 31 | I 98/11, inclusão e exclusão |
 | [033 Santander](../tests/test_pagfor_santander.py) | I, inclui Pix por chave 45 com conta | I | — | I estático/dinâmico, 47 | I 22/11 |
 | [041 Banrisul](../tests/test_pagfor_banrisul.py) | I, inclui Pix por chave 45 | I | — | — | I 22/11 |
-| [077 Inter](../tests/test_pagfor_inter.py) | I | I | H | I estático/dinâmico, 47 | I 20/11 |
+| [077 Inter](../tests/test_pagfor_inter.py) | I, inclui Pix por chave 45 (107/046) | I | H | I estático/dinâmico, 47 | I 20/11 |
 | [085 CECRED/Ailos](../tests/test_pagfor_cecred.py) | I | I | I com `dda=True` | H | H |
 | [104 Caixa](../tests/test_pagfor_caixa.py) | I | I | — | — | I 22/11 |
 | [133 Cresol](../tests/test_pagfor_cresol.py) | I | I | H | — | H |
@@ -46,6 +46,8 @@ No Banrisul, o lote de fornecedores 20/45 usa a câmara 009 ou, com ISPB, 888. N
 O Santander gera a forma 45 com os dados bancários do favorecido em A e a chave em 128–226 de B. Para chave CPF/CNPJ, o número também é informado em 19–32. O adaptador usa 68–127 para a mensagem e mantém 33–67 em branco. O manual reserva o TXID desse segmento para QR e indica C para conta de pagamento. [Manual Santander v11.7, notas G032–G035](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=48) · [Escritor A/B Santander](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Santander.GravarTxtRemessa.pas#L205-L295)
 
 No Sicredi, a transferência Pix usa a forma 45 com sequencial próprio para cada A e B. A identificação 03 utiliza a inscrição em B (18–32) e deixa a chave em branco nas posições 128–226. Telefone, e-mail e chave aleatória usam o campo da chave. A forma de iniciação 05 por dados bancários permanece pendente e requer outro leiaute de B. [Guia Sicredi, seção 5.5](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Escritor A/B Sicredi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L219-L345)
+
+O Inter gera o Pix por chave conforme o manual V1.21, de 10/02/2026. O serviço/forma é 20/45, com arquivo 107, lote 046 e câmara 000. O segmento A identifica o CPF/CNPJ em 178–191. No B, a iniciação 03 usa a inscrição e deixa 128–226 em branco. Nas iniciações 01, 02 e 04 a chave vai em 128–226. O Delphi grava B convencional com as posições 15–17 em branco. As demais modalidades Python mantêm as versões 103/000 do ACBr. [Manual Inter, capítulo 6](https://static.bancointer.com.br/enterprise-solution/cnab240/manual/Manual_CNAB240_Pagamentos.pdf#page=17) · [Escritor Delphi Inter](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Inter.GravarTxtRemessa.pas#L192-L237)
 
 ### Transferência Pix por chave no Sicoob
 

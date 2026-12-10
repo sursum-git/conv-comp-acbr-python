@@ -2,14 +2,13 @@
 
 from datetime import date, datetime
 from functools import partial
-import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
-from ._pix import _SISPAG_STATIC_KEY, _transfer_b_fields
+from ._pix import _INTERNATIONAL_STATIC_KEY, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
@@ -18,7 +17,6 @@ from .models import (
 
 
 _BANK = "041"
-_BANRIPAG_STATIC_KEY = re.compile(r"\+[1-9][0-9]{1,14}|" + _SISPAG_STATIC_KEY.pattern)
 
 
 def _company_fields(company: Company) -> str:
@@ -66,7 +64,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     cents = _cents(payment.amount)
     detail = _detail_a(payment, sequence, chamber, "0" * 8 + " " + "0" * 12 + "  ", name, cents)
     registration = "0" * 15 if beneficiary.tax_id in (None, "") else _registration(beneficiary.tax_id)
-    fields = _transfer_b_fields(payment, registration, static_keys=_BANRIPAG_STATIC_KEY,
+    fields = _transfer_b_fields(payment, registration, static_keys=_INTERNATIONAL_STATIC_KEY,
                                 reserved_width=35, message_width=60, key_width=99, allow_txid=True,
                                 document_in_registration_only=True, allow_ispb=True)
     identification = _record(_BANK, "00013", f"{sequence + 1:05d}", fields, " " * 6, ispb)

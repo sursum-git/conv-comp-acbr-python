@@ -448,11 +448,14 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperati
 | DOC histórico | `AccountPayment` | `03` | Modalidade `DOC`, câmara `700`, finalidade de dois dígitos e valor abaixo de R$ 5.000,00. |
 | Boleto | `BoletoPayment` | `30` ou `31` | O prefixo do código de barras seleciona título do Inter (`077`) ou de outro banco. |
 | Cobrança com QR Code Pix | `BoletoPayment` | `47` | Informe `pix_key` (chave ou URL, até 79 posições). O `pix_txid` é opcional, aceita até 30 posições e fica em branco quando omitido. Cada cobrança gera J, J52 convencional e J52 Pix. |
+| Transferência Pix por chave | `PixTransferPayment` | `45` | Telefone internacional, e-mail, CPF/CNPJ ou chave aleatória. O Inter usa a câmara `000`. |
 | Conta de concessionária ou tributo com código de arrecadação | `ConcessionPayment` | `11` | Um segmento O por conta. Use o código de barras de 44 dígitos iniciado por `8`, o nome da concessionária, as datas de vencimento e pagamento, o valor e a referência da empresa. |
 
 O lote da forma `11` admite até 99.999 contas. O código de barras é fornecido pelo chamador e a validação verifica o tamanho, os dígitos e o prefixo. `payer_reference` e `our_number` preservam maiúsculas e minúsculas e aceitam até 20 posições ASCII. Omita `our_number` para deixar o campo em branco.
 
-O adaptador reproduz o escritor ACBr com versão de arquivo `103` e versão de lote `000`. O manual Inter V1.20 especifica arquivo `107` e lote `046` e descreve o nosso número do segmento O como numérico. O ACBr grava esse campo como texto. A homologação bancária está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais) · [Manual de pagamentos consultado, seções 4, 5, 7 e 8](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
+Na transferência Pix por chave, o gerador segue o manual Inter V1.21 e usa arquivo `107` e lote `046`. Informe o CNPJ da empresa, agência `1` com DV `9`, conta com DV numérico e DV combinado em branco. Para o destino, use `IdentifiedParty(nome, documento)` com CPF ou CNPJ, inclusive CNPJ alfanumérico. O documento identifica o pagamento em A e deve coincidir com a chave quando esta for CPF/CNPJ. Pode informar `pix_txid` de até 35 posições e `ispb` com oito dígitos em B. Deixe `message=""`. A referência é opcional e aceita até 20 posições. [Manual de pagamentos Inter V1.21, seções 4 e 6](https://static.bancointer.com.br/enterprise-solution/cnab240/manual/Manual_CNAB240_Pagamentos.pdf#page=17)
+
+Para crédito em conta, TED, DOC, boletos, QR Code e concessionárias, o adaptador reproduz o escritor ACBr com arquivo `103` e lote `000`. O ACBr grava o nosso número do segmento O como texto. A homologação bancária está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais)
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.rem` para gerar uma remessa fictícia de crédito em conta ou `python examples/generate_pagfor_inter.py --concessionaria agua.rem` para pagar uma conta de água fictícia.
 

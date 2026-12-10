@@ -9,29 +9,15 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
+    PixTransferPayment,
+)
 
 
 def _account_fields(account: BankAccount) -> str:
     combined_digit = account.branch_account_digit
     return _account(account, None if combined_digit == " " else combined_digit, allow_blank_branch_digit=True)
-
-
-def _company_fields(company: Company, layout: "_SupplierBatch") -> str:
-    if not isinstance(company, Company):
-        raise _InvalidField("company", "Informe a empresa.")
-    account = company.bank_account
-    if not isinstance(account, BankAccount):
-        raise _InvalidField("bank_account", "Informe a conta bancária da empresa.")
-    if account.bank_code != layout.bank:
-        raise _InvalidField("bank_code", f"Informe uma conta de origem {layout.name} ({layout.bank}).")
-    agreement = company.agreement_code
-    agreement_field = (" " * 20 if layout.allow_empty_agreement and agreement == ""
-                       else _identifier(agreement, 20, "agreement_code"))
-    return "".join((
-        _registration(company.tax_id), agreement_field,
-        layout.origin_account_fields(account), _text(company.name, 30, "name"),
-    ))
 
 
 def _account_segments(payment: AccountPayment, sequence: int, layout: "_SupplierBatch") -> tuple[str, str, str, int]:
@@ -99,6 +85,28 @@ class _SupplierBatch:
     pix_detail_count: int = 0
     allow_empty_agreement: bool = False
     allow_concession: bool = False
+    pix_segments: Callable[[PixTransferPayment, int], tuple[tuple[str, str], str, int]] | None = None
+
+    finish_file = staticmethod(_finish_transfer_file)
+
+    def company_fields(self, company: Company) -> str:
+        if not isinstance(company, Company):
+            raise _InvalidField("company", "Informe a empresa.")
+        account = company.bank_account
+        if not isinstance(account, BankAccount):
+            raise _InvalidField("bank_account", "Informe a conta bancária da empresa.")
+        if account.bank_code != self.bank:
+            raise _InvalidField("bank_code", f"Informe uma conta de origem {self.name} ({self.bank}).")
+        return "".join((
+            self.registration_and_agreement(company),
+            self.origin_account_fields(account), _text(company.name, 30, "name"),
+        ))
+
+    def registration_and_agreement(self, company: Company) -> str:
+        agreement = company.agreement_code
+        agreement_field = (" " * 20 if self.allow_empty_agreement and agreement == ""
+                           else _identifier(agreement, 20, "agreement_code"))
+        return _registration(company.tax_id) + agreement_field
 
     @staticmethod
     def origin_account_fields(account: BankAccount) -> str:
@@ -130,7 +138,7 @@ class _SupplierBatch:
             description = "pagamentos" if self.boleto_segments else "pagamentos em conta"
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
-        company = _company_fields(remittance.company, self)
+        company = self.company_fields(remittance.company)
         header = _record(
             self.bank, "00000", " " * 9, company, self.name.upper().ljust(30), " " * 10, "1",
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
@@ -146,6 +154,9 @@ class _SupplierBatch:
             sequence = len(details) + 1
             reference = None
             try:
+                if isinstance(first_payment, PixTransferPayment) and not isinstance(payment, PixTransferPayment):
+                    reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+                    raise _InvalidField("payments", "Separe as transferências Pix por chave em um lote próprio.")
                 if isinstance(payment, AccountPayment):
                     reference = payment.reference
                     if not isinstance(first_payment, AccountPayment):
@@ -155,6 +166,11 @@ class _SupplierBatch:
                     # DOC e TED podem compartilhar a forma 03, mas exigem lotes distintos.
                     if payment.transfer_method != first_payment.transfer_method:
                         raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+                elif self.pix_segments is not None and isinstance(payment, PixTransferPayment):
+                    reference = payment.reference
+                    if not isinstance(first_payment, PixTransferPayment):
+                        raise _InvalidField("payments", "Separe as transferências Pix por chave em um lote próprio.")
+                    records, form, cents = self.pix_segments(payment, sequence)
                 elif self.boleto_segments is not None and isinstance(payment, BoletoPayment):
                     reference = payment.payer_reference
                     if not isinstance(first_payment, BoletoPayment):
@@ -184,7 +200,7 @@ class _SupplierBatch:
             self.bank, "00011C20", batch_form, version, " ", company,
             " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,
         )
-        return _finish_transfer_file(self.bank, header, batch, details, total)
+        return self.finish_file(self.bank, header, batch, details, total)
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

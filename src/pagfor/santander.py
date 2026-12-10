@@ -10,21 +10,14 @@ from ._cnab240 import (
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
 from ._cnab240_supplier import _concession_segment
-from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _transfer_b_fields
+from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
-_CNPJ = re.compile(r"[A-Z0-9]{12}[0-9]{2}")
 _TRANSFER_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
-
-
-def _pix_registration(document: str) -> str:
-    if isinstance(document, str) and _CNPJ.fullmatch(document):
-        return "2" + document
-    return _registration(document)
 
 
 def _account_fields(account: BankAccount, *, beneficiary: bool, pix: bool = False) -> str:
