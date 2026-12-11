@@ -1,4 +1,4 @@
-"""Remessa Santander CNAB 240 para fornecedores, arquivo 060 e lotes 030 ou 031."""
+"""Remessa Santander CNAB 240 para fornecedores, arquivo 060 e lotes 010, 030 ou 031."""
 
 from datetime import datetime
 import re
@@ -13,11 +13,12 @@ from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._santander_account import _destination
+from ._santander_ipva import _ipva_segment
 from ._tax_return import valid_numeric_registration
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
-    SantanderScheduleInstruction, SantanderTaxScheduleInstruction,
+    DarfPayment, DarfSimplesPayment, DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    PaymentRemittance, PixTransferPayment, SantanderScheduleInstruction, SantanderTaxScheduleInstruction,
 )
 
 
@@ -207,7 +208,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     instruction_type = type(payments[0]) if maintenance else None
     first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
-    tax_batch = isinstance(first, (GpsPayment, DarfPayment))
+    federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment))
+    ipva_batch = isinstance(first, IpvaPayment)
+    tax_batch = federal_tax_batch or ipva_batch
     limit = 99999 if concession_batch or tax_batch else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
@@ -230,8 +233,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
             payment = entry.original_payment if instruction else entry
             if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, AccountPayment):
                 raise _InvalidField("original_payment", "Informe um pagamento em conta Santander ou uma TED.")
-            if isinstance(entry, SantanderTaxScheduleInstruction) and not isinstance(payment, (GpsPayment, DarfPayment)):
-                raise _InvalidField("original_payment", "Informe uma guia GPS ou DARF Santander.")
+            if isinstance(entry, SantanderTaxScheduleInstruction):
+                reference = getattr(payment, "payer_reference", None)
+                if not isinstance(payment, (GpsPayment, DarfPayment)):
+                    raise _InvalidField("original_payment", "Informe uma guia GPS ou DARF Santander.")
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
                 payment_type = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
@@ -258,14 +263,23 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                     raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
                 segment, cents = _concession_segment(payment, len(details) + 1, "033")
                 records, form = (segment,), "11"
+            elif isinstance(payment, IpvaPayment):
+                reference = payment.payer_reference
+                if not ipva_batch:
+                    raise _InvalidField("payments", "IPVA exige um lote exclusivo no Santander.")
+                segment, cents = _ipva_segment(payment, len(details) + 1)
+                records, form = (segment,), "25"
             elif isinstance(payment, (GpsPayment, DarfPayment)):
                 reference = payment.payer_reference
-                if not tax_batch or not isinstance(payment, type(first)):
+                if not federal_tax_batch or not isinstance(payment, type(first)):
                     raise _InvalidField("payments", "GPS e DARF exigem lotes separados no Santander.")
                 segment, cents, form = _federal_tax(payment, len(details) + 1)
                 if isinstance(entry, SantanderTaxScheduleInstruction):
                     segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
+            elif isinstance(payment, (DpvatPayment, LicensingPayment)):
+                reference = payment.payer_reference
+                raise _InvalidField("payments", "DPVAT e licenciamento ainda não possuem leiaute Santander confirmado.")
             elif isinstance(payment, DarfSimplesPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("payments", "DARF Simples ainda não possui leiaute Santander confirmado.")
@@ -277,7 +291,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         details.extend(records)
         total += cents
         batch_form = form
-    version = "030" if batch_form in ("11", "16", "17", "30", "31") else "031"
+    version = "010" if batch_form == "25" else "030" if batch_form in ("11", "16", "17", "30", "31") else "031"
     service = "22" if concession_batch or tax_batch else "20"
     batch = _record(
         "03300011C", service, batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,

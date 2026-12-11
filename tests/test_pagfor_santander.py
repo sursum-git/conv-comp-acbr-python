@@ -7,7 +7,8 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    DarfPayment, DarfSimplesPayment, DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    PaymentRemittance,
 )
 
 
@@ -48,6 +49,104 @@ def darf_simples():
         "01234567890", "Ana", date(2026, 11, 1), Decimal("1000"), Decimal("6"),
         Decimal("60"), Decimal("0"), Decimal("0"), date(2026, 12, 15), "SIMPLES-01", "NOSSO-SIMPLES",
     )
+
+
+@pytest.fixture
+def ipva():
+    return IpvaPayment(
+        "", "52998224725", "Ana", "2026", "123456789", "PR", "12345", "ABC1234", "3", "",
+        Decimal("102.50"), date(2026, 12, 15), "IPVA-01", "",
+    )
+
+
+@pytest.mark.parametrize("tax_id,kind,document", [
+    ("52998224725", "01", "00052998224725"),
+    ("11222333000181", "02", "11222333000181"),
+])
+def test_santander_ipva_writes_n3_form_25_v010(remittance, ipva, tax_id, kind, document):
+    payment = replace(ipva, taxpayer_tax_id=tax_id)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, n, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, n, subtotal, trailer))
+    assert header[163:171] == "06001600"
+    assert batch[:17] == "03300011C2225010 "
+    assert n[:17] == "0330001300001N000"
+    assert n[17:57] == "IPVA-01".ljust(20) + " " * 20
+    assert n[57:110] == "ANA".ljust(30) + "15122026" + "000000000010250"
+    assert n[110:230] == (
+        "000000" + kind + document + "25" + "2026" + "123456789" + "PR" + "12345" + "ABC1234" + "3"
+        + "0" * 12 + " " * 56
+    )
+    assert n[230:] == " " * 10
+    assert subtotal[17:41] == "000003000000000000010250"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_santander_ipva_uses_new_renavam_and_accumulates_the_lot(remittance, ipva):
+    first = replace(ipva, renavam="", new_renavam="12345678901")
+    second = replace(ipva, payer_reference="IPVA-02", renavam="987654321", amount=Decimal("0.75"))
+    third = replace(ipva, payer_reference="IPVA-03", new_renavam="012345678901", amount=Decimal("0.25"))
+
+    result = generate(replace(remittance, payments=(first, second, third)))
+
+    assert result.errors == ()
+    _, batch, n1, n2, n3, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (batch, n1, n2, n3, subtotal, trailer))
+    assert batch[:17] == "03300011C2225010 "
+    assert n1[8:17] == "00001N000" and n1[138:147] == "0" * 9 and n1[162:174] == "012345678901"
+    assert n2[8:17] == "00002N000" and n2[138:147] == "987654321" and n2[162:174] == "0" * 12
+    assert n3[8:17] == "00003N000" and n3[138:147] == "123456789" and n3[162:174] == "012345678901"
+    assert subtotal[17:41] == "000005000000000000010350"
+    assert trailer[17:29] == "000001000007"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"revenue_code": "1234"}, "revenue_code"),
+    ({"taxpayer_tax_id": "52998224724"}, "taxpayer_tax_id"),
+    ({"taxpayer_tax_id": "11222333000180"}, "taxpayer_tax_id"),
+    ({"renavam": "12345"}, "renavam"),
+    ({"renavam": "", "new_renavam": "1234567890"}, "new_renavam"),
+    ({"renavam": "", "new_renavam": "123456789012"}, "new_renavam"),
+    ({"renavam": "", "new_renavam": ""}, "renavam"),
+    ({"renavam": "000000000"}, "renavam"),
+    ({"state": "CE"}, "state"),
+    ({"municipality": "00000"}, "municipality"),
+    ({"plate": "ABC1D23"}, "plate"),
+    ({"payment_option": "9"}, "payment_option"),
+    ({"amount": Decimal("0")}, "amount"),
+    ({"amount": Decimal("1.001")}, "amount"),
+    ({"our_number": "RET-IPVA"}, "our_number"),
+    ({"due_date": date(2026, 12, 15)}, "due_date"),
+    ({"discount": Decimal("0.01")}, "discount"),
+])
+def test_santander_ipva_rejects_invalid_second_guide_atomically(remittance, ipva, changes, field):
+    invalid = replace(ipva, payer_reference="IPVA-INVALID", **changes)
+
+    result = generate(replace(remittance, payments=(ipva, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "IPVA-INVALID")]
+
+
+def test_santander_ipva_rejects_other_vehicle_guides_and_maintenance(remittance, ipva):
+    dpvat = DpvatPayment("", "52998224725", "Ana", "2026", "123456789", "SP", "12345", "ABC1234",
+                          "", Decimal("1"), date(2026, 12, 15), "DPVAT-01", "")
+    licensing = LicensingPayment("", "52998224725", "Ana", "2026", "123456789", "MG", "12345", "ABC1234",
+                                 "", "", Decimal("1"), date(2026, 12, 15), "LIC-01", "")
+    maintenance = pagfor.SantanderTaxScheduleInstruction(ipva, "RET-IPVA", "block")
+    for entries, field, reference in (
+        ((ipva, dpvat), "payments", "DPVAT-01"),
+        ((dpvat, ipva), "payments", "DPVAT-01"),
+        ((ipva, licensing), "payments", "LIC-01"),
+        ((maintenance,), "original_payment", "IPVA-01"),
+    ):
+        result = generate(replace(remittance, payments=entries))
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
 
 
 @pytest.mark.parametrize("payment,form,total,reference,number,tail", [
