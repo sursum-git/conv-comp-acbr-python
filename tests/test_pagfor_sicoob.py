@@ -329,8 +329,6 @@ def test_sicoob_boleto_wire(remittance, boleto, issuer, form, debit):
     ({"barcode": "3419" + "0" * 40}, "barcode"),
     ({"barcode": "7568" + "0" * 40}, "barcode"),
     ({"barcode": "7569"}, "barcode"),
-    ({"pix_key": "chave@example.com"}, "pix_key"),
-    ({"pix_txid": "tx"}, "pix_txid"),
     ({"payment_amount": Decimal("1.005")}, "payment_amount"),
     ({"our_number": "B" * 21}, "our_number"),
     ({"sacador_avalista": IdentifiedParty("Avalista", "1")}, "sacador_avalista.tax_id"),
@@ -341,6 +339,93 @@ def test_sicoob_rejects_invalid_second_boleto(remittance, boleto, changes, field
     assert result.content is None
     diagnostic, = result.errors
     assert (diagnostic.field, diagnostic.reference) == (field, "Ref-2")
+
+
+@pytest.fixture
+def qr_boleto(boleto):
+    return replace(
+        boleto, barcode="75691166200000025221111111111111111111111111",
+        pix_key="Chave@Exemplo.com", pix_txid="Tx1",
+    )
+
+
+def test_sicoob_qr_static_and_dynamic_positions_and_totals(remittance, qr_boleto):
+    url = "pix.exemplo.com.br/cob/token"
+    txid = "Tx2" * 10
+    dynamic = replace(
+        qr_boleto, barcode="34191166200000000012222222222222222222222222",
+        pix_key=url, pix_txid=txid, title_amount=Decimal("0.01"),
+        discount=Decimal("0"), addition=Decimal("0"), payment_amount=Decimal("0.01"),
+        payer_reference="", our_number="",
+    )
+    result = generate(replace(remittance, payments=(qr_boleto, dynamic)))
+
+    assert result.errors == ()
+    header, batch, j1, pix1, j2, pix2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, j1, pix1, j2, pix2, subtotal, trailer))
+    assert header[163:166] == "087"
+    assert batch[:17] == "75600011C2047040 "
+    assert batch[222:230] == " " * 8
+    assert j1[:99] == "7560001300001J000" + qr_boleto.barcode + "JOAO".ljust(30) + "16122026"
+    assert j1[99:182] == (
+        "000000000002522" + "000000000000010" + "000000000000001" + "15122026" + "000000000002513" + "0" * 15
+    )
+    assert j2[:99] == "7560001300003J000" + dynamic.barcode + "JOAO".ljust(30) + "16122026"
+    assert j2[99:182] == "000000000000001" + "0" * 30 + "15122026" + "000000000000001" + "0" * 15
+    assert j2[182:222] == " " * 40
+    parties = "2001234567000189" + "COMERCIO CE".ljust(40) + "1000001234567890" + "JOAO".ljust(40)
+    assert pix1[:131] == "7560001300002J 0152" + parties
+    assert pix2[:131] == "7560001300004J 0152" + parties
+    assert pix1[131:210] == "Chave@Exemplo.com".ljust(79)
+    assert pix1[210:240] == "Tx1".ljust(30)
+    assert pix2[131:210] == url.ljust(79) and pix2[210:240] == txid
+    assert subtotal[17:41] == "000006000000000000002514"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("pix_key", None),
+    ("pix_key", ""),
+    ("pix_key", " " * 3),
+    ("pix_key", "Chavé"),
+    ("pix_key", "sem-formato-pix"),
+    ("pix_key", "pix.exemplo.com.br/cob/" + "A" * 57),
+    ("pix_txid", None),
+    ("pix_txid", ""),
+    ("pix_txid", "***"),
+    ("pix_txid", "Tx\t1"),
+    ("pix_txid", "T" * 31),
+    ("barcode", ""),
+    ("barcode", " " * 44),
+    ("barcode", "0" * 44),
+    ("barcode", "7569" + "1" * 39),
+    ("barcode", "7569" + "A" * 40),
+    ("sacador_avalista", IdentifiedParty("Avalista", "12345678000195")),
+    ("title_amount", Decimal("0")),
+    ("payment_amount", Decimal("0")),
+    ("payment_amount", Decimal("25.14")),
+])
+def test_sicoob_qr_rejects_invalid_second_charge_atomically(remittance, qr_boleto, field, value):
+    invalid = replace(qr_boleto, payer_reference="QR-2", **{field: value})
+    result = generate(replace(remittance, payments=(qr_boleto, invalid)))
+
+    assert result.content is None
+    diagnostic, = result.errors
+    assert (diagnostic.code, diagnostic.field, diagnostic.reference) == ("invalid_field", field, "QR-2")
+
+
+@pytest.mark.parametrize("issuer", ["756", "341"])
+def test_sicoob_qr_rejects_mixed_boleto_forms_in_both_orders(remittance, boleto, qr_boleto, issuer):
+    conventional = replace(boleto, barcode=issuer + boleto.barcode[3:], payer_reference="Boleto")
+    for payments in ((qr_boleto, conventional), (conventional, qr_boleto)):
+        result = generate(replace(remittance, payments=payments))
+
+        assert result.content is None
+        diagnostic, = result.errors
+        assert (diagnostic.code, diagnostic.field, diagnostic.reference) == (
+            "invalid_field", "barcode", payments[1].payer_reference,
+        )
 
 
 def test_sicoob_rejects_mixed_account_and_boleto(remittance, boleto):

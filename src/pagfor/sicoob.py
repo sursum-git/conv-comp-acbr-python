@@ -6,9 +6,11 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer,
 )
-from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
+from ._cnab240_boleto import (
+    _account_or_boleto_details, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
+)
 from ._cnab240_federal_tax import _federal_tax_segment
-from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_registration, _transfer_b_fields
+from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -96,7 +98,23 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
-    return _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
+    if payment.pix_key is None and payment.pix_txid is None:
+        return _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
+    _pix_address_kind(payment.pix_key, allow_https=True)
+    txid = payment.pix_txid
+    if txid is None or (isinstance(txid, str) and txid.strip() == "***"):
+        raise _InvalidField("pix_txid", "Informe o TXID da cobrança Pix.")
+    if payment.barcode == "0" * 44:
+        raise _InvalidField("barcode", "Informe o código de barras da cobrança Pix.")
+    if payment.sacador_avalista is not None:
+        raise _InvalidField("sacador_avalista", "Omita o sacador/avalista no J52-Pix.")
+    records, cents = _boleto_segments(
+        payment, sequence, _BANK, j52_movement="01",
+        payer_reference_formatter=_payer_reference, our_number_formatter=_our_number,
+    )
+    if payment.payment_amount != payment.title_amount - payment.discount + payment.addition:
+        raise _InvalidField("payment_amount", "Informe o valor nominal menos o desconto mais o acréscimo.")
+    return records, "47", cents
 
 
 def _gps_registration(payment: GpsPayment) -> None:
@@ -190,7 +208,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         service, version = "22", "012"
     else:
         service, version = "20", "040" if isinstance(payments[0], BoletoPayment) else "045"
-    debit = "  " if batch_form == "31" else "01"
+    debit = "  " if batch_form in ("31", "47") else "01"
     batch = _record(
         _BANK, "00011C", service, batch_form, version, " ", company,
         " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,
