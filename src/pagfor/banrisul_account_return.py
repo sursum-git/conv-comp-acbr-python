@@ -125,6 +125,10 @@ def _authentication_key(payment: BanrisulAccountReturnPayment) -> tuple[str, str
     return None
 
 
+def _read_authentication(z: str):
+    return BanrisulReturnAuthentication(int(z[8:13]), z[14:54].rstrip(" "), z[55:73], z[78:93], _occurrences(z))
+
+
 def _payment(group: list[str], form: str, confirmed: bool, generated: date | None):
     row = group[0]
     complements = {line[13]: line for line in group[1:]}
@@ -148,9 +152,15 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         b[14:] if b else None, pix[14:17].strip() if pix else None, pix[32:67].rstrip(" ") if pix else None,
         pix[123:127].rstrip(" ") if pix else None, pix[127:226].rstrip(" ") if pix else None, b[232:240] if b else None,
         BanrisulReturnReplacementAccount(int(c[8:13]), c[92:97], c[97], c[98:111], c[127:147].rstrip(" "), c[14:]) if c else None,
-        BanrisulReturnAuthentication(int(z[8:13]), z[14:54].rstrip(" "), z[55:73], z[78:93], _occurrences(z)) if z else None,
+        _read_authentication(z) if z else None,
         settled,
     )
+
+
+def _batch_controls(header, trailer, origin, head_codes, tail_codes):
+    return (header[17:72] == origin[17:72] and _origin(header) and set(head_codes + tail_codes) <= {"00"}
+            and header[16] == " " and header[102:142] == " " * 40 and header[222:224] in ("  ", "VA", "VD")
+            and header[224:230] == " " * 6 and trailer[8:17] == " " * 9 and trailer[41:230] == "0" * 24 + " " * 165)
 
 
 def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None):
@@ -161,9 +171,7 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
         raise ValueError(f"Lote {number}: esperado retorno BanriPag C/20 de pagamentos em conta, versão 107.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
-    confirmed = (confirmed and header[17:72] == origin and _origin(header) and set(head_codes + tail_codes) <= {"00"}
-                 and header[16] == " " and header[102:142] == " " * 40 and header[222:224] in ("  ", "VA", "VD")
-                 and header[224:230] == " " * 6 and trailer[8:17] == " " * 9 and trailer[41:230] == "0" * 24 + " " * 165)
+    confirmed = confirmed and _batch_controls(header, trailer, origin, head_codes, tail_codes)
     payments = tuple(_payment(group, form, confirmed, generated) for group in _physical_groups(number, rows[1:-1], "ABCZ"))
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or sum(amounts) != total:
@@ -172,8 +180,7 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
                                      head_codes, tail_codes, total, payments)
 
 
-def parse_banrisul_account_return(content: bytes, *, production: bool = False, payment_file: bool = False) -> BanrisulAccountReturn:
-    """Lê A/B/C/Z. Confirme produção e o arquivo de pagamentos efetuados para autorizar a baixa."""
+def _read_banripag_return(content: bytes, production: bool, payment_file: bool, read_batch):
     if type(production) is not bool or type(payment_file) is not bool:
         raise TypeError("Informe production e payment_file como booleanos.")
     if isinstance(content, bytes) and content.endswith(b"\n\x1a"):
@@ -191,8 +198,16 @@ def parse_banrisul_account_return(content: bytes, *, production: bool = False, p
                  and header[8:17] == " " * 9 and header[102:142] == "BANRISUL".ljust(40)
                  and header[166:171] in ("01600", "06250") and header[180] == " " and header[211:240] == " " * 29
                  and rows[-1][8:17] == " " * 9 and rows[-1][29:] == "0" * 6 + " " * 205)
-    batches = _read_lots(rows, partial(_batch, origin=header[17:72], generated=generated), confirmed,
+    batches = _read_lots(rows, partial(read_batch, origin=header, generated=generated), confirmed,
                          "Esperado ao menos um lote de fornecedores BanriPag.")
+    return version, int(sequence), generated, message, codes, confirmed, batches
+
+
+def parse_banrisul_account_return(content: bytes, *, production: bool = False, payment_file: bool = False) -> BanrisulAccountReturn:
+    """Lê A/B/C/Z. Confirme produção e o arquivo de pagamentos efetuados para autorizar a baixa."""
+    version, sequence, generated, message, codes, confirmed, batches = _read_banripag_return(
+        content, production, payment_file, _batch,
+    )
     if confirmed:
         batches = _check_duplicate_keys(_check_bank_numbers(batches), _authentication_key)
-    return BanrisulAccountReturn(version, int(sequence), generated, message, codes, batches)
+    return BanrisulAccountReturn(version, sequence, generated, message, codes, batches)

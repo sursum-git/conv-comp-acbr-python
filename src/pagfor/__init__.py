@@ -1,6 +1,10 @@
 """Domínio de remessas de pagamento a fornecedores."""
 
 from .banrisul import BanrisulPagForGenerator
+from .banrisul_boleto_return import (
+    BanrisulBoletoReturn, BanrisulBoletoReturnBatch, BanrisulBoletoReturnJ52, BanrisulBoletoReturnParty,
+    BanrisulBoletoReturnPayment, parse_banrisul_boleto_return,
+)
 from .banrisul_account_return import (
     BanrisulAccountReturn, BanrisulAccountReturnBatch, BanrisulAccountReturnPayment,
     BanrisulReturnAuthentication, BanrisulReturnReplacementAccount, parse_banrisul_account_return,
@@ -146,6 +150,12 @@ __all__ = [
     "BBTaxReturnPayment",
     "BankAccount",
     "BanrisulPagForGenerator",
+    "BanrisulBoletoReturn",
+    "BanrisulBoletoReturnBatch",
+    "BanrisulBoletoReturnJ52",
+    "BanrisulBoletoReturnParty",
+    "BanrisulBoletoReturnPayment",
+    "parse_banrisul_boleto_return",
     "BanrisulAccountReturn",
     "BanrisulAccountReturnBatch",
     "BanrisulAccountReturnPayment",
