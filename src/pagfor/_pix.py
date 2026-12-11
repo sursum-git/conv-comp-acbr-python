@@ -69,7 +69,8 @@ def _transfer_key_code(key: str, tax_id: str, *, static_keys: re.Pattern[str]) -
 def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static_keys: re.Pattern[str],
                        reserved_width: int, message_width: int, key_width: int,
                        allow_txid: bool = False, document_in_registration_only: bool = False,
-                       allow_ispb: bool = False, registration_number_only_for_document_key: bool = False) -> str:
+                       allow_ispb: bool = False, registration_number_only_for_document_key: bool = False,
+                       numeric_key_code: bool = False) -> str:
     """Campos de B desde o identificador do segmento até a chave, com larguras do banco."""
     if payment.ispb is not None and not allow_ispb:
         raise _InvalidField("ispb", "O gerador deste banco não aceita ISPB na transferência por chave.")
@@ -85,4 +86,5 @@ def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static
             raise _InvalidField("pix_txid", "O banco reserva este campo em branco na transferência por chave.")
         txid = _identifier(payment.pix_txid, reserved_width, "pix_txid")
     message = " " * message_width if payment.message == "" else _identifier(payment.message, message_width, "message")
-    return "B" + code + " " + registration + txid + message + key.ljust(key_width)
+    kind = code.zfill(3) if numeric_key_code else code + " "
+    return "B" + kind + registration + txid + message + key.ljust(key_width)

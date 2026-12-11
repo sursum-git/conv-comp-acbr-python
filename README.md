@@ -17,6 +17,7 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 | Pagamento | Leiaute |
 | --- | --- |
 | Crédito em conta | Segmento A |
+| Transferência Pix por chave | Serviço `20`, forma `45`, segmentos A e B |
 | Boleto de outro banco | Serviço `98`, forma `31`, segmentos J e J52 |
 | Conta de concessionária ou tributo com código de barras | Serviço `98`, forma `11`, um segmento O por pagamento |
 | DARF comum | Serviço `98`, forma `16`, um registro N com complemento N2 por guia |
@@ -27,6 +28,8 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 | IPVA | Serviço `98`, forma `25`, um registro N com complemento N5 por guia |
 | DPVAT | Serviço `98`, forma `27`, um registro N com complemento N6 por guia |
 | Licenciamento | Serviço `98`, forma `26`, um registro N com complemento N7 por guia |
+
+Para transferir por chave, monte um lote de `PixTransferPayment` com `IdentifiedParty(nome, cpf_ou_cnpj)`. Informe telefone internacional, e-mail, CPF/CNPJ do favorecido ou chave aleatória em `pix_key`. A referência tem 20 dígitos. Em `12345678901200001234`, por exemplo, `123456` aparece no extrato do favorecido, `789012` identifica o débito do pagador em todo o lote e `00001234` volta para controle da empresa. O TXID opcional comporta 35 posições. Informe `ispb` com oito dígitos quando a instituição destinatária não tiver código de compensação. [Manual BB de junho de 2026, A Pix](https://www.bb.com.br/docs/portal/disem/PgtVer03BB.pdf#page=14) · [Campos da chave em B](https://www.bb.com.br/docs/portal/disem/PgtVer03BB.pdf#page=16)
 
 Para arrecadação por código de barras, passe um lote exclusivo de `ConcessionPayment` com o código óptico de 44 dígitos iniciado por `8`, nome, vencimento, data de pagamento, valor e referência da empresa. O campo `our_number` é opcional. O gerador verifica o formato do código e grava a inclusão no leiaute `003`. Use essa modalidade para contas liquidadas apenas com O. As guias que exigem W ainda dependem desse complemento. O BB exclui o FGTS do convênio `0181` do pagamento por arquivo e reserva Z para retorno com autenticação. Execute `python examples/generate_pagfor_banco_do_brasil.py --concessionaria agua_bb.rem` para gerar um arquivo de teste. [Manual do Banco do Brasil, páginas 8 e 24–27](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=24) · [Dados necessários para O + W de FGTS](docs/pagfor-cobertura.md#complemento-w-da-arrecadação-no-banco-do-brasil)
 
