@@ -489,6 +489,8 @@ python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 
 ## PagFor Banrisul
 
+Para a baixa automática, o cabeçalho deve identificar o banco como `BANRISUL` e ter densidade `01600` ou `06250`. Campos reservados divergentes no arquivo ou lote exigem conferência. Se dois pagamentos repetirem o mesmo índice de rastreabilidade e as duas partes da autenticação Z, ambos ficam para conciliação, mesmo quando os Nossos Números são diferentes. [BanriPag, campos de controle do arquivo](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=9) · [Composição de Z](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=27)
+
 **Ler retornos de pagamentos em conta.** Use `parse_banrisul_account_return` para ler os lotes de fornecedores C/20 do arquivo 107, lote 107. O banco disponibiliza arquivos distintos para consistência/agendamento, pagamentos não realizados, pagamentos efetuados e devoluções. Informe `payment_file=True` somente para o terceiro e `production=True` quando a origem confirmar produção. Com os valores padrão, o leitor preserva os pagamentos para conferência. [BanriPag, arquivos de retorno](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=8)
 
 ```python

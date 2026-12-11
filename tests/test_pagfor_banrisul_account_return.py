@@ -30,8 +30,8 @@ def c(seq=2):
     return record((1, f"04100013{seq:05d}C"), (93, "0123400000001234567"), (128, "CRED-1"))
 
 
-def z(seq=2, *, auth1="012345671234561012", auth2="202600000012345", codes="00"):
-    return record((1, f"04100013{seq:05d}Z"), (15, "INDICE"), (56, auth1), (79, auth2), (231, codes))
+def z(seq=2, *, lot=1, tracking="INDICE", auth1="012345671234561012", auth2="202600000012345", codes="00"):
+    return record((1, f"041{lot:04d}3{seq:05d}Z"), (15, tracking), (56, auth1), (79, auth2), (231, codes))
 
 
 def batch(*rows, form="01", lot=1, total=12345, head="", tail="", version="107"):
@@ -41,7 +41,7 @@ def batch(*rows, form="01", lot=1, total=12345, head="", tail="", version="107")
 
 def content(*batches, message="", codes="", version="107"):
     rows = [row for item in batches for row in item]
-    return b"\r\n".join([record((1, "04100000"), (18, ORIGIN), (143, "211122026090000000001" + version),
+    return b"\r\n".join([record((1, "04100000"), (18, ORIGIN), (103, "BANRISUL"), (143, "211122026090000000001" + version + "01600"),
                                 (172, message), (182, codes)), *rows,
                         record((1, "04199999"), (18, f"{len(batches):06}{len(rows)+2:06}" + "0" * 6))]) + b"\r\n\x1a"
 
@@ -114,7 +114,10 @@ def test_malformed_or_conflicting_conventional_b_remains_manual(pos, field):
 
 
 @pytest.mark.parametrize("row_idx,pos,value", [(0, 33, "000000"), (1, 33, "654321"), (1, 53, "00000"),
-                                              (3, 42, "1"), (4, 30, "1")])
+                                              (3, 42, "1"), (4, 30, "1"), (0, 9, "X"), (0, 103, "OUTRO  "),
+                                              (0, 132, "X"), (0, 133, "X"), (0, 167, "00000"),
+                                              (1, 17, "X"), (1, 103, "X"), (1, 223, "XX"), (1, 225, "X"),
+                                              (3, 9, "X"), (4, 9, "X")])
 def test_inconsistent_origin_or_trailers_remain_manual(row_idx, pos, value):
     rows = content(batch(a())).split(b"\r\n")
     row = bytearray(rows[row_idx])
@@ -133,6 +136,22 @@ def test_conflicting_authentication_is_preserved(extra):
 def test_duplicate_number_in_another_lot_blocks_both():
     parsed = read(content(batch(a()), batch(a(lot=2), lot=2)))
     assert not any(lot.payments[0].is_settled for lot in parsed.batches)
+
+
+@pytest.mark.parametrize("tracking,settled", [("INDICE", False), ("OUTRO", True)])
+def test_authentication_collision_is_checked_across_batches(tracking, settled):
+    parsed = read(content(batch(a(), z()), batch(a(lot=2, p135="OUTRO123456"), z(lot=2, tracking=tracking), lot=2)))
+    first, second = (group.payments[0] for group in parsed.batches)
+    assert first.our_number != second.our_number and first.authentication.authentication_1 == second.authentication.authentication_1
+    assert first.is_settled is settled and second.is_settled is settled
+
+
+def test_bank_accepts_both_documented_densities_and_batch_order_options():
+    rows = content(batch(a())).split(b"\r\n")
+    rows[0] = rows[0][:166] + b"06250" + rows[0][171:]
+    for order in (b"VA", b"VD"):
+        rows[1] = rows[1][:222] + order + rows[1][224:]
+        assert read(b"\r\n".join(rows)).batches[0].payments[0].is_settled
 
 
 @pytest.mark.parametrize("data", [content(), content(batch(a(), version="045")), content(batch(a()), version="080"),

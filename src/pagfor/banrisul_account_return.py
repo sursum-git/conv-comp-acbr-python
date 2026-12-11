@@ -6,7 +6,7 @@ from decimal import Decimal
 from functools import partial
 
 from ._cnab240_return import (
-    _check_bank_numbers, _document, _occurrences, _physical_groups, _positive_digits, _read_amount,
+    _check_bank_numbers, _check_duplicate_keys, _document, _occurrences, _physical_groups, _positive_digits, _read_amount,
     _read_date, _read_lots, _read_rows,
 )
 
@@ -118,6 +118,13 @@ def _authenticated(z: str, ours: str, effective: date, paid: Decimal) -> bool:
             and z[93:230] == " " * 137 and set(_occurrences(z)) <= {"00"})
 
 
+def _authentication_key(payment: BanrisulAccountReturnPayment) -> tuple[str, str, str] | None:
+    auth = payment.authentication
+    if auth:
+        return auth.tracking_index, auth.authentication_1, auth.authentication_2
+    return None
+
+
 def _payment(group: list[str], form: str, confirmed: bool, generated: date | None):
     row = group[0]
     complements = {line[13]: line for line in group[1:]}
@@ -155,7 +162,8 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
     confirmed = (confirmed and header[17:72] == origin and _origin(header) and set(head_codes + tail_codes) <= {"00"}
-                 and trailer[41:230] == "0" * 24 + " " * 165)
+                 and header[16] == " " and header[102:142] == " " * 40 and header[222:224] in ("  ", "VA", "VD")
+                 and header[224:230] == " " * 6 and trailer[8:17] == " " * 9 and trailer[41:230] == "0" * 24 + " " * 165)
     payments = tuple(_payment(group, form, confirmed, generated) for group in _physical_groups(number, rows[1:-1], "ABCZ"))
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or sum(amounts) != total:
@@ -180,7 +188,11 @@ def parse_banrisul_account_return(content: bytes, *, production: bool = False, p
     generated = _read_date(header[143:151])
     message, codes = header[171:180].rstrip(" "), _occurrences(header, start=181)
     confirmed = (production and payment_file and not message and set(codes) <= {"00"} and _origin(header)
-                 and header[180] == " " and header[211:240] == " " * 29 and rows[-1][29:] == "0" * 6 + " " * 205)
+                 and header[8:17] == " " * 9 and header[102:142] == "BANRISUL".ljust(40)
+                 and header[166:171] in ("01600", "06250") and header[180] == " " and header[211:240] == " " * 29
+                 and rows[-1][8:17] == " " * 9 and rows[-1][29:] == "0" * 6 + " " * 205)
     batches = _read_lots(rows, partial(_batch, origin=header[17:72], generated=generated), confirmed,
                          "Esperado ao menos um lote de fornecedores BanriPag.")
-    return BanrisulAccountReturn(version, int(sequence), generated, message, codes, _check_bank_numbers(batches))
+    if confirmed:
+        batches = _check_duplicate_keys(_check_bank_numbers(batches), _authentication_key)
+    return BanrisulAccountReturn(version, int(sequence), generated, message, codes, batches)

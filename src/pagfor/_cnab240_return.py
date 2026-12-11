@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from itertools import groupby
+from operator import attrgetter
 from re import fullmatch
 from typing import TypeVar
 
@@ -92,12 +93,17 @@ def _physical_groups(number: int, details: list[str], segments: str):
         yield group
 
 
-def _check_bank_numbers(batches: tuple[_Batch, ...]) -> tuple[_Batch, ...]:
-    """Mantém lançamentos com Nosso Número repetido no arquivo para conferência."""
-    numbers = Counter(payment.our_number for batch in batches for payment in batch.payments)
-    if all(count == 1 for count in numbers.values()):
+def _check_duplicate_keys(batches: tuple[_Batch, ...], key: Callable) -> tuple[_Batch, ...]:
+    counts = Counter(key(payment) for batch in batches for payment in batch.payments)
+    duplicates = {value for value, count in counts.items() if value is not None and count > 1}
+    if not duplicates:
         return batches
     return tuple(replace(batch, payments=tuple(
-        replace(payment, is_settled=False) if payment.is_settled and numbers[payment.our_number] > 1 else payment
+        replace(payment, is_settled=False) if payment.is_settled and key(payment) in duplicates else payment
         for payment in batch.payments
     )) for batch in batches)
+
+
+def _check_bank_numbers(batches: tuple[_Batch, ...]) -> tuple[_Batch, ...]:
+    """Mantém lançamentos com Nosso Número repetido no arquivo para conferência."""
+    return _check_duplicate_keys(batches, attrgetter("our_number"))
