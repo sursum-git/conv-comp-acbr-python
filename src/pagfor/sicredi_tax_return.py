@@ -5,14 +5,16 @@ from datetime import date
 from decimal import Decimal
 
 from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date
+from ._cnab240_return import (
+    _RAW_OCCURRENCES_BLANK, _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits,
+    _raw_occurrences_are_blank_or_confirmed, _raw_occurrences_are_confirmed, _read_amount, _read_date,
+)
 from ._collection_barcode import FIRST_BRL_DAY
 from ._tax_return import valid_numeric_registration
 from .sicredi_account_return import SicrediReturnAuthentication, _read_sicredi_return
 
 
-_NO_OCCURRENCES = " " * 10
-_CONFIRMED_OCCURRENCE = "00" + " " * 8
+_NO_OCCURRENCES = _RAW_OCCURRENCES_BLANK
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,13 +128,13 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     guide, occurrences, raw_occurrences = _guide(row, form), _occurrences(row), row[230:]
     authentication = read_authentication(z, SicrediReturnAuthentication)
     raw_z_occurrences = z[230:]
-    settled = (candidate and row[14:17] == "000" and raw_occurrences == _CONFIRMED_OCCURRENCE
+    settled = (candidate and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
                and aligned_identifier(payer_reference) and row[37:57] == " " * 20 and aligned_identifier(taxpayer_name)
                and payment_date is not None and generated_on is not None and FIRST_BRL_DAY <= payment_date <= generated_on
                and payment_amount is not None and payment_amount > 0
                and _guide_matches(row, guide, form, payment_date, payment_amount)
                and aligned_identifier(authentication.code) and aligned_identifier(authentication.protocol)
-               and raw_z_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
+               and _raw_occurrences_are_blank_or_confirmed(raw_z_occurrences)
                and authentication.occurrences in ((), ("00",)) and z[103:230] == " " * 127)
     return SicrediTaxReturnPayment(
         int(row[8:13]), row[14:17], payer_reference, our_number, taxpayer_name, payment_date, payment_amount,
@@ -152,8 +154,8 @@ def _batch(number: int, rows: list[str], candidate: bool, *, identity: str,
     raw_header_occurrences, raw_trailer_occurrences = head[230:], tail[230:]
     candidate = (candidate and head[16] == " " and head[17:102] == identity
                  and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
-                 and raw_header_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
-                 and raw_trailer_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
+                 and _raw_occurrences_are_blank_or_confirmed(raw_header_occurrences)
+                 and _raw_occurrences_are_blank_or_confirmed(raw_trailer_occurrences)
                  and header_occurrences in ((), ("00",)) and trailer_occurrences in ((), ("00",))
                  and tail[8:17] == " " * 9 and tail[41:230] == "0" * 18 + " " * 171)
     payments = tuple(_payment(group, form, candidate, generated_on)

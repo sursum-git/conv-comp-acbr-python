@@ -175,6 +175,30 @@ def test_sicredi_tax_return_keeps_shifted_z_occurrences_for_review(raw_occurrenc
     assert payment.raw_z_occurrences == raw_occurrences
 
 
+@pytest.mark.parametrize("raw_occurrences", ["  00      ", "        00"])
+def test_sicredi_tax_return_keeps_shifted_n_occurrences_for_review(raw_occurrences):
+    returned = pagfor.parse_sicredi_tax_return(
+        return_file(batch(n((231, raw_occurrences)), z(sequence=2))), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+
+    assert not payment.is_settled
+    assert payment.raw_occurrences == raw_occurrences
+
+
+@pytest.mark.parametrize("raw_z_occurrences", [" " * 10, "00" + " " * 8])
+def test_sicredi_tax_accepts_blank_or_canonical_z_occurrences(raw_z_occurrences):
+    returned = pagfor.parse_sicredi_tax_return(
+        return_file(batch(n(), z(sequence=2, codes=raw_z_occurrences))), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+
+    assert payment.raw_z_occurrences == raw_z_occurrences
+    assert payment.is_settled
+
+
 def test_sicredi_tax_return_blocks_duplicate_payer_references():
     first = batch(n(), z(sequence=2))
     second = batch(

@@ -6,7 +6,10 @@ from operator import attrgetter
 
 from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities
 from ._boleto_return import BoletoFields, BoletoReturnParty, BoletoReturnPaymentFields, _boleto_segment, _matches_name
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount
+from ._cnab240_return import (
+    _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _raw_occurrences_are_confirmed,
+    _read_amount,
+)
 from ._tax_return import valid_numeric_registration
 from .sicredi_account_return import SicrediReturnAuthentication, _read_sicredi_return
 
@@ -69,7 +72,7 @@ def _payment(group: list[str], form: str, confirmed: bool, identity: str, genera
     authentication = read_authentication(z, SicrediReturnAuthentication) if z else None
     fields = BoletoFields.read(row)
     raw_occurrences = row[230:240]
-    settled = (confirmed and raw_occurrences == "00" + " " * 8
+    settled = (confirmed and _raw_occurrences_are_confirmed(raw_occurrences)
                and fields.confirmed_in_reais(row, form, generated_on, own_bank="748", blank_bank_reference=True)
                and _positive_digits(fields.barcode[19:]) and supplement is not None
                and supplement._matches(identity, fields.beneficiary_name)

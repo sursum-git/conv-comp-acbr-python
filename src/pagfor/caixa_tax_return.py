@@ -5,7 +5,10 @@ from datetime import date
 from decimal import Decimal
 
 from ._account_return import identifiable_text
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount, _read_date
+from ._cnab240_return import (
+    _RAW_OCCURRENCES_BLANK, _check_duplicate_keys, _occurrences, _physical_groups,
+    _raw_occurrences_are_blank_or_confirmed, _raw_occurrences_are_confirmed, _read_amount, _read_date,
+)
 from ._collection_barcode import FIRST_BRL_DAY
 from ._tax_return import valid_numeric_registration
 from .caixa_account_return import (
@@ -14,8 +17,7 @@ from .caixa_account_return import (
 )
 
 
-_NO_OCCURRENCES = " " * 10
-_CONFIRMED_OCCURRENCE = "00" + " " * 8
+_NO_OCCURRENCES = _RAW_OCCURRENCES_BLANK
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,7 +114,7 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     day, amount = _read_date(row[87:95]), _read_amount(row[95:110])
     guide, codes = _guide(row, form), _occurrences(row)
     raw_occurrences = row[230:]
-    settled = (candidate and row[14:17] == "000" and raw_occurrences == _CONFIRMED_OCCURRENCE
+    settled = (candidate and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
                and _positive(payer_reference) and not our_number and identifiable_text(taxpayer_name)
                and day is not None and generated_on is not None and FIRST_BRL_DAY <= day <= generated_on
                and amount is not None and amount > 0 and _guide_matches(row, guide, form, day, amount)
@@ -131,10 +133,10 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/22 de tributos 16/17, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
     raw_header_occurrences, raw_trailer_occurrences = header[230:], trailer[230:]
-    valid_controls = (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
     hour = file_header[151:157]
     candidate = (candidate and _file_matches_payment_profile(file_header)
-                 and raw_header_occurrences in valid_controls and raw_trailer_occurrences in valid_controls
+                 and _raw_occurrences_are_blank_or_confirmed(raw_header_occurrences)
+                 and _raw_occurrences_are_blank_or_confirmed(raw_trailer_occurrences)
                  and _digits(hour) and hour[:2] < "24" and hour[2:4] < "60" and hour[4:6] < "60"
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
     payments = tuple(_payment(group, form, candidate, generated_on)

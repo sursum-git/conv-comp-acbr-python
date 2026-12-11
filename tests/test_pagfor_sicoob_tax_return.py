@@ -191,6 +191,18 @@ def test_sicoob_tax_return_keeps_shifted_z_occurrences_for_review(raw_occurrence
     assert not payment.is_settled
 
 
+@pytest.mark.parametrize("raw_z_occurrences", [" " * 10, "00" + " " * 8])
+def test_sicoob_tax_accepts_blank_or_canonical_z_occurrences(raw_z_occurrences):
+    returned = pagfor.parse_sicoob_tax_return(
+        contents(batch(n(), z((231, raw_z_occurrences)))), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+
+    assert payment.raw_z_occurrences == raw_z_occurrences
+    assert payment.is_settled
+
+
 @pytest.mark.parametrize("raw_occurrences", ["  00      ", "        00"])
 def test_sicoob_tax_return_keeps_shifted_n_occurrences_for_review(raw_occurrences):
     returned = pagfor.parse_sicoob_tax_return(

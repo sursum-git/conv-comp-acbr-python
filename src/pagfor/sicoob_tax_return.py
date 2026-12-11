@@ -5,14 +5,16 @@ from datetime import date
 from decimal import Decimal
 
 from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date
+from ._cnab240_return import (
+    _RAW_OCCURRENCES_BLANK, _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits,
+    _raw_occurrences_are_blank_or_confirmed, _raw_occurrences_are_confirmed, _read_amount, _read_date,
+)
 from ._collection_barcode import FIRST_BRL_DAY
 from ._tax_return import valid_numeric_registration
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
 
 
-_NO_OCCURRENCES = " " * 10
-_CONFIRMED_OCCURRENCE = "00" + " " * 8
+_NO_OCCURRENCES = _RAW_OCCURRENCES_BLANK
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,14 +142,14 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     guide, occurrences, raw_occurrences = _guide(row, form), _occurrences(row), row[230:]
     raw_z_occurrences = z[230:] if z is not None else None
     settled = (
-        candidate and row[14:17] == "000" and raw_occurrences == _CONFIRMED_OCCURRENCE
+        candidate and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
         and not tax_complements and z is not None and authentication is not None
         and aligned_identifier(payer_reference) and aligned_identifier(taxpayer_name)
         and payment_date is not None and generated_on is not None and FIRST_BRL_DAY <= payment_date <= generated_on
         and payment_amount is not None and payment_amount > 0
         and _guide_matches(row, guide, form, payment_date, payment_amount)
         and aligned_identifier(authentication.code) and aligned_identifier(authentication.protocol)
-        and raw_z_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
+        and _raw_occurrences_are_blank_or_confirmed(raw_z_occurrences)
         and authentication.occurrences in ((), ("00",)) and z[103:230] == " " * 127
     )
     return SicoobTaxReturnPayment(
@@ -169,8 +171,8 @@ def _batch(number: int, rows: list[str], candidate: bool, *, origin: str,
     candidate = (
         candidate and head[16] == " " and head[17:102] == origin
         and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
-        and raw_header_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
-        and raw_trailer_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
+        and _raw_occurrences_are_blank_or_confirmed(raw_header_occurrences)
+        and _raw_occurrences_are_blank_or_confirmed(raw_trailer_occurrences)
         and header_occurrences in ((), ("00",)) and trailer_occurrences in ((), ("00",))
         and tail[8:17] == " " * 9 and tail[41:230] == " " * 189
     )

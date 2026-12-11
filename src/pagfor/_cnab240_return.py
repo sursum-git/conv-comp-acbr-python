@@ -12,6 +12,8 @@ from typing import TypeVar
 
 
 _Batch = TypeVar("_Batch")
+_RAW_OCCURRENCES_BLANK = " " * 10
+_RAW_OCCURRENCES_CONFIRMED = "00" + " " * 8
 
 
 def _read_rows(content: bytes, bank: bytes, name: str) -> list[str]:
@@ -41,6 +43,14 @@ def _read_lots(rows: list[str], parse_batch: Callable[[int, list[str], bool], _B
     if rows[-1][17:29] != f"{len(batches):06d}{len(rows):06d}":
         raise ValueError("Quantidade de lotes ou registros divergente no trailer de arquivo.")
     return tuple(batches)
+
+
+def _raw_occurrences_are_confirmed(raw: str | None) -> bool:
+    return raw == _RAW_OCCURRENCES_CONFIRMED
+
+
+def _raw_occurrences_are_blank_or_confirmed(raw: str | None) -> bool:
+    return raw in (_RAW_OCCURRENCES_BLANK, _RAW_OCCURRENCES_CONFIRMED)
 
 
 def _occurrences(record: str, start: int = 230) -> tuple[str, ...]:

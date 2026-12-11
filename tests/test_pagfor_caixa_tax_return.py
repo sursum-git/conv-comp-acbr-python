@@ -121,6 +121,17 @@ def test_caixa_tax_requires_detail_confirmation_and_preserves_blank_occurrences(
     assert payment.raw_occurrences == batch_result.raw_header_occurrences == batch_result.raw_trailer_occurrences == " " * 10
 
 
+@pytest.mark.parametrize(("raw_z_occurrences", "settled"), [(" " * 10, True), ("00" + " " * 8, False)])
+def test_caixa_tax_requires_blank_z_occurrences_for_settlement(raw_z_occurrences, settled):
+    lines = file(n(), z()).splitlines()
+    z_index = next(index for index, line in enumerate(lines) if line[13:14] == b"Z")
+    lines[z_index] = lines[z_index][:230] + raw_z_occurrences.encode("ascii")
+
+    payment, = pagfor.parse_caixa_tax_return(b"\r\n".join(lines), production=True).batches[0].payments
+
+    assert payment.is_settled is settled
+
+
 @pytest.mark.parametrize("form,first_changes,second_changes,settled", [
     ("16", {}, {}, False),
     ("16", {}, {"p143": "00000000000000043"}, True),
