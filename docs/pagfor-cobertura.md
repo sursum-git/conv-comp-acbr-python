@@ -50,7 +50,7 @@ O retorno Caixa C/20 lê arquivo 080 e lote 041 nas formas 01, 03, 05 e 41. O MO
 | [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
 | [341 Itaú](../tests/test_pagfor_itau.py) | I, inclui Pix por chave 45 | I | — | I estático/dinâmico, 47 | I 20/13 |
 | [422 Safra](../tests/test_pagfor_safra.py) | I | I | H | I estático/dinâmico, 47 | H |
-| [748 Sicredi](../tests/test_pagfor_sicredi.py) | I, inclui Pix por chave 45 | I | H | I dinâmico, 47 | I 22/11 |
+| [748 Sicredi](../tests/test_pagfor_sicredi.py) | I, inclui Pix por chave 45 | I | H | I dinâmico, 47 | I inclusão 22/11, H exclusão |
 | [756 Sicoob](../tests/test_pagfor_sicoob.py) | I conta · I Pix 45 por telefone/e-mail/aleatória com conta · H chave CPF/CNPJ | I | H | — | I 22/11 |
 
 O J da classe base chama J52 e J53. Banco do Brasil, Banrisul, Caixa, HSBC, Itaú e Santander sobrescrevem J e chamam somente J52 entre esses dois complementos. Para os oito que herdam J, a lista de J53 pode estar vazia. A Ailos documenta quando incluir o vínculo DDA. No Inter e no Safra, a cobrança Pix gera três linhas físicas por pagamento (J, J52 convencional e J52 Pix). [Despacho dos complementos de J](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L493-L627) · [Orientação DDA da Ailos](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
@@ -88,6 +88,12 @@ Para gerar A com apenas a chave e o CPF/CNPJ, falta definir como preencher a inf
 ## Guias tributárias e complemento W
 
 N1 é GPS, N2 DARF, N3 DARF Simples, N4 GARE-SP, N5 IPVA, N6 DPVAT, N7 licenciamento, N8 DARJ e N9 FGTS. Cada guia gera um registro do tipo N com os campos do complemento correspondente. W é uma linha adicional que pode acompanhar O ou N. A tabela agrupa os bancos cujos escritores herdam os mesmos métodos para essas operações.
+
+### Exclusão de arrecadação no Sicredi
+
+O guia vigente (seções 5.8 e 6) manda reenviar apenas os registros O a cancelar, trocar `000` por `999` nas posições 15–17 e usar o próximo NSA. A tabela deixa o Seu Número (123–142) opcional e reserva brancos ao Nosso Número (143–162). O manual histórico v2.3 (seção 3.1.9) exige as duas referências originais nessa mesma operação. [Guia vigente](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Manual histórico v2.3](https://marca.sicredi.com.br/media/brandplace/filer_public/2024/07/22/media_produtos_manual_pagamentos_cnab-240-v2-3.pdf#page=7)
+
+O Sicredi herda do Delphi a gravação e a leitura de O. O escritor copia as referências fornecidas pelo chamador. O leitor extrai apenas 15 caracteres do Nosso Número em um campo de 20. A confirmação pendente é quais dados identificam um único agendamento no convênio 748/22/11 quando o Nosso Número vai em branco, incluindo o caso em que o Seu Número também está em branco. Uma resposta da cooperativa ou um exemplo homologado da inclusão, da exclusão e do retorno `BF` deve esclarecer as referências 123–162 e se código de barras, data e valor compõem a identificação. A inclusão Python rejeita Nosso Número informado e não emite arquivo para esse lote. [Escritor O em Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932-L974) · [Leitor O em Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.LerTxtRetorno.pas#L1412-L1450) · [Testes Sicredi](../tests/test_pagfor_sicredi.py)
 
 | Bancos | N1 | N2 | N3 | N4 | N5 | N6 | N7 | N8 | N9 | W FGTS / W informativo |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

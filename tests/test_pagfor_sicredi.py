@@ -129,7 +129,7 @@ def test_sicredi_arrecadacao_writes_two_o_records_and_totals(remittance, concess
 
 @pytest.mark.parametrize("changes,field", [
     ({"barcode": "1" * 44}, "barcode"), ({"barcode": "8" * 48}, "barcode"),
-    ({"our_number": "99"}, "our_number"), ({"payer_reference": "a" * 21}, "payer_reference"),
+    ({"payer_reference": "a" * 21}, "payer_reference"),
     ({"payment_amount": Decimal("0")}, "payment_amount"),
 ])
 def test_sicredi_invalid_arrecadacao_is_atomic(remittance, concession, changes, field):
@@ -138,6 +138,21 @@ def test_sicredi_invalid_arrecadacao_is_atomic(remittance, concession, changes, 
     assert result.content is None
     error, = result.errors
     assert (error.field, error.reference) == (field, invalid.payer_reference)
+
+
+@pytest.mark.parametrize("payer_reference", ["", "guia-2"])
+@pytest.mark.parametrize("historical_taxes", [False, True])
+def test_sicredi_arrecadacao_rejects_historical_cancellation_reference(
+    remittance, concession, payer_reference, historical_taxes,
+):
+    scheduled = replace(concession, payer_reference=payer_reference, our_number="12345678901234567890")
+    result = pagfor.SicrediPagForGenerator().generate(
+        replace(remittance, payments=(concession, scheduled)), historical_taxes=historical_taxes,
+    )
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("our_number", payer_reference)
 
 
 def test_sicredi_arrecadacao_requires_separate_batch(remittance, concession, boleto):
