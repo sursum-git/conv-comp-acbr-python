@@ -60,7 +60,7 @@ O retorno Caixa J/J52/Z lê boletos 30 e 31 do serviço 20, compromisso 01, arqu
 | [104 Caixa](../tests/test_pagfor_caixa.py) | I inclusão e exclusão de A, formas 01/41/03 | I inclusão e exclusão de J, formas 30/31 | — | — | I 22/11, inclusão e exclusão de O |
 | [133 Cresol](../tests/test_pagfor_cresol.py) | I | I | H | — | H |
 | [136 Unicred Cooperativa](../tests/test_pagfor_unicred_cooperativa.py) | I conta · H Pix por chave | I | H | — | H |
-| [237 Bradesco](../tests/test_pagfor_bradesco.py) | I conta, 519/999 em 01/03 e Pix 01/02/04 com conta e ISPB · H Pix 03 ou sem conta | I inclusão e 519/999 em 30/31 | H | I estático/dinâmico, 47 | I 22/11 |
+| [237 Bradesco](../tests/test_pagfor_bradesco.py) | I conta e 519/999 em 01/03 · I Pix por chave 01/02/04 ou dados bancários 05, com conta e ISPB · H Pix por chave 03 ou sem conta | I inclusão e 519/999 em 30/31 | H | I estático/dinâmico, 47 | I 22/11 |
 | [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
 | [341 Itaú](../tests/test_pagfor_itau.py) | I, inclui Pix por chave 45 | I | — | I estático/dinâmico, 47 | I 20/13 · I 22/19, inclusão e 519/999 |
 | [422 Safra](../tests/test_pagfor_safra.py) | I | I | H | I estático/dinâmico, 47 | H |
@@ -199,6 +199,21 @@ Com os dados de conta do favorecido, o adaptador gera os tipos de chave 01, 02 e
 O Multipag v6 confirma a forma `45`, a câmara `009` e a marca `PIX` em 172–174 do cabeçalho de arquivo. O Delphi gera lote `045`, indicador de débito `01` e um sequencial por linha física. Em B, o quadro da página 19 e o escritor reservam 33–67 ao TXID, 68–127 à mensagem e 128–226 à chave. O texto da nota G101 também cita 63–127 para a mensagem, com sobreposição ao TXID. [Manual Multipag, segmento B](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=19) · [Escritor Bradesco](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Bradesco.GravarTxtRemessa.pas#L98-L208)
 
 Para gerar A com apenas a chave e o CPF/CNPJ, falta definir como preencher a informação 2 em 178–217. A nota G031 descreve inscrição, ISPB e tipo de conta. O escritor Delphi recebe o campo pronto em `Informacao2`. O manual consultado não esclarece quando omitir o ISPB e o tipo de conta no pagamento por chave. Em B, a G101 orienta preencher 128–226 para telefone, e-mail e chave aleatória, mas não especifica o conteúdo para a iniciação `03` (CPF/CNPJ). Para fechar esses pontos, é suficiente uma orientação do banco sobre os dois campos, ou amostras aceitas de A/B com dados fictícios para chave CPF/CNPJ e outra chave, sem dados bancários do destino. [G031, informação 2 de A](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=85) · [G101, informação 12 de B](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=100) · [Escritor A herdado](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L356-L379)
+
+### Transferência Pix por dados bancários no Bradesco
+
+Use `PixTransferPayment` com `pix_key=None` para selecionar o tipo 05. A chave vazia (`pix_key=""`) continua inválida. Informe um `Beneficiary` completo com nome, CPF/CNPJ e `BankAccount` com banco, agência, conta, dígitos e `account_type` (`01` corrente, `02` pagamento ou `03` poupança). O `ispb` exige exatamente oito dígitos e aceita `00000000`. O lote `C/20/45/045` do arquivo `089` usa indicador de débito `01` e admite iniciação 05 junto com os tipos por chave 01, 02 e 04.
+
+| Segmento | Posições | Conteúdo |
+| --- | --- | --- |
+| A | 18–20 e 21–43 | Câmara `009`, banco, agência, conta e dígitos |
+| A | 178–191, 192–199, 200–201 e 202–217 | CPF/CNPJ, ISPB, tipo de conta e espaços |
+| B05 | 15–17 e 18–32 | Código `05` seguido de espaço e inscrição com tipo e CPF/CNPJ |
+| B05 | 33–67 e 68–127 | TXID e mensagem opcionais |
+| B05 | 128–129 e 130–226 | Tipo de conta e 97 espaços |
+| B05 | 227–232 e 233–240 | Seis zeros e ISPB |
+
+O escritor Delphi do ACBr deixa B05.128–226 em branco quando `PixChave` está vazia. O Python grava deliberadamente `account_type` em B05.128–129 conforme G101. A homologação dessa variante no convênio Bradesco está pendente. Segmento C opcional, alterações no leitor de retorno e destinos sem código bancário COMPE ou sem agência e dígitos ficam fora da cobertura do B05. [Manual Multipag, A e B](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=18) · [G101, informação 12 de B](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=100) · [Escritor Bradesco](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Bradesco.GravarTxtRemessa.pas#L98-L208) · [Testes posicionais](../tests/test_pagfor_bradesco.py)
 
 ### Retorno em conta no CECRED/Ailos
 
