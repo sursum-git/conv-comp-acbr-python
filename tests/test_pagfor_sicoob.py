@@ -7,7 +7,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -26,6 +26,112 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SicoobPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def gps():
+    return GpsPayment(
+        "2100", "CNPJ", "11222333000181", "Comércio CE", "122026",
+        Decimal("100.25"), Decimal("0.75"), Decimal("1.00"), date(2026, 12, 15), "GUIA-1", "",
+    )
+
+
+@pytest.fixture
+def darf():
+    return DarfPayment(
+        "0561", "52998224725", "Comércio CE", date(2026, 11, 1), "456789",
+        Decimal("100.25"), Decimal("0.75"), Decimal("1.00"), date(2026, 12, 20),
+        date(2026, 12, 15), "GUIA-1", "",
+    )
+
+
+@pytest.fixture
+def darf_simples():
+    return DarfSimplesPayment(
+        "11222333000181", "Comércio CE", date(2026, 11, 1), Decimal("1234.56"),
+        Decimal("5.25"), Decimal("100.25"), Decimal("0.75"), Decimal("1.00"),
+        date(2026, 12, 15), "GUIA-1", "",
+    )
+
+
+@pytest.mark.parametrize(("payment", "form", "tax_fields"), [
+    ("gps", "17", "2100  011122233300018117122026"
+     "000000000010025000000000000075000000000000100" + " " * 45),
+    ("darf", "16", "0561  0200052998224725160111202600000000000456789"
+     "00000000001002500000000000007500000000000010020122026" + " " * 18),
+    ("darf_simples", "18", "6106  011122233300018118011120260000000001234560000525"
+     "000000000010025000000000000075000000000000100" + " " * 21),
+])
+def test_sicoob_tax_batch_positions_and_totals(remittance, request, payment, form, tax_fields):
+    first = request.getfixturevalue(payment)
+    second = replace(first, payer_reference="", our_number="BANCO-2")
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert not result.errors
+    header, batch, n1, n2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, n1, n2, subtotal, trailer))
+    assert header[:8] == "75600000" and header[163:166] == "087"
+    assert batch[:17] == f"75600011C22{form}012 "
+    assert batch[17:102] == header[17:102]
+    assert batch[222:] == "01" + " " * 16
+    assert n1[:57] == "7560001300001N000" + "GUIA-1".ljust(20) + " " * 20
+    assert n2[:57] == "7560001300002N000" + " " * 20 + "BANCO-2".ljust(20)
+    assert n1[57:] == n2[57:] == (
+        "COMERCIO CE".ljust(30) + "15122026000000000010200" + tax_fields + " " * 10
+    )
+    assert subtotal == "75600015" + " " * 9 + "000004000000000000020400" + " " * 199
+    assert trailer == "75699999" + " " * 9 + "000001000006000000" + " " * 205
+
+
+@pytest.mark.parametrize(("first", "second"), [
+    ("gps", "darf"), ("gps", "concession"), ("boleto", "darf"), ("darf_simples", "pix"),
+    ("account", "gps"), ("darf", "darf_simples"),
+])
+def test_sicoob_tax_batches_reject_mixing_in_both_orders(remittance, request, first, second):
+    original = remittance.payments[0]
+    one, two = (original if name == "account" else request.getfixturevalue(name) for name in (first, second))
+    for payments in ((one, two), (two, one)):
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        error, = result.errors
+        assert error.field == "payments"
+
+
+@pytest.mark.parametrize(("payment", "field", "value"), [
+    ("gps", "revenue_code", "210"),
+    ("gps", "revenue_code", "0000"),
+    ("gps", "contributor_id", "1"),
+    ("gps", "contributor_id", "11222333000180"),
+    ("gps", "contributor_type", "NIT_PIS_PASEP"),
+    ("gps", "competence", "010000"),
+    ("gps", "tax_amount", Decimal("0")),
+    ("darf", "taxpayer_tax_id", "52998224724"),
+    ("darf", "taxpayer_tax_id", "00ABCD12345678"),
+    ("darf", "revenue_code", "6106"),
+    ("darf", "reference", "123456789012345678"),
+    ("darf", "payment_date", "15122026"),
+    ("darf_simples", "taxpayer_tax_id", "00000000000000"),
+    ("darf_simples", "percentage", Decimal("5.255")),
+    ("darf_simples", "due_date", date(2026, 12, 20)),
+])
+def test_sicoob_tax_batch_rejects_invalid_second_guide_atomically(remittance, request, payment, field, value):
+    valid = request.getfixturevalue(payment)
+    invalid = replace(valid, payer_reference="INVALIDA", **{field: value})
+    result = generate(replace(remittance, payments=(valid, invalid)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "INVALIDA")
+
+
+def test_sicoob_gps_writes_valid_cpf(remittance, gps):
+    cpf = replace(gps, contributor_type="CPF", contributor_id="52998224725")
+    result = generate(replace(remittance, payments=(cpf,)))
+
+    assert not result.errors
+    n = result.content.decode("ascii").split("\r\n")[2]
+    assert n[116:132] == "0200052998224725"
 
 
 @pytest.fixture

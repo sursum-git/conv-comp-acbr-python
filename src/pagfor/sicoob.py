@@ -1,21 +1,24 @@
-"""Remessa Sicoob CNAB 240 para pagamentos em conta, boletos e arrecadação."""
+"""Remessa Sicoob CNAB 240 para pagamentos em conta, boletos, arrecadação e tributos."""
 
 from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
+from ._cnab240_federal_tax import _federal_tax_segment
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_registration, _transfer_b_fields
+from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
-    PixTransferPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
+    DarfSimplesPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
 _BANK = "756"
+_FEDERAL_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
 
 
 def _account_fields(account: BankAccount, *, allow_blank_branch_digit: bool = False) -> str:
@@ -96,6 +99,64 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     return _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
 
 
+def _gps_registration(payment: GpsPayment) -> None:
+    if payment.contributor_type not in ("CPF", "CNPJ"):
+        raise _InvalidField("contributor_type", "Informe CPF ou CNPJ para a GPS Sicoob.")
+    cpf = payment.contributor_type == "CPF"
+    document = _digits(payment.contributor_id, 11 if cpf else 14, "contributor_id", exact=True)
+    if not valid_numeric_registration(document.zfill(14), cpf=cpf):
+        raise _InvalidField("contributor_id", "Informe um CPF ou CNPJ válido.")
+
+
+def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment) -> tuple[str, str]:
+    if isinstance(payment, GpsPayment):
+        _gps_registration(payment)
+        competence = _digits(payment.competence, 6, "competence", exact=True)
+        if competence[2:] == "0000":
+            raise _InvalidField("competence", "Informe um ano válido para a competência da GPS.")
+        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+        if revenue == "0000":
+            raise _InvalidField("revenue_code", "Informe o código da receita da GPS.")
+        return "17", revenue
+
+    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    if not valid_numeric_registration(document, cpf=len(payment.taxpayer_tax_id) == 11):
+        raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
+    if isinstance(payment, DarfSimplesPayment):
+        if payment.due_date is not None:
+            raise _InvalidField("due_date", "O DARF Simples N3 do Sicoob não possui campo de vencimento.")
+        return "18", "6106"
+
+    revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+    if revenue in ("0000", "6106"):
+        raise _InvalidField("revenue_code", "Informe o código da receita de DARF normal.")
+    return "16", revenue
+
+
+def _tax_identifier(value: str, field: str) -> str:
+    return " " * 20 if value == "" else _identifier(value, 20, field)
+
+
+def _tax_batch_details(payments) -> tuple[list[str], str, int]:
+    tax_type = next(kind for kind in _FEDERAL_TAX_PAYMENTS if isinstance(payments[0], kind))
+    details = []
+    total = 0
+    for sequence, payment in enumerate(payments, 1):
+        if not isinstance(payment, tax_type):
+            raise _InvalidField("payments", "Informe um único tipo de tributo por lote Sicoob.")
+        try:
+            form, revenue = _tax_profile(payment)
+            payer = _tax_identifier(payment.payer_reference, "payer_reference")
+            ours = _tax_identifier(payment.our_number, "our_number")
+            detail, cents = _federal_tax_segment(payment, sequence, _BANK, revenue.ljust(6), payer, ours, " " * 10)
+        except _InvalidField as error:
+            error.reference = payment.payer_reference
+            raise
+        details.append(detail)
+        total += cents
+    return details, form, total
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -109,7 +170,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
-    limit = 99999 if isinstance(payments[0], ConcessionPayment) else 49999
+    tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
+    limit = 99999 if tax_batch or isinstance(payments[0], ConcessionPayment) else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
@@ -118,10 +180,13 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "08701600", " " * 69,
     )
-    details, batch_form, total = _account_or_boleto_details(
-        payments, _segments, _boleto, concession_bank=_BANK, pix_segments=_segments,
-    )
-    if batch_form == "11":
+    if tax_batch:
+        details, batch_form, total = _tax_batch_details(payments)
+    else:
+        details, batch_form, total = _account_or_boleto_details(
+            payments, _segments, _boleto, concession_bank=_BANK, pix_segments=_segments,
+        )
+    if tax_batch or batch_form == "11":
         service, version = "22", "012"
     else:
         service, version = "20", "040" if isinstance(payments[0], BoletoPayment) else "045"
@@ -130,11 +195,13 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _BANK, "00011C", service, batch_form, version, " ", company,
         " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,
     )
+    if tax_batch:
+        return _finish_transfer_file(_BANK, header, batch, details, total, batch_reserved=" " * 199)
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
 class SicoobPagForGenerator:
-    """Gera um lote Sicoob de pagamentos em conta (A/B), boletos (J/J52) ou arrecadação (O)."""
+    """Gera um lote Sicoob em conta (A/B), de boletos (J/J52), arrecadação (O) ou tributos (N)."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

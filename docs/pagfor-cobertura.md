@@ -254,7 +254,7 @@ O Sicredi herda do Delphi a gravação e a leitura de O. O escritor copia as ref
 | 748 Sicredi | I | I | I | F | F | F | F | I histórico, por opção | F | H / F |
 | 033 Santander | I C/22/17/030 | I C/22/16/030 | H, rejeitado | F | F | F | F | H | F | P / F |
 | 237 Bradesco | I C/22/17/012 | I C/22/16/012 | H, rejeitado | F | F | F | F | H | F | P / F |
-| 756 Sicoob | H | H | H | F | F | F | F | H | F | P / F |
+| 756 Sicoob | I C/22/17/012 | I C/22/16/012 | I C/22/18/012 | F | F | F | F | H | F | P / F |
 | 041 Banrisul, 077 Inter, 085 CECRED/Ailos, 104 Caixa, 133 Cresol, 136 Unicred, 269 HSBC, 422 Safra | H | H | H | F | F | F | F | H | F | H / F |
 
 - **N4.** O N4 genérico e o do Sicredi obtêm o indicador de `idTributo`. A enumeração omite GARE 22/23/24. O adaptador BB serializa os três tipos pela modalidade informada. O Itaú aceita GARE ICMS. [Conversão do indicador em Delphi](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/ACBrPagForConversao.pas#L963-L969) · [Implementação BB](../src/pagfor/banco_do_brasil.py) · [Testes tributários Itaú](../tests/test_pagfor_itau_tributos.py)
