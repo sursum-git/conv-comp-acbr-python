@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
+from re import fullmatch
 from typing import TypeVar
 
 from ._cnab240_return import (
@@ -204,6 +205,18 @@ def _batch(number: int, rows: list[str], production: bool, *, file_header: str, 
         payments = tuple(replace(p, is_settled=False) for p in payments)
     return BradescoAccountReturnBatch(number, form, header[18:32], header[32:52], header[52:72], trailer[59:65],
                                       head_codes, tail_codes, total, payments)
+
+
+def _valid_financial_controls(header: str, trailer: str, file_header: str, codes: tuple[str, ...], method: str) -> bool:
+    bank_name = file_header[102:132].rstrip(" ")
+    clock = file_header[151:157]
+    return (header[17:102] == file_header[17:102] and header[16] == " "
+                 and bank_name in ("BRADESCO", "BANCO BRADESCO S.A", "BANCO BRADESCO S.A.")
+                 and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock) is not None
+                 and file_header[166:171] in ("01600", "06250") and file_header[174:191] == " " * 17
+                 and header[222:230] == method + " " * 6 and set(codes) <= {"00"}
+                 and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and _digits(trailer[59:65])
+                 and trailer[65:230] == " " * 165)
 
 
 def _read_multipag_return(

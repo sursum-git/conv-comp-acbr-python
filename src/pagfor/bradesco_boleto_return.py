@@ -3,14 +3,13 @@
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
-from re import fullmatch
 
-from ._account_return import unique_account_identities
+from ._account_return import aligned_identifier, unique_account_identities
 from ._boleto_return import FIRST_DUE_FACTOR_DAY, _barcode_matches, _boleto_segment, _matches_name
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount, _read_date
 from .bradesco_account_return import (
-    BradescoReturnAuthentication, BradescoReturnDebitList, _digits, _document,
-    _read_authentication, _read_debit_list, _read_multipag_return,
+    BradescoReturnAuthentication, BradescoReturnDebitList, _document,
+    _read_authentication, _read_debit_list, _read_multipag_return, _valid_financial_controls,
 )
 
 
@@ -103,11 +102,6 @@ def _parties_match(detail: BradescoBoletoReturnJ52, beneficiary_name: str, heade
             and (guarantor is None or _party_is_identified(guarantor)))
 
 
-def _aligned_identifier(field: str) -> bool:
-    return (not field.startswith(" ") and field.isascii() and field.isprintable()
-            and any(character.isalnum() and character != "0" for character in field))
-
-
 def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | None,
              file_header: str) -> BradescoBoletoReturnPayment:
     row, *complements = rows
@@ -122,14 +116,14 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
     payer, ours, currency = row[182:202].rstrip(" "), row[202:222].rstrip(" "), row[222:224]
     codes = _occurrences(row)
     settled = (candidate and form in ("30", "31") and row[14:17] == "000" and codes == ("00",)
-               and _aligned_identifier(payer) and _aligned_identifier(ours) and currency == "09" and row[224:230] == " " * 6
+               and aligned_identifier(payer) and aligned_identifier(ours) and currency == "09" and row[224:230] == " " * 6
                and due is not None and payment_date is not None and generated_on is not None
                and FIRST_DUE_FACTOR_DAY <= payment_date <= generated_on and nominal is not None and nominal > 0
                and nominal == paid and discount == addition == 0 and row[167:182] == "0" * 15
                and _barcode_matches(barcode, form, due, nominal, own_bank="237")
                and raw_j53 is None and debit is None and supplement is not None
                and _parties_match(supplement, beneficiary, file_header)
-               and z is not None and auth is not None and _aligned_identifier(auth.code) and _aligned_identifier(auth.protocol)
+               and z is not None and auth is not None and aligned_identifier(auth.code) and aligned_identifier(auth.protocol)
                and z[103:230] == " " * 127 and auth.occurrences in ((), ("00",)))
     return BradescoBoletoReturnPayment(
         int(row[8:13]), row[14:17], barcode, beneficiary, due, nominal, discount, addition, payment_date, paid, payer,
@@ -146,15 +140,7 @@ def _batch(number: int, rows: list[str], production: bool, *, file_header: str,
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Multipag C/20 de boletos, versão 040.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
-    bank_name = file_header[102:132].rstrip(" ")
-    clock = file_header[151:157]
-    candidate = (production and header[17:102] == file_header[17:102] and header[16] == " "
-                 and bank_name in ("BRADESCO", "BANCO BRADESCO S.A", "BANCO BRADESCO S.A.")
-                 and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock) is not None
-                 and file_header[166:171] in ("01600", "06250") and file_header[174:191] == " " * 17
-                 and header[222:230] == " " * 8 and set(head_codes + tail_codes) <= {"00"}
-                 and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and _digits(trailer[59:65])
-                 and trailer[65:230] == " " * 165)
+    candidate = production and _valid_financial_controls(header, trailer, file_header, head_codes + tail_codes, "  ")
     groups = _physical_groups(number, rows[1:-1], ("J", "J52", "J53", "5", "Z"), identify=_boleto_segment)
     payments = tuple(_payment(group, form, candidate, generated_on, file_header) for group in groups)
     total = _read_amount(trailer[23:41])

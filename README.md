@@ -121,6 +121,10 @@ No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de
 
 ## PagFor Bradesco
 
+**Retorno de arrecadação.** Use `parse_bradesco_concession_return(conteudo_em_bytes)` para ler contas e tributos com código de barras em arquivo Multipag `089`, lote `C/22/11` versão `012`. Em `resultado.batches[i].payments`, cada lançamento conserva as referências de 20 posições, as ocorrências, o valor e o comprovante Z quando presente.
+
+Informe `production=True` ao receber o arquivo no canal de produção. A baixa automática exige inclusão com ocorrência `00` isolada, código de barras com valor efetivo em reais, identificadores, aviso de débito e comprovante compatíveis. FGTS dos convênios 0181/0182, os complementos W, B ou 5 e os comprovantes com informação OBB ficam para conferência. A homologação com retorno real permanece pendente. [Campos e critérios da arrecadação Bradesco](docs/pagfor-cobertura.md#retorno-de-arrecadação-no-bradesco)
+
 O Bradesco Multipag gera um arquivo CNAB 240 no leiaute `089`. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e pagamentos de uma única modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`. Para pagamentos em conta, use `AccountPayment`. O lote usa a versão `045` e contém os segmentos A e B.
 
 **Excluir ou reagendar.** Use o pagamento da remessa original e o Nosso Número que o Bradesco atribuiu no retorno. A manutenção cobre crédito em conta (01), TED ou DOC histórico (03) e boletos convencionais (30/31). Monte um lote exclusivo de comandos da mesma modalidade, com uma instrução por Nosso Número. O cancelamento conserva a data original. No reagendamento, informe a nova data.

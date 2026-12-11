@@ -15,6 +15,10 @@ from .bb_concession_return import (
     BBReturnAuthentication, parse_bb_concession_return,
 )
 from .bradesco import BradescoPagForGenerator
+from .bradesco_concession_return import (
+    BradescoConcessionReturn, BradescoConcessionReturnAuthentication, BradescoConcessionReturnBatch,
+    BradescoConcessionReturnPayment, parse_bradesco_concession_return,
+)
 from .bradesco_account_return import (
     BradescoAccountReturn, BradescoAccountReturnBatch, BradescoAccountReturnPayment, BradescoReturnAdditionalData,
     BradescoReturnAuthentication, BradescoReturnDebitList, parse_bradesco_account_return,
@@ -135,6 +139,11 @@ __all__ = [
     "Beneficiary",
     "BoletoPayment",
     "BradescoPagForGenerator",
+    "BradescoConcessionReturn",
+    "BradescoConcessionReturnAuthentication",
+    "BradescoConcessionReturnBatch",
+    "BradescoConcessionReturnPayment",
+    "parse_bradesco_concession_return",
     "BradescoScheduleInstruction",
     "BradescoAccountReturn",
     "BradescoAccountReturnBatch",
