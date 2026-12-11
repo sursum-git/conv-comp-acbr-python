@@ -461,6 +461,10 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 
 ## PagFor Sicredi
 
+**Cancelar um agendamento.** Passe os bytes da remessa de inclusão aceita pelo Sicredi a `SicrediPagForGenerator().generate_cancellation(original_content, payer_references=("NF-005",), last_file_sequence=80, generated_at=datetime(2026, 12, 11, 16, 30))`. Nesse exemplo, o NSA da exclusão será 81. A seleção usa o Seu Número exatamente como consta no arquivo original. A biblioteca aceita um lote convencional de crédito em conta ou TED (`089/045`), ou de boletos Sicredi ou de outros bancos (`089/040`). Confira o retorno `BF` para saber se o banco efetuou a exclusão. [Guia vigente, seção 6](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+
+O Nosso Número deve estar em branco nesses arquivos de remessa. Os convênios que exigem o número atribuído pelo banco para cancelar e as inclusões legadas `082/042` do gerador ACBr/Python requerem conferência com o Sicredi. A homologação do procedimento com a cooperativa está pendente. [Perfis e referências da manutenção](docs/pagfor-cobertura.md#cancelamento-de-pagamentos-em-conta-e-boletos-no-sicredi)
+
 `SicrediPagForGenerator().generate(remittance)` gera um lote de fornecedores do banco `748`, com um par de segmentos A e B por `AccountPayment`. O adaptador segue as versões `082` do arquivo e `042` do lote do ACBr. Informe o convênio fornecido pela cooperativa em `Company.agreement_code`. O campo ocupa 20 posições, com espaços à direita. A referência do pagamento aceita até 16 caracteres ASCII.
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |

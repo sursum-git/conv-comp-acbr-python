@@ -1,6 +1,7 @@
 """Remessa Sicredi CNAB 240, versões 082 de arquivo e 042 de lote."""
 
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from ._cnab240_transfer_042 import _TransferBatch042
 from ._cnab240 import _InvalidField, _account, _cents, _digits, _identifier, _record, _registration, _zero_padded_reference
@@ -9,7 +10,8 @@ from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _transfer_b_fields
-from .diagnostics import GenerationResult
+from ._sicredi_cancellation import cancellation
+from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     BankAccount, Beneficiary, BoletoPayment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment,
     GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
@@ -150,3 +152,13 @@ class SicrediPagForGenerator:
         """Ative historical_taxes para gerar DARJ segundo o escritor histórico ACBr."""
         generator = _HISTORICAL_GENERATOR if historical_taxes is True else _GENERATOR
         return generator.generate(remittance)
+
+    def generate_cancellation(self, original_content: bytes, *, payer_references: tuple[str, ...],
+                              last_file_sequence: int, generated_at: datetime) -> GenerationResult:
+        """Reenvia os pares A/B ou J/J52 selecionados da inclusão aceita no perfil Sicredi 089."""
+        try:
+            return GenerationResult(content=cancellation(original_content, payer_references, last_file_sequence, generated_at))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field),))
+        except (TypeError, ValueError) as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), "original_content"),))
