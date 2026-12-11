@@ -1,0 +1,128 @@
+from datetime import date
+from decimal import Decimal
+
+import pytest
+
+import pagfor
+from pagfor_bb_return_fixtures import record
+
+
+ORIGIN = "2AB345678000195" + "COV00001".ljust(20) + "01234900000000054769" + "EMPRESA"
+
+
+def entry(segment, *fields, seq, lot=1):
+    return record((1, f"756{lot:04d}3{seq:05d}{segment}"), *fields)
+
+
+def a(*changes, seq=1, lot=1):
+    return entry("A", (15, "00000075600001 0000000012345 "), (44, "FAVORECIDO".ljust(30, "A")),
+                 (74, "DOC EMPRESA".ljust(20, "0")), (94, "09122026BRL" + "0" * 15 + f"{5032:015}"),
+                 (135, "NOSSO NUMERO".ljust(20, "3")), (155, "10122026" + f"{5032:015}"),
+                 (230, "000"), *changes, seq=seq, lot=lot)
+
+
+def b(*changes, seq=2, lot=1):
+    return entry("B", (18, "100012345678901"), (33, "RUA CENTRAL"), (128, "0" * 83),
+                 (226, "0" * 7), *changes, seq=seq, lot=lot)
+
+
+def z(*changes, seq=3, lot=1):
+    return entry("Z", (15, "A" * 64), (79, "P" * 25), (231, "00"), *changes, seq=seq, lot=lot)
+
+
+def batch(*details, lot=1, form="01", header=(), trailer=()):
+    return [record((1, f"756{lot:04d}1C20{form}045"), (18, ORIGIN), (223, "01"), *header), *details,
+            record((1, f"756{lot:04d}5"), (18, f"{len(details)+2:06d}{5032:018}" + "0"*24), *trailer)]
+
+
+def contents(*lots, header=(), trailer=()):
+    rows = [record((1, "75600000"), (18, ORIGIN), (103, "SICOOB"), (143, "21012202615310200000108701600"), *header)]
+    for lot in lots:
+        rows.extend(lot)
+    rows.append(record((1, "75699999"), (18, f"{len(lots):06}{len(rows)+1:06}000000"), *trailer))
+    return b"\r\n".join(rows) + b"\r\n"
+
+
+def payment(*details, production=True, **kwargs):
+    file = contents(batch(*details, **kwargs))
+    return pagfor.parse_sicoob_account_return(file, production=production).batches[0].payments[0]
+
+
+def test_confirmed_account_payment_and_optional_z():
+    item = payment(a(), b(), z())
+    assert item.is_settled and payment(a(), b()).is_settled
+    assert item.beneficiary_name == "FAVORECIDO".ljust(30, "A")
+    assert item.payer_reference == "DOC EMPRESA".ljust(20, "0") and item.our_number == "NOSSO NUMERO".ljust(20, "3")
+    assert item.effective_date == date(2026, 12, 10) and item.effective_amount == Decimal("50.32")
+    assert item.beneficiary_document == "00012345678901"
+    assert (item.authentication.code, item.authentication.protocol) == ("A"*64, "P"*25)
+    assert not pagfor.parse_sicoob_account_return(contents(batch(a(), b()))).batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("form,changes,doc,expected", [
+    ("05", (), "100012345678901", True),
+    ("41", ((18, "018341"), (220, "00005")), "100012345678901", True),
+    ("43", ((18, "018341"), (220, "00005")), ORIGIN[:15], True),
+    ("43", ((18, "018341"), (220, "00005")), "100012345678901", False),
+    ("41", ((18, "018341"), (220, "00100")), "100012345678901", False),
+    ("41", ((18, "018341"), (220, "00005")), ORIGIN[:15], False),
+    ("45", ((18, "009756"),), "100012345678901", False),
+])
+def test_forms_and_ownership(form, changes, doc, expected):
+    result = payment(a(*changes), b((18, doc)), form=form)
+    assert result.is_settled is expected
+
+
+@pytest.mark.parametrize("position,value", [
+    (15, "999"), (18, "018"), (21, "000"), (42, "X"), (74, "0"*20), (135, " "*20),
+    (155, "11122026"), (163, "0"*15), (178, "JUDICIAL"), (219, "X"), (231, "BD"), (231, "PD"),
+    (231, "00AJ"), (231, "BS"), (231, "BF"),
+])
+def test_details_preserved_for_manual_review(position, value):
+    assert not payment(a((position, value)), b()).is_settled
+
+
+@pytest.mark.parametrize("complement", [
+    b((15, " 01")), b((19, "0"*14)), b((151, "1")), b((227, "123456")), b((233, "X")),
+])
+def test_inconsistent_b(complement):
+    assert not payment(a(), complement).is_settled
+
+
+@pytest.mark.parametrize("complement", [z((15, "0"*64)), z((79, " "*25)), z((104, "X")), z((231, "PD"))])
+def test_inconsistent_z(complement):
+    assert not payment(a(), b(), complement).is_settled
+
+
+@pytest.mark.parametrize("lot,header,trailer", [
+    (batch(a(), b(), header=((223, "02"),)), (), ()), (batch(a(), b(), trailer=((24, "0"*18),)), (), ()),
+    (batch(a(), b(), header=((33, "OUTRO"),)), (), ()), (batch(a(), b(), trailer=((231, "BD"),)), (), ()),
+    (batch(a(), b()), ((103, "OUTRO"),), ()), (batch(a(), b()), ((152, "250000"),), ()),
+    (batch(a(), b()), ((172, "TESTE"),), ()), (batch(a(), b()), (), ((36, "X"),)),
+])
+def test_envelope_and_totals_gate_settlement(lot, header, trailer):
+    result = pagfor.parse_sicoob_account_return(contents(lot, header=header, trailer=trailer), production=True)
+    assert not result.batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("auth,protocol,number", [
+    ("A"*64, "OUTRO", "OUTRO NUMERO"), ("OUTRO", "P"*25, "OUTRO NUMERO"), ("OUTRO", "OUTRO", "NOSSO NUMERO".ljust(20, "3")),
+])
+def test_global_identity(auth, protocol, number):
+    first = batch(a(), b(), z())
+    second = batch(a((135, number.ljust(20)),lot=2), b(lot=2),
+                   z((15, auth.ljust(64)), (79, protocol.ljust(25)), lot=2), lot=2)
+    result = pagfor.parse_sicoob_account_return(contents(first, second), production=True)
+    assert not any(lot.payments[0].is_settled for lot in result.batches)
+
+
+@pytest.mark.parametrize("data", [
+    contents(), contents(batch()), contents(batch(a())), contents(batch(a(), z(seq=2))), contents(batch(b(seq=1))),
+    contents(batch(a(), b(seq=3))), contents(batch(a(), b(), b(seq=3))), contents(batch(a(), b(), form="03")),
+    contents(batch(a(), b(), header=((14, "040"),))), contents(batch(a(), b()), header=((164, "089"),)),
+    contents(batch(a(), b()), header=((143, "1"),)), contents(batch(a(), b()), trailer=((24, "000001"),)),
+    contents(batch(a(), b((231, "X"))))[:-3],
+])
+def test_rejects_unrecognized_or_incomplete_structure(data):
+    with pytest.raises(ValueError):
+        pagfor.parse_sicoob_account_return(data)

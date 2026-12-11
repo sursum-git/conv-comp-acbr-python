@@ -408,6 +408,10 @@ O gerador reproduz a versão de lote `030` do ACBr para a forma `11`. A seção 
 
 ## PagFor Sicoob
 
+Para ler retornos de pagamentos em conta, use `parse_sicoob_account_return(conteudo_em_bytes)`. O resultado expõe lotes em `batches` e lançamentos em `batch.payments`, com Seu Número, Nosso Número, CPF/CNPJ, datas e valores previstos e efetivos. O leitor aceita arquivo `087`, serviço `C/20`, lote `045`, registros A/B obrigatórios e Z opcional. Em Z, `payment.authentication` contém o código e o protocolo.
+
+Ao receber um arquivo pelo canal de produção, informe `production=True`. A baixa por `payment.is_settled` exige `00` isolado em A, identidades, datas, valores e totais coerentes. As formas admitidas para baixa são conta corrente `01`, poupança `05` e TED comum `41/43`. `BD` representa agendamento e `PD` indica assinatura pendente. Pix `45`, TED especial e lançamentos com identificadores repetidos ficam disponíveis para conferência. A homologação com arquivo real do Sicoob permanece pendente. [Condições para conciliação do retorno](docs/pagfor-cobertura.md#retorno-em-conta-no-sicoob)
+
 `SicoobPagForGenerator().generate(remittance)` gera um lote de fornecedores com segmentos A e B por `AccountPayment`, usando o leiaute de arquivo `087` e de lote `045` do ACBr. Informe uma conta Sicoob (`756`) para a empresa e o convênio numérico em `Company.agreement_code`. O gerador completa o convênio com zeros à esquerda até 20 posições. Use uma modalidade por lote.
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
@@ -416,7 +420,7 @@ O gerador reproduz a versão de lote `030` do ACBr para a forma `11`. A seção 
 | TED para fornecedor de outra titularidade | `41` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
 | DOC histórico do ACBr | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
 
-Para transferir por chave Pix, passe um lote de `PixTransferPayment` com telefone internacional, e-mail ou chave aleatória. Use `Beneficiary` com nome, CPF/CNPJ e conta completa. Informe banco, agência, conta, DV numérico da conta e `BankAccount.account_type` igual a `01` (corrente), `02` (pagamento) ou `03` (poupança). O lote usa serviço `20`, forma `45`, versão `045` e câmara `009`. Deixe a mensagem vazia. O banco desconsidera o TXID opcional. O preenchimento da chave CPF/CNPJ no segmento B aguarda confirmação do Sicoob. A homologação bancária está pendente. [Guia Sicoob e diferenças em relação ao Delphi](docs/pagfor-cobertura.md#transferência-pix-por-chave-no-sicoob)
+Para transferir por chave Pix, passe um lote de `PixTransferPayment` com telefone internacional, e-mail ou chave aleatória. Use `Beneficiary` com nome, CPF/CNPJ e conta completa. Informe banco, agência, conta, DV numérico da conta e `BankAccount.account_type` igual a `01` (corrente), `02` (pagamento) ou `03` (poupança). O lote usa serviço `20`, forma `45`, versão `045` e câmara `009`. Deixe a mensagem vazia. O banco desconsidera o TXID opcional. O guia 4.0 inclui a chave CPF/CNPJ nas posições 128–226 do segmento B. Essa forma de remessa ainda aguarda implementação. A homologação bancária está pendente. [Guia Sicoob e diferenças em relação ao Delphi](docs/pagfor-cobertura.md#transferência-pix-por-chave-no-sicoob)
 
 Para boletos em reais, passe um lote de `BoletoPayment` com o código de barras de 44 dígitos. O gerador usa o serviço `20`, o lote `040` e um par J/J52 por boleto. Separe boletos Sicoob (forma `30`) e de outros bancos (forma `31`). O J52 aceita `sacador_avalista=IdentifiedParty(nome, documento)`. Para omitir a referência do sacado ou o nosso número, informe `""`. Os campos Pix geram diagnóstico porque o escritor Sicoob do ACBr emite o J52 convencional. O capítulo 8 do guia Sicoob reserva as posições 223–230 do cabeçalho de lote para brancos. Para homologação, confira a forma `30`, na qual o ACBr grava `01` nas posições 223–224.
 

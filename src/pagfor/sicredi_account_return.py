@@ -1,13 +1,16 @@
 """Leitura de retornos Sicredi de fornecedores em conta (A, B e Z)."""
 
-from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
 
+from ._account_return import (
+    AccountReturn, AccountReturnBatch, AccountReturnPayment, ReturnAuthentication,
+    read_authentication, unique_account_identities,
+)
 from ._cnab240_return import (
-    _check_bank_numbers, _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows,
+    _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows,
 )
 
 
@@ -15,56 +18,23 @@ _CONVENTIONAL_TED_PURPOSES = frozenset(f"{purpose:05d}" for purpose in range(1, 
 
 
 @dataclass(frozen=True, slots=True)
-class SicrediReturnAuthentication:
-    sequence: int
-    code: str
-    protocol: str
-    occurrences: tuple[str, ...]
+class SicrediReturnAuthentication(ReturnAuthentication):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
-class SicrediAccountReturnPayment:
-    sequence: int
-    movement: str
-    instruction: str
-    clearing_house: str
-    beneficiary_bank: str
-    beneficiary_account: str
-    beneficiary_name: str
-    payer_reference: str
-    our_number: str
-    scheduled_date: date | None
-    scheduled_amount: Decimal | None
-    effective_date: date | None
-    effective_amount: Decimal | None
-    ted_purpose: str
-    occurrences: tuple[str, ...]
-    beneficiary_document_type: str | None
-    beneficiary_document: str | None
-    raw_b_complement: str | None
+class SicrediAccountReturnPayment(AccountReturnPayment):
     authentication: SicrediReturnAuthentication | None
     is_settled: bool
 
 
 @dataclass(frozen=True, slots=True)
-class SicrediAccountReturnBatch:
-    number: int
-    form: str
-    version: str
-    company_tax_id: str
-    agreement_code: str
-    debit_account: str
-    header_occurrences: tuple[str, ...]
-    trailer_occurrences: tuple[str, ...]
-    total_amount: Decimal | None
+class SicrediAccountReturnBatch(AccountReturnBatch):
     payments: tuple[SicrediAccountReturnPayment, ...]
 
 
 @dataclass(frozen=True, slots=True)
-class SicrediAccountReturn:
-    file_version: str
-    file_sequence: int
-    generated_on: date | None
+class SicrediAccountReturn(AccountReturn):
     batches: tuple[SicrediAccountReturnBatch, ...]
 
 
@@ -108,9 +78,7 @@ def _payment(rows: list[str], form: str, production: bool, generated_on: date | 
     row, *complements = rows
     b = next((detail for detail in complements if detail[13] == "B"), None)
     z = next((detail for detail in complements if detail[13] == "Z"), None)
-    auth = None if z is None else SicrediReturnAuthentication(
-        int(z[8:13]), z[14:78].rstrip(" "), z[78:103].rstrip(" "), _occurrences(z),
-    )
+    auth = None if z is None else read_authentication(z, SicrediReturnAuthentication)
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     payer, ours = row[73:93].rstrip(" "), row[134:154].rstrip(" ")
@@ -151,22 +119,6 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                                      head_codes, tail_codes, total, payments)
 
 
-def _check_authentications(batches: tuple[SicrediAccountReturnBatch, ...]) -> tuple[SicrediAccountReturnBatch, ...]:
-    auths = [payment.authentication for batch in batches for payment in batch.payments if payment.authentication]
-    protocols = Counter(auth.protocol for auth in auths)
-    codes = Counter(auth.code for auth in auths)
-    checked_batches = []
-    for batch in batches:
-        payments = []
-        for payment in batch.payments:
-            auth = payment.authentication
-            if payment.is_settled and auth and (protocols[auth.protocol] > 1 or codes[auth.code] > 1):
-                payment = replace(payment, is_settled=False)
-            payments.append(payment)
-        checked_batches.append(replace(batch, payments=tuple(payments)))
-    return tuple(checked_batches)
-
-
 def parse_sicredi_account_return(content: bytes, *, production: bool = False) -> SicrediAccountReturn:
     """Lê retornos Sicredi 089/045 de crédito em conta e TED. Informe o ambiente de origem para habilitar a baixa."""
     if not isinstance(production, bool):
@@ -187,5 +139,5 @@ def parse_sicredi_account_return(content: bytes, *, production: bool = False) ->
     batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=header[17:72]), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Sicredi.")
     if confirmed:
-        batches = _check_authentications(_check_bank_numbers(batches))
+        batches = unique_account_identities(batches)
     return SicrediAccountReturn(version, int(sequence), generated_on, batches)

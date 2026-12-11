@@ -1,0 +1,136 @@
+"""Retorno de fornecedores Sicoob CNAB 240, arquivo 087 e lote 045."""
+
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+from functools import partial
+from re import fullmatch
+
+from ._account_return import (
+    AccountReturn, AccountReturnBatch, AccountReturnPayment, ReturnAuthentication,
+    read_authentication, unique_account_identities,
+)
+from ._cnab240_return import (
+    _document, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date, _read_lots, _read_rows,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SicoobReturnAuthentication(ReturnAuthentication):
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class SicoobAccountReturnPayment(AccountReturnPayment):
+    authentication: SicoobReturnAuthentication | None
+    is_settled: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SicoobAccountReturnBatch(AccountReturnBatch):
+    payments: tuple[SicoobAccountReturnPayment, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SicoobAccountReturn(AccountReturn):
+    batches: tuple[SicoobAccountReturnBatch, ...]
+
+
+_ORDINARY_TED = frozenset(f"{n:05d}" for n in range(1, 12))
+
+
+def _reference(field: str) -> bool:
+    return (field.isascii() and field.isprintable()
+            and any(char.isalnum() and char != "0" for char in field))
+
+
+def _origin(row: str) -> bool:
+    return (_document(row[17], row[18:32]) and _reference(row[32:52])
+            and _positive_digits(row[52:57]) and fullmatch(r"[A-Za-z0-9]", row[57]) is not None
+            and _positive_digits(row[58:70]) and row[70] in "0123456789"
+            and fullmatch(r"[A-Za-z0-9]", row[71]) is not None and _reference(row[72:102]))
+
+
+def _ordinary_transfer(a: str, b: str, form: str, company_id: str, amount: Decimal) -> bool:
+    if (not _document(b[17], b[18:32]) or b[14:17] != "   " or not _positive_digits(a[23:28])
+            or not _positive_digits(a[29:41]) or a[41] not in "0123456789"
+            or any(fullmatch(r"[A-Za-z0-9 ]", digit) is None for digit in (a[28], a[42]))
+            or not _reference(a[43:73]) or a[177:219] != " " * 42 or a[224:230] != "     0"):
+        return False
+    # Informação 12 no B convencional (G101): vencimento, nominal e quatro ajustes.
+    if ((b[127:135] != "00000000" and _read_date(b[127:135]) is None)
+            or _read_amount(b[135:150]) not in (Decimal(0), amount) or b[150:210] != "0" * 60
+            or b[225:240] != "0" * 7 + " " * 8):
+        return False
+    chamber, bank, purpose = a[17:20], a[20:23], a[219:224]
+    if form in ("01", "05"):
+        return chamber == "000" and bank == "756" and purpose in ("     ", "00000")
+    return (form in ("41", "43") and chamber == "018" and _positive_digits(bank) and bank != "756"
+            and purpose in _ORDINARY_TED and (b[17:32] == company_id) == (form == "43"))
+
+
+def _payment(group: list[str], form: str, company_id: str, production: bool,
+             generated_on: date | None) -> SicoobAccountReturnPayment:
+    if len(group) < 2 or group[1][13] != "B":
+        raise ValueError("Esperado segmento B obrigatório após A no retorno Sicoob.")
+    a, b, *extra = group
+    z = extra[0] if extra else None
+    auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
+    scheduled, effective = _read_date(a[93:101]), _read_date(a[154:162])
+    amount, paid = _read_amount(a[119:134]), _read_amount(a[162:177])
+    payer, ours = a[73:93].rstrip(" "), a[134:154].rstrip(" ")
+    codes = _occurrences(a)
+    settled = (production and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
+               and scheduled is not None and effective is not None and generated_on is not None
+               and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
+               and _reference(payer) and _reference(ours) and _ordinary_transfer(a, b, form, company_id, amount)
+               and (z is None or (_reference(auth.code) and _reference(auth.protocol)
+                                  and auth.occurrences in ((), ("00",)) and z[103:230] == " " * 127)))
+    return SicoobAccountReturnPayment(
+        int(a[8:13]), a[14], a[15:17], a[17:20], a[20:23], a[23:43], a[43:73].rstrip(" "), payer, ours,
+        scheduled, amount, effective, paid, a[219:224], codes, b[17], b[18:32], b[14:], auth, settled,
+    )
+
+
+def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
+                 generated_on: date | None) -> SicoobAccountReturnBatch:
+    head, tail = rows[0], rows[-1]
+    form = head[11:13]
+    if (len(rows) < 3 or head[7:11] != "1C20" or form not in ("01", "05", "41", "43", "45")
+            or head[13:16] != "045" or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
+        raise ValueError(f"Lote {number}: esperado retorno Sicoob C/20 de transferência, versão 045 e contagem válida.")
+    head_codes, tail_codes = _occurrences(head), _occurrences(tail)
+    confirmed = (production and head[16] == " " and head[17:72] == origin
+                 and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
+                 and tail[8:17] == " " * 9 and tail[41:59] == "0" * 18 and tail[59:65].isascii()
+                 and tail[59:65].isdigit() and tail[65:230] == " " * 165 and set(head_codes + tail_codes) <= {"00"})
+    items = tuple(_payment(group, form, head[17:32], confirmed, generated_on)
+                  for group in _physical_groups(number, rows[1:-1], "ABZ"))
+    total = _read_amount(tail[23:41])
+    amounts = tuple(item.scheduled_amount for item in items)
+    if None in amounts or total != sum(amounts):
+        items = tuple(replace(item, is_settled=False) for item in items)
+    return SicoobAccountReturnBatch(number, form, "045", head[18:32], head[32:52].rstrip(" "), head[52:72],
+                                    head_codes, tail_codes, total, items)
+
+
+def parse_sicoob_account_return(content: bytes, *, production: bool = False) -> SicoobAccountReturn:
+    """Lê conta, TED e Pix Sicoob. production identifica a origem do arquivo para conciliação convencional."""
+    if not isinstance(production, bool):
+        raise TypeError("Informe production como booleano.")
+    rows = _read_rows(content, b"756", "Sicoob")
+    if len(rows) < 2 or rows[0][:8] != "75600000" or rows[-1][:8] != "75699999" or rows[0][142] != "2":
+        raise ValueError("Esperado arquivo de retorno Sicoob com cabeçalho e trailer.")
+    header, trailer = rows[0], rows[-1]
+    sequence = header[157:163]
+    if header[163:166] != "087" or not _positive_digits(sequence):
+        raise ValueError("Esperado retorno Sicoob versão 087 e sequencial válido.")
+    generated = _read_date(header[143:151])
+    clock = header[151:157]
+    confirmed = (production and _origin(header) and header[8:17] == " " * 9
+                 and header[102:142] == "SICOOB".ljust(40) and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock)
+                 is not None and header[166:171] in ("01600", "06250") and header[171:] == " " * 69
+                 and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
+    batches = _read_lots(rows, partial(_parse_batch, origin=header[17:72], generated_on=generated),
+                         confirmed, "Esperado ao menos um lote de pagamentos em conta Sicoob.")
+    return SicoobAccountReturn("087", int(sequence), generated, unique_account_identities(batches))

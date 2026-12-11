@@ -59,6 +59,10 @@ from .santander_account_return import (
     SantanderReturnAuthentication, parse_santander_account_return,
 )
 from .sicoob import SicoobPagForGenerator
+from .sicoob_account_return import (
+    SicoobAccountReturn, SicoobAccountReturnBatch, SicoobAccountReturnPayment,
+    SicoobReturnAuthentication, parse_sicoob_account_return,
+)
 from .sicredi import SicrediPagForGenerator
 from .sicredi_account_return import (
     SicrediAccountReturn, SicrediAccountReturnBatch, SicrediAccountReturnPayment,
@@ -191,6 +195,11 @@ __all__ = [
     "SantanderReturnAuthentication",
     "parse_santander_account_return",
     "SicoobPagForGenerator",
+    "SicoobAccountReturn",
+    "SicoobAccountReturnBatch",
+    "SicoobAccountReturnPayment",
+    "SicoobReturnAuthentication",
+    "parse_sicoob_account_return",
     "SicrediPagForGenerator",
     "SicrediAccountReturn",
     "SicrediAccountReturnBatch",
