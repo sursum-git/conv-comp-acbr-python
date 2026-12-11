@@ -224,6 +224,7 @@ Em `Company.agreement_code`, informe os 12 dígitos do convênio no formato `CCC
 | TED para conta corrente | `41` | Outro banco, câmara `018`, `transfer_method="TED"`. Omita `transfer_code`. |
 | DOC (leiaute histórico) | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade `01` a `11` em `transfer_code`. |
 | Boleto próprio ou de outro banco | `30` ou `31` | `BoletoPayment` com o código de barras de 44 dígitos. O banco emissor determina a forma do lote. |
+| Pix QR dinâmico com vencimento | `47` | `BoletoPayment` com a URL CobV sem protocolo em `pix_key`, em arquivo e lote exclusivos. |
 | Arrecadação de concessionárias e órgãos públicos | `11` | `ConcessionPayment`, serviço `22`, um segmento O por conta. |
 | DARF comum | `16` | `DarfPayment`, serviço `22`, um N com complemento N2 por guia. |
 | GPS | `17` | `GpsPayment`, serviço `22`, um N com complemento N1 por guia. |
@@ -240,7 +241,7 @@ Para boletos, informe em `payer_reference` um número de agendamento de 1 a 9999
 
 Informe `due_date` e `payment_date`, os valores positivos de `title_amount` e `payment_amount` em `Decimal` e os ajustes aplicáveis em `discount` e `addition`. Use `payer_reference` numérico de 1 a 999999, em sequência consecutiva no lote, e deixe `our_number=""`. O `barcode` aceita `""`, 44 espaços ou 44 zeros. O convenente em `Company` deve ser pessoa jurídica e o `payer` deve ter o mesmo CNPJ e nome após normalização. Informe o beneficiário e omita `sacador_avalista`, que é rejeitado nesta forma.
 
-O arquivo `080` leva o marcador `PIX` nas posições 172–174 e o lote usa `C/20/47/041`. Cada cobrança gera um J com 44 zeros no código de barras e um J52 Pix com a URL nas posições 132–210 (campo de 79 posições) e o TXID nas posições 211–240. O escritor Caixa do ACBr reconhece a forma 47, mas omite o marcador `PIX` e a URL/TXID no J52 Pix e deixa de aplicar os 44 zeros. A cobertura inclui somente inclusão. Cancelamento e leitura de retorno da forma 47 ficam fora do escopo. A homologação do convênio está pendente. [Manual Caixa MO37270, J e J52 Pix](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=21)
+O arquivo `080` leva o marcador `PIX` nas posições 172–174 e o lote usa `C/20/47/041`. Cada cobrança gera um J com 44 zeros no código de barras e um J52 Pix com a URL nas posições 132–210 (campo de 79 posições) e o TXID nas posições 211–240. O escritor Caixa do ACBr reconhece a forma 47, mas omite o marcador `PIX` e a URL/TXID no J52 Pix e deixa de aplicar os 44 zeros. A cobertura inclui somente inclusão. Cancelamento e leitura de retorno da forma 47 ficam fora do escopo. A homologação do convênio está pendente. [Manual Caixa MO37270, J52 Pix (URL e TXID, p. 25)](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=25)
 
 Cada lote admite uma única modalidade e pagamentos em parcela única. O campo A.23 (número do banco) fica em branco na remessa, conforme o manual da Caixa. Em caso de erro, consulte `result.errors`. Homologue o arquivo com a Caixa para o convênio antes do uso em produção. [Manual Caixa MO37270](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf)
 
