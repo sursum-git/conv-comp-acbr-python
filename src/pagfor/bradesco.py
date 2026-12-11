@@ -9,7 +9,9 @@ from ._cnab240 import (
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
-from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
+from ._pix import (
+    _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields, _transfer_txid_message_fields,
+)
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -45,7 +47,6 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
         raise _InvalidField("bank_account", "Conta do favorecido obrigatória.")
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     account_fields = _account(account, account.branch_account_digit)
-    registration = _registration(beneficiary.tax_id)
     if pix:
         if destination == "000":
             raise _InvalidField("bank_code", "Informe o banco de destino.")
@@ -53,17 +54,28 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
             raise _InvalidField("branch_number", "Informe a agência do favorecido.")
         if int(account.account_number) == 0:
             raise _InvalidField("account_number", "Informe o número da conta do favorecido.")
-        if account.account_type not in ("01", "02", "03"):
-            raise _InvalidField("account_type", "Informe o tipo de conta do favorecido (01, 02 ou 03).")
-        if payment.pix_key == beneficiary.tax_id:
-            raise _InvalidField("pix_key", "O preenchimento da chave CPF/CNPJ no segmento B aguarda confirmação.")
-        ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+        if payment.pix_key is None:
+            registration, banking_data = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type)
+            ispb = banking_data[14:22]
+            txid_message = _transfer_txid_message_fields(payment, txid_width=35, message_width=60, allow_txid=True)
+            fields = f"B05 {registration}{txid_message}{account.account_type}" + " " * 97
+        else:
+            registration = _registration(beneficiary.tax_id)
+            if account.account_type not in ("01", "02", "03"):
+                raise _InvalidField("account_type", "Informe o tipo de conta do favorecido (01, 02 ou 03).")
+            if payment.pix_key == beneficiary.tax_id:
+                raise _InvalidField("pix_key", "O preenchimento da chave CPF/CNPJ no segmento B aguarda confirmação.")
+            ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+            banking_data = registration[1:] + ispb + account.account_type
+            fields = _transfer_b_fields(
+                payment, registration, static_keys=_INTERNATIONAL_STATIC_KEY,
+                reserved_width=35, message_width=60, key_width=99, allow_txid=True, allow_ispb=True,
+            )
         method, chamber, doc, ted = "45", "009", "  ", "     "
-        information = registration[1:] + ispb + account.account_type + " " * 16
-        fields = _transfer_b_fields(payment, registration, static_keys=_INTERNATIONAL_STATIC_KEY,
-                                    reserved_width=35, message_width=60, key_width=99, allow_txid=True, allow_ispb=True)
+        information = banking_data + " " * 16
         identification = _record("23700013", f"{index + 1:05d}", fields, "000000", ispb)
     else:
+        registration = _registration(beneficiary.tax_id)
         method, doc, ted = _transfer(payment, destination, "237")
         chamber = payment.clearing_house_code
         if destination == "237" and chamber != "000":

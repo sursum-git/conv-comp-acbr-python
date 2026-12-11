@@ -241,6 +241,90 @@ def test_pix_full_destination_requires_bank_fields(remittance, pix, field, value
     assert result.content is None and result.errors[0].field == field
 
 
+@pytest.mark.parametrize("tax_id,kind,ispb,txid,message,registration", [
+    ("01234567890", "01", "00000000", None, "", "100001234567890"),
+    ("12345678000195", "02", "01234567", "Tx-42", "Pedido 42", "212345678000195"),
+    ("01234567890", "03", "01234567", "aB1" * 11 + "Z9", "M" * 60, "100001234567890"),
+])
+def test_pix_banking_data_writes_bradesco_a_and_b05(
+    remittance, pix, tax_id, kind, ispb, txid, message, registration,
+):
+    payee = pix.beneficiary
+    account = replace(payee.bank_account, account_type=kind)
+    payment = replace(
+        pix, beneficiary=replace(payee, tax_id=tax_id, bank_account=account),
+        pix_key=None, pix_txid=txid, message=message, ispb=ispb,
+    )
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, a, b, subtotal, trailer))
+    assert header[163:174] == "08901600PIX"
+    assert batch[:17] == "23700011C2045045 " and batch[222:224] == "01"
+    assert a[:43] == "2370001300001A00000900100034X0000000007652 "
+    assert a[177:191] == registration[1:]
+    assert a[191:199] == ispb
+    assert a[199:217] == kind + " " * 16
+    assert b[:17] == "2370001300002B05 "
+    assert b[17:32] == registration
+    assert b[32:67] == (txid or "").ljust(35)
+    assert b[67:127] == message.ljust(60)
+    assert b[127:129] == kind
+    assert b[129:226] == " " * 97
+    assert b[226:232] == "000000"
+    assert b[232:240] == ispb
+    assert subtotal[17:41] == "000004000000000000000530"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_pix_banking_data_shares_batch_with_keys(remittance, pix):
+    email = replace(pix, pix_key="Loja+Pix@Exemplo.com")
+    banking = replace(pix, pix_key=None, amount=Decimal("1.23"))
+    random_key = replace(pix, pix_key="AABBCCDD-1122-3344-5566-778899AABBCC")
+
+    result = generate(replace(remittance, payments=(email, banking, random_key)))
+
+    assert result.errors == ()
+    _, batch, a1, b1, a2, b2, a3, b3, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "23700011C2045045 "
+    assert [line[8:17] for line in (a1, b1, a2, b2, a3, b3)] == [
+        "00001A000", "00002B02 ", "00003A000", "00004B05 ", "00005A000", "00006B04 ",
+    ]
+    assert subtotal[17:41] == "000008000000000000001183"
+    assert trailer[17:29] == "000001000010"
+
+
+@pytest.mark.parametrize("payment_changes,payee_changes,account_changes,field", [
+    ({}, {"tax_id": "123"}, {}, "tax_id"),
+    ({}, {"tax_id": "1234567800019A"}, {}, "tax_id"),
+    ({"beneficiary": IdentifiedParty("Jose", "01234567890")}, {}, {}, "bank_account"),
+    ({}, {}, {"account_type": None}, "account_type"),
+    ({}, {}, {"account_type": "04"}, "account_type"),
+    ({"ispb": None}, {}, {}, "ispb"),
+    ({"ispb": "1234567"}, {}, {}, "ispb"),
+    ({"ispb": "012345678"}, {}, {}, "ispb"),
+    ({"ispb": "1234567A"}, {}, {}, "ispb"),
+    ({"pix_txid": "T" * 36}, {}, {}, "pix_txid"),
+    ({"message": "M" * 61}, {}, {}, "message"),
+    ({"pix_key": ""}, {}, {}, "pix_key"),
+    ({"pix_key": "12345678000195"}, {"tax_id": "12345678000195"}, {}, "pix_key"),
+])
+def test_invalid_pix_banking_data_aborts_batch(remittance, pix, payment_changes, payee_changes, account_changes, field):
+    account = replace(pix.beneficiary.bank_account, **account_changes)
+    payee = replace(pix.beneficiary, bank_account=account, **payee_changes)
+    changes = {"reference": "B05-erro", "pix_key": None, "beneficiary": payee, **payment_changes}
+    invalid = replace(pix, **changes)
+
+    result = generate(replace(remittance, payments=(pix, invalid)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05-erro")
+
+
 def test_pix_needs_separate_batch(remittance, pix, boleto, concession):
     for other in (remittance.payments[0], boleto, concession):
         for payments in ((pix, other), (other, pix)):

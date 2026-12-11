@@ -74,6 +74,17 @@ def _transfer_key_code(key: str, tax_id: str, *, static_keys: re.Pattern[str]) -
     return "03"
 
 
+def _transfer_txid_message_fields(payment: PixTransferPayment, *, txid_width: int, message_width: int,
+                                  allow_txid: bool) -> str:
+    txid = " " * txid_width
+    if payment.pix_txid not in (None, ""):
+        if not allow_txid:
+            raise _InvalidField("pix_txid", "O banco reserva este campo em branco na transferência por chave.")
+        txid = _identifier(payment.pix_txid, txid_width, "pix_txid")
+    message = " " * message_width if payment.message == "" else _identifier(payment.message, message_width, "message")
+    return txid + message
+
+
 def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static_keys: re.Pattern[str],
                        reserved_width: int, message_width: int, key_width: int,
                        allow_txid: bool = False, document_in_registration_only: bool = False,
@@ -88,11 +99,8 @@ def _transfer_b_fields(payment: PixTransferPayment, registration: str, *, static
         key = ""
     if registration_number_only_for_document_key and code != "03":
         registration = registration[0] + " " * 14
-    txid = " " * reserved_width
-    if payment.pix_txid not in (None, ""):
-        if not allow_txid:
-            raise _InvalidField("pix_txid", "O banco reserva este campo em branco na transferência por chave.")
-        txid = _identifier(payment.pix_txid, reserved_width, "pix_txid")
-    message = " " * message_width if payment.message == "" else _identifier(payment.message, message_width, "message")
+    txid_message = _transfer_txid_message_fields(
+        payment, txid_width=reserved_width, message_width=message_width, allow_txid=allow_txid,
+    )
     kind = code.zfill(3) if numeric_key_code else code + " "
-    return "B" + kind + registration + txid + message + key.ljust(key_width)
+    return "B" + kind + registration + txid_message + key.ljust(key_width)
