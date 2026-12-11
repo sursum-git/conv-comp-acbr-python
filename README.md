@@ -520,7 +520,7 @@ O Nosso Número deve estar em branco nesses arquivos de remessa. Os convênios q
 
 Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leiaute histórico. A homologação com a cooperativa está pendente. [Documentação PagFor do Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Manual com o leiaute histórico de DOC](https://www.sicredi.com.br/media/produtos/filer_public/2024/09/12/manual_pagamentos_cnab_240_v34.pdf#page=32)
 
-Para transferir por chave Pix, monte um lote com até 10.000 objetos `PixTransferPayment` e passe a remessa ao gerador Sicredi. Use `IdentifiedParty` com nome e CPF/CNPJ. O par A/B sai no serviço `20`, forma `45`, câmara `009`. Aceita telefone, e-mail, CPF/CNPJ e chave aleatória. Para CPF/CNPJ, o Sicredi usa a inscrição do favorecido em B e exige espaços no campo da chave. Nas demais modalidades, lê a chave nas posições 128–226. O modelo também aceita `Beneficiary` com conta bancária. O banco identifica o destino pela chave. [Guia Sicredi, seção 5.5 e nota G024](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+**Pix por chave (`01`–`04`).** Monte um lote com até 10.000 objetos `PixTransferPayment` e passe a remessa ao gerador Sicredi. Use `IdentifiedParty` com nome e CPF/CNPJ ou `Beneficiary` com conta bancária. O par A/B sai no serviço `20`, forma `45`, câmara `009`. Informe `pix_key` com telefone (`01`), e-mail (`02`), CPF/CNPJ (`03`) ou chave aleatória (`04`). Para CPF/CNPJ, o Sicredi usa a inscrição do favorecido em B e exige espaços no campo da chave. Os demais tipos usam a chave nas posições 128–226. [Guia Sicredi, seção 5.5 e nota G024](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
 No Sicredi, informe o telefone com `+`, dois dígitos de país, dois de DDD e nove de celular. O e-mail deve ter domínio e sufixo, como `contato@example.com`. Quando o DV da conta é omitido, o gerador grava zero na posição 42 de A. Os campos opcionais `pix_txid` e `message` admitem até 30 e 65 posições, respectivamente.
 
@@ -538,6 +538,8 @@ pagamento = PixTransferPayment(
     pix_txid="NF32",
 )
 ```
+
+**Pix por dados bancários (`05`).** Informe `PixTransferPayment.pix_key=None` para selecionar esta iniciação no adaptador Sicredi. O serviço e a forma continuam `20/45`. Use `Beneficiary` com CPF/CNPJ e `BankAccount` do favorecido. Informe `BankAccount.account_type` como `01` (corrente), `02` (pagamento) ou `03` (poupança) e passe `ispb` no pagamento com oito dígitos, diferente de `00000000`. Para `account_digit=" "`, o segmento A grava `0` na posição 42. `pix_txid` é opcional e comporta até 30 posições. Omita `message` nesta modalidade. A homologação depende de uma remessa aceita pelo convênio. [Guia Sicredi, seção 5.5 e notas G022–G024](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Posições e divergência com o ACBr](docs/pagfor-cobertura.md#conta-boleto-pix-e-arrecadação)
 
 Para pagar títulos, passe um lote de até 10.000 objetos `BoletoPayment`. O serviço é `03`, com formas `30` (boleto Sicredi), `31` (outro banco) ou `47` (QR Pix dinâmico). Cada cobrança gera um J e um J52. Informe as partes do título em `payer` e `beneficiary`. No boleto convencional, `sacador_avalista` é opcional. A referência do cliente é opcional e aceita até 20 posições. Use `our_number=""` para deixar o número do banco em branco.
 
