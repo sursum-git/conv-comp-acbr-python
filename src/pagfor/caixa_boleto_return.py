@@ -98,13 +98,18 @@ def _j52(row: str) -> CaixaBoletoReturnJ52:
                               None if absent else _party(guarantor), row[187:])
 
 
+def _matches_name(full_name: str, short_name: str) -> bool:
+    return (bool(short_name) and not short_name.startswith(" ") and full_name.isprintable()
+            and full_name[:30].rstrip(" ") == short_name)
+
+
 def _parties_match(detail: str, supplement: CaixaBoletoReturnJ52, name: str, header: str) -> bool:
     payer, beneficiary, guarantor = supplement.payer, supplement.beneficiary, supplement.guarantor
     payer_name = header[72:102].rstrip(" ")
     return (detail[14:19] == "   52" and supplement.raw_reserved == " " * 53
             and _party_is_identified(payer) and payer.registration_type == header[17]
-            and payer.registration_number == "0" + header[18:32] and payer.name[:30].rstrip(" ") == payer_name
-            and _party_is_identified(beneficiary) and beneficiary.name[:30].rstrip(" ") == name
+            and payer.registration_number == "0" + header[18:32] and _matches_name(payer.name, payer_name)
+            and _party_is_identified(beneficiary) and _matches_name(beneficiary.name, name)
             and (guarantor is None or _party_is_identified(guarantor)))
 
 

@@ -96,6 +96,23 @@ def test_caixa_j_preserves_valid_guarantor_and_original_factor_cycle():
     assert item.j52.guarantor.name == "LOJA DO SUL" and item.is_settled
 
 
+@pytest.mark.parametrize("company,payer,cedente,beneficiary,settled", [
+    ("EMPRESA", "EMPRESA", "", " " * 30 + "LOJA", False),
+    ("", " " * 30 + "EMPRESA", "LOJA DO SUL", "LOJA DO SUL", False),
+    ("EMPRESA", "EMPRESA", " LOJA DO SUL", " LOJA DO SUL", False),
+    (" EMPRESA", " EMPRESA", "LOJA DO SUL", "LOJA DO SUL", False),
+    ("EMPRESA" * 4 + " S", "EMPRESA" * 4 + " SA", "LOJA DO SUL" * 2 + " COMERCI",
+     "LOJA DO SUL" * 2 + " COMERCIAL", True),
+])
+def test_caixa_j_requires_significant_left_aligned_names(company, payer, cedente, beneficiary, settled):
+    data = content(batch(j(p62=cedente), j52(payer=PAYER[:16] + payer, beneficiary=BENEFICIARY[:16] + beneficiary), z(3)))
+    data = data[:72] + company.encode().ljust(30) + data[102:]
+    item, = pagfor.parse_caixa_boleto_return(data, production=True).batches[0].payments
+
+    assert item.beneficiary_name == cedente and item.j52.beneficiary.name == beneficiary
+    assert item.j52.payer.name == payer and item.is_settled is settled
+
+
 @pytest.mark.parametrize("reference,protocol,settled", [
     ("000028", "2" * 25, False), ("000029", PROTOCOL, False), ("000029", "2" * 25, True),
 ])
