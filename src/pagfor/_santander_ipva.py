@@ -1,44 +1,8 @@
 """Segmento N3 de IPVA para o PagFor Santander v11.7."""
 
-import re
-
-from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _identifier, _record, _text
-from ._tax_return import valid_numeric_registration
+from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _record, _text
+from ._santander_vehicle import _DETRAN_STATES, _PLATE, _document, _optional_identifier, _renavam_fields
 from .models import IpvaPayment
-
-
-_DETRAN_STATES = frozenset(("SP", "PR", "MG"))
-_PLATE = re.compile(r"[A-Za-z]{3}[0-9]{4}")
-
-
-def _optional_identifier(value: str, field: str) -> str:
-    return " " * 20 if value == "" else _identifier(value, 20, field)
-
-
-def _document(value: str) -> tuple[str, str]:
-    if not isinstance(value, str) or len(value) not in (11, 14):
-        raise _InvalidField("taxpayer_tax_id", "Informe os 11 dígitos do CPF ou os 14 dígitos do CNPJ.")
-    cpf = len(value) == 11
-    document = _digits(value, len(value), "taxpayer_tax_id", exact=True)
-    padded = document.zfill(14)
-    if not valid_numeric_registration(padded, cpf=cpf):
-        raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido para o IPVA Santander.")
-    return ("01" if cpf else "02"), padded
-
-
-def _renavam_fields(payment: IpvaPayment) -> tuple[str, str]:
-    old = "0" * 9 if payment.renavam == "" else _digits(payment.renavam, 9, "renavam", exact=True)
-    raw_new = payment.new_renavam
-    if raw_new == "":
-        new = "0" * 12
-    else:
-        if (not isinstance(raw_new, str) or not raw_new.isascii() or not raw_new.isdigit()
-                or len(raw_new) not in (11, 12) or (len(raw_new) == 12 and raw_new[0] != "0")):
-            raise _InvalidField("new_renavam", "Informe o novo RENAVAM com 11 dígitos.")
-        new = raw_new[-11:].zfill(12)
-    if old == "0" * 9 and new == "0" * 12:
-        raise _InvalidField("renavam", "Informe o RENAVAM antigo ou o novo RENAVAM.")
-    return old, new
 
 
 def _ipva_segment(payment: IpvaPayment, sequence: int) -> tuple[str, int]:

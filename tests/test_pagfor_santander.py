@@ -59,6 +59,22 @@ def ipva():
     )
 
 
+@pytest.fixture
+def dpvat():
+    return DpvatPayment(
+        "", "52998224725", "Ana", "2026", "123456789", "SP", "12345", "ABC1234", "",
+        Decimal("59.75"), date(2026, 12, 15), "DPVAT-01", "",
+    )
+
+
+@pytest.fixture
+def licensing():
+    return LicensingPayment(
+        "", "52998224725", "Ana", "2026", "123456789", "SP", "12345", "ABC1234", "2", "",
+        Decimal("60.25"), date(2026, 12, 15), "LIC-01", "",
+    )
+
+
 @pytest.mark.parametrize("tax_id,kind,document", [
     ("52998224725", "01", "00052998224725"),
     ("11222333000181", "02", "11222333000181"),
@@ -140,9 +156,226 @@ def test_santander_ipva_rejects_other_vehicle_guides_and_maintenance(remittance,
     maintenance = pagfor.SantanderTaxScheduleInstruction(ipva, "RET-IPVA", "block")
     for entries, field, reference in (
         ((ipva, dpvat), "payments", "DPVAT-01"),
-        ((dpvat, ipva), "payments", "DPVAT-01"),
+        ((dpvat, ipva), "payments", "IPVA-01"),
         ((ipva, licensing), "payments", "LIC-01"),
         ((maintenance,), "original_payment", "IPVA-01"),
+    ):
+        result = generate(replace(remittance, payments=entries))
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
+
+
+@pytest.mark.parametrize("state,tax_id,kind,document", [
+    ("SP", "52998224725", "01", "00052998224725"),
+    ("MG", "11222333000181", "02", "11222333000181"),
+])
+def test_santander_dpvat_writes_n4_form_27_v010(remittance, dpvat, state, tax_id, kind, document):
+    payment = replace(dpvat, state=state, taxpayer_tax_id=tax_id)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, n, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, n, subtotal, trailer))
+    assert header[163:171] == "06001600"
+    assert batch[:17] == "03300011C2227010 "
+    assert n[:17] == "0330001300001N000"
+    assert n[17:57] == "DPVAT-01".ljust(20) + " " * 20
+    assert n[57:110] == "ANA".ljust(30) + "15122026" + "000000000005975"
+    assert n[110:230] == (
+        "000000" + kind + document + "27" + "2026" + "123456789" + state + "12345" + "ABC1234" + "5"
+        + "0" * 12 + " " * 56
+    )
+    assert n[230:] == " " * 10
+    assert subtotal[17:41] == "000003000000000000005975"
+    assert trailer[17:29] == "000001000005"
+
+
+@pytest.mark.parametrize("state,payment_option,withdrawal_option,serialized_option,tax_id,kind,document", [
+    ("SP", "", "2", "5", "52998224725", "01", "00052998224725"),
+    ("MG", "5", "0", "5", "11222333000181", "02", "11222333000181"),
+    ("PR", "2", "0", "2", "52998224725", "01", "00052998224725"),
+])
+def test_santander_licensing_writes_n5_form_26_v010(
+    remittance, licensing, state, payment_option, withdrawal_option, serialized_option, tax_id, kind, document,
+):
+    payment = replace(
+        licensing,
+        state=state,
+        payment_option=payment_option,
+        withdrawal_option=withdrawal_option,
+        taxpayer_tax_id=tax_id,
+    )
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, n, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, n, subtotal, trailer))
+    assert header[163:171] == "06001600"
+    assert batch[:17] == "03300011C2226010 "
+    assert n[:17] == "0330001300001N000"
+    assert n[17:57] == "LIC-01".ljust(20) + " " * 20
+    assert n[57:110] == "ANA".ljust(30) + "15122026" + "000000000006025"
+    assert n[110:230] == (
+        "000000" + kind + document + "26" + "2026" + "123456789" + state + "12345" + "ABC1234"
+        + serialized_option + withdrawal_option + "0" * 12 + " " * 55
+    )
+    assert n[230:] == " " * 10
+    assert subtotal[17:41] == "000003000000000000006025"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_santander_dpvat_uses_new_renavam_and_totalizes_its_lot(remittance, dpvat):
+    first = replace(dpvat, renavam="", new_renavam="12345678901")
+    second = replace(dpvat, payer_reference="DPVAT-02", amount=Decimal("0.25"))
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _, batch, n1, n2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (batch, n1, n2, subtotal, trailer))
+    assert batch[:17] == "03300011C2227010 "
+    assert n1[8:17] == "00001N000" and n1[138:147] == "0" * 9 and n1[162:174] == "012345678901"
+    assert n2[8:17] == "00002N000" and n2[138:147] == "123456789" and n2[162:174] == "0" * 12
+    assert subtotal[17:41] == "000004000000000000006000"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_santander_licensing_writes_crlv_before_new_renavam(remittance, licensing):
+    payment = replace(
+        licensing,
+        state="PR",
+        payment_option="1",
+        withdrawal_option="0",
+        renavam="",
+        new_renavam="12345678901",
+    )
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    n = result.content.decode("ascii").split("\r\n")[2]
+    assert n[138:147] == "0" * 9
+    assert n[161] == "1"
+    assert n[162] == "0"
+    assert n[163:175] == "012345678901"
+    assert n[175:230] == " " * 55
+
+
+def test_santander_dpvat_rejects_pr_second_guide_atomically(remittance, dpvat):
+    invalid = replace(dpvat, state="PR", payer_reference="DPVAT-PR")
+
+    result = generate(replace(remittance, payments=(dpvat, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("state", "DPVAT-PR")]
+
+
+def test_santander_licensing_rejects_sp_mail_withdrawal_without_fee_data(remittance, licensing):
+    payment = replace(licensing, withdrawal_option="1")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("withdrawal_option", "LIC-01")
+    assert "taxa de expedição" in error.message
+
+
+@pytest.mark.parametrize("fixture_name,guide", [
+    ("dpvat", "DPVAT"),
+    ("licensing", "licenciamento"),
+])
+def test_santander_vehicle_taxpayer_error_names_its_guide(remittance, request, fixture_name, guide):
+    payment = replace(request.getfixturevalue(fixture_name), taxpayer_tax_id="52998224724")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert error.field == "taxpayer_tax_id"
+    assert guide in error.message
+
+
+@pytest.mark.parametrize("fixture_name,first_changes,second_changes,reference", [
+    (
+        "dpvat",
+        {"renavam": "", "new_renavam": "12345678901"},
+        {"renavam": "", "new_renavam": "012345678901", "payer_reference": "DPVAT-DUP"},
+        "DPVAT-DUP",
+    ),
+    (
+        "licensing",
+        {"renavam": "123456789", "exercise": "2026"},
+        {"renavam": "123456789", "exercise": "2027", "payer_reference": "LIC-DUP"},
+        "LIC-DUP",
+    ),
+])
+def test_santander_vehicle_tax_rejects_duplicate_normalized_renavam_before_serializing(
+    remittance, request, fixture_name, first_changes, second_changes, reference,
+):
+    payment = request.getfixturevalue(fixture_name)
+    first = replace(payment, **first_changes)
+    second = replace(payment, **second_changes)
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+@pytest.mark.parametrize("fixture_name,changes,start,end", [
+    ("dpvat", {"renavam": "", "new_renavam": "012345678901"}, 162, 174),
+    ("licensing", {"renavam": "", "new_renavam": "012345678901"}, 163, 175),
+])
+def test_santander_vehicle_accepts_physical_new_renavam_with_leading_zero(
+    remittance, request, fixture_name, changes, start, end,
+):
+    payment = replace(request.getfixturevalue(fixture_name), **changes)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    assert result.content.decode("ascii").split("\r\n")[2][start:end] == "012345678901"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"revenue_code": "1234"}, "revenue_code"),
+    ({"taxpayer_tax_id": "52998224724"}, "taxpayer_tax_id"),
+    ({"renavam": "", "new_renavam": ""}, "renavam"),
+    ({"state": "CE"}, "state"),
+    ({"municipality": "00000"}, "municipality"),
+    ({"plate": "ABC1D23"}, "plate"),
+    ({"state": "SP", "payment_option": "1"}, "payment_option"),
+    ({"state": "SP", "withdrawal_option": "0"}, "withdrawal_option"),
+    ({"state": "SP", "withdrawal_option": "1"}, "withdrawal_option"),
+    ({"state": "MG", "withdrawal_option": "1"}, "withdrawal_option"),
+    ({"state": "PR", "payment_option": ""}, "payment_option"),
+    ({"state": "PR", "payment_option": "1", "withdrawal_option": "1"}, "withdrawal_option"),
+    ({"due_date": date(2026, 12, 15)}, "due_date"),
+    ({"amount": Decimal("0")}, "amount"),
+    ({"our_number": "RET-LIC"}, "our_number"),
+])
+def test_santander_licensing_rejects_invalid_second_guide_atomically(remittance, licensing, changes, field):
+    invalid = replace(licensing, payer_reference="LIC-INVALID", **changes)
+
+    result = generate(replace(remittance, payments=(licensing, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "LIC-INVALID")]
+
+
+def test_santander_vehicle_guides_reject_mixed_lots_and_maintenance(remittance, ipva, dpvat, licensing):
+    dpvat_maintenance = pagfor.SantanderTaxScheduleInstruction(dpvat, "RET-DPVAT", "block")
+    licensing_maintenance = pagfor.SantanderTaxScheduleInstruction(licensing, "RET-LIC", "block")
+    for entries, field, reference in (
+        ((dpvat, ipva), "payments", "IPVA-01"),
+        ((licensing, dpvat), "payments", "DPVAT-01"),
+        ((dpvat_maintenance,), "original_payment", "DPVAT-01"),
+        ((licensing_maintenance,), "original_payment", "LIC-01"),
     ):
         result = generate(replace(remittance, payments=entries))
         assert result.content is None
