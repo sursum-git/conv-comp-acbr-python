@@ -175,6 +175,14 @@ def test_caixa_dynamic_qr_leaves_txid_blank_for_br_code_placeholder(remittance, 
     assert j52[210:] == " " * 30
 
 
+def test_caixa_dynamic_qr_accepts_at_sign_in_the_cobv_token(remittance, qr_boleto):
+    location = "pix.example.com/cobv/beneficiario@psp"
+    result = generate(replace(remittance, payments=(replace(qr_boleto, pix_key=location),)))
+    assert result.errors == ()
+    j52 = result.content.decode("ascii").split("\r\n")[3]
+    assert j52[131:210] == location.ljust(79)
+
+
 def test_caixa_dynamic_qr_sequences_physical_records_and_sums_each_payment_once(remittance, qr_boleto):
     location = "pix.example.com/cobv/" + "Z" * 56
     assert len(location) == 77

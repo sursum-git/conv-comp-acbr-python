@@ -51,13 +51,8 @@ def _pix_address_kind(key: str | None, *, allow_https: bool, static_keys: re.Pat
 
 
 def _is_cobv_location(key: str) -> bool:
-    if not isinstance(key, str) or len(key) > 77:
-        return False
-    try:
-        kind = _pix_address_kind(key, allow_https=False)
-    except _InvalidField:
-        return False
-    if kind != "dynamic":
+    if (not isinstance(key, str) or len(key) > 77
+            or _DYNAMIC_LOCATION.fullmatch(key) is None):
         return False
     resource, token = key.rsplit("/", 2)[-2:]
     return resource == "cobv" and token not in (".", "..")
