@@ -57,6 +57,22 @@ def test_ambiguous_payment_is_preserved(detail, supplement, receipt):
     assert not item.is_settled and item.sequence == 1
 
 
+@pytest.mark.parametrize("payer,receiver,guarantor,settled", [
+    ("EMPRESA", "0-0", "FIADOR", False), ("EMPRESA", "!!!", "FIADOR", False),
+    ("EMPRESA", "0"*30 + " LOJA", "FIADOR", False), ("EMPRESA", "LOJA", "000", False),
+    ("EMPRESA", "LOJA", "***", False), ("0-00", "LOJA", "FIADOR", False), ("???", "LOJA", "FIADOR", False),
+    ("EMPRESA SÃO JOSÉ", "AÇO & CIA.", "ÁLVARO D'ÁVILA", True),
+])
+def test_names_need_identifying_content_and_preserve_accents(payer, receiver, guarantor, settled):
+    origin_name = ((73, payer.ljust(30)),)
+    supplement = j52((36, payer.ljust(40)), (92, receiver.ljust(40)), (132, "1000052998224725" + guarantor))
+    item, = parse(batch(j((62, receiver[:30].ljust(30))), supplement, z(), header=origin_name),
+                  header=origin_name).batches[0].payments
+    assert (item.j52.payer.name, item.j52.beneficiary.name, item.j52.guarantor.name) == (payer, receiver, guarantor)
+    assert item.raw_j52 == supplement[14:].decode("latin-1") and item.beneficiary_name == receiver[:30]
+    assert item.is_settled is settled
+
+
 def test_pix_and_j53_preserve_the_received_complement():
     qrcode = j52((132, "https://pix.example/01"))
     item, = parse(batch(j(), qrcode, z(), form="47")).batches[0].payments

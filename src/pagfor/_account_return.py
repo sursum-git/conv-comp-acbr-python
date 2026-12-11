@@ -62,9 +62,13 @@ def read_authentication(row, auth_type):
     return auth_type(int(row[8:13]), row[14:78].rstrip(" "), row[78:103].rstrip(" "), _occurrences(row))
 
 
-def aligned_identifier(field: str) -> bool:
-    return (not field.startswith(" ") and field.isascii() and field.isprintable()
+def identifiable_text(field: str) -> bool:
+    return (not field.startswith(" ") and field.isprintable()
             and any(char.isalnum() and char != "0" for char in field))
+
+
+def aligned_identifier(field: str) -> bool:
+    return field.isascii() and identifiable_text(field)
 
 
 def unique_account_identities(batches, *, normalize: Callable[[str], str] = str):

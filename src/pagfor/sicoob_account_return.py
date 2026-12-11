@@ -43,11 +43,11 @@ class SicoobAccountReturn(AccountReturn):
 _ORDINARY_TED = frozenset(f"{n:05d}" for n in range(1, 12))
 
 
-def _origin(row: str) -> bool:
+def _origin(row: str, valid_company_name: Callable[[str], bool]) -> bool:
     return (_document(row[17], row[18:32]) and aligned_identifier(row[32:52])
             and _positive_digits(row[52:57]) and fullmatch(r"[A-Za-z0-9]", row[57]) is not None
             and _positive_digits(row[58:70]) and row[70] in "0123456789"
-            and fullmatch(r"[A-Za-z0-9]", row[71]) is not None and aligned_identifier(row[72:102]))
+            and fullmatch(r"[A-Za-z0-9]", row[71]) is not None and valid_company_name(row[72:102]))
 
 
 def _ordinary_transfer(a: str, b: str, form: str, company_id: str, amount: Decimal) -> bool:
@@ -115,6 +115,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
 
 def _read_sicoob_return(
     content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str,
+    *, valid_company_name: Callable[[str], bool] = aligned_identifier,
 ) -> tuple[int, date | None, tuple[_ReturnBatch, ...]]:
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
@@ -127,7 +128,7 @@ def _read_sicoob_return(
         raise ValueError("Esperado retorno Sicoob versão 087 e sequencial válido.")
     generated = _read_date(header[143:151])
     clock = header[151:157]
-    confirmed = (production and _origin(header) and header[8:17] == " " * 9
+    confirmed = (production and _origin(header, valid_company_name) and header[8:17] == " " * 9
                  and header[102:142] == "SICOOB".ljust(40) and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock)
                  is not None and header[166:171] in ("01600", "06250") and header[171:] == " " * 69
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)

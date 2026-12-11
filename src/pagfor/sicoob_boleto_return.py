@@ -5,7 +5,9 @@ from datetime import date
 from decimal import Decimal
 from operator import attrgetter
 
-from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities
+from ._account_return import (
+    AccountReturn, AccountReturnBatch, aligned_identifier, identifiable_text, read_authentication, unique_account_identities,
+)
 from ._boleto_return import BoletoFields, _boleto_segment, _matches_name
 from ._cnab240_return import _check_duplicate_keys, _document, _occurrences, _physical_groups, _positive_digits, _read_amount
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
@@ -23,7 +25,7 @@ class SicoobBoletoReturnParty:
 
     def _identified(self) -> bool:
         return (self.registration_number.startswith("0") and _document(self.registration_type, self.registration_number[1:])
-                and bool(self.name) and not self.name.startswith(" ") and self.name.isprintable())
+                and identifiable_text(self.name))
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +47,7 @@ class SicoobBoletoReturnJ52:
         return (self.instruction == "01" and self.raw_reserved == " " * 53 and self.payer._identified()
                 and self.payer.registration_type == origin[0] and self.payer.registration_number == "0" + origin[1:15]
                 and _matches_name(self.payer.name, origin[55:].rstrip(" ")) and self.beneficiary._identified()
-                and _matches_name(self.beneficiary.name, beneficiary_name)
+                and identifiable_text(beneficiary_name) and _matches_name(self.beneficiary.name, beneficiary_name)
                 and (self.guarantor is None or self.guarantor._identified()))
 
 
@@ -131,7 +133,8 @@ def _commitment(item: SicoobBoletoReturnPayment):
 
 def parse_sicoob_boleto_return(content: bytes, *, production: bool = False) -> SicoobBoletoReturn:
     """Lê títulos Sicoob; a baixa automática requer arquivo de produção e comprovante Z."""
-    sequence, generated, batches = _read_sicoob_return(content, production, _batch, "Esperado um lote de títulos Sicoob.")
+    sequence, generated, batches = _read_sicoob_return(content, production, _batch, "Esperado um lote de títulos Sicoob.",
+                                                      valid_company_name=identifiable_text)
     batches = unique_account_identities(batches, normalize=lambda field: field.lstrip(" "))
     batches = _check_duplicate_keys(batches, attrgetter("barcode"))
     return SicoobBoletoReturn("087", sequence, generated, _check_duplicate_keys(batches, _commitment))
