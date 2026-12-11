@@ -7,7 +7,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance,
+    DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -22,6 +22,89 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SantanderPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def gps():
+    return GpsPayment(
+        "2100", "CNPJ", "01234567000189", "Comércio CE", "122026",
+        Decimal("100.25"), Decimal("0.75"), Decimal("1.00"), date(2026, 12, 15),
+        "GPS-01", "NOSSO-GPS",
+    )
+
+
+@pytest.fixture
+def darf():
+    return DarfPayment(
+        "0561", "01234567890", "Ana", date(2026, 11, 1), "12345678901234567",
+        Decimal("100"), Decimal("2.50"), Decimal("0.75"), date(2026, 12, 15),
+        date(2026, 12, 15), "DARF-01", "NOSSO-DARF",
+    )
+
+
+@pytest.fixture
+def darf_simples():
+    return DarfSimplesPayment(
+        "01234567890", "Ana", date(2026, 11, 1), Decimal("1000"), Decimal("6"),
+        Decimal("60"), Decimal("0"), Decimal("0"), date(2026, 12, 15), "SIMPLES-01", "NOSSO-SIMPLES",
+    )
+
+
+@pytest.mark.parametrize("payment,form,total,reference,number,tail", [
+    (
+        "gps", "17", "000000000000010200", "GPS-01", "NOSSO-GPS",
+        "2100  " "01" "01234567000189" "17" "122026"
+        "000000000010025" "000000000000075" "000000000000100" + " " * 45,
+    ),
+    (
+        "darf", "16", "000000000000010325", "DARF-01", "NOSSO-DARF",
+        "0561  " "02" "00001234567890" "16" "01112026" "12345678901234567"
+        "000000000010000" "000000000000250" "000000000000075" "15122026" + " " * 18,
+    ),
+])
+def test_santander_federal_taxes_write_n1_or_n2_and_tax_batch(remittance, request, payment, form, total, reference, number, tail):
+    result = generate(replace(remittance, payments=(request.getfixturevalue(payment),)))
+
+    assert result.errors == ()
+    header, batch, n, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, n, subtotal, trailer))
+    assert header[163:171] == "06001600"
+    assert batch[:17] == f"03300011C22{form}030 "
+    assert n[:17] == "0330001300001N000"
+    assert n[17:57] == reference.ljust(20) + number.ljust(20)
+    assert n[110:230] == tail
+    assert n[230:] == " " * 10
+    assert subtotal[17:41] == "000003" + total
+    assert trailer[17:29] == "000001000005"
+
+
+def test_santander_federal_taxes_reject_mixed_tax_forms_atomically(remittance, gps, darf):
+    result = generate(replace(remittance, payments=(gps, darf)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", "DARF-01")
+
+
+def test_santander_gps_accepts_acbr_identifier_types(remittance, gps):
+    result = generate(replace(
+        remittance,
+        payments=(replace(gps, contributor_type="NIT_PIS_PASEP", contributor_id="12345678901"),),
+    ))
+
+    assert result.errors == ()
+    n = result.content.decode("ascii").split("\r\n")[2]
+    assert n[116:132] == "0300012345678901"
+
+
+def test_santander_federal_taxes_reject_darf_simples_explicitly(remittance, darf_simples):
+    result = generate(replace(remittance, payments=(darf_simples,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert error.field == "payments"
+    assert "DARF Simples" in error.message
 
 
 @pytest.mark.parametrize("ted,form", [(False, "01"), (True, "03")])
