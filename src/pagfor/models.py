@@ -280,9 +280,13 @@ class LicensingPayment:
 
 @dataclass(frozen=True, slots=True)
 class BradescoScheduleInstruction:
-    """Manutenção Multipag de um pagamento original identificado pelo banco."""
+    """Manutenção Multipag identificada pelo Nosso Número retornado pelo banco.
 
-    original_payment: AccountPayment | BoletoPayment
+    Para GPS e DARF, somente ``action="cancel"`` é aceita; DARF Simples
+    permanece fora da cobertura.
+    """
+
+    original_payment: AccountPayment | BoletoPayment | DarfPayment | GpsPayment
     our_number: str
     action: Literal["cancel", "reschedule"]
     new_payment_date: date | None = None

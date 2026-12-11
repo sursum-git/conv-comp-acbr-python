@@ -73,13 +73,11 @@ def test_schedule_rejects_invalid_instruction(remittance, changes, field):
 
 
 def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto, pix, concession):
-    from pagfor import BradescoScheduleInstruction, GpsPayment
+    from pagfor import BradescoScheduleInstruction
 
     account = remittance.payments[0]
     cmd = BradescoScheduleInstruction(account, "001", "cancel")
     j = BradescoScheduleInstruction(boleto, boleto.our_number, "cancel")
-    gps = GpsPayment("2100", "2", "01234567000189", "Comércio", "122026", Decimal("100"), Decimal("0"),
-                     Decimal("0"), date(2026, 12, 17), "Folha", "")
     for payments, field in [
         ((cmd, replace(cmd, our_number="001 ")), "our_number"),
         ((account, cmd), "payments"), ((cmd, account), "payments"),
@@ -88,13 +86,60 @@ def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto
           replace(cmd, original_payment=external(account, "TED"), our_number="002")), "transfer_method"),
         ((replace(cmd, original_payment=pix),), "original_payment"),
         ((replace(cmd, original_payment=concession),), "original_payment"),
-        ((replace(cmd, original_payment=gps),), "original_payment"),
         ((replace(j, original_payment=replace(boleto, pix_key="user@example.com")),), "original_payment"),
         ((replace(j, original_payment=replace(boleto, pix_txid="a")),), "original_payment"),
         ((replace(cmd, original_payment=None),), "original_payment"),
     ]:
         result = generate(replace(remittance, payments=payments))
         assert result.content is None and result.errors[0].field == field
+
+
+@pytest.mark.parametrize("fixture,form", [("gps", "17"), ("darf", "16")])
+def test_schedule_cancellation_preserves_tax_guide_and_uses_returned_our_number(remittance, request, fixture, form):
+    from pagfor import BradescoScheduleInstruction
+
+    original = request.getfixturevalue(fixture)
+    inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()
+    instruction = BradescoScheduleInstruction(original, "RET-N-001", "cancel")
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    expected = list(inclusion[2])
+    expected[14:17] = "999"
+    expected[37:57] = "RET-N-001".ljust(20)
+    assert header == inclusion[0] and batch == inclusion[1]
+    assert batch[:17] == "23700011C22" + form + "012 "
+    assert detail == "".join(expected) and len(detail) == 240
+    assert detail[17:37] == inclusion[2][17:37]
+    assert detail[57:] == inclusion[2][57:]
+    assert subtotal == inclusion[-2] and trailer == inclusion[-1]
+
+
+def test_schedule_rejects_tax_reschedule_n3_and_keeps_batch_atomic(remittance, gps):
+    from pagfor import BradescoScheduleInstruction
+
+    reschedule = BradescoScheduleInstruction(gps, "RET-N-001", "reschedule", date(2027, 1, 4))
+    result = generate(replace(remittance, payments=(reschedule,)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("action", "GPS-01")
+
+    simples = DarfSimplesPayment(
+        "52998224725", "João Receita", date(2026, 11, 30), Decimal("100"), Decimal("1"),
+        Decimal("1"), Decimal("0"), Decimal("0"), date(2026, 12, 18), "SIMPLES-01", "",
+    )
+    result = generate(replace(remittance, payments=(BradescoScheduleInstruction(simples, "RET-N-002", "cancel"),)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("original_payment", "SIMPLES-01")
+    assert "N3" in result.errors[0].message
+
+    second = replace(gps, payer_reference="GPS-02")
+    result = generate(replace(remittance, payments=(
+        BradescoScheduleInstruction(gps, "RET-N-003", "cancel"),
+        BradescoScheduleInstruction(second, "", "cancel"),
+    )))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("our_number", "GPS-02")
 
 
 @pytest.fixture

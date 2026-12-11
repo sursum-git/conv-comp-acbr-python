@@ -137,6 +137,8 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
     number = _unique_schedule_number(instruction.our_number, seen, "Bradesco")
     if primary[13] == "A":
         date_start, number_start = 93, 134
+    elif primary[13] == "N":
+        date_start, number_start = 87, 37
     else:
         date_start, number_start = 144, 202
         original_number = primary[number_start:number_start + 20]
@@ -146,6 +148,8 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
     fields[8:13] = f"{sequence:05d}"
     fields[number_start:number_start + 20] = number
     if instruction.action == "reschedule":
+        if primary[13] == "N":
+            raise _InvalidField("action", "GPS e DARF Bradesco aceitam somente cancelamento.")
         fields[14:17] = "519"
         fields[date_start:date_start + 8] = _date_field(instruction.new_payment_date, "new_payment_date")
     elif instruction.action == "cancel":
@@ -187,7 +191,14 @@ def _build(remittance: PaymentRemittance) -> bytes:
             if maintenance != instruction:
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment = entry.original_payment if instruction else entry
-            if instruction and not (isinstance(payment, AccountPayment) or (
+            if instruction and isinstance(payment, DarfSimplesPayment):
+                reference = payment.payer_reference
+                raise _InvalidField("original_payment", "O cancelamento de DARF Simples (N3) aguarda cobertura da remessa Bradesco.")
+            if instruction and isinstance(payment, (GpsPayment, DarfPayment)):
+                reference = payment.payer_reference
+                if entry.action != "cancel":
+                    raise _InvalidField("action", "GPS e DARF Bradesco aceitam somente cancelamento.")
+            if instruction and not (isinstance(payment, (AccountPayment, GpsPayment, DarfPayment)) or (
                 isinstance(payment, BoletoPayment) and payment.pix_key is None and payment.pix_txid is None
             )):
                 raise _InvalidField("original_payment", "Informe um pagamento em conta ou boleto convencional.")
