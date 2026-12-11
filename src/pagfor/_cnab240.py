@@ -44,6 +44,16 @@ def _zero_padded_reference(value: str, width: int, field: str) -> str:
     return value.rjust(width, "0")
 
 
+def _unique_schedule_number(value: str, seen: set[str], bank: str) -> str:
+    number = _identifier(value, 20, "our_number")
+    if not number.strip(" 0"):
+        raise _InvalidField("our_number", f"Informe o Nosso Número atribuído pelo {bank}.")
+    if number in seen:
+        raise _InvalidField("our_number", "O lote contém mais de uma instrução para o mesmo Nosso Número.")
+    seen.add(number)
+    return number
+
+
 def _digits(value: str | None, width: int, field: str, *, exact: bool = False) -> str:
     if not isinstance(value, str) or not value.isascii() or not value.isdigit():
         raise _InvalidField(field, "Informe somente dígitos de 0 a 9.")

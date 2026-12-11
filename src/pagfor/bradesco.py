@@ -4,7 +4,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _unique_schedule_number,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_supplier import _concession_segment
@@ -103,12 +103,7 @@ def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], 
 
 
 def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, sequence: int, seen: set[str]) -> str:
-    number = _identifier(instruction.our_number, 20, "our_number")
-    if not number.strip("0 "):
-        raise _InvalidField("our_number", "Informe o Nosso Número atribuído pelo Bradesco.")
-    if number in seen:
-        raise _InvalidField("our_number", "O lote contém mais de uma instrução para o mesmo Nosso Número.")
-    seen.add(number)
+    number = _unique_schedule_number(instruction.our_number, seen, "Bradesco")
     if primary[13] == "A":
         date_start, number_start = 93, 134
     else:

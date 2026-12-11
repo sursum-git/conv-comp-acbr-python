@@ -4,8 +4,8 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
-from re import fullmatch
 
+from ._santander_account import _destination, _document, _positive_digits
 from ._cnab240_return import _check_bank_numbers, _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows
 
 
@@ -63,36 +63,11 @@ class SantanderAccountReturn:
     batches: tuple[SantanderAccountReturnBatch, ...]
 
 
-def _positive_digits(value: str) -> bool:
-    return value.isascii() and value.isdigit() and bool(value.strip("0"))
-
-
-def _document(kind: str, number: str) -> bool:
-    if kind == "1":
-        return number.startswith("000") and _positive_digits(number[3:])
-    return kind == "2" and bool(number.strip("0")) and fullmatch(r"[A-Z0-9]{12}[0-9]{2}", number) is not None
-
-
 def _origin(record: str) -> bool:
     return (_document(record[17], record[18:32]) and record[32:36] == "0033" and _positive_digits(record[36:40])
             and _positive_digits(record[40:52]) and _positive_digits(record[52:57])
             and _positive_digits(record[58:70]) and record[70].isascii() and record[70].isalnum()
             and record[71] == " ")
-
-
-def _destination(row: str, form: str, b: str | None) -> bool:
-    bank, chamber = row[20:23], row[17:20]
-    digit = row[41]
-    if not (_positive_digits(row[23:28]) and _positive_digits(row[29:41]) and digit.isascii() and digit.isalnum()
-            and row[43:73].strip()):
-        return False
-    identified = b is not None and _document(b[17], b[18:32])
-    if form in ("01", "05"):
-        optional_document = b is None or (b[17] == "0" and b[18:32] in (" " * 14, "0" * 14))
-        return bank == "033" and chamber == "000" and (identified or optional_document)
-    # G029 assume N para indicador em branco. TED judicial ou para IF e a rota 888 ficam para conferência.
-    return (form == "03" and digit.isdigit() and b is not None and identified and b[231] in (" ", "N") and bank != "033"
-            and _positive_digits(bank) and chamber in ("018", "810"))
 
 
 def _payment(rows: list[str], form: str, production: bool, generated_on: date | None) -> SantanderAccountReturnPayment:

@@ -342,6 +342,18 @@ O complemento tributário B segue pendente. Para DARF de pessoa física, o ACBr 
 
 ## PagFor Santander
 
+**Bloquear ou desbloquear um pagamento agendado.** Passe o `AccountPayment` da remessa original e o Nosso Número recebido do Santander para `SantanderScheduleInstruction`. Use `action="block"` para bloquear um pagamento liberado (510) ou `action="unblock"` para liberar um pagamento bloqueado (511). Envie um lote exclusivo de instruções da mesma modalidade. O banco informa o resultado no retorno.
+
+```python
+from dataclasses import replace
+from pagfor import SantanderPagForGenerator, SantanderScheduleInstruction
+
+comando = SantanderScheduleInstruction(pagamento_original, nosso_numero_do_retorno, action="block")
+resultado = SantanderPagForGenerator().generate(replace(nova_remessa, payments=(comando,)))
+```
+
+O gerador mantém os dados e valores originais de A/B para crédito interno em conta corrente (01) e TED em conta corrente via CIP (03/018). Para TED, atende às finalidades ordinárias exemplificadas em G013 A: 00001–00003, 00005–00010 e 00101. Outras finalidades, DOC, Pix, poupança e pagamentos com ISPB exigem conferência manual. A exclusão depende da confirmação do código nas posições 16–17 do A para o tipo 9. A autorização pela instrução 14 depende da confirmação do tipo na posição 15. A homologação do convênio está pendente. [Manual Santander, movimentos G011/G012](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=43) · [Identificação G017](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=45)
+
 `SantanderPagForGenerator().generate(remittance)` gera uma remessa de fornecedores com um lote por modalidade. O arquivo usa a versão `060` do ACBr. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. Cada `AccountPayment` gera A e B no lote `031`. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |

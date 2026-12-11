@@ -5,19 +5,22 @@ import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _cents, _check_digit, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _unique_schedule_number,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
 from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
+from ._santander_account import _destination
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment, SantanderScheduleInstruction,
 )
 
 
 _TRANSFER_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
+_SCHEDULE_TED_PURPOSES = frozenset(("00001", "00002", "00003", "00005", "00006", "00007", "00008",
+                                    "00009", "00010", "00101"))
 
 
 def _account_fields(account: BankAccount, *, beneficiary: bool, pix: bool = False) -> str:
@@ -135,6 +138,19 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]
     return [detail, *j52], paid, form
 
 
+def _schedule_account(instruction: SantanderScheduleInstruction, a: str, b: str, form: str, seen: set[str]) -> str:
+    payment = instruction.original_payment
+    account_type = payment.beneficiary.bank_account.account_type
+    if (account_type not in (None, "01") or payment.ispb is not None or not _destination(a, form, b)
+            or (form == "03" and (payment.transfer_method != "TED" or a[219:224] not in _SCHEDULE_TED_PURPOSES))):
+        raise _InvalidField("original_payment", "Informe crédito em conta corrente ou TED ordinária em conta corrente.")
+    if instruction.action not in ("block", "unblock"):
+        raise _InvalidField("action", "Informe block para bloquear ou unblock para desbloquear.")
+    number = _unique_schedule_number(instruction.our_number, seen, "Santander")
+    movement = "510" if instruction.action == "block" else "511"
+    return a[:14] + movement + a[17:134] + number + a[154:]
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -148,7 +164,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
-    first = payments[0]
+    maintenance = isinstance(payments[0], SantanderScheduleInstruction)
+    first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
     limit = 99999 if concession_batch else 49999
     if len(payments) > limit:
@@ -162,18 +179,27 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     details = []
     total = 0
     batch_form = None
-    for payment in payments:
+    seen_numbers = set()
+    for entry in payments:
         reference = None
         try:
+            instruction = isinstance(entry, SantanderScheduleInstruction)
+            if instruction != maintenance:
+                raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
+            payment = entry.original_payment if instruction else entry
+            if instruction and not isinstance(payment, AccountPayment):
+                raise _InvalidField("original_payment", "Informe um pagamento em conta Santander ou uma TED.")
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
                 payment_type = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
                 if not isinstance(first, payment_type):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
                 a, b, cents, form = _segments(payment, len(details) + 1)
-                records = (a, b)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+                if instruction:
+                    a = _schedule_account(entry, a, b, form, seen_numbers)
+                records = (a, b)
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):

@@ -24,6 +24,71 @@ def generate(remittance):
     return pagfor.SantanderPagForGenerator().generate(remittance)
 
 
+@pytest.mark.parametrize("ted,form", [(False, "01"), (True, "03")])
+def test_schedule_preserves_original_details_and_totals(remittance, ted, form):
+    first = remittance.payments[0]
+    if ted:
+        first = external(first, "TED", "018", "00010")
+    second = replace(first, amount=Decimal("0.07"), reference="NF-b")
+    original = generate(replace(remittance, payments=(first, second))).content.decode("ascii").splitlines()
+    lock = pagfor.SantanderScheduleInstruction(first, "000a-B", "block")
+    unlock = pagfor.SantanderScheduleInstruction(second, "000a-C", "unblock")
+    result = generate(replace(remittance, payments=(lock, unlock)))
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert len(rows) == 8 and all(len(row) == 240 for row in rows)
+    assert rows[:2] == original[:2] and rows[1][8:16] == "C20" + form + "031"
+    for index, movement, number in ((2, "510", lock.our_number), (4, "511", unlock.our_number)):
+        a = original[index]
+        assert rows[index] == a[:14] + movement + a[17:134] + number.ljust(20) + a[154:]
+        assert rows[index + 1] == original[index + 1]
+    assert rows[6:] == original[6:] and rows[6][17:41] == "000006000000000000002520"
+
+
+@pytest.mark.parametrize("action", ["cancel", "reschedule", "authorize", "999", "514"])
+def test_schedule_rejects_undocumented_movements(remittance, action):
+    instruction = pagfor.SantanderScheduleInstruction(remittance.payments[0], "001", action)
+    result = generate(replace(remittance, payments=(instruction,)))
+    assert result.content is None and result.errors[0].field == "action"
+
+
+@pytest.mark.parametrize("number", ["", " 0 0", "é", "A" * 21])
+def test_schedule_requires_bank_identifier(remittance, number):
+    instruction = pagfor.SantanderScheduleInstruction(remittance.payments[0], number, "unblock")
+    result = generate(replace(remittance, payments=(instruction,)))
+    assert result.content is None and result.errors[0].field == "our_number"
+
+
+def test_schedule_rejects_duplicate_number_and_mixed_batch(remittance):
+    pay = remittance.payments[0]
+    lock = pagfor.SantanderScheduleInstruction(pay, "001", "block")
+    ted = external(pay, "TED", "018", "00010")
+    for entries, field in [
+        ((lock, replace(lock, our_number="001 ")), "our_number"),
+        ((lock, pay), "payments"), ((pay, lock), "payments"),
+        ((lock, replace(lock, original_payment=ted, our_number="002")), "transfer_method"),
+    ]:
+        result = generate(replace(remittance, payments=entries))
+        assert result.content is None and result.errors[0].field == field
+
+
+def test_schedule_rejects_special_or_incomplete_original_payments(remittance, boleto):
+    pay = remittance.payments[0]
+    ted = external(pay, "TED", "018", "00010")
+    invalid_digit = replace(ted.beneficiary.bank_account, account_digit="X")
+    savings = replace(pay.beneficiary.bank_account, account_type="03")
+    for original in (
+        boleto, pix_transfer(remittance), external(pay, "DOC", "700", "07"), replace(ted, transfer_code="00012"),
+        replace(ted, transfer_code="00000"), replace(ted, ispb="01234567"),
+        replace(ted, beneficiary=replace(ted.beneficiary, tax_id="00000000000")),
+        replace(ted, beneficiary=replace(ted.beneficiary, bank_account=invalid_digit)),
+        replace(pay, beneficiary=replace(pay.beneficiary, bank_account=savings)),
+    ):
+        instruction = pagfor.SantanderScheduleInstruction(original, "001", "block")
+        result = generate(replace(remittance, payments=(instruction,)))
+        assert result.content is None and result.errors[0].field == "original_payment"
+
+
 def pix_transfer(remittance, key="Loja@Empresa.com", document="01234567890"):
     payee = replace(remittance.payments[0].beneficiary, tax_id=document)
     return pagfor.PixTransferPayment(payee, date(2026, 12, 15), Decimal("25.13"), "nf-1", key)

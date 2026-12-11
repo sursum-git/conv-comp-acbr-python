@@ -289,6 +289,15 @@ class BradescoScheduleInstruction:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderScheduleInstruction:
+    """Bloqueio ou desbloqueio Santander do agendamento identificado no retorno."""
+
+    original_payment: AccountPayment
+    our_number: str
+    action: Literal["block", "unblock"]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauScheduleInstruction:
     """Comando SISPAG para um pagamento já identificado pelo banco no retorno."""
 
@@ -320,6 +329,7 @@ class PaymentRemittance:
         | GpsPayment
         | IpvaPayment
         | ItauScheduleInstruction
+        | SantanderScheduleInstruction
         | LicensingPayment,
         ...,
     ]
