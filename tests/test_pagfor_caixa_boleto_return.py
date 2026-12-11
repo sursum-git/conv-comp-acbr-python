@@ -130,8 +130,9 @@ def test_caixa_j_checks_duplicate_documents_and_protocols_across_batches(referen
     assert all(group.payments[0].is_settled is settled for group in result.batches)
 
 
-def test_caixa_pix_qr_j52_preserves_offsets_without_automatic_settlement():
-    payload = content(batch(j(), pix_j52(), z(3), form="47"), reserved="PIX")
+@pytest.mark.parametrize("occurrence", ["00", "BD"])
+def test_caixa_pix_qr_j52_preserves_offsets_and_occurrences_without_automatic_settlement(occurrence):
+    payload = content(batch(j(p231=occurrence), pix_j52(), z(3), form="47"), reserved="PIX")
     item, = pagfor.parse_caixa_boleto_return(payload, production=True).batches[0].payments
 
     assert isinstance(item.pix_j52, pagfor.CaixaBoletoReturnPixJ52)
@@ -141,6 +142,7 @@ def test_caixa_pix_qr_j52_preserves_offsets_without_automatic_settlement():
     assert item.pix_j52.beneficiary.name == "LOJA DO SUL"
     assert item.pix_j52.pix_location == "Pix.Example.com/api/cobv/Ab9"
     assert item.pix_j52.pix_txid == "Tx-ABC123"
+    assert item.occurrences == (occurrence,)
     assert not item.is_settled
 
 
