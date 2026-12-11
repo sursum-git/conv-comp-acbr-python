@@ -11,7 +11,7 @@ from test_pagfor_caixa_concession_return import PROTOCOL, REFERENCE, batch, cont
 def n(sequence=1, lot=1, form="16", **changes):
     fields = {
         1: f"104{lot:04d}3{sequence:05d}N000", 18: REFERENCE, 58: "Comércio Sul",
-        88: "15122026", 96: "000000000012345", 111: "  0211", 117: "01",
+        88: "15122026", 96: "000000000012345", 111: "  0211" if form == "16" else "  2100", 117: "01",
         119: "12345678000195", 133: form, 231: "00",
     }
     if form == "16":
@@ -41,7 +41,7 @@ def test_caixa_tax_return_preserves_both_guides_and_their_receipts(form):
     assert (payment.taxpayer_name, payment.payment_date, payment.payment_amount) == ("Comércio Sul", date(2026, 12, 15), Decimal("123.45"))
     guide = payment.guide
     assert (guide.revenue_code, guide.registration_type, guide.registration_number, guide.tax_code) == (
-        "  0211", "01", "12345678000195", form,
+        "  0211" if form == "16" else "  2100", "01", "12345678000195", form,
     )
     assert guide.principal == Decimal("100")
     if form == "16":
@@ -77,6 +77,44 @@ def test_caixa_tax_requires_financial_evidence_and_preserves_manual_cases(detail
     payment, = pagfor.parse_caixa_tax_return(file(*details, **options), production=True).batches[0].payments
     assert not payment.is_settled
     assert payment.raw_guide == details[0][110:230].decode("latin-1")
+
+
+@pytest.mark.parametrize("form", ["16", "17"])
+@pytest.mark.parametrize("revenue", ["     1", "999999", "000211", "  0000"])
+def test_caixa_tax_requires_four_revenue_digits_after_two_spaces(form, revenue):
+    detail = n(form=form, p111=revenue)
+    payment, = pagfor.parse_caixa_tax_return(file(detail, z(), form=form), production=True).batches[0].payments
+    assert payment.guide.revenue_code == revenue
+    assert not payment.is_settled
+
+
+@pytest.mark.parametrize("hour,settled", [("000000", True), ("235959", True), ("256099", False), ("ABCDEF", False)])
+def test_caixa_tax_requires_valid_file_hour_for_settlement(hour, settled):
+    header, *remaining = file(n(), z()).splitlines()
+    payload = b"\r\n".join([header[:151] + hour.encode() + header[157:], *remaining])
+    payment, = pagfor.parse_caixa_tax_return(payload, production=True).batches[0].payments
+    assert payment.payer_reference == REFERENCE and payment.authentication.protocol == PROTOCOL
+    assert payment.is_settled == settled
+
+
+@pytest.mark.parametrize("form,first_changes,second_changes,settled", [
+    ("16", {}, {}, False),
+    ("16", {}, {"p143": "00000000000000043"}, True),
+    ("16", {"p143": "0" * 17}, {"p143": "0" * 17}, True),
+    ("17", {}, {}, False),
+    ("17", {}, {"p135": "102026"}, True),
+])
+def test_caixa_tax_uses_fiscal_identity_across_batches_independently_of_receipts(form, first_changes,
+                                                                               second_changes, settled):
+    first = batch(n(form=form, p18="101", **first_changes), z(), form=form, total=12345)
+    second_amount = {"p160" if form == "16" else "p141": "000000000010001"}
+    second = batch(n(lot=2, form=form, p18="102", p88="16122026", p96="000000000012346",
+                     **second_amount, **second_changes), z(lot=2, protocol="2" * 25), lot=2, form=form, total=12346)
+    result = pagfor.parse_caixa_tax_return(content(first, second), production=True)
+    payments = [entry.payments[0] for entry in result.batches]
+    assert [payment.payer_reference for payment in payments] == ["101", "102"]
+    assert [payment.authentication.protocol for payment in payments] == [PROTOCOL, "2" * 25]
+    assert [payment.is_settled for payment in payments] == [settled, settled]
 
 
 @pytest.mark.parametrize("first_ref,second_ref,protocol,settled", [

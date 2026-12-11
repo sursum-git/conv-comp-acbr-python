@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from ._account_return import identifiable_text
-from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount, _read_date
 from ._collection_barcode import FIRST_BRL_DAY
 from ._tax_return import valid_numeric_registration
 from .caixa_account_return import (
@@ -79,8 +79,9 @@ def _guide(row: str, form: str) -> CaixaTaxReturnGuide:
 
 
 def _guide_matches(row: str, guide: CaixaTaxReturnGuide, form: str, day: date, amount: Decimal) -> bool:
-    revenue = guide.revenue_code.lstrip(" ")
-    if (guide.tax_code != form or not _positive(revenue) or guide.registration_type not in ("01", "02")
+    revenue = guide.revenue_code[2:]
+    if (guide.tax_code != form or guide.revenue_code[:2] != "  " or not _positive(revenue)
+            or guide.registration_type not in ("01", "02")
             or not valid_numeric_registration(guide.registration_number, cpf=guide.registration_type == "02")
             or guide.principal is None or guide.principal <= 0):
         return False
@@ -91,7 +92,7 @@ def _guide_matches(row: str, guide: CaixaTaxReturnGuide, form: str, day: date, a
     else:
         period = _read_date(guide.period)
         components = (guide.penalty, guide.interest)
-        controls = (revenue.lstrip("0") != "6106" and _digits(row[142:159]) and row[212:230] == " " * 18
+        controls = (revenue != "6106" and _digits(row[142:159]) and row[212:230] == " " * 18
                     and period is not None and guide.due_date is not None and period <= guide.due_date)
     return (controls and period is not None and FIRST_BRL_DAY <= period <= day
             and None not in components and guide.principal + sum(components) == amount)
@@ -120,7 +121,9 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
             or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/22 de tributos 16/17, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
+    hour = file_header[151:157]
     candidate = (candidate and _file_matches_payment_profile(file_header)
+                 and _digits(hour) and hour[:2] < "24" and hour[2:4] < "60" and hour[4:6] < "60"
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
     payments = tuple(_payment(group, form, candidate, generated_on)
                      for group in _physical_groups(number, rows[1:-1], "NZ"))
@@ -136,6 +139,20 @@ def _reference_key(batch: CaixaTaxReturnBatch, payment: CaixaTaxReturnPayment) -
     return batch.agreement_code, payment.payer_reference.lstrip("0"), payment.payment_date
 
 
+def _fiscal_key(payment: CaixaTaxReturnPayment) -> tuple[str, str, str, str, str, str | None] | None:
+    guide = payment.guide
+    revenue = guide.revenue_code.strip(" ")
+    if not _positive(revenue):
+        return None
+    if guide.tax_code == "16":
+        if not _positive(guide.reference or ""):
+            return None
+    elif guide.tax_code != "17":
+        return None
+    return (guide.tax_code, guide.registration_type, guide.registration_number, revenue.lstrip("0"),
+            guide.period, guide.reference)
+
+
 def parse_caixa_tax_return(content: bytes, *, production: bool = False) -> CaixaTaxReturn:
     """Lê N/Z Caixa 080/041. Informe production=True para arquivos de produção confirmados."""
     version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
@@ -143,4 +160,5 @@ def parse_caixa_tax_return(content: bytes, *, production: bool = False) -> Caixa
     )
     if candidate:
         batches = _without_duplicate_receipts(batches, _reference_key)
+        batches = _check_duplicate_keys(batches, _fiscal_key)
     return CaixaTaxReturn(version, sequence, generated_on, environment, batches)
