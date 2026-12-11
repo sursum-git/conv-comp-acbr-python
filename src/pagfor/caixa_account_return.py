@@ -1,12 +1,17 @@
 """Retorno Caixa CNAB 240 de pagamentos a fornecedores em conta (A/B/Z)."""
 
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
+from typing import TypeVar
 
 from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows
+
+
+_ReturnBatch = TypeVar("_ReturnBatch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,6 +20,15 @@ class CaixaReturnAuthentication:
     tax_authentication: str
     protocol: str
     raw_reserved: str
+
+
+def _read_authentication(row: str) -> CaixaReturnAuthentication:
+    return CaixaReturnAuthentication(int(row[8:13]), row[14:78].rstrip(" "), row[78:103].rstrip(" "), row[103:])
+
+
+def _valid_authentication(auth: CaixaReturnAuthentication) -> bool:
+    return (not auth.tax_authentication and len(auth.protocol) == 25 and _positive(auth.protocol)
+            and auth.raw_reserved == " " * 137)
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,9 +120,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
     row = rows[0]
     details = {detail[13]: detail for detail in rows[1:]}
     b, z = details.get("B"), details.get("Z")
-    auth = None if z is None else CaixaReturnAuthentication(
-        int(z[8:13]), z[14:78].rstrip(" "), z[78:103].rstrip(" "), z[103:],
-    )
+    auth = None if z is None else _read_authentication(z)
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     codes = _occurrences(row)
@@ -120,8 +132,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
                and amount is not None and amount > 0 and amount == paid and _beneficiary_matches(b, scheduled)
                and row[177:217] == " " * 40 and row[217:219] == "00" and row[219:229] == " " * 10
                and row[229] in "02567"
-               and (auth is None or (not auth.tax_authentication and len(auth.protocol) == 25 and _positive(auth.protocol)
-                                     and auth.raw_reserved == " " * 137)))
+               and (auth is None or _valid_authentication(auth)))
     return CaixaAccountReturnPayment(
         int(row[8:13]), row[14], row[15:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "),
         row[73:79], row[134:143].rstrip(" "), row[92], scheduled, amount, row[146:148], row[152:154], effective, paid,
@@ -137,10 +148,7 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
             or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/20 de fornecedores em conta, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
-    candidate = (candidate and header[17:38] == file_header[17:38] and _digits(header[40:44])
-                 and header[44:46] == file_header[38:40] and header[52:72] == file_header[52:72]
-                 and header[16] == " " and header[46:52] == " " * 6 and set(header_codes + trailer_codes) <= {"00"}
-                 and trailer[8:17] == " " * 9 and trailer[41:65] == "0" * 24 and trailer[65:230] == " " * 165)
+    candidate = candidate and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes)
     payments = tuple(_payment(group, form, candidate, generated_on)
                      for group in _physical_groups(number, rows[1:-1], "ABZ"))
     amounts = [payment.scheduled_amount for payment in payments if payment.movement == "0"]
@@ -165,8 +173,15 @@ def _without_duplicate_references(batches: tuple[CaixaAccountReturnBatch, ...]) 
     )) for batch in batches)
 
 
-def parse_caixa_account_return(content: bytes, *, production: bool = False) -> CaixaAccountReturn:
-    """Lê A/B/Z Caixa 080. Use production=True para arquivos do canal de produção confirmado."""
+def _valid_batch_controls(header: str, trailer: str, file_header: str, codes: tuple[str, ...]) -> bool:
+    return (header[17:38] == file_header[17:38] and _digits(header[40:44])
+            and header[44:46] == file_header[38:40] and header[52:72] == file_header[52:72]
+            and header[16] == " " and header[46:52] == " " * 6 and set(codes) <= {"00"}
+            and trailer[8:17] == " " * 9 and trailer[41:65] == "0" * 24 and trailer[65:230] == " " * 165)
+
+
+def _read_caixa_return(content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str
+                       ) -> tuple[str, int, date | None, str, bool, tuple[_ReturnBatch, ...]]:
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
     rows = _read_rows(content, b"104", "Caixa")
@@ -180,8 +195,15 @@ def parse_caixa_account_return(content: bytes, *, production: bool = False) -> C
     candidate = (production and environment == "P" and _document(header[17:32]) and _positive(header[32:38])
                  and _digits(header[38:40]) and _account(header[52:72]) and header[171:191] == " " * 20
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
-    batches = _read_lots(rows, partial(_batch, generated_on=generated_on, file_header=header), candidate,
-                         "Esperado ao menos um lote de pagamentos em conta Caixa.")
+    batches = _read_lots(rows, partial(read_batch, generated_on=generated_on, file_header=header), candidate, empty_message)
+    return version, int(sequence), generated_on, environment, candidate, batches
+
+
+def parse_caixa_account_return(content: bytes, *, production: bool = False) -> CaixaAccountReturn:
+    """Lê A/B/Z Caixa 080. Use production=True para arquivos do canal de produção confirmado."""
+    version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
+        content, production, _batch, "Esperado ao menos um lote de pagamentos em conta Caixa.",
+    )
     if candidate:
         batches = _without_duplicate_references(batches)
-    return CaixaAccountReturn(version, int(sequence), generated_on, environment, batches)
+    return CaixaAccountReturn(version, sequence, generated_on, environment, batches)

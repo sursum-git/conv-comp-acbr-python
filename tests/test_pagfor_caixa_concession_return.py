@@ -1,0 +1,125 @@
+from datetime import date
+from decimal import Decimal
+
+import pagfor
+import pytest
+
+from pagfor_bb_return_fixtures import record
+
+
+ACCOUNT = "0012340003000001335 "
+ORIGIN = "201234567000189001234"
+REFERENCE = "12345678901234567890"
+BARCODE = "84690000000362700060002000102000000457986596"
+MOD11_BARCODE = "83890000001234512340000000000000000000000001"
+PROTOCOL = "0" * 5 + "1" * 20
+
+
+def o(sequence=1, lot=1, **changes):
+    fields = {
+        1: f"104{lot:04d}3{sequence:05d}O000", 18: BARCODE, 62: "Águas do Sul",
+        92: "18122026", 100: "15122026", 108: f"{3627:015d}", 123: REFERENCE, 231: "00",
+    }
+    fields.update((int(key[1:]), value) for key, value in changes.items())
+    return record(*fields.items())
+
+
+def z(sequence=2, lot=1, *, protocol=PROTOCOL, tax_auth="", reserved=""):
+    return record((1, f"104{lot:04d}3{sequence:05d}Z"), (15, tax_auth), (79, protocol), (104, reserved))
+
+
+def batch(*details, lot=1, service="22", form="11", version="041", total=3627, codes="", commitment="010098"):
+    return (
+        record((1, f"104{lot:04d}1C{service}{form}{version}"), (18, ORIGIN + commitment + "07"), (53, ACCOUNT)),
+        *details,
+        record((1, f"104{lot:04d}5"), (18, f"{len(details) + 2:06d}{total:018d}" + "0" * 24), (231, codes)),
+    )
+
+
+def content(*batches, environment="P", version="080", direction="2", count=None, bank="CAIXA", density="01600",
+            reserved="", filler=""):
+    details = [row for group in batches for row in group]
+    return b"\r\n".join([
+        record((1, "10400000"), (9, filler), (18, ORIGIN + "07" + environment), (46, "0000"), (53, ACCOUNT),
+               (103, bank), (143, direction + "16122026121500000022" + version + density), (172, reserved), (226, "000")),
+        *details,
+        record((1, "10499999"), (18, f"{len(batches):06d}{count or len(details) + 2:06d}000000")),
+    ]) + b"\r\n"
+
+
+@pytest.mark.parametrize("barcode,cents", [(BARCODE, 3627), (MOD11_BARCODE, 12345)])
+def test_caixa_o_z_financial_return_preserves_offsets_and_settles(barcode, cents):
+    payload = content(batch(o(p18=barcode, p108=f"{cents:015d}"), z(), total=cents))
+    returned = pagfor.parse_caixa_concession_return(payload, production=True)
+    assert (returned.file_version, returned.file_sequence, returned.environment) == ("080", 22, "P")
+    assert returned.generated_on == date(2026, 12, 16)
+    group, = returned.batches
+    assert (group.agreement_code, group.form, group.total_amount) == ("001234010098", "11", Decimal(cents) / 100)
+    payment, = group.payments
+    assert isinstance(payment, pagfor.CaixaConcessionReturnPayment)
+    assert (payment.movement, payment.barcode, payment.concessionaire_name) == ("000", barcode, "Águas do Sul")
+    assert (payment.due_date, payment.payment_date) == (date(2026, 12, 18), date(2026, 12, 15))
+    assert payment.payment_amount == Decimal(cents) / 100
+    assert payment.payer_reference == REFERENCE and payment.our_number == ""
+    assert (payment.sequence, payment.authentication.sequence, payment.authentication.protocol) == (1, 2, PROTOCOL)
+    assert payment.is_settled
+    assert not pagfor.parse_caixa_concession_return(payload).batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("details, modifiers", [
+    ((o(),), {}), ((o(p231="BD"),), {}), ((o(p15="900", p231="BF"),), {"total": 0}),
+    ((o(p231="0001"), z()), {}), ((o(p231="03"), z()), {}), ((o(p231="0000"), z()), {}),
+    ((o(p18="8461" + BARCODE[4:]), z()), {}), ((o(p108=f"{3628:015d}"), z()), {"total": 3628}),
+    ((o(p92="32122026"), z()), {}), ((o(p100="17122026"), z()), {}), ((o(p123="0" * 20), z()), {}),
+    ((o(p143="INVALIDO123456789012"), z()), {}), ((o(p217="12345678000189"), z()), {}),
+    ((o(), z(protocol="0" * 25)), {}), ((o(), z(protocol="A" * 25)), {}),
+    ((o(), z(tax_auth="1")), {}), ((o(), z(reserved="INVALIDO")), {}),
+    ((o(), z()), {"total": 0}), ((o(), z()), {"codes": "HA"}),
+])
+def test_caixa_o_z_preserves_unconfirmed_items_without_settlement(details, modifiers):
+    payment, = pagfor.parse_caixa_concession_return(
+        content(batch(*details, **modifiers)), production=True,
+    ).batches[0].payments
+    assert not payment.is_settled
+    assert payment.barcode == details[0][17:61].decode()
+    assert payment.our_number == details[0][142:162].decode().rstrip(" ")
+    assert payment.raw_reserved == details[0][162:230].decode()
+
+
+@pytest.mark.parametrize("first_ref,second_ref,protocol,settled", [
+    (REFERENCE, REFERENCE, "2" * 25, False), ("21", "0021", "2" * 25, False),
+    (REFERENCE, "20", PROTOCOL, False), (REFERENCE, "20", "2" * 25, True),
+])
+def test_caixa_o_z_checks_repeated_document_and_protocol_across_batches(first_ref, second_ref, protocol, settled):
+    payload = content(batch(o(p123=first_ref), z()), batch(o(lot=2, p123=second_ref), z(lot=2, protocol=protocol), lot=2))
+    result = pagfor.parse_caixa_concession_return(payload, production=True)
+    assert all(group.payments[0].is_settled is settled for group in result.batches)
+
+
+def test_caixa_o_z_needs_production_environment_in_header():
+    payment, = pagfor.parse_caixa_concession_return(
+        content(batch(o(), z()), environment="T"), production=True,
+    ).batches[0].payments
+    assert not payment.is_settled
+
+
+@pytest.mark.parametrize("options", [
+    {"bank": "BANCO DIFERENTE"}, {"density": "16000"}, {"reserved": "PIX"}, {"filler": "X"},
+])
+def test_caixa_o_z_requires_the_confirmed_header_to_settle(options):
+    payment, = pagfor.parse_caixa_concession_return(
+        content(batch(o(), z()), **options), production=True,
+    ).batches[0].payments
+    assert payment.payer_reference == REFERENCE and not payment.is_settled
+
+
+@pytest.mark.parametrize("payload", [
+    content(batch(o()), version="081"), content(batch(o(), version="040")),
+    content(batch(o(), service="20")), content(batch(o(), form="13")), content(batch(o(), commitment="030098")),
+    content(batch(o()), direction="1"), content(batch(o()), count=12),
+    content(batch(z(1), o(2))), content(batch(o(), z(1))), content(batch(o(), z(), z(3))), content(batch()),
+    content(batch(o(), record((1, "1040001300002W")))),
+])
+def test_caixa_o_z_rejects_other_profiles_and_invalid_envelopes(payload):
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_concession_return(payload)

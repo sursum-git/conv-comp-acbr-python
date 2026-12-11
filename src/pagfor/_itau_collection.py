@@ -2,12 +2,7 @@
 
 from decimal import Decimal
 
-from ._cnab240_return import _read_amount
-
-
-def _mod10(digits: str) -> int:
-    products = (int(digit) * (2 - index % 2) for index, digit in enumerate(reversed(digits)))
-    return -sum(n if n < 10 else n - 9 for n in products) % 10
+from ._collection_barcode import _mod10, _payment_value_matches
 
 
 def _confirmed_barcode(field: str, paid: Decimal | None, *, exceptional_mod11_digit: int) -> str | None:
@@ -20,12 +15,4 @@ def _confirmed_barcode(field: str, paid: Decimal | None, *, exceptional_mod11_di
         if field[2] != "6" or any(_mod10(block[:11]) != int(block[11]) for block in blocks):
             return None
         field = "".join(block[:11] for block in blocks)
-    digits = field[:3] + field[4:]
-    if field[2] == "6":
-        dac = _mod10(digits)
-    else:
-        remainder = sum(int(n) * (2 + i % 8) for i, n in enumerate(reversed(digits))) % 11
-        dac = exceptional_mod11_digit if remainder < 2 else 11 - remainder
-    if dac == int(field[3]) and _read_amount(field[4:15]) == paid:
-        return field
-    return None
+    return field if _payment_value_matches(field, paid, exceptional_mod11_digit=exceptional_mod11_digit) else None
