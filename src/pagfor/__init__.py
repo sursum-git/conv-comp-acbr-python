@@ -79,6 +79,10 @@ from .santander_tax_return import (
     parse_santander_tax_return,
 )
 from .sicoob import SicoobPagForGenerator
+from .sicoob_boleto_return import (
+    SicoobBoletoReturn, SicoobBoletoReturnBatch, SicoobBoletoReturnJ52, SicoobBoletoReturnParty,
+    SicoobBoletoReturnPayment, parse_sicoob_boleto_return,
+)
 from .sicoob_account_return import (
     SicoobAccountReturn, SicoobAccountReturnBatch, SicoobAccountReturnPayment,
     SicoobReturnAuthentication, parse_sicoob_account_return,
@@ -246,6 +250,12 @@ __all__ = [
     "parse_santander_tax_return",
     "SicoobPagForGenerator",
     "SicoobAccountReturn",
+    "SicoobBoletoReturn",
+    "SicoobBoletoReturnBatch",
+    "SicoobBoletoReturnJ52",
+    "SicoobBoletoReturnParty",
+    "SicoobBoletoReturnPayment",
+    "parse_sicoob_boleto_return",
     "SicoobConcessionReturn",
     "SicoobConcessionReturnBatch",
     "SicoobConcessionReturnComplement",

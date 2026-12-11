@@ -99,7 +99,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
             or head[13:16] != "045" or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Sicoob C/20 de transferência, versão 045 e contagem válida.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
-    confirmed = (production and head[16] == " " and head[17:72] == origin
+    confirmed = (production and head[16] == " " and head[17:72] == origin[:55]
                  and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
                  and tail[8:17] == " " * 9 and tail[41:59] == "0" * 18 and tail[59:65].isascii()
                  and tail[59:65].isdigit() and tail[65:230] == " " * 165 and set(head_codes + tail_codes) <= {"00"})
@@ -131,7 +131,7 @@ def _read_sicoob_return(
                  and header[102:142] == "SICOOB".ljust(40) and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock)
                  is not None and header[166:171] in ("01600", "06250") and header[171:] == " " * 69
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
-    batches = _read_lots(rows, partial(read_batch, origin=header[17:72], generated_on=generated), confirmed, empty_message)
+    batches = _read_lots(rows, partial(read_batch, origin=header[17:102], generated_on=generated), confirmed, empty_message)
     return int(sequence), generated, batches
 
 

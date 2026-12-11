@@ -5,8 +5,8 @@ from datetime import date
 from decimal import Decimal
 
 from ._account_return import aligned_identifier, unique_account_identities
-from ._boleto_return import FIRST_DUE_FACTOR_DAY, _barcode_matches, _boleto_segment, _matches_name
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount, _read_date
+from ._boleto_return import BoletoFields, _boleto_segment, _matches_name
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount
 from .bradesco_account_return import (
     BradescoReturnAuthentication, BradescoReturnDebitList, _document,
     _read_authentication, _read_debit_list, _read_multipag_return, _valid_financial_controls,
@@ -110,24 +110,14 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
     supplement = _j52(raw_j52) if raw_j52 and form != "47" else None
     debit = _read_debit_list(five) if five else None
     auth = _read_authentication(z) if z else None
-    barcode, beneficiary = row[17:61], row[61:91].rstrip(" ")
-    due, payment_date = _read_date(row[91:99]), _read_date(row[144:152])
-    nominal, discount, addition, paid = (_read_amount(row[position:position + 15]) for position in (99, 114, 129, 152))
-    payer, ours, currency = row[182:202].rstrip(" "), row[202:222].rstrip(" "), row[222:224]
-    codes = _occurrences(row)
-    settled = (candidate and form in ("30", "31") and row[14:17] == "000" and codes == ("00",)
-               and aligned_identifier(payer) and aligned_identifier(ours) and currency == "09" and row[224:230] == " " * 6
-               and due is not None and payment_date is not None and generated_on is not None
-               and FIRST_DUE_FACTOR_DAY <= payment_date <= generated_on and nominal is not None and nominal > 0
-               and nominal == paid and discount == addition == 0 and row[167:182] == "0" * 15
-               and _barcode_matches(barcode, form, due, nominal, own_bank="237")
+    fields = BoletoFields.read(row)
+    settled = (candidate and fields.confirmed_in_reais(row, form, generated_on, own_bank="237")
                and raw_j53 is None and debit is None and supplement is not None
-               and _parties_match(supplement, beneficiary, file_header)
+               and _parties_match(supplement, fields.beneficiary_name, file_header)
                and z is not None and auth is not None and aligned_identifier(auth.code) and aligned_identifier(auth.protocol)
                and z[103:230] == " " * 127 and auth.occurrences in ((), ("00",)))
     return BradescoBoletoReturnPayment(
-        int(row[8:13]), row[14:17], barcode, beneficiary, due, nominal, discount, addition, payment_date, paid, payer,
-        ours, currency, codes, supplement, raw_j52[14:] if raw_j52 else None, raw_j53[14:] if raw_j53 else None,
+        *fields, supplement, raw_j52[14:] if raw_j52 else None, raw_j53[14:] if raw_j53 else None,
         debit, auth, settled,
     )
 

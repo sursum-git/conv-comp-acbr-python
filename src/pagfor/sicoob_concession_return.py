@@ -81,7 +81,7 @@ def _batch(number: int, rows: list[str], production: bool, *, origin: str,
     if len(rows) < 3 or head[7:16] != "1C2211012" or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}":
         raise ValueError(f"Lote {number}: esperado retorno Sicoob C/22/11 de arrecadação, versão 012.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
-    confirmed = (production and head[16] == " " and head[17:72] == origin
+    confirmed = (production and head[16] == " " and head[17:72] == origin[:55]
                  and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
                  and tail[8:17] == " " * 9 and tail[41:230] == " " * 189 and set(head_codes + tail_codes) <= {"00"})
     payments = tuple(_payment(group, confirmed, generated_on)
