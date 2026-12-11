@@ -489,6 +489,21 @@ python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 
 ## PagFor Banrisul
 
+**Ler retornos de pagamentos em conta.** Use `parse_banrisul_account_return` para ler os lotes de fornecedores C/20 do arquivo 107, lote 107. O banco disponibiliza arquivos distintos para consistência/agendamento, pagamentos não realizados, pagamentos efetuados e devoluções. Informe `payment_file=True` somente para o terceiro e `production=True` quando a origem confirmar produção. Com os valores padrão, o leitor preserva os pagamentos para conferência. [BanriPag, arquivos de retorno](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=8)
+
+```python
+from pathlib import Path
+from pagfor import parse_banrisul_account_return
+
+retorno = parse_banrisul_account_return(Path("pagamentos.ret").read_bytes(), production=True, payment_file=True)
+for lote in retorno.batches:
+    for pagamento in lote.payments:
+        if pagamento.is_settled:
+            print(pagamento.payer_reference, pagamento.our_number, pagamento.effective_amount)
+```
+
+O leitor verifica a baixa de crédito em conta corrente Banrisul (01) pela ocorrência 00, referências, conta de destino, datas, valor integral e total do lote. Se houver Z, confere a autenticação com o Nosso Número, a data efetiva e o valor. Conta substituída em C, TED (03/41/43), poupança (05), OP (10) e Pix (45) seguem para conciliação manual. A homologação com retornos reais do convênio está pendente. [Segmentos A/B](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=13) · [Autenticação BanriPag](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=27)
+
 `BanrisulPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `041`. O arquivo e o lote usam a versão `107` do ACBr. Cada `AccountPayment` gera um segmento A com a referência de até 20 caracteres ASCII e um B com o CPF ou CNPJ do favorecido. Informe o convênio numérico de até seis dígitos e use `"0"` para o DV da agência da empresa. O gerador completa o convênio com zeros à esquerda.
 
 | Modalidade | Forma do lote | Câmara | Finalidade |

@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from itertools import groupby
+from re import fullmatch
 from typing import TypeVar
 
 
@@ -41,12 +42,22 @@ def _read_lots(rows: list[str], parse_batch: Callable[[int, list[str], bool], _B
     return tuple(batches)
 
 
-def _occurrences(record: str) -> tuple[str, ...]:
-    fields = (record[pos:pos + 2] for pos in range(230, 240, 2))
+def _occurrences(record: str, start: int = 230) -> tuple[str, ...]:
+    fields = (record[pos:pos + 2] for pos in range(start, start + 10, 2))
     codes = tuple(code for code in fields if code != "  ")
     if any(not code.isascii() or not code.isalnum() for code in codes):
-        raise ValueError("Ocorrência inválida nas posições 231–240.")
+        raise ValueError(f"Ocorrência inválida nas posições {start + 1}–{start + 10}.")
     return codes
+
+
+def _positive_digits(value: str) -> bool:
+    return value.isascii() and value.isdigit() and bool(value.strip("0"))
+
+
+def _document(kind: str, number: str) -> bool:
+    if kind == "1":
+        return number.startswith("000") and _positive_digits(number[3:])
+    return kind == "2" and bool(number.strip("0")) and fullmatch(r"[A-Z0-9]{12}[0-9]{2}", number) is not None
 
 
 def _read_date(field: str) -> date | None:

@@ -1,16 +1,6 @@
 """Identificação da conta de destino nos registros A/B Santander."""
 
-from re import fullmatch
-
-
-def _positive_digits(value: str) -> bool:
-    return value.isascii() and value.isdigit() and bool(value.strip("0"))
-
-
-def _document(kind: str, number: str) -> bool:
-    if kind == "1":
-        return number.startswith("000") and _positive_digits(number[3:])
-    return kind == "2" and bool(number.strip("0")) and fullmatch(r"[A-Z0-9]{12}[0-9]{2}", number) is not None
+from ._cnab240_return import _document, _positive_digits
 
 
 def _destination(row: str, form: str, b: str | None) -> bool:
