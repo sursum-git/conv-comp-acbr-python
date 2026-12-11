@@ -27,7 +27,7 @@ def generate(remittance):
 @pytest.fixture
 def gps():
     return GpsPayment(
-        "2100", "CNPJ", "01234567000189", "Comércio CE", "122026",
+        "2100", "CNPJ", "11222333000181", "Comércio CE", "122026",
         Decimal("100.25"), Decimal("0.75"), Decimal("1.00"), date(2026, 12, 15),
         "GPS-01", "NOSSO-GPS",
     )
@@ -53,7 +53,7 @@ def darf_simples():
 @pytest.mark.parametrize("payment,form,total,reference,number,tail", [
     (
         "gps", "17", "000000000000010200", "GPS-01", "NOSSO-GPS",
-        "2100  " "01" "01234567000189" "17" "122026"
+        "2100  " "01" "11222333000181" "17" "122026"
         "000000000010025" "000000000000075" "000000000000100" + " " * 45,
     ),
     (
@@ -87,15 +87,35 @@ def test_santander_federal_taxes_reject_mixed_tax_forms_atomically(remittance, g
     assert (error.code, error.field, error.reference) == ("invalid_field", "payments", "DARF-01")
 
 
-def test_santander_gps_accepts_acbr_identifier_types(remittance, gps):
+def test_santander_gps_accepts_valid_cpf(remittance, gps):
     result = generate(replace(
         remittance,
-        payments=(replace(gps, contributor_type="NIT_PIS_PASEP", contributor_id="12345678901"),),
+        payments=(replace(gps, contributor_type="CPF", contributor_id="52998224725"),),
     ))
 
     assert result.errors == ()
     n = result.content.decode("ascii").split("\r\n")[2]
-    assert n[116:132] == "0300012345678901"
+    assert n[116:132] == "0200052998224725"
+
+
+@pytest.mark.parametrize("contributor_type,contributor_id,field", [
+    ("CNPJ", "1", "contributor_id"),
+    ("CNPJ", "00000000000000", "contributor_id"),
+    ("CNPJ", "11222333000180", "contributor_id"),
+    ("CPF", "52998224725123", "contributor_id"),
+    ("CPF", "00000000000", "contributor_id"),
+    ("CPF", "52998224724", "contributor_id"),
+    ("NIT_PIS_PASEP", "12345678901", "contributor_type"),
+])
+def test_santander_gps_rejects_invalid_or_unsupported_contributor(remittance, gps, contributor_type, contributor_id, field):
+    result = generate(replace(
+        remittance,
+        payments=(replace(gps, contributor_type=contributor_type, contributor_id=contributor_id),),
+    ))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "GPS-01")
 
 
 def test_santander_federal_taxes_reject_darf_simples_explicitly(remittance, darf_simples):

@@ -13,6 +13,7 @@ from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._santander_account import _destination
+from ._tax_return import valid_numeric_registration
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
@@ -144,11 +145,23 @@ def _tax_identifier(value: str, field: str) -> str:
     return " " * 20 if value == "" else _identifier(value, 20, field)
 
 
+def _santander_gps_contributor(payment: GpsPayment) -> None:
+    if payment.contributor_type == "CNPJ":
+        document, cpf = _digits(payment.contributor_id, 14, "contributor_id", exact=True), False
+    elif payment.contributor_type == "CPF":
+        document, cpf = _digits(payment.contributor_id, 11, "contributor_id", exact=True), True
+    else:
+        raise _InvalidField("contributor_type", "A GPS Santander aceita somente CPF ou CNPJ.")
+    if not valid_numeric_registration(document.zfill(14), cpf=cpf):
+        raise _InvalidField("contributor_id", "Informe um CPF ou CNPJ válido para a GPS Santander.")
+
+
 def _federal_tax(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str, int, str]:
     reference = _tax_identifier(payment.payer_reference, "payer_reference")
     our_number = _tax_identifier(payment.our_number, "our_number")
     revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6)
     if isinstance(payment, GpsPayment):
+        _santander_gps_contributor(payment)
         form = "17"
     else:
         form = "16"
