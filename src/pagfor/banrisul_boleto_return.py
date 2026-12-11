@@ -33,7 +33,7 @@ class BanrisulBoletoReturnJ52:
     @classmethod
     def _read(cls, row: str):
         party = BanrisulBoletoReturnParty._read
-        missing = not row[131:147].strip(" 0") and row[147:187] == " " * 40
+        missing = row[131:147] in ("0" * 16, " " * 16) and row[147:187] == " " * 40
         return cls(int(row[8:13]), row[15:17], party(row[19:75]), party(row[75:131]),
                    None if missing else party(row[131:187]), row[187:])
 

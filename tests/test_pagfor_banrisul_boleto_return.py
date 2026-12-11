@@ -36,6 +36,13 @@ def test_conventional_boleto_accepts_payer_other_than_agreement_owner(form, bank
     assert item.raw_j52 == (supplement()[14:].decode("latin-1"),)
 
 
+def test_malformed_guarantor_registration_is_not_treated_as_absent():
+    item = read(j(), supplement((132, "0 00000000000000")), z(3))
+
+    assert item.j52.guarantor is not None
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("details,options", [
     ((j(), supplement(), z(3)), {"production":False}), ((j(), supplement(), z(3)), {"payment_file":False}),
     ((j(), supplement()), {}), ((j((223,"00")), supplement(), z(3)), {}), ((j((231,"BD")), supplement(), z(3)), {}),
