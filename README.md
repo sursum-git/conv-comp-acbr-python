@@ -433,6 +433,8 @@ Para incluir contas de concessionárias e tributos com código de barras, envie 
 
 O gerador reproduz a versão de lote `030` do ACBr para a forma `11`. A seção 3.6 do manual Santander v11.7 especifica `010` nas posições 14–16. A aceitação do lote `030` depende de homologação com o banco. [Manual Santander, seção 3.6](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=33)
 
+Para guias federais sem código de barras, envie um lote homogêneo de `GpsPayment` ou `DarfPayment`. Cada guia gera N no serviço `22`, com forma `17` (GPS) ou `16` (DARF normal) e versão de lote `030`. DARF Simples (N3) é rejeitado explicitamente até haver leiaute Santander confirmado. O perfil reproduz o ACBr: receita de quatro dígitos seguida de dois brancos e N003 com CNPJ `01` e CPF `02`. O manual Santander v11.7 indica lote `010` e N003 invertido; a homologação do convênio é obrigatória antes da produção. [Manual Santander, seção 3.5](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=26)
+
 ## PagFor Sicoob
 
 Para ler retornos de pagamentos em conta, use `parse_sicoob_account_return(conteudo_em_bytes)`. O resultado expõe lotes em `batches` e lançamentos em `batch.payments`, com Seu Número, Nosso Número, CPF/CNPJ, datas e valores previstos e efetivos. O leitor aceita arquivo `087`, serviço `C/20`, lote `045`, registros A/B obrigatórios e Z opcional. Em Z, `payment.authentication` contém o código e o protocolo.
