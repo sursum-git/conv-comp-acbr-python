@@ -48,6 +48,7 @@ class SicrediBoletoReturnPayment(BoletoReturnPaymentFields):
     raw_j52: str | None
     authentication: SicrediReturnAuthentication | None
     is_settled: bool
+    raw_occurrences: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,13 +68,15 @@ def _payment(group: list[str], form: str, confirmed: bool, identity: str, genera
     supplement = SicrediBoletoReturnJ52._read(raw) if raw else None
     authentication = read_authentication(z, SicrediReturnAuthentication) if z else None
     fields = BoletoFields.read(row)
-    settled = (confirmed and fields.confirmed_in_reais(row, form, generated_on, own_bank="748", blank_bank_reference=True)
+    raw_occurrences = row[230:240]
+    settled = (confirmed and raw_occurrences == "00" + " " * 8
+               and fields.confirmed_in_reais(row, form, generated_on, own_bank="748", blank_bank_reference=True)
                and _positive_digits(fields.barcode[19:]) and supplement is not None
                and supplement._matches(identity, fields.beneficiary_name)
                and authentication is not None and aligned_identifier(authentication.code)
                and aligned_identifier(authentication.protocol) and authentication.occurrences in ((), ("00",))
                and z[103:230] == " " * 127)
-    return SicrediBoletoReturnPayment(*fields, supplement, raw[14:] if raw else None, authentication, settled)
+    return SicrediBoletoReturnPayment(*fields, supplement, raw[14:] if raw else None, authentication, settled, raw_occurrences)
 
 
 def _batch(number: int, rows: list[str], production: bool, *, identity: str, generated_on: date | None):

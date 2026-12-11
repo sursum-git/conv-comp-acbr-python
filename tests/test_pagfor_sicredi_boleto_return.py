@@ -60,6 +60,15 @@ def test_raw_fields_survive_inconsistent_or_unconfirmed_entries(row, supplement,
     assert item.raw_j52 == (supplement[14:].decode() if supplement else None)
 
 
+@pytest.mark.parametrize("slot", range(5))
+def test_only_first_occurrence_slot_can_confirm_the_boleto(slot):
+    received = ("  " * slot + "00").ljust(10)
+    item, = parse(batch(j((231, received)), j52(), z())).batches[0].payments
+    assert item.is_settled is (slot == 0)
+    assert item.occurrences == ("00",) and item.raw_occurrences == received
+    assert item.authentication is not None and item.payer_reference == "FAT-01"
+
+
 @pytest.mark.parametrize("opts", [
     {"head":((223,"02"),)}, {"head":((225,"X"),)}, {"head":((231,"BD"),)}, {"tail":((24,"0"*18),)},
     {"head":((33,"%"),)}, {"tail":((60,"111111"),)}, {"tail":((231,"BD"),)}, {"head":((73,"Outra"),)},
