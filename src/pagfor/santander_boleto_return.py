@@ -170,10 +170,12 @@ def parse_santander_boleto_return(content: bytes, *, production: bool = False) -
     rows, version, sequence, generated, codes, confirmed = _read_santander_file(content, production)
     head = rows[0]
     confirmed = (confirmed and codes in ((), ("00",)) and sequence > 10 and head[8:17] == " " * 9
-                 and head[52:57] == "0" + head[36:40] and head[70] in "0123456789" and aligned_identifier(head[72:102])
+                 and head[52:57] == "0" + head[36:40] and fullmatch(r"[ A-Za-z0-9]", head[57]) is not None
+                 and head[70] in "0123456789" and aligned_identifier(head[72:102])
                  and head[102:132].rstrip(" ").upper() in ("BANCO SANTANDER", "BANCO SANTANDER BRASIL S.A")
                  and head[132:142] == " " * 10 and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", head[151:157])
-                 is not None and head[166:171] in ("01600", "00000", "     ") and head[171:230] == " " * 59
+                 is not None and head[166:171] in ("01600", "06250", "00000", "     ")
+                 and head[171:191] == " " * 20 and head[211:230] == " " * 19
                  and rows[-1][8:17] == " " * 9)
     batches = _read_lots(rows, partial(_batch, origin=head, generated=generated), confirmed,
                          "Esperado ao menos um lote de boletos Santander.")

@@ -97,6 +97,26 @@ def test_file_controls(head, tail):
     assert not result.batches[0].payments[0].is_settled
 
 
+@pytest.mark.parametrize("digit,settled", [(" ", True), ("0", True), ("X", True),
+                                          ("\x01", False), ("\x7f", False), ("/", False)])
+def test_agency_digit_in_matching_file_and_lot(digit, settled):
+    fields = ((58, digit),)
+    data = content(batch(j(), j52(), z(), head=fields), head=fields)
+    result = pagfor.parse_santander_boleto_return(data, production=True)
+    assert result.batches[0].debit_account[5] == digit
+    assert result.batches[0].payments[0].is_settled is settled
+
+
+@pytest.mark.parametrize("fields,settled", [
+    (((192, "1" * 20),), True), (((191, "X"),), False), (((212, "X"),), False),
+    (((167, "06250"),), True), (((167, "99999"),), False),
+])
+def test_file_header_density_and_company_use(fields, settled):
+    data = content(batch(j(), j52(), z()), head=fields)
+    item, = pagfor.parse_santander_boleto_return(data, production=True).batches[0].payments
+    assert item.payer_reference == "N" * 20 and item.is_settled is settled
+
+
 @pytest.mark.parametrize("key", ["barcode","our_number","reference","code","protocol"])
 def test_collisions_between_lots(key):
     first = batch(j((183,"CLIENTE".ljust(20)),(203,"BANCO".ljust(20))),j52(),z())
