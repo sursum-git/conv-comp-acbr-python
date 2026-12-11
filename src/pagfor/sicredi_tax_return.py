@@ -48,11 +48,14 @@ class SicrediTaxReturnPayment:
     authentication: SicrediReturnAuthentication | None
     is_settled: bool
     raw_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
+    raw_z_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
 class SicrediTaxReturnBatch(AccountReturnBatch):
     payments: tuple[SicrediTaxReturnPayment, ...]
+    raw_header_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
+    raw_trailer_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,8 +82,15 @@ def _guide(row: str, form: str) -> SicrediTaxReturnGuide:
 
 
 def _valid_gps_competence(field: str, day: date) -> bool:
-    return (field.isascii() and field.isdigit() and 1 <= int(field[:2]) <= 13
-            and 1994 <= int(field[2:]) <= day.year)
+    if not field.isascii() or not field.isdigit():
+        return False
+    month, year = int(field[:2]), int(field[2:])
+    if not 1994 <= year <= day.year:
+        return False
+    if 1 <= month <= 12:
+        return (year, month) <= (day.year, day.month)
+    # A competência 13 representa o décimo terceiro, não um mês posterior a dezembro.
+    return month == 13 and year == day.year and day.month == 12
 
 
 def _guide_matches(row: str, guide: SicrediTaxReturnGuide, form: str, day: date, amount: Decimal) -> bool:
@@ -96,12 +106,14 @@ def _guide_matches(row: str, guide: SicrediTaxReturnGuide, form: str, day: date,
         period = _read_date(guide.period)
         components = (guide.penalty, guide.interest)
         controls = (guide.revenue_code != "6106" and _positive_digits(guide.reference or "")
-                    and period is not None and guide.due_date is not None and period <= day and period <= guide.due_date
+                    and period is not None and guide.due_date is not None
+                    and FIRST_BRL_DAY <= period <= day and FIRST_BRL_DAY <= guide.due_date
+                    and period <= guide.due_date
                     and row[212:230] == " " * 18)
     else:
         period = _read_date(guide.period)
         components = (guide.penalty, guide.interest)
-        controls = (guide.revenue_code == "6106" and period is not None and period <= day
+        controls = (guide.revenue_code == "6106" and period is not None and FIRST_BRL_DAY <= period <= day
                     and guide.gross_revenue is not None and guide.gross_revenue > 0
                     and guide.percentage is not None and guide.percentage > 0 and row[209:230] == " " * 21)
     return controls and None not in components and guide.principal + sum(components) == amount
@@ -113,16 +125,19 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     payment_date, payment_amount = _read_date(row[87:95]), _read_amount(row[95:110])
     guide, occurrences, raw_occurrences = _guide(row, form), _occurrences(row), row[230:]
     authentication = read_authentication(z, SicrediReturnAuthentication)
+    raw_z_occurrences = z[230:]
     settled = (candidate and row[14:17] == "000" and raw_occurrences == _CONFIRMED_OCCURRENCE
                and aligned_identifier(payer_reference) and row[37:57] == " " * 20 and aligned_identifier(taxpayer_name)
                and payment_date is not None and generated_on is not None and FIRST_BRL_DAY <= payment_date <= generated_on
                and payment_amount is not None and payment_amount > 0
                and _guide_matches(row, guide, form, payment_date, payment_amount)
                and aligned_identifier(authentication.code) and aligned_identifier(authentication.protocol)
+               and raw_z_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
                and authentication.occurrences in ((), ("00",)) and z[103:230] == " " * 127)
     return SicrediTaxReturnPayment(
         int(row[8:13]), row[14:17], payer_reference, our_number, taxpayer_name, payment_date, payment_amount,
         guide, row[110:230], occurrences, authentication, settled, raw_occurrences=raw_occurrences,
+        raw_z_occurrences=raw_z_occurrences,
     )
 
 
@@ -134,8 +149,11 @@ def _batch(number: int, rows: list[str], candidate: bool, *, identity: str,
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Sicredi C/22 de tributos, formas 16/17/18, versão 012.")
     header_occurrences, trailer_occurrences = _occurrences(head), _occurrences(tail)
+    raw_header_occurrences, raw_trailer_occurrences = head[230:], tail[230:]
     candidate = (candidate and head[16] == " " and head[17:102] == identity
                  and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
+                 and raw_header_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
+                 and raw_trailer_occurrences in (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
                  and header_occurrences in ((), ("00",)) and trailer_occurrences in ((), ("00",))
                  and tail[8:17] == " " * 9 and tail[41:230] == "0" * 18 + " " * 171)
     payments = tuple(_payment(group, form, candidate, generated_on)
@@ -145,7 +163,9 @@ def _batch(number: int, rows: list[str], candidate: bool, *, identity: str,
     if None in amounts or total != sum(amounts):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)
     return SicrediTaxReturnBatch(number, form, "012", head[18:32], head[32:36], head[52:72],
-                                 header_occurrences, trailer_occurrences, total, payments)
+                                 header_occurrences, trailer_occurrences, total, payments,
+                                 raw_header_occurrences=raw_header_occurrences,
+                                 raw_trailer_occurrences=raw_trailer_occurrences)
 
 
 def _fiscal_key(payment: SicrediTaxReturnPayment):

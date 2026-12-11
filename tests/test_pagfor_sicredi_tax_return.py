@@ -98,6 +98,32 @@ def test_sicredi_tax_return_keeps_darf_with_future_period_for_review():
     assert not payment.is_settled
 
 
+@pytest.mark.parametrize("competence", ["122026", "132026"])
+def test_sicredi_tax_return_keeps_gps_with_future_competence_for_review(competence):
+    returned = pagfor.parse_sicredi_tax_return(
+        return_file(batch(n((88, "10012026"), (135, competence)), z(sequence=2))), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+    assert payment.payment_date == date(2026, 1, 10)
+    assert payment.guide.period == competence
+    assert not payment.is_settled
+
+
+@pytest.mark.parametrize(("form", "changes"), [
+    ("16", ((135, "01011900"), (205, "01011900"))),
+    ("18", ((135, "01011900"),)),
+], ids=["darf", "darf-simples"])
+def test_sicredi_tax_return_keeps_historical_tax_periods_for_review(form, changes):
+    returned = pagfor.parse_sicredi_tax_return(
+        return_file(batch(n(*changes, form=form), z(sequence=2), form=form)), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+    assert payment.guide.period == "01011900"
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize(("detail", "receipt", "batch_options", "production"), [
     (n(), z(sequence=2), {}, False),
     (n((231, "03")), z(sequence=2), {}, True),
@@ -120,6 +146,33 @@ def test_sicredi_tax_return_keeps_incomplete_confirmations_for_review(detail, re
     payment, = returned.batches[0].payments
     assert payment.payer_reference == "GPS-0001"
     assert not payment.is_settled
+
+
+@pytest.mark.parametrize(("head", "tail"), [
+    (((231, "  00      "),), ()),
+    ((), ((231, "        00"),)),
+], ids=["header-shifted", "trailer-shifted"])
+def test_sicredi_tax_return_keeps_shifted_batch_occurrences_for_review(head, tail):
+    returned = pagfor.parse_sicredi_tax_return(
+        return_file(batch(n(), z(sequence=2), head=head, tail=tail)), production=True,
+    )
+
+    group, = returned.batches
+    payment, = group.payments
+    assert group.raw_header_occurrences == (head[0][1] if head else " " * 10)
+    assert group.raw_trailer_occurrences == (tail[0][1] if tail else " " * 10)
+    assert not payment.is_settled
+
+
+@pytest.mark.parametrize("raw_occurrences", ["  00      ", "        00"])
+def test_sicredi_tax_return_keeps_shifted_z_occurrences_for_review(raw_occurrences):
+    returned = pagfor.parse_sicredi_tax_return(
+        return_file(batch(n(), z(sequence=2, codes=raw_occurrences))), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+    assert not payment.is_settled
+    assert payment.raw_z_occurrences == raw_occurrences
 
 
 def test_sicredi_tax_return_blocks_duplicate_payer_references():
