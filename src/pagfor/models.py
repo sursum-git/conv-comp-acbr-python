@@ -57,7 +57,13 @@ class IdentifiedParty:
 
 @dataclass(frozen=True, slots=True)
 class PixTransferPayment:
-    """Transferência Pix por chave, com dados bancários opcionais para conferência."""
+    """Transferência Pix por chave ou por dados bancários, conforme o banco.
+
+    Quando o adaptador oferece suporte, `pix_key=None` solicita Pix por dados
+    bancários. Informe um `Beneficiary` com `BankAccount` e tipo de conta,
+    além do ISPB em `ispb`. No Pix por chave, os dados da conta podem ser
+    usados para conferência, conforme o banco.
+    """
 
     beneficiary: IdentifiedParty | Beneficiary
     payment_date: date
