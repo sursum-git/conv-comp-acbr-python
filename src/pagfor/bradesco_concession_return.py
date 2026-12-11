@@ -7,7 +7,7 @@ from operator import attrgetter
 
 from ._account_return import AccountReturn, AccountReturnBatch, ReturnAuthentication, aligned_identifier, unique_account_identities
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date
-from ._collection_barcode import _ordinary_collection_profile, _payment_value_matches
+from ._collection_barcode import _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
 from .bradesco_account_return import (
     BradescoReturnDebitList, _read_debit_list, _read_multipag_return, _valid_financial_controls,
 )
@@ -71,8 +71,6 @@ def _payment(group: list[str], confirmed: bool, generated: date | None) -> Brade
     single = {c[13]: c for c in complements if c[13] != "W"}
     if len(single) + len(tax) != len(complements):
         raise ValueError("Complemento B, 5 ou Z repetido na arrecadação Multipag.")
-    if any(w[14] != str(i) for i, w in enumerate(tax, 1)):
-        raise ValueError("Sequência do complemento W divergente na arrecadação Multipag.")
     b, five, z = single.get("B"), single.get("5"), single.get("Z")
     auth = _receipt(z) if z else None
     barcode, name = row[17:61], row[61:91].rstrip(" ")
@@ -80,12 +78,11 @@ def _payment(group: list[str], confirmed: bool, generated: date | None) -> Brade
     amount = _read_amount(row[107:122])
     payer, ours = row[122:142].rstrip(" "), row[142:162].rstrip(" ")
     codes = _occurrences(row)
-    issuer = barcode[15:23] if barcode[1] == "6" else barcode[15:19]
     settled = (confirmed and row[14:17] == "000" and codes == ("00",) and row[162:230] == " " * 68
                and aligned_identifier(name) and aligned_identifier(payer) and aligned_identifier(ours)
                and due is not None and due.year >= 1000 and day is not None and day.year >= 1000
                and generated is not None and day <= generated and amount is not None and amount > 0
-               and _ordinary_collection_profile(barcode) and _positive_digits(issuer)
+               and _ordinary_collection_profile(barcode) and _has_collection_identity(barcode)
                and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0)
                and not tax and b is None and five is None and auth is not None
                and aligned_identifier(auth.code) and aligned_identifier(auth.protocol)

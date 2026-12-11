@@ -49,6 +49,18 @@ def test_nonstandard_receipts_and_invalid_barcodes(barcode):
     assert not item.is_settled and item.barcode == barcode
 
 
+@pytest.mark.parametrize("barcode,settled", [
+    ("84690000000362712340000000000000000000000000", False),
+    ("86670000000362700001234000000000000000000000", False),
+    ("84670000000362712340000000000000000000000001", True),
+    ("86650000000362700001234000000000000000000001", True),
+])
+def test_collection_identity_requires_nonzero_free_field(barcode, settled):
+    item = read(o((18, barcode)), z())
+    assert item.barcode == barcode and item.payment_amount == Decimal("36.27")
+    assert item.is_settled is settled
+
+
 @pytest.mark.parametrize("fields", [
     ((15, "999"),), ((231, "BD"),), ((231, "00AJ"),), ((62, " "*30),), ((62, " AGUAS".ljust(30)),),
     ((92, "01010001"),), ((100, "17122026"),), ((108, f"{1800:015d}"),), ((123, " "*20),),
@@ -77,6 +89,14 @@ def test_exposes_obb_fields_and_special_complements():
     assert not read(o()).is_settled and not read(o(), complement("W",2,(15,"11")), z(3)).is_settled
 
 
+@pytest.mark.parametrize("first,second", [("0", "0"), ("0", "1"), ("2", "3")])
+def test_preserves_w_subsequences_without_settlement(first, second):
+    fields = [complement("W", 2, (15, first)), complement("W", 3, (15, second))]
+    item = read(o(), *fields, z(4))
+    assert item.raw_w_complements == tuple(row.decode("latin-1") for row in fields)
+    assert item.authentication.sequence == 4 and not item.is_settled
+
+
 @pytest.mark.parametrize("tag", ["barcode","bank","auth","protocol"])
 def test_detects_duplicate_settlements_across_lots(tag):
     first = batch(o((143, "BANCO".ljust(20))), complement("Z",2,(15,"RECIBO"),(79,"PROTOCOLO")))
@@ -98,7 +118,7 @@ def test_batch_controls(options):
 @pytest.mark.parametrize("payload", [
     contents(), contents(batch()), contents(batch(o(),z(),version="040")), contents(batch(o(),z(),form="16")),
     contents(batch(z(1))), contents(batch(o(),z(3))), contents(batch(o(),z(),z(3))),
-    contents(batch(o(),complement("W",2,(15,"2")))), contents(batch(o(),complement("A",2))),
+    contents(batch(o(),complement("W",3,(15,"0")))), contents(batch(o(),complement("A",2))),
     contents(batch(o(),z()),direction="1"), contents(batch(o(),z()),count=99),
 ])
 def test_rejects_invalid_structure(payload):
