@@ -33,18 +33,19 @@ def z(sequence=3, lot=1, *, codes="00", filler="", protocol="P" * 25, authentica
                   (104, filler), (231, codes))
 
 
-def batch(*details, lot=1, form="01", version="045", total=12345, codes="", origin=ORIGIN):
+def batch(*details, lot=1, form="01", version="045", total=12345, codes="", origin=ORIGIN, trailer_filler=""):
     return (
         record((1, f"748{lot:04d}1C20{form}{version}"), (18, origin)),
         *details,
-        record((1, f"748{lot:04d}5"), (18, f"{len(details) + 2:06d}{total:018d}" + "0" * 18), (231, codes)),
+        record((1, f"748{lot:04d}5"), (9, trailer_filler),
+               (18, f"{len(details) + 2:06d}{total:018d}" + "0" * 18), (231, codes)),
     )
 
 
-def return_file(*batches, version="089", direction="2", count=None, reserved=""):
+def return_file(*batches, version="089", direction="2", count=None, bank="SICREDI", density="00000", bank_reserved=""):
     rows = [row for group in batches for row in group]
-    header = record((1, "74800000"), (18, ORIGIN), (103, "SICREDI"),
-                    (143, direction + "11122026" + " " * 6 + "000008" + version + "00000"), (212, reserved))
+    header = record((1, "74800000"), (18, ORIGIN), (103, bank),
+                    (143, direction + "11122026" + " " * 6 + "000008" + version + density), (172, bank_reserved))
     trailer = record((1, "74899999"), (18, f"{len(batches):06d}{count or len(rows) + 2:06d}000000"))
     return b"\r\n".join([header, *rows, trailer]) + b"\r\n"
 
@@ -85,6 +86,30 @@ def test_sicredi_return_preserves_unconfirmed_entries_without_settlement(details
     payment, = pagfor.parse_sicredi_account_return(return_file(batch(*details, **options)), production=True).batches[0].payments
     assert not payment.is_settled
     assert payment.payer_reference == "CLIENTE1234567890ABC"
+
+
+@pytest.mark.parametrize("options", [
+    {"bank": "BANCO DIFERENTE"}, {"density": "1234X"}, {"density": " " * 5}, {"bank_reserved": "PIX"},
+])
+def test_sicredi_return_preserves_payment_if_file_header_is_inconsistent(options):
+    payment, = pagfor.parse_sicredi_account_return(
+        return_file(batch(a(), b(), z()), **options), production=True,
+    ).batches[0].payments
+    assert payment.our_number == "BANCO1234567890ABCDE" and not payment.is_settled
+
+
+def test_sicredi_return_requires_blank_batch_trailer_filler_for_settlement():
+    payment, = pagfor.parse_sicredi_account_return(
+        return_file(batch(a(), b(), z(), trailer_filler="X")), production=True,
+    ).batches[0].payments
+    assert payment.our_number == "BANCO1234567890ABCDE" and not payment.is_settled
+
+
+def test_sicredi_return_preserves_misaligned_payer_reference_for_review():
+    payment, = pagfor.parse_sicredi_account_return(
+        return_file(batch(a(p74=" REF"), b(), z())), production=True,
+    ).batches[0].payments
+    assert payment.payer_reference == " REF" and not payment.is_settled
 
 
 @pytest.mark.parametrize("bank_number,protocol,authentication,settled", [

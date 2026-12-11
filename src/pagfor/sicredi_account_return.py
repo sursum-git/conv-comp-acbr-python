@@ -116,7 +116,8 @@ def _payment(rows: list[str], form: str, production: bool, generated_on: date | 
     payer, ours = row[73:93].rstrip(" "), row[134:154].rstrip(" ")
     codes = _occurrences(row)
     settled = (production and row[14:17] == "000" and codes == ("00",)
-               and row[101:119] == "BRL" + "0" * 15 and _identifier(payer) and _identifier(ours)
+               and row[101:119] == "BRL" + "0" * 15 and _identifier(payer) and not payer.startswith(" ")
+               and _identifier(ours)
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and _destination(row, form) and b is not None and _beneficiary(b, amount)
@@ -140,7 +141,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
     total = _read_amount(trailer[23:41])
     production = (production and _origin(header) and header[17:72] == identity and header[16] == " "
                   and header[222:230] == " " * 8 and set(head_codes + tail_codes) <= {"00"}
-                  and trailer[41:59] == "0" * 18 and trailer[59:230] == " " * 171)
+                  and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and trailer[59:230] == " " * 171)
     payments = tuple(_payment(group, form, production, generated_on)
                      for group in _physical_groups(number, rows[1:-1], "ABZ"))
     amounts = tuple(payment.scheduled_amount for payment in payments)
@@ -179,7 +180,9 @@ def parse_sicredi_account_return(content: bytes, *, production: bool = False) ->
         raise ValueError("Esperado retorno Sicredi versão 089 e sequencial de arquivo válido.")
     generated_on = _read_date(header[143:151])
     confirmed = (production and _origin(header) and header[8:17] == " " * 9 and header[151:157] == " " * 6
-                 and header[132:142] == " " * 10 and header[211:] == " " * 29
+                 and header[102:132] == "SICREDI".ljust(30) and header[132:142] == " " * 10
+                 and header[166:171].isascii() and header[166:171].isdigit()
+                 and header[171:191] == " " * 20 and header[211:] == " " * 29
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
     batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=header[17:72]), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Sicredi.")
