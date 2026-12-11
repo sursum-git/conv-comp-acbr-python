@@ -1,10 +1,12 @@
 """Retorno de fornecedores Sicoob CNAB 240, arquivo 087 e lote 045."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
 from re import fullmatch
+from typing import TypeVar
 
 from ._account_return import (
     AccountReturn, AccountReturnBatch, AccountReturnPayment, ReturnAuthentication,
@@ -13,6 +15,8 @@ from ._account_return import (
 from ._cnab240_return import (
     _document, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date, _read_lots, _read_rows,
 )
+
+_ReturnBatch = TypeVar("_ReturnBatch")
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,8 +113,9 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
                                     head_codes, tail_codes, total, items)
 
 
-def parse_sicoob_account_return(content: bytes, *, production: bool = False) -> SicoobAccountReturn:
-    """Lê conta, TED e Pix Sicoob. production identifica a origem do arquivo para conciliação convencional."""
+def _read_sicoob_return(
+    content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str,
+) -> tuple[int, date | None, tuple[_ReturnBatch, ...]]:
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
     rows = _read_rows(content, b"756", "Sicoob")
@@ -126,7 +131,14 @@ def parse_sicoob_account_return(content: bytes, *, production: bool = False) -> 
                  and header[102:142] == "SICOOB".ljust(40) and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock)
                  is not None and header[166:171] in ("01600", "06250") and header[171:] == " " * 69
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
-    batches = _read_lots(rows, partial(_parse_batch, origin=header[17:72], generated_on=generated),
-                         confirmed, "Esperado ao menos um lote de pagamentos em conta Sicoob.")
+    batches = _read_lots(rows, partial(read_batch, origin=header[17:72], generated_on=generated), confirmed, empty_message)
+    return int(sequence), generated, batches
+
+
+def parse_sicoob_account_return(content: bytes, *, production: bool = False) -> SicoobAccountReturn:
+    """Lê conta, TED e Pix Sicoob. production identifica a origem do arquivo para conciliação convencional."""
+    sequence, generated, batches = _read_sicoob_return(
+        content, production, _parse_batch, "Esperado ao menos um lote de pagamentos em conta Sicoob.",
+    )
     batches = unique_account_identities(batches, normalize=lambda field: field.lstrip(" "))
-    return SicoobAccountReturn("087", int(sequence), generated, batches)
+    return SicoobAccountReturn("087", sequence, generated, batches)

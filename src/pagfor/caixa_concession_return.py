@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
-from ._collection_barcode import _payment_value_matches
+from ._collection_barcode import _ordinary_collection_profile, _payment_value_matches
 from .caixa_account_return import (
     CaixaReturnAuthentication, _file_matches_payment_profile, _positive, _read_authentication, _read_caixa_return,
     _valid_authentication, _valid_batch_controls, _without_duplicate_receipts,
@@ -55,8 +55,6 @@ def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> Cai
     row, *complements = rows
     auth = _read_authentication(complements[0]) if complements else None
     barcode, name = row[17:61], row[61:91].rstrip(" ")
-    segment, collection_agreement = barcode[1], barcode[15:19]
-    fgts = segment == "5" and collection_agreement in ("0181", "0182")
     due, payment_date = _read_date(row[91:99]), _read_date(row[99:107])
     amount = _read_amount(row[107:122])
     reference, ours = row[122:142].rstrip(" "), row[142:162].rstrip(" ")
@@ -64,7 +62,7 @@ def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> Cai
     settled = (candidate and row[14:17] == "000" and codes == ("00",)
                and _positive(reference) and not ours and row[162:230] == " " * 68 and bool(name.strip())
                and due is not None and payment_date is not None and generated_on is not None and payment_date <= generated_on
-               and amount is not None and amount > 0 and segment in "1234567" and not fgts
+               and amount is not None and amount > 0 and _ordinary_collection_profile(barcode)
                and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0)
                and auth is not None and _valid_authentication(auth))
     return CaixaConcessionReturnPayment(int(row[8:13]), row[14:17], barcode, name, due, payment_date, amount,

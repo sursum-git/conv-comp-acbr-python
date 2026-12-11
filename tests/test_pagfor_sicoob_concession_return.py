@@ -1,0 +1,99 @@
+from datetime import date
+from decimal import Decimal
+
+import pagfor
+import pytest
+
+from pagfor_bb_return_fixtures import record
+from test_pagfor_sicoob_account_return import ORIGIN, contents, entry, z
+
+
+BARCODE = "84690000000362700060002000102000000457986596"
+OUR_NUMBER = "01234567890123456789"
+PAYER = "000GUIA 7"
+
+
+def o(*changes, seq=1, lot=1, barcode=BARCODE, cents=3627):
+    return entry("O", (15, "000"), (18, barcode), (62, "Águas do Sul"), (92, "12122026"),
+                 (100, "09122026"), (108, f"{cents:015d}"), (123, PAYER), (143, OUR_NUMBER), (231, "00"),
+                 *changes, seq=seq, lot=lot)
+
+
+def batch(*details, lot=1, version="012", service="22", form="11", total=3627, header=(), trailer=()):
+    return [record((1, f"756{lot:04d}1C{service}{form}{version}"), (18, ORIGIN), (223, "01"), *header), *details,
+            record((1, f"756{lot:04d}5"), (18, f"{len(details) + 2:06d}{total:018d}"), *trailer)]
+
+
+@pytest.mark.parametrize("barcode,cents", [(BARCODE, 3627), ("83890000001234512340000000000000000000000001", 12345)])
+def test_sicoob_o_z_preserves_offsets_and_reconciles_payment(barcode, cents):
+    data = contents(batch(o(barcode=barcode, cents=cents), z(seq=2), total=cents))
+    result = pagfor.parse_sicoob_concession_return(data, production=True)
+    assert isinstance(result, pagfor.SicoobConcessionReturn)
+    assert (result.file_version, result.file_sequence, result.generated_on) == ("087", 1, date(2026, 12, 10))
+    lot, = result.batches
+    assert (lot.form, lot.version, lot.agreement_code, lot.total_amount) == ("11", "012", "COV00001", Decimal(cents) / 100)
+    payment, = lot.payments
+    assert (payment.barcode, payment.movement, payment.concessionaire_name) == (barcode, "000", "Águas do Sul")
+    assert (payment.due_date, payment.payment_date) == (date(2026, 12, 12), date(2026, 12, 9))
+    assert payment.payment_amount == Decimal(cents) / 100
+    assert (payment.payer_reference, payment.our_number) == (PAYER, OUR_NUMBER)
+    assert (payment.authentication.code, payment.authentication.protocol) == ("A" * 64, "P" * 25)
+    assert payment.authentication.sequence == 2 and payment.is_settled
+    assert not pagfor.parse_sicoob_concession_return(data).batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("details,options", [
+    ((o(),), {}), ((o((231, "BD")),), {}), ((o((15, "999"), (231, "BF")),), {}),
+    ((o((231, "0001")), z(seq=2)), {}), ((o((231, "0000")), z(seq=2)), {}),
+    ((o((123, " " + PAYER)), z(seq=2)), {}), ((o((143, "0" * 20)), z(seq=2)), {}),
+    ((o((163, "X")), z(seq=2)), {}), ((o((100, "11122026")), z(seq=2)), {}),
+    ((o(barcode="8461" + BARCODE[4:]), z(seq=2)), {}), ((o(cents=3628), z(seq=2)), {"total": 3628}),
+    ((o(barcode="89650000000362701040002000102000000457986596"), z(seq=2)), {}),
+    ((o(barcode="85650000000362701810002000102000000457986596"), z(seq=2)), {}),
+    ((o(barcode="85640000000362701820002000102000000457986596"), z(seq=2)), {}),
+    ((o(), z((104, "X"), seq=2)), {}), ((o(), z((231, "AJ"), seq=2)), {}),
+    ((o(), z((79, " PROTOCOLO".ljust(25)), seq=2)), {}),
+    ((o(), z(seq=2)), {"trailer": ((42, "0" * 24),)}), ((o(), z(seq=2)), {"total": 1}),
+    ((o(), z(seq=2)), {"header": ((33, "OUTRO"),)}),
+])
+def test_sicoob_o_reads_unconfirmed_items_for_reconciliation(details, options):
+    payment, = pagfor.parse_sicoob_concession_return(
+        contents(batch(*details, **options)), production=True,
+    ).batches[0].payments
+    assert payment.our_number == details[0][142:162].decode().rstrip(" ")
+    assert payment.raw_reserved == details[0][162:230].decode()
+    assert not payment.is_settled
+
+
+def test_sicoob_o_preserves_multiple_w_complements_and_its_z():
+    w1 = entry("W", (15, "11"), (17, "PARCELA"), seq=2)
+    w2 = entry("W", (15, "21"), (17, "COMPLEMENTO"), (231, "AJ"), seq=3)
+    result = pagfor.parse_sicoob_concession_return(contents(batch(o(), w1, w2, z(seq=4))), production=True)
+    payment, = result.batches[0].payments
+    assert [w.sequence for w in payment.tax_complements] == [2, 3]
+    assert payment.tax_complements[0].raw_fields == w1[14:].decode()
+    assert payment.tax_complements[1].occurrences == ("AJ",)
+    assert payment.authentication.sequence == 4 and not payment.is_settled
+
+
+@pytest.mark.parametrize("identity", ["barcode", "our_number", "auth", "protocol"])
+def test_sicoob_o_repeated_identity_disables_both_candidates(identity):
+    code = "A" * 64 if identity == "auth" else "OUTRA".ljust(64)
+    protocol = " " + "P" * 24 if identity == "protocol" else "OUTRO".ljust(25)
+    barcode = BARCODE if identity == "barcode" else "85630000000362701830002000102000000457986596"
+    ours = " " + OUR_NUMBER[:19] if identity == "our_number" else "OUTRO".ljust(20)
+    cases = (batch(o((143, OUR_NUMBER[:19].ljust(20))), z((79, "P" * 24 + " "), seq=2)),
+             batch(o((123, "GUIA 2"), (143, ours), lot=2, barcode=barcode), z((15, code), (79, protocol), seq=2, lot=2), lot=2))
+    batches = pagfor.parse_sicoob_concession_return(contents(*cases), production=True).batches
+    assert all(not lot.payments[0].is_settled for lot in batches)
+
+
+@pytest.mark.parametrize("data", [
+    contents(), contents(batch()), contents(batch(o(), version="045")), contents(batch(o(), service="20")),
+    contents(batch(o()), header=((143, "1"),)), contents(batch(o()), header=((164, "089"),)),
+    contents(batch(z(seq=1), o(seq=2))), contents(batch(o(), z(seq=1))), contents(batch(o(), z(seq=2), z(seq=3))),
+    contents(batch(o(), z(seq=2), entry("W", seq=3))), contents(batch(o()), trailer=((24, "000012"),)),
+])
+def test_sicoob_o_rejects_wrong_profile_or_bad_record_linkage(data):
+    with pytest.raises(ValueError):
+        pagfor.parse_sicoob_concession_return(data)

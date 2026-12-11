@@ -75,7 +75,7 @@ def _read_amount(cents: str) -> Decimal | None:
 
 
 def _physical_groups(number: int, details: list[str], segments: str | tuple[str, ...], *,
-                     identify: Callable[[str], str] = lambda row: row[13]):
+                     identify: Callable[[str], str] = lambda row: row[13], repeatable: tuple[str, ...] = ()):
     """Agrupa detalhes pelo principal e pela ordem dos complementos de cada banco."""
     group = []
     for sequence, row in enumerate(details, 1):
@@ -86,7 +86,10 @@ def _physical_groups(number: int, details: list[str], segments: str | tuple[str,
             if group:
                 yield group
             group = [row]
-        elif group and segment in segments and segments.index(segment) > segments.index(identify(group[-1])):
+        elif group and segment in segments and (
+            segments.index(segment) > segments.index(identify(group[-1]))
+            or (segment in repeatable and segment == identify(group[-1]))
+        ):
             group.append(row)
         else:
             raise ValueError(f"Lote {number}: segmento {segment!r} sem {segments[0]}, duplicado ou fora de ordem.")

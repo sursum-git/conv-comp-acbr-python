@@ -20,3 +20,8 @@ def _payment_value_matches(field: str, amount: Decimal | None, *, exceptional_mo
         remainder = sum(int(digit) * (2 + index % 8) for index, digit in enumerate(reversed(digits))) % 11
         dac = exceptional_mod11_digit if remainder < 2 else 11 - remainder
     return dac == int(field[3]) and _read_amount(field[4:15]) == amount
+
+
+def _ordinary_collection_profile(field: str) -> bool:
+    segment, agreement = field[1:2], field[15:19]
+    return segment in ("1", "2", "3", "4", "5", "6", "7") and (segment, agreement) not in (("5", "0181"), ("5", "0182"))
