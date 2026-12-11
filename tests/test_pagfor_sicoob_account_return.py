@@ -116,6 +116,28 @@ def test_global_identity(auth, protocol, number):
     assert not any(lot.payments[0].is_settled for lot in result.batches)
 
 
+@pytest.mark.parametrize("field", ["payer_reference", "our_number", "code", "protocol"])
+def test_left_aligned_identities_preserve_raw_and_prevent_ambiguous_settlement(field):
+    def records(lot, identity):
+        identifiers = {key: f"{key}{lot}" for key in ("payer_reference", "our_number", "code", "protocol")}
+        identifiers[field] = identity
+        return batch(a((74, identifiers["payer_reference"].ljust(20)), (135, identifiers["our_number"].ljust(20)), lot=lot),
+                     b(lot=lot), z((15, identifiers["code"].ljust(64)), (79, identifiers["protocol"].ljust(25)), lot=lot),
+                     lot=lot)
+
+    raw = " 00007 AB"
+    single = pagfor.parse_sicoob_account_return(contents(records(1, raw)), production=True).batches[0].payments[0]
+    target = single.authentication if field in ("code", "protocol") else single
+    assert getattr(target, field) == raw
+    assert not single.is_settled
+
+    if field != "payer_reference":
+        result = pagfor.parse_sicoob_account_return(contents(records(1, "00007 AB"), records(2, raw)), production=True)
+        assert not any(lot.payments[0].is_settled for lot in result.batches)
+        controls = pagfor.parse_sicoob_account_return(contents(records(1, "00007 AB"), records(2, "7 AB")), production=True)
+        assert all(lot.payments[0].is_settled for lot in controls.batches)
+
+
 @pytest.mark.parametrize("data", [
     contents(), contents(batch()), contents(batch(a())), contents(batch(a(), z(seq=2))), contents(batch(b(seq=1))),
     contents(batch(a(), b(seq=3))), contents(batch(a(), b(), b(seq=3))), contents(batch(a(), b(), form="03")),

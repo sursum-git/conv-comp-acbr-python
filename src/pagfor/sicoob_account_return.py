@@ -40,7 +40,7 @@ _ORDINARY_TED = frozenset(f"{n:05d}" for n in range(1, 12))
 
 
 def _reference(field: str) -> bool:
-    return (field.isascii() and field.isprintable()
+    return (not field.startswith(" ") and field.isascii() and field.isprintable()
             and any(char.isalnum() and char != "0" for char in field))
 
 
@@ -133,4 +133,5 @@ def parse_sicoob_account_return(content: bytes, *, production: bool = False) -> 
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
     batches = _read_lots(rows, partial(_parse_batch, origin=header[17:72], generated_on=generated),
                          confirmed, "Esperado ao menos um lote de pagamentos em conta Sicoob.")
-    return SicoobAccountReturn("087", int(sequence), generated, unique_account_identities(batches))
+    batches = unique_account_identities(batches, normalize=lambda field: field.lstrip(" "))
+    return SicoobAccountReturn("087", int(sequence), generated, batches)

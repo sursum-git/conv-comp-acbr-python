@@ -1,10 +1,11 @@
 """Campos comuns dos retornos de transferência em conta com segmentos A/B/Z."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _occurrences
+from ._cnab240_return import _check_duplicate_keys, _occurrences
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +62,8 @@ def read_authentication(row, auth_type):
     return auth_type(int(row[8:13]), row[14:78].rstrip(" "), row[78:103].rstrip(" "), _occurrences(row))
 
 
-def unique_account_identities(batches):
-    batches = _check_bank_numbers(batches)
-    batches = _check_duplicate_keys(batches, lambda p: p.authentication.code if p.authentication else None)
-    return _check_duplicate_keys(batches, lambda p: p.authentication.protocol if p.authentication else None)
+def unique_account_identities(batches, *, normalize: Callable[[str], str] = str):
+    """Compara identidades segundo o perfil bancário, preservando os valores do retorno."""
+    batches = _check_duplicate_keys(batches, lambda p: normalize(p.our_number))
+    batches = _check_duplicate_keys(batches, lambda p: normalize(p.authentication.code) if p.authentication else None)
+    return _check_duplicate_keys(batches, lambda p: normalize(p.authentication.protocol) if p.authentication else None)
