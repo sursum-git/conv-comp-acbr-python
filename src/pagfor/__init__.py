@@ -46,6 +46,10 @@ from .santander_account_return import (
 )
 from .sicoob import SicoobPagForGenerator
 from .sicredi import SicrediPagForGenerator
+from .sicredi_account_return import (
+    SicrediAccountReturn, SicrediAccountReturnBatch, SicrediAccountReturnPayment,
+    SicrediReturnAuthentication, parse_sicredi_account_return,
+)
 from .models import (
     AccountPayment,
     BankAccount,
@@ -154,6 +158,11 @@ __all__ = [
     "parse_santander_account_return",
     "SicoobPagForGenerator",
     "SicrediPagForGenerator",
+    "SicrediAccountReturn",
+    "SicrediAccountReturnBatch",
+    "SicrediAccountReturnPayment",
+    "SicrediReturnAuthentication",
+    "parse_sicredi_account_return",
     "UnicredCooperativaPagForGenerator",
     "parse_bb_concession_return",
     "parse_bb_account_return",
