@@ -72,7 +72,7 @@ def test_schedule_rejects_invalid_instruction(remittance, changes, field):
     assert result.content is None and result.errors[0].field == field
 
 
-def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto, pix, concession):
+def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto, pix):
     from pagfor import BradescoScheduleInstruction
 
     account = remittance.payments[0]
@@ -85,7 +85,6 @@ def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto
         ((replace(cmd, original_payment=external(account, "DOC")),
           replace(cmd, original_payment=external(account, "TED"), our_number="002")), "transfer_method"),
         ((replace(cmd, original_payment=pix),), "original_payment"),
-        ((replace(cmd, original_payment=concession),), "original_payment"),
         ((replace(j, original_payment=replace(boleto, pix_key="user@example.com")),), "original_payment"),
         ((replace(j, original_payment=replace(boleto, pix_txid="a")),), "original_payment"),
         ((replace(cmd, original_payment=None),), "original_payment"),
@@ -140,6 +139,50 @@ def test_schedule_rejects_tax_reschedule_n3_and_keeps_batch_atomic(remittance, g
     )))
     assert result.content is None
     assert (result.errors[0].field, result.errors[0].reference) == ("our_number", "GPS-02")
+
+
+def test_schedule_cancellation_preserves_concession_and_uses_returned_our_number(remittance, concession):
+    from pagfor import BradescoScheduleInstruction
+
+    original = replace(concession, our_number="")
+    inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()
+    instruction = BradescoScheduleInstruction(original, "RET-O-001", "cancel")
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    expected = list(inclusion[2])
+    expected[14:17] = "999"
+    expected[142:162] = "RET-O-001".ljust(20)
+    assert header == inclusion[0] and batch == inclusion[1]
+    assert batch[:17] == "23700011C2211012 "
+    assert detail == "".join(expected) and len(detail) == 240
+    assert detail[17:142] == inclusion[2][17:142]
+    assert detail[162:] == inclusion[2][162:]
+    assert subtotal == inclusion[-2] and trailer == inclusion[-1]
+
+
+def test_schedule_rejects_non_cancel_or_ambiguous_concession_instruction_atomically(remittance, concession):
+    from pagfor import BradescoScheduleInstruction
+
+    reschedule = BradescoScheduleInstruction(concession, "RET-O-001", "reschedule", date(2027, 1, 4))
+    result = generate(replace(remittance, payments=(reschedule,)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("action", "Conta-a01")
+
+    original = replace(concession, our_number="ORIGINAL-O")
+    mismatch = BradescoScheduleInstruction(original, "RET-O-002", "cancel")
+    result = generate(replace(remittance, payments=(mismatch,)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("our_number", "Conta-a01")
+
+    second = replace(concession, payer_reference="Conta-b02")
+    result = generate(replace(remittance, payments=(
+        BradescoScheduleInstruction(concession, "RET-O-003", "cancel"),
+        BradescoScheduleInstruction(second, "RET-O-003", "cancel"),
+    )))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("our_number", "Conta-b02")
 
 
 @pytest.fixture

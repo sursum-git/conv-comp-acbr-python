@@ -282,11 +282,11 @@ class LicensingPayment:
 class BradescoScheduleInstruction:
     """Manutenção Multipag identificada pelo Nosso Número retornado pelo banco.
 
-    Para GPS e DARF, somente ``action="cancel"`` é aceita; DARF Simples
-    permanece fora da cobertura.
+    Para GPS, DARF e arrecadação O, somente ``action="cancel"`` é aceita;
+    DARF Simples permanece fora da cobertura.
     """
 
-    original_payment: AccountPayment | BoletoPayment | DarfPayment | GpsPayment
+    original_payment: AccountPayment | BoletoPayment | ConcessionPayment | DarfPayment | GpsPayment
     our_number: str
     action: Literal["cancel", "reschedule"]
     new_payment_date: date | None = None

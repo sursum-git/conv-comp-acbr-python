@@ -139,6 +139,11 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
         date_start, number_start = 93, 134
     elif primary[13] == "N":
         date_start, number_start = 87, 37
+    elif primary[13] == "O":
+        date_start, number_start = 99, 142
+        original_number = primary[number_start:number_start + 20]
+        if original_number.strip() and original_number != number:
+            raise _InvalidField("our_number", "O Nosso Número da arrecadação diverge do identificador da instrução.")
     else:
         date_start, number_start = 144, 202
         original_number = primary[number_start:number_start + 20]
@@ -150,6 +155,8 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
     if instruction.action == "reschedule":
         if primary[13] == "N":
             raise _InvalidField("action", "GPS e DARF Bradesco aceitam somente cancelamento.")
+        if primary[13] == "O":
+            raise _InvalidField("action", "A arrecadação Bradesco aceita somente cancelamento.")
         fields[14:17] = "519"
         fields[date_start:date_start + 8] = _date_field(instruction.new_payment_date, "new_payment_date")
     elif instruction.action == "cancel":
@@ -198,10 +205,14 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 reference = payment.payer_reference
                 if entry.action != "cancel":
                     raise _InvalidField("action", "GPS e DARF Bradesco aceitam somente cancelamento.")
-            if instruction and not (isinstance(payment, (AccountPayment, GpsPayment, DarfPayment)) or (
+            if instruction and isinstance(payment, ConcessionPayment):
+                reference = payment.payer_reference
+                if entry.action != "cancel":
+                    raise _InvalidField("action", "A arrecadação Bradesco aceita somente cancelamento.")
+            if instruction and not (isinstance(payment, (AccountPayment, ConcessionPayment, GpsPayment, DarfPayment)) or (
                 isinstance(payment, BoletoPayment) and payment.pix_key is None and payment.pix_txid is None
             )):
-                raise _InvalidField("original_payment", "Informe um pagamento em conta ou boleto convencional.")
+                raise _InvalidField("original_payment", "Informe um pagamento em conta, boleto convencional ou arrecadação O.")
             # A manutenção transmite só o registro principal. Seu sequencial é atribuído após a seleção.
             sequence = 1 if instruction else len(details) + 1
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
