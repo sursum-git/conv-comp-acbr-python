@@ -17,6 +17,7 @@ def generate(*instructions):
     ("41", "A", "20", "040", 94, 135, 36), ("45", "A", "20", "040", 94, 135, 36),
     ("30", "J", "20", "030", 145, 216, 36), ("31", "J", "20", "030", 145, 216, 36),
     ("47", "J", "20", "030", 145, 216, 36), ("13", "O", "20", "030", 137, 216, 33),
+    ("19", "O", "22", "030", 137, 216, 33),
     ("17", "N", "22", "030", 100, 216, 56), ("16", "N", "22", "030", 128, 216, 56),
     ("18", "N", "22", "030", 128, 216, 56), ("22", "N", "22", "030", 147, 216, 56),
     ("25", "N", "22", "030", 117, 216, 56), ("27", "N", "22", "030", 117, 216, 56),
@@ -32,6 +33,7 @@ def test_cancel_and_reschedule_have_one_physical_record_each(form, segment, serv
     assert end == "" and [len(row) for row in rows] == [240] * 6
     header, batch, first, second, subtotal, trailer = rows
     assert header[14:17] == "081" and batch[:17] == "34100011C" + service + form + version + " "
+    assert batch[212:220] == "0" * 8 and batch[222:230] == " " * 8
     assert first[:17] == "3410001300001" + segment + "999"
     assert second[:17] == "3410001300002" + segment + "519"
     assert first[our_start - 1:our_start + 14] == cancel.our_number

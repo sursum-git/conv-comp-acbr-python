@@ -16,12 +16,12 @@ class _ScheduleLayout:
 # Os campos numéricos não utilizados recebem zeros. Os alfanuméricos recebem espaços.
 _ACCOUNT = _ScheduleLayout("A", 94, ((18, 23), (94, 101), (115, 134), (155, 177), (198, 217)))
 _BOLETO = _ScheduleLayout("J", 145, ((18, 61), (92, 182)))
-_CONCESSION = _ScheduleLayout("O", 137, ((96, 103), (107, 159), (163, 171)))
+_COLLECTION = _ScheduleLayout("O", 137, ((96, 103), (107, 159), (163, 171)))
 _VEHICLE = _ScheduleLayout("N", 117, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
 _LAYOUTS = {
     **dict.fromkeys(("01", "03", "41", "45"), _ACCOUNT),
     **dict.fromkeys(("30", "31", "47"), _BOLETO),
-    "13": _CONCESSION,
+    **dict.fromkeys(("13", "19"), _COLLECTION),
     "17": _ScheduleLayout("N", 100, ((18, 107),)),  # GPS
     "16": _ScheduleLayout("N", 128, ((18, 24), (39, 135))),  # DARF
     "18": _ScheduleLayout("N", 128, ((18, 24), (39, 59), (64, 135))),  # DARF Simples
@@ -71,4 +71,5 @@ def _schedule_details(payments: tuple) -> tuple[list[str], str, str, str, str]:
             raise
     total_width = {"A": 36, "J": 36, "O": 33, "N": 56}[layout.segment]
     totals = ("0" * total_width).ljust(217)
-    return details, "22" if layout.segment == "N" else "20", form, "040" if layout.segment == "A" else "030", totals
+    service = "22" if layout.segment == "N" or form == "19" else "20"
+    return details, service, form, "040" if layout.segment == "A" else "030", totals
