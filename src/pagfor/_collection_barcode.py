@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from ._cnab240_return import _read_amount
+from ._cnab240_return import _positive_digits, _read_amount
 
 
 def _mod10(digits: str) -> int:
@@ -25,3 +25,9 @@ def _payment_value_matches(field: str, amount: Decimal | None, *, exceptional_mo
 def _ordinary_collection_profile(field: str) -> bool:
     segment, agreement = field[1:2], field[15:19]
     return segment in ("1", "2", "3", "4", "5", "6", "7") and (segment, agreement) not in (("5", "0181"), ("5", "0182"))
+
+
+def _has_collection_identity(field: str) -> bool:
+    # O segmento 6 identifica o arrecadador pela raiz numérica do CNPJ.
+    free_field_start = 23 if field[1:2] == "6" else 19
+    return _positive_digits(field[15:free_field_start]) and _positive_digits(field[free_field_start:])

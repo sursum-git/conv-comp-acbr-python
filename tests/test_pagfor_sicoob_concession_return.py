@@ -24,7 +24,11 @@ def batch(*details, lot=1, version="012", service="22", form="11", total=3627, h
             record((1, f"756{lot:04d}5"), (18, f"{len(details) + 2:06d}{total:018d}"), *trailer)]
 
 
-@pytest.mark.parametrize("barcode,cents", [(BARCODE, 3627), ("83890000001234512340000000000000000000000001", 12345)])
+@pytest.mark.parametrize("barcode,cents", [
+    (BARCODE, 3627),
+    ("83890000001234512340000000000000000000000001", 12345),
+    ("86650000000362700001234000000000000000000001", 3627),
+])
 def test_sicoob_o_z_preserves_offsets_and_reconciles_payment(barcode, cents):
     data = contents(batch(o(barcode=barcode, cents=cents), z(seq=2), total=cents))
     result = pagfor.parse_sicoob_concession_return(data, production=True)
@@ -74,6 +78,30 @@ def test_sicoob_o_preserves_multiple_w_complements_and_its_z():
     assert payment.tax_complements[0].raw_fields == w1[14:].decode()
     assert payment.tax_complements[1].occurrences == ("AJ",)
     assert payment.authentication.sequence == 4 and not payment.is_settled
+
+
+@pytest.mark.parametrize("position,field", [(92, "due_date"), (100, "payment_date")])
+def test_sicoob_o_keeps_sentinel_date_for_manual_reconciliation(position, field):
+    data = contents(batch(o((position, "01010001")), z(seq=2)))
+    payment, = pagfor.parse_sicoob_concession_return(data, production=True).batches[0].payments
+    assert getattr(payment, field) == date.min
+    assert not payment.is_settled
+
+
+@pytest.mark.parametrize("barcode", [
+    "84650000000362700000002000102000000457986596",
+    "84670000000362700060000000000000000000000000",
+    "84630000000362700000000000000000000000000000",
+    "86670000000362700001234000000000000000000000",
+    "86690000000362700000000000000000000000000001",
+    "88690000000362700000000000000000000000000000",
+])
+def test_sicoob_o_keeps_barcodes_with_incomplete_identity_for_manual_reconciliation(barcode):
+    data = contents(batch(o(barcode=barcode), z(seq=2)))
+    payment, = pagfor.parse_sicoob_concession_return(data, production=True).batches[0].payments
+    assert payment.barcode == barcode
+    assert payment.payment_amount == Decimal("36.27")
+    assert not payment.is_settled
 
 
 @pytest.mark.parametrize("identity", ["barcode", "our_number", "auth", "protocol"])
