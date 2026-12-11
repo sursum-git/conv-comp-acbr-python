@@ -1,18 +1,17 @@
 """Retorno Santander de boletos convencionais, segmentos J, J52, B e Z."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from functools import partial
 from operator import attrgetter
-from re import fullmatch
 
 from ._account_return import aligned_identifier, read_authentication, unique_account_identities
 from ._boleto_return import FIRST_DUE_FACTOR_DAY, _barcode_matches, _boleto_segment, _matches_name
 from ._cnab240_return import (
-    _check_duplicate_keys, _document, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date, _read_lots,
+    _check_duplicate_keys, _document, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date,
 )
-from .santander_account_return import SantanderReturnAuthentication, _read_santander_file
+from ._santander_financial_return import batch_controls, check_total, read_financial_return, valid_receipt
+from .santander_account_return import SantanderReturnAuthentication
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,8 +132,7 @@ def _payment(group: list[str], form: str, confirmed: bool, origin: str, generate
                and _barcode_matches(barcode, form, due, nominal, own_bank="033")
                and _parties_match(j52, supplement, origin, name)
                and (b is None or _notice_matches(b, j52.beneficiary, due, nominal))
-               and auth is not None and aligned_identifier(auth.code) and aligned_identifier(auth.protocol)
-               and z[103:230] == " " * 127 and auth.occurrences in ((), ("00",)))
+               and valid_receipt(auth, z))
     return SantanderBoletoReturnPayment(int(j[8:13]), j[14:17], barcode, name, due, nominal, discount, addition,
                                        payment_date, paid, payer, ours, currency, codes, j52, b, auth, settled)
 
@@ -146,17 +144,12 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Santander C/20 de boletos, versão 030 e contagem válida.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
-    confirmed = (confirmed and head[16] == " " and head[17:102] == origin[17:102] and head[222:230] == " " * 8
-                 and tail[8:17] == " " * 9 and tail[41:59] == "0" * 18 and _positive_digits(tail[59:65])
-                 and tail[65:230] == " " * 165 and head_codes in ((), ("00",)) and tail_codes in ((), ("00",)))
+    confirmed = confirmed and batch_controls(head, tail, origin, head_codes, tail_codes)
     items = tuple(_payment(group, form, confirmed, origin, generated) for group in
                   _physical_groups(number, rows[1:-1], ("J", "J52", "B", "Z"), identify=_boleto_segment))
     total = _read_amount(tail[23:41])
-    amounts = tuple(item.payment_amount for item in items)
-    if None in amounts or total != sum(amounts):
-        items = tuple(replace(item, is_settled=False) for item in items)
     return SantanderBoletoReturnBatch(number, form, head[18:32], head[32:52], head[52:72], tail[59:65],
-                                      head_codes, tail_codes, total, items)
+                                      head_codes, tail_codes, total, check_total(items, total))
 
 
 def _commitment(item: SantanderBoletoReturnPayment):
@@ -167,18 +160,9 @@ def _commitment(item: SantanderBoletoReturnPayment):
 
 def parse_santander_boleto_return(content: bytes, *, production: bool = False) -> SantanderBoletoReturn:
     """Lê boletos Santander 060/030. Informe produção somente para arquivo do canal de produção."""
-    rows, version, sequence, generated, codes, confirmed = _read_santander_file(content, production)
-    head = rows[0]
-    confirmed = (confirmed and codes in ((), ("00",)) and sequence > 10 and head[8:17] == " " * 9
-                 and head[52:57] == "0" + head[36:40] and fullmatch(r"[ A-Za-z0-9]", head[57]) is not None
-                 and head[70] in "0123456789" and aligned_identifier(head[72:102])
-                 and head[102:132].rstrip(" ").upper() in ("BANCO SANTANDER", "BANCO SANTANDER BRASIL S.A")
-                 and head[132:142] == " " * 10 and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", head[151:157])
-                 is not None and head[166:171] in ("01600", "06250", "00000", "     ")
-                 and head[171:191] == " " * 20 and head[211:230] == " " * 19
-                 and rows[-1][8:17] == " " * 9)
-    batches = _read_lots(rows, partial(_batch, origin=head, generated=generated), confirmed,
-                         "Esperado ao menos um lote de boletos Santander.")
+    version, sequence, generated, codes, batches = read_financial_return(
+        content, production, _batch, "Esperado ao menos um lote de boletos Santander.",
+    )
     batches = unique_account_identities(batches, normalize=lambda field: field.lstrip(" "))
     batches = _check_duplicate_keys(batches, attrgetter("barcode"))
     return SantanderBoletoReturn(version, sequence, generated, codes, _check_duplicate_keys(batches, _commitment))

@@ -58,6 +58,10 @@ from .itau_account_return import (
 )
 from .safra import SafraPagForGenerator
 from .santander import SantanderPagForGenerator
+from .santander_concession_return import (
+    SantanderConcessionReturn, SantanderConcessionReturnBatch, SantanderConcessionReturnPayment,
+    parse_santander_concession_return,
+)
 from .santander_account_return import (
     SantanderAccountReturn, SantanderAccountReturnBatch, SantanderAccountReturnPayment,
     SantanderReturnAuthentication, parse_santander_account_return,
@@ -210,6 +214,10 @@ __all__ = [
     "SantanderAccountReturnBatch",
     "SantanderAccountReturnPayment",
     "SantanderPagForGenerator",
+    "SantanderConcessionReturn",
+    "SantanderConcessionReturnBatch",
+    "SantanderConcessionReturnPayment",
+    "parse_santander_concession_return",
     "SantanderReturnAuthentication",
     "parse_santander_account_return",
     "SantanderBoletoReturn",

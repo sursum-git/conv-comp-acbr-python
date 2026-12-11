@@ -354,6 +354,10 @@ O complemento tributário B segue pendente. Para DARF de pessoa física, o ACBr 
 
 ## PagFor Santander
 
+**Retorno de arrecadação.** Use `parse_santander_concession_return(conteudo_em_bytes, production=True)` para arquivos `060` com lotes `C/22/11`. Em `resultado.batches[i].payments[j]`, consulte o código de barras, as referências da empresa e do banco, a data e o valor do pagamento, as ocorrências de O e o comprovante Z. Informe produção somente quando a origem estiver confirmada. [Manual Santander, seção 3.6](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=33)
+
+A baixa automática cobre saneamento, energia/gás e telecom no lote de movimento `030`, com valor em reais, ocorrência `00`, aviso de débito, autenticação e protocolo únicos. O lote `010` da tabela geral, os grupos sem Z, tributos, FGTS e grupos com W ficam para conferência. Os campos de identificação são preservados para que o ERP possa localizar cada lançamento. A homologação com arquivo real está pendente. [Nota G031 e critérios de conciliação](docs/pagfor-cobertura.md#retorno-de-arrecadação-no-santander)
+
 **Retorno de boletos.** Use `parse_santander_boleto_return(conteudo_em_bytes)` para ler J/J52 e os complementos B e Z dos lotes de fornecedores `030` no arquivo `060`. As formas `30` e `31` identificam boletos Santander e de outros bancos. Cada item em `resultado.batches[i].payments` expõe código de barras, vencimento, valor nominal, ajustes, data e valor do pagamento, Seu Número, Nosso Número e as partes do J52.
 
 Informe `production=True` quando a origem do arquivo estiver confirmada. Para marcar `is_settled`, o leitor exige ocorrência `00` isolada, movimento de inclusão, aviso de débito, Z com autenticação e protocolo, identificação e valores coerentes. O Z é opcional no convênio. Pagamentos sem Z ou com ajustes ficam disponíveis para conferência. A homologação com retorno real está pendente. [Critérios e fontes do retorno Santander](docs/pagfor-cobertura.md#retorno-de-boletos-no-santander)
