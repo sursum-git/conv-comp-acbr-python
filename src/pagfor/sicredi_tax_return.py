@@ -1,0 +1,166 @@
+"""Retorno Sicredi CNAB 240 de guias federais (N/Z)."""
+
+from dataclasses import dataclass, field, replace
+from datetime import date
+from decimal import Decimal
+
+from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date
+from ._collection_barcode import FIRST_BRL_DAY
+from ._tax_return import valid_numeric_registration
+from .sicredi_account_return import SicrediReturnAuthentication, _read_sicredi_return
+
+
+_NO_OCCURRENCES = " " * 10
+_CONFIRMED_OCCURRENCE = "00" + " " * 8
+
+
+@dataclass(frozen=True, slots=True)
+class SicrediTaxReturnGuide:
+    revenue_code: str
+    registration_type: str
+    registration_number: str
+    tax_code: str
+    period: str
+    principal: Decimal | None
+    reference: str | None = None
+    due_date: date | None = None
+    penalty: Decimal | None = None
+    interest: Decimal | None = None
+    other_entities: Decimal | None = None
+    monetary_update: Decimal | None = None
+    gross_revenue: Decimal | None = None
+    percentage: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SicrediTaxReturnPayment:
+    sequence: int
+    movement: str
+    payer_reference: str
+    our_number: str
+    taxpayer_name: str
+    payment_date: date | None
+    payment_amount: Decimal | None
+    guide: SicrediTaxReturnGuide
+    raw_guide: str
+    occurrences: tuple[str, ...]
+    authentication: SicrediReturnAuthentication | None
+    is_settled: bool
+    raw_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class SicrediTaxReturnBatch(AccountReturnBatch):
+    payments: tuple[SicrediTaxReturnPayment, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SicrediTaxReturn(AccountReturn):
+    batches: tuple[SicrediTaxReturnBatch, ...]
+
+
+def _guide(row: str, form: str) -> SicrediTaxReturnGuide:
+    common = (row[110:114], row[116:118], row[118:132], row[132:134])
+    if form == "17":
+        return SicrediTaxReturnGuide(
+            *common, row[134:140], _read_amount(row[140:155]),
+            other_entities=_read_amount(row[155:170]), monetary_update=_read_amount(row[170:185]),
+        )
+    if form == "18":
+        return SicrediTaxReturnGuide(
+            *common, row[134:142], _read_amount(row[164:179]), gross_revenue=_read_amount(row[142:157]),
+            percentage=_read_amount(row[157:164]), penalty=_read_amount(row[179:194]), interest=_read_amount(row[194:209]),
+        )
+    return SicrediTaxReturnGuide(
+        *common, row[134:142], _read_amount(row[159:174]), reference=row[142:159],
+        due_date=_read_date(row[204:212]), penalty=_read_amount(row[174:189]), interest=_read_amount(row[189:204]),
+    )
+
+
+def _valid_gps_competence(field: str, day: date) -> bool:
+    return (field.isascii() and field.isdigit() and 1 <= int(field[:2]) <= 13
+            and 1994 <= int(field[2:]) <= day.year)
+
+
+def _guide_matches(row: str, guide: SicrediTaxReturnGuide, form: str, day: date, amount: Decimal) -> bool:
+    if (row[114:116] != "  " or guide.tax_code != form or not _positive_digits(guide.revenue_code)
+            or guide.registration_type not in ("01", "02")
+            or not valid_numeric_registration(guide.registration_number, cpf=guide.registration_type == "02")
+            or guide.principal is None or guide.principal <= 0):
+        return False
+    if form == "17":
+        components = (guide.other_entities, guide.monetary_update)
+        controls = _valid_gps_competence(guide.period, day) and row[185:230] == " " * 45
+    elif form == "16":
+        period = _read_date(guide.period)
+        components = (guide.penalty, guide.interest)
+        controls = (guide.revenue_code != "6106" and _positive_digits(guide.reference or "")
+                    and period is not None and guide.due_date is not None and period <= day and period <= guide.due_date
+                    and row[212:230] == " " * 18)
+    else:
+        period = _read_date(guide.period)
+        components = (guide.penalty, guide.interest)
+        controls = (guide.revenue_code == "6106" and period is not None and period <= day
+                    and guide.gross_revenue is not None and guide.gross_revenue > 0
+                    and guide.percentage is not None and guide.percentage > 0 and row[209:230] == " " * 21)
+    return controls and None not in components and guide.principal + sum(components) == amount
+
+
+def _payment(group: list[str], form: str, candidate: bool, generated_on: date | None) -> SicrediTaxReturnPayment:
+    row, z = group
+    payer_reference, our_number, taxpayer_name = (row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87)))
+    payment_date, payment_amount = _read_date(row[87:95]), _read_amount(row[95:110])
+    guide, occurrences, raw_occurrences = _guide(row, form), _occurrences(row), row[230:]
+    authentication = read_authentication(z, SicrediReturnAuthentication)
+    settled = (candidate and row[14:17] == "000" and raw_occurrences == _CONFIRMED_OCCURRENCE
+               and aligned_identifier(payer_reference) and row[37:57] == " " * 20 and aligned_identifier(taxpayer_name)
+               and payment_date is not None and generated_on is not None and FIRST_BRL_DAY <= payment_date <= generated_on
+               and payment_amount is not None and payment_amount > 0
+               and _guide_matches(row, guide, form, payment_date, payment_amount)
+               and aligned_identifier(authentication.code) and aligned_identifier(authentication.protocol)
+               and authentication.occurrences in ((), ("00",)) and z[103:230] == " " * 127)
+    return SicrediTaxReturnPayment(
+        int(row[8:13]), row[14:17], payer_reference, our_number, taxpayer_name, payment_date, payment_amount,
+        guide, row[110:230], occurrences, authentication, settled, raw_occurrences=raw_occurrences,
+    )
+
+
+def _batch(number: int, rows: list[str], candidate: bool, *, identity: str,
+           generated_on: date | None) -> SicrediTaxReturnBatch:
+    head, tail = rows[0], rows[-1]
+    form = head[11:13]
+    if (len(rows) < 4 or head[7:11] != "1C22" or form not in ("16", "17", "18") or head[13:16] != "012"
+            or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
+        raise ValueError(f"Lote {number}: esperado retorno Sicredi C/22 de tributos, formas 16/17/18, versão 012.")
+    header_occurrences, trailer_occurrences = _occurrences(head), _occurrences(tail)
+    candidate = (candidate and head[16] == " " and head[17:102] == identity
+                 and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
+                 and header_occurrences in ((), ("00",)) and trailer_occurrences in ((), ("00",))
+                 and tail[8:17] == " " * 9 and tail[41:230] == "0" * 18 + " " * 171)
+    payments = tuple(_payment(group, form, candidate, generated_on)
+                     for group in _physical_groups(number, rows[1:-1], "NZ"))
+    total = _read_amount(tail[23:41])
+    amounts = [payment.payment_amount for payment in payments]
+    if None in amounts or total != sum(amounts):
+        payments = tuple(replace(payment, is_settled=False) for payment in payments)
+    return SicrediTaxReturnBatch(number, form, "012", head[18:32], head[32:36], head[52:72],
+                                 header_occurrences, trailer_occurrences, total, payments)
+
+
+def _fiscal_key(payment: SicrediTaxReturnPayment):
+    guide = payment.guide
+    return (guide.tax_code, guide.registration_type, guide.registration_number,
+            guide.revenue_code.lstrip("0"), guide.period, guide.reference)
+
+
+def parse_sicredi_tax_return(content: bytes, *, production: bool = False) -> SicrediTaxReturn:
+    """Lê N1/N2/N3 Sicredi 089/012; ``production=True`` permite baixa somente se confirmada."""
+    version, sequence, generated_on, candidate, batches = _read_sicredi_return(
+        content, production, _batch, "Esperado ao menos um lote Sicredi de tributos.",
+    )
+    if candidate:
+        batches = unique_account_identities(batches, normalize=lambda value: value.lstrip(" ") or None)
+        batches = _check_duplicate_keys(batches, lambda payment: payment.payer_reference.lstrip(" ") or None)
+        batches = _check_duplicate_keys(batches, _fiscal_key)
+    return SicrediTaxReturn(version, sequence, generated_on, batches)
