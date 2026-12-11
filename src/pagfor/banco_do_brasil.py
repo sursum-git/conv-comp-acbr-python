@@ -39,7 +39,17 @@ def _company_fields(remittance: PaymentRemittance, *, pix: bool = False) -> str:
     ))
 
 
-def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
+def _ispb_segment(payment: AccountPayment, index: int) -> str:
+    beneficiary = payment.beneficiary
+    return _record(
+        "00100013", f"{index:05d}", "B   ", _registration(beneficiary.tax_id),
+        " " * 30, "00000", " " * 50, "00000", " " * 3, " " * 2,
+        "0" * 8, "0" * 75, " " * 15, "0", "0" * 6,
+        _digits(payment.ispb, 8, "ispb", exact=True),
+    )
+
+
+def _segment(payment: AccountPayment, index: int) -> tuple[tuple[str, ...], int, str]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Favorecido obrigatório.")
@@ -50,7 +60,11 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     if destination == "001" and account.branch_account_digit is not None:
         raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
-    method, doc, ted = _transfer(payment, destination, "001")
+    method, doc, ted = _transfer(payment, destination, "001", ted_chambers=("018", "988"))
+    if payment.clearing_house_code == "988" and payment.ispb is None:
+        raise _InvalidField("ispb", "Informe o ISPB para TED pela câmara 988.")
+    if payment.clearing_house_code != "988" and payment.ispb is not None:
+        raise _InvalidField("ispb", "O ISPB só é aceito para TED pela câmara 988.")
     cents = _cents(payment.amount)
     clearing_house = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)
     line = _record(
@@ -61,7 +75,8 @@ def _segment(payment: AccountPayment, index: int) -> tuple[str, int, str]:
         " " * 20, "0" * 23, " " * 40, doc, ted,
         " " * 5, "0" * 11,
     )
-    return line, cents, method
+    records = (line, _ispb_segment(payment, index + 1)) if payment.clearing_house_code == "988" else (line,)
+    return records, cents, method
 
 
 def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
@@ -297,11 +312,11 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 detail, cents = _gare_sp_segment(payment, index, tax_code, movement)
                 details.append(detail)
             else:
-                detail, cents, method = _segment(payment, index)
+                records, cents, method = _segment(payment, len(details) + 1)
                 if batch_method and method != batch_method:
                     raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
                 batch_method = method
-                details.append(detail)
+                details.extend(records)
         except _InvalidField as error:
             error.reference = reference
             raise

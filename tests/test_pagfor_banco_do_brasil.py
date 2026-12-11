@@ -245,6 +245,52 @@ def test_external_payment_layout(remittance, method, chamber, code, purposes, te
     assert trailer[:35] == "00199999" + " " * 9 + "000001000005000000"
 
 
+def test_ted_by_ispb_emits_the_required_segment_b(remittance):
+    payment = replace(
+        remittance.payments[0], clearing_house_code="988", transfer_method="TED",
+        transfer_code="00010", ispb="12345678",
+    )
+
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, detail, identification, subtotal, trailer, terminator = result.content.decode("ascii").split("\r\n")
+    assert terminator == ""
+    assert all(len(line) == 240 for line in (header, batch, detail, identification, subtotal, trailer))
+    assert batch[:17] == "00100011C2003003 "
+    assert detail[:20] == "0010001300001A000988"
+    assert identification[:17] == "0010001300002B   "
+    assert identification[17:32] == "100001234567890"
+    assert identification[32:62] == " " * 30
+    assert identification[62:67] == "00000"
+    assert identification[226:232] == "000000"
+    assert identification[232:240] == "12345678"
+    assert subtotal[:41] == "00100015" + " " * 9 + "000004000000000000012345"
+    assert trailer[:35] == "00199999" + " " * 9 + "000001000006000000"
+
+
+@pytest.mark.parametrize("ispb", [None, "1234567", "123456789", "ABCDEFGH"])
+def test_ted_by_ispb_requires_an_exact_eight_digit_ispb(remittance, ispb):
+    payment = replace(
+        remittance.payments[0], clearing_house_code="988", transfer_method="TED",
+        transfer_code="00010", ispb=ispb,
+    )
+
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("ispb", payment.reference)
+
+
+def test_bb_rejects_an_ispb_outside_ted_chamber_988(remittance):
+    payment = replace(remittance.payments[0], ispb="12345678")
+
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("ispb", payment.reference)
+
+
 def internal_payment(payment):
     account = replace(payment.beneficiary.bank_account, bank_code="001", branch_account_digit=None)
     return replace(
