@@ -103,6 +103,21 @@ def test_caixa_o_z_needs_production_environment_in_header():
     assert not payment.is_settled
 
 
+@pytest.mark.parametrize("barcode,settled", [
+    ("89650000000362701040002000102000000457986596", False),
+    ("85650000000362701810002000102000000457986596", False),
+    ("85640000000362701820002000102000000457986596", False),
+    ("85630000000362701830002000102000000457986596", True),
+    ("84650000000362701820002000102000000457986596", True),
+])
+def test_caixa_o_z_requires_a_confirmed_collection_profile(barcode, settled):
+    payment, = pagfor.parse_caixa_concession_return(
+        content(batch(o(p18=barcode), z())), production=True,
+    ).batches[0].payments
+    assert payment.barcode == barcode and payment.authentication.protocol == PROTOCOL
+    assert payment.is_settled is settled
+
+
 @pytest.mark.parametrize("options", [
     {"bank": "BANCO DIFERENTE"}, {"density": "16000"}, {"reserved": "PIX"}, {"filler": "X"},
 ])
