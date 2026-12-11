@@ -69,6 +69,18 @@ def test_unconfirmed_details_remain_for_review(primary, details, opts):
     assert not read(content(batch(primary, details, **opts))).batches[0].payments[0].is_settled
 
 
+@pytest.mark.parametrize("ispb,reference,settled", [
+    ("00416968", "NF123", True),
+    ("00000000", "NF123", True),
+    ("60746948", "NF123", False),
+    ("00416968", "NF-123", False),
+])
+def test_internal_account_ispb_and_reference(ispb, reference, settled):
+    item, = read(content(batch(a(reference=reference), b(p233=ispb)))).batches[0].payments
+    assert item.ispb == ispb and item.payer_reference == reference
+    assert item.is_settled is settled
+
+
 def test_pix_has_ispb_in_last_eight_positions_not_occurrences():
     result = read(content(batch(a(p178="00012345678901"), b(p15="02", p33="TXID", p128="user@dominio.br",
                                                            p233="12345678"), form="45")))

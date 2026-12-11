@@ -88,7 +88,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
                and scheduled <= effective <= generated and scheduled.weekday() < 5 and effective.weekday() < 5
                and amount is not None and amount > 0 and paid == amount
                and b[14:17] == "   " and _document(b[17], b[18:32]) and b[127:232] == " " * 105
-               and b[232:240] == "00000000")
+               and b[232:240] in ("00000000", "00416968"))
     return InterAccountReturnPayment(
         int(a[8:13]), a[14:17], a[17:20], a[20:23], a[23:43], a[43:73].rstrip(" "),
         a[73:93].rstrip(" "), a[134:154].rstrip(" "), scheduled, amount, effective, paid,
