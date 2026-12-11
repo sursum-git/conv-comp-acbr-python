@@ -114,8 +114,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                                         head_codes, tail_codes, total, payments)
 
 
-def parse_santander_account_return(content: bytes, *, production: bool = False) -> SantanderAccountReturn:
-    """Lê lotes C/20 de pagamentos em conta. Use production=True para o retorno de produção confirmado."""
+def _read_santander_file(content: bytes, production: bool):
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
     rows = _read_rows(content, b"033", "Santander")
@@ -127,8 +126,14 @@ def parse_santander_account_return(content: bytes, *, production: bool = False) 
         raise ValueError("Esperado retorno Santander versão 060 e sequencial de arquivo válido.")
     generated_on, codes = _read_date(header[143:151]), _occurrences(header)
     confirmed = production and _origin(header) and set(codes) <= {"00"} and rows[-1][29:] == " " * 211
-    batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=header[17:52]), confirmed,
+    return rows, version, int(sequence), generated_on, codes, confirmed
+
+
+def parse_santander_account_return(content: bytes, *, production: bool = False) -> SantanderAccountReturn:
+    """Lê lotes C/20 de pagamentos em conta. Use production=True para o retorno de produção confirmado."""
+    rows, version, sequence, generated_on, codes, confirmed = _read_santander_file(content, production)
+    batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=rows[0][17:52]), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Santander.")
     if confirmed:
         batches = _check_bank_numbers(batches)
-    return SantanderAccountReturn(version, int(sequence), generated_on, codes, batches)
+    return SantanderAccountReturn(version, sequence, generated_on, codes, batches)

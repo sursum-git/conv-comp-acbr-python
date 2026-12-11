@@ -8,7 +8,7 @@ from re import fullmatch
 
 from ._account_return import (
     AccountReturn, AccountReturnBatch, AccountReturnPayment, ReturnAuthentication,
-    read_authentication, unique_account_identities,
+    aligned_identifier, read_authentication, unique_account_identities,
 )
 from ._cnab240_return import (
     _document, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date, _read_lots, _read_rows,
@@ -39,23 +39,18 @@ class SicoobAccountReturn(AccountReturn):
 _ORDINARY_TED = frozenset(f"{n:05d}" for n in range(1, 12))
 
 
-def _reference(field: str) -> bool:
-    return (not field.startswith(" ") and field.isascii() and field.isprintable()
-            and any(char.isalnum() and char != "0" for char in field))
-
-
 def _origin(row: str) -> bool:
-    return (_document(row[17], row[18:32]) and _reference(row[32:52])
+    return (_document(row[17], row[18:32]) and aligned_identifier(row[32:52])
             and _positive_digits(row[52:57]) and fullmatch(r"[A-Za-z0-9]", row[57]) is not None
             and _positive_digits(row[58:70]) and row[70] in "0123456789"
-            and fullmatch(r"[A-Za-z0-9]", row[71]) is not None and _reference(row[72:102]))
+            and fullmatch(r"[A-Za-z0-9]", row[71]) is not None and aligned_identifier(row[72:102]))
 
 
 def _ordinary_transfer(a: str, b: str, form: str, company_id: str, amount: Decimal) -> bool:
     if (not _document(b[17], b[18:32]) or b[14:17] != "   " or not _positive_digits(a[23:28])
             or not _positive_digits(a[29:41]) or a[41] not in "0123456789"
             or any(fullmatch(r"[A-Za-z0-9 ]", digit) is None for digit in (a[28], a[42]))
-            or not _reference(a[43:73]) or a[177:219] != " " * 42 or a[224:230] != "     0"):
+            or not aligned_identifier(a[43:73]) or a[177:219] != " " * 42 or a[224:230] != "     0"):
         return False
     # Informação 12 no B convencional (G101): vencimento, nominal e quatro ajustes.
     if ((b[127:135] != "00000000" and _read_date(b[127:135]) is None)
@@ -83,8 +78,8 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
     settled = (production and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
-               and _reference(payer) and _reference(ours) and _ordinary_transfer(a, b, form, company_id, amount)
-               and (z is None or (_reference(auth.code) and _reference(auth.protocol)
+               and aligned_identifier(payer) and aligned_identifier(ours) and _ordinary_transfer(a, b, form, company_id, amount)
+               and (z is None or (aligned_identifier(auth.code) and aligned_identifier(auth.protocol)
                                   and auth.occurrences in ((), ("00",)) and z[103:230] == " " * 127)))
     return SicoobAccountReturnPayment(
         int(a[8:13]), a[14], a[15:17], a[17:20], a[20:23], a[23:43], a[43:73].rstrip(" "), payer, ours,

@@ -354,6 +354,10 @@ O complemento tributário B segue pendente. Para DARF de pessoa física, o ACBr 
 
 ## PagFor Santander
 
+**Retorno de boletos.** Use `parse_santander_boleto_return(conteudo_em_bytes)` para ler J/J52 e os complementos B e Z dos lotes de fornecedores `030` no arquivo `060`. As formas `30` e `31` identificam boletos Santander e de outros bancos. Cada item em `resultado.batches[i].payments` expõe código de barras, vencimento, valor nominal, ajustes, data e valor do pagamento, Seu Número, Nosso Número e as partes do J52.
+
+Informe `production=True` quando a origem do arquivo estiver confirmada. Para marcar `is_settled`, o leitor exige ocorrência `00` isolada, movimento de inclusão, aviso de débito, Z com autenticação e protocolo, identificação e valores coerentes. O Z é opcional no convênio. Pagamentos sem Z ou com ajustes ficam disponíveis para conferência. A homologação com retorno real está pendente. [Critérios e fontes do retorno Santander](docs/pagfor-cobertura.md#retorno-de-boletos-no-santander)
+
 **Bloquear ou desbloquear um pagamento agendado.** Passe o `AccountPayment` da remessa original e o Nosso Número recebido do Santander para `SantanderScheduleInstruction`. Use `action="block"` para bloquear um pagamento liberado (510) ou `action="unblock"` para liberar um pagamento bloqueado (511). Envie um lote exclusivo de instruções da mesma modalidade. O banco informa o resultado no retorno.
 
 ```python
