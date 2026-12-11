@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- `None` em `pix_key` significa iniciação `05` somente para Bradesco.
+- No adaptador Bradesco, `pix_key=None` seleciona a iniciação `05`. Esta tarefa altera somente o adaptador Bradesco.
 - Preserve os bytes dos modos de chave já suportados e a rejeição de CPF/CNPJ.
 - ISPB deve ter exatamente oito dígitos, aceitando `00000000`.
 - Cada registro deve permanecer ASCII de 240 posições com CRLF.
