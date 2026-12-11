@@ -1,13 +1,17 @@
 """Retorno Multipag Bradesco 089 dos lotes de fornecedores em conta 045."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
+from typing import TypeVar
 
 from ._cnab240_return import (
     _check_bank_numbers, _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows,
 )
+
+_ReturnBatch = TypeVar("_ReturnBatch")
 
 # Tabela de ocorrências Multipag, pp. 5–7. O depósito judicial (00100) exige conciliação própria.
 _TED_PURPOSES_FOR_SETTLEMENT = frozenset("""
@@ -142,6 +146,16 @@ def _destination(row: str, b: str | None, header: str) -> bool:
     return (purpose != "00110" or same_owner) and (form == "03" or (form == "43") == same_owner)
 
 
+def _read_debit_list(row: str) -> BradescoReturnDebitList:
+    return BradescoReturnDebitList(row[17:26], row[26:32], row[92:95], row[95:110], row[110:112],
+                                   _read_date(row[127:135]), _occurrences(row), row[14:])
+
+
+def _read_authentication(row: str) -> BradescoReturnAuthentication:
+    return BradescoReturnAuthentication(int(row[8:13]), row[14:78].rstrip(" "), row[78:103].rstrip(" "),
+                                        row[103:106], _occurrences(row))
+
+
 def _payment(rows: list[str], header: str, production: bool, generated_on: date | None) -> BradescoAccountReturnPayment:
     row = rows[0]
     details = {detail[13]: detail for detail in rows[1:]}
@@ -150,13 +164,8 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
         *(_read_amount(c[pos:pos + 15]) for pos in (17, 32, 47, 62, 77)), c[92:112],
         _read_amount(c[112:127]), c[127:147], c[14:],
     )
-    debit = None if five is None else BradescoReturnDebitList(
-        five[17:26], five[26:32], five[92:95], five[95:110], five[110:112], _read_date(five[127:135]),
-        _occurrences(five), five[14:],
-    )
-    auth = None if z is None else BradescoReturnAuthentication(
-        int(z[8:13]), z[14:78].rstrip(" "), z[78:103].rstrip(" "), z[103:106], _occurrences(z),
-    )
+    debit = _read_debit_list(five) if five is not None else None
+    auth = _read_authentication(z) if z is not None else None
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     codes = _occurrences(row)
@@ -175,7 +184,7 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
     )
 
 
-def _batch(number: int, rows: list[str], production: bool, *, file_identity: str, generated_on: date | None):
+def _batch(number: int, rows: list[str], production: bool, *, file_header: str, generated_on: date | None):
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     if (len(rows) < 3 or header[7:11] != "1C20" or header[13:16] != "045"
@@ -183,7 +192,7 @@ def _batch(number: int, rows: list[str], production: bool, *, file_identity: str
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Multipag C/20 em conta, versão 045.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
-    production = (production and header[17:72] == file_identity and header[16] == " "
+    production = (production and header[17:72] == file_header[17:72] and header[16] == " "
                   and header[222:230] == "01" + " " * 6 and set(head_codes + tail_codes) <= {"00"}
                   and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and _digits(trailer[59:65])
                   and trailer[65:230] == " " * 165)
@@ -197,8 +206,9 @@ def _batch(number: int, rows: list[str], production: bool, *, file_identity: str
                                       head_codes, tail_codes, total, payments)
 
 
-def parse_bradesco_account_return(content: bytes, *, production: bool = False) -> BradescoAccountReturn:
-    """Lê o retorno Multipag em bytes. Identifique o canal de produção para permitir baixa."""
+def _read_multipag_return(
+    content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str,
+) -> tuple[str, int, date | None, str, bool, tuple[_ReturnBatch, ...]]:
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
     rows = _read_rows(content, b"237", "Bradesco")
@@ -213,12 +223,19 @@ def parse_bradesco_account_return(content: bytes, *, production: bool = False) -
                  and _account(header[52:72]) and marker == "   " and header[8:17] == " " * 9
                  and header[132:142] == " " * 10 and header[211:240] == " " * 29
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
-    batches = _read_lots(rows, partial(_batch, file_identity=header[17:72], generated_on=generated_on), confirmed,
-                         "Esperado ao menos um lote de pagamentos em conta Bradesco.")
+    batches = _read_lots(rows, partial(read_batch, file_header=header, generated_on=generated_on), confirmed, empty_message)
+    return version, int(sequence), generated_on, marker, confirmed, batches
+
+
+def parse_bradesco_account_return(content: bytes, *, production: bool = False) -> BradescoAccountReturn:
+    """Lê o retorno Multipag em bytes. Identifique o canal de produção para permitir baixa."""
+    version, sequence, generated_on, marker, confirmed, batches = _read_multipag_return(
+        content, production, _batch, "Esperado ao menos um lote de pagamentos em conta Bradesco.",
+    )
     if confirmed:
         batches = _check_bank_numbers(batches)
         # G021 separa os arquivos Pix; perfil misto exige conferência de todos os lotes.
         if any(batch.form == "45" for batch in batches):
             batches = tuple(replace(batch, payments=tuple(replace(p, is_settled=False) for p in batch.payments))
                             for batch in batches)
-    return BradescoAccountReturn(version, int(sequence), generated_on, marker, batches)
+    return BradescoAccountReturn(version, sequence, generated_on, marker, batches)
