@@ -12,7 +12,7 @@
 
 ## File Structure
 
-- `src/pagfor/models.py`: torna a chave Pix opcional na anotação pública.
+- `src/pagfor/models.py`: admite o valor `None` para o argumento obrigatório `pix_key`.
 - `src/pagfor/_pix.py`: valida/formata o bloco reutilizável de 24 posições.
 - `src/pagfor/sicredi.py`: seleciona a iniciação `05` e grava B próprio sem mudar 01–04.
 - `tests/test_pagfor_sicredi.py`: fixa layout, compatibilidade, totais e erros atômicos.
@@ -20,8 +20,8 @@
 
 ## Global Constraints
 
-- `pix_key=None` vale como tipo `05` somente para Sicredi; em outros adaptadores continua inválido.
-- Tipo `05` exige `Beneficiary`, conta válida, `account_type` em `01`, `02`, `03` e ISPB de oito dígitos diferente de `00000000`.
+- O construtor exige `pix_key`. O chamador passa `pix_key=None` explicitamente para selecionar o tipo `05` no Sicredi.
+- Tipo `05` exige `Beneficiary`, conta válida, `account_type` em `01`, `02`, `03` e ISPB de oito dígitos, inclusive `00000000` para o Banco do Brasil.
 - O B tipo `05` usa `B05 `, inscrição em 18–32, TXID em 33–62, brancos em 63–67, bloco de 24 em 68–91 e brancos em 92–240.
 - `account_digit=" "` continua sendo normalizado para `0` no A, como no Pix Sicredi atual.
 - `message` não é aceito no tipo `05`; `pix_txid` é opcional e limitado às 30 posições existentes.
@@ -30,8 +30,8 @@
 
 ## Review Focus
 
-- Chave vazia continua falhando em `pix_key`, enquanto somente `None` ativa tipo `05`; testar na Task 1.
-- ISPB com zero à esquerda serializa; todo-zero, tamanho errado e texto falham em `ispb`; testar na Task 1.
+- Uma chave vazia não seleciona o tipo `05`, inclusive quando há ISPB. Testar o seletor na Task 1.
+- O escritor preserva os zeros à esquerda do ISPB, inclusive os oito zeros do Banco do Brasil. Ausência, tamanho errado e texto falham em `ispb`. Testar na Task 1.
 - `IdentifiedParty`, conta ausente, DV vazio, `account_type` inválido e mensagem não vazia devem dar diagnóstico atômico. DV com um espaço vira `0` no A. Testar na Task 1.
 - CPF e CNPJ usam indicador/inscrição em 18–32, mas somente 14 dígitos em 68–81; testar na Task 1.
 - Lote misto de chave estática e tipo 05 mantém seis detalhes, trailers e soma; testar na Task 1.
@@ -65,7 +65,7 @@ O RED executado cobriu todo o arquivo de testes Sicredi, sem o filtro `-k bankin
 
 - [x] **Step 3: Implementar anotação e bloco de dados bancários**
 
-Em `models.py`, altere apenas a anotação de `pix_key` para `str | None`. Em `_pix.py`, implemente `_pix_banking_data` com `_registration` e `_digits`: aceite somente `01`/`02`/`03`, exija ISPB exato de oito dígitos e rejeite `00000000`; retorne inscrição e `inscrição[1:] + ISPB + tipo`. Não altere `_transfer_b_fields`.
+Em `models.py`, altere apenas a anotação de `pix_key` para `str | None`. Em `_pix.py`, implemente `_pix_banking_data` com `_registration` e `_digits`: aceite somente `01`/`02`/`03`, exija ISPB de exatamente oito dígitos, inclusive `00000000`, e retorne inscrição e `inscrição[1:] + ISPB + tipo`. Não altere `_transfer_b_fields`.
 
 - [x] **Step 4: Implementar ramo Sicredi tipo 05**
 
@@ -73,7 +73,7 @@ Em `_SicrediBatch._pix_segments`, preserve literalmente o caminho para `pix_key`
 
 - [x] **Step 5: Cobrir erro atômico, lote misto e limites**
 
-Adicione casos com ISPB zero à esquerda, ausente/inválido/todo-zero, tipo de conta inválido, favorecido sem `Beneficiary`, mensagem, conta inválida e DV vazio. Confira `account_digit=" "` gravado como `0`. Ponha cada erro após um Pix válido e confirme conteúdo ausente e referência correta. Adicione lote misto de chave estática e tipo 05 e confira sequenciais, trailers e totalização única.
+Verifique os zeros à esquerda e os oito zeros do Banco do Brasil nas posições 82–89 de B. Adicione casos de ISPB ausente ou malformado, tipo de conta inválido, favorecido sem `Beneficiary`, mensagem, conta inválida e DV vazio. Confira `account_digit=" "` gravado como `0`. Ponha cada erro após um Pix válido e confirme conteúdo ausente e referência correta. Adicione lote misto de chave estática e tipo 05 e confira sequenciais, trailers e totalização única.
 
 - [x] **Step 6: Executar GREEN e regressão Sicredi**
 
@@ -112,7 +112,7 @@ No trecho Sicredi do README e na matriz, registre tipo `05` por dados bancários
 
 Marque etapas concluídas somente após execução e registre hashes, RED/GREEN, revisões e a decisão manual sobre ACBr, sem declarar homologação.
 
-O guia vigente do Sicredi define o bloco em 68–91 e orienta a implementação. O fórum ACBr registra a correção. O escritor fixado na revisão `2784a56` diverge. A homologação aguarda uma remessa aceita pelo convênio.
+Na revisão `2784a56` do ACBr, `PixMensagem` ocupa 68–91 logo após um TXID de 35 posições. O Python monta e valida ali o CPF/CNPJ, o ISPB e o tipo de conta exigidos pelo guia. A homologação aguarda uma remessa aceita pelo convênio e a confirmação das versões de arquivo e lote (`082/042` geradas, `089/045` no perfil do guia).
 
 - [x] **Step 3: Verificar documentação e commit**
 
@@ -128,6 +128,6 @@ git commit -m "docs: documenta Pix Sicredi por dados bancários"
 ## Self-review
 
 - A Task 1 cobre entrada, A/B, compatibilidade, totalização e falhas atômicas.
-- A Task 2 altera somente rastreabilidade e contrato público.
+- A Task 2 documenta o contrato público criado pela Task 1 e registra sua rastreabilidade.
 - Cada item de Review Focus recebe teste na Task 1.
 - Nenhum outro banco passa a aceitar `pix_key=None` por esta mudança.

@@ -21,29 +21,27 @@ remessas Pix por chave existentes.
 
 ## Abordagens consideradas
 
-1. **Usar `pix_key=None` e o leiaute atual do Sicredi — escolhida.** O campo
-   já é opcional em tempo de execução, a ausência de chave distingue a
-   iniciação `05` sem introduzir outro modelo e o manual define todos os
-   campos necessários.
+1. **Usar `pix_key=None` e o leiaute atual do Sicredi — escolhida.** O construtor
+   exige `pix_key`. O chamador passa `None` explicitamente para selecionar
+   a iniciação `05` com os campos definidos pelo manual.
 2. **Criar uma nova classe ou uma flag de modalidade.** Seria mais explícito,
    mas duplicaria os mesmos dados de `PixTransferPayment`, `Beneficiary` e
    `BankAccount`, além de aumentar a API pública sem necessidade.
-3. **Imitar o escritor ACBr sem ajuste.** O fonte fixado do ACBr usa
-   `PixTXID`, `PixMensagem` e `PixChave` em larguras que não colocam o bloco
-   obrigatório em 68–91. O manual vigente e uma correção registrada no fórum
-   ACBr indicam as posições corretas; a implementação deve priorizar o
-   leiaute bancário e documentar a divergência.
+3. **Imitar o escritor ACBr sem ajuste.** Na revisão `2784a56`,
+   `PixTXID` ocupa 35 posições e `PixMensagem` ocupa as 24 seguintes, em
+   68–91. O escritor Python monta e valida ali o CPF/CNPJ, o ISPB e o tipo
+   da conta conforme o manual.
 
 ## Contrato e validações
 
 - A anotação pública de `PixTransferPayment.pix_key` passa a admitir `None`.
   Para os demais bancos, `None` continua inválido pelos seus fluxos atuais.
-- No Sicredi, somente `pix_key is None` seleciona tipo `05`; string vazia e
-  chaves inválidas continuam retornando diagnóstico de `pix_key`.
+- No Sicredi, passe `pix_key=None` explicitamente para selecionar o tipo `05`.
+  Uma string vazia não seleciona esse tipo, inclusive quando há ISPB.
 - A iniciação `05` exige `Beneficiary`, não `IdentifiedParty`; exige conta,
   campos bancários válidos, `account_type` exatamente `01`, `02` ou `03`, e
-  `ispb` numérico de exatamente oito posições, diferente de `00000000`. Os
-  demais dados da conta usam as validações CNAB já existentes. Para manter a
+  `ispb` numérico de exatamente oito posições, inclusive `00000000` para o
+  Banco do Brasil. Os demais dados da conta usam as validações CNAB já existentes. Para manter a
   compatibilidade do Pix Sicredi, `account_digit=" "` é normalizado para `0`
   antes de montar A; o usuário continua responsável por informar o DV real.
 - `pix_txid` continua opcional e ocupa 33–62; texto em `message` é rejeitado
@@ -101,6 +99,6 @@ passaram com `-W error -p no:cacheprovider`. A comparação de 10 remessas
 por chave com a base `e5d05a4` confirmou igualdade byte a byte.
 
 A revisão independente aprovou o núcleo sem achados críticos ou importantes.
-O B segue as posições 68–91 do manual vigente. O fórum ACBr registra a
-correção, e o escritor fixado em `2784a56` mantém larguras divergentes.
-A homologação segue pendente até a aceitação de uma remessa pelo convênio.
+O B monta e valida em 68–91 o bloco bancário definido pelo manual. A
+homologação aguarda uma remessa aceita pelo convênio e a confirmação das
+versões de arquivo e lote (`082/042` geradas, `089/045` no perfil do guia).

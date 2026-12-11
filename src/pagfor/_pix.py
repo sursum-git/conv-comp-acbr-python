@@ -37,8 +37,6 @@ def _pix_banking_data(tax_id: str, ispb: str | None, account_type: str | None) -
     if account_type not in ("01", "02", "03"):
         raise _InvalidField("account_type", "Informe o tipo de conta 01, 02 ou 03.")
     participant = _digits(ispb, 8, "ispb", exact=True)
-    if participant == "00000000":
-        raise _InvalidField("ispb", "Informe o ISPB do favorecido diferente de 00000000.")
     return registration, registration[1:] + participant + account_type
 
 

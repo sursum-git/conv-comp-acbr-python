@@ -134,6 +134,20 @@ def test_pix_banking_data_sicredi_layout(
     assert trailer[17:29] == "000001000006"
 
 
+def test_pix_banking_data_sicredi_preserves_banco_do_brasil_ispb(remittance, pix_banking_transfer):
+    payee = pix_banking_transfer.beneficiary
+    account = replace(payee.bank_account, bank_code="001")
+    payment = replace(pix_banking_transfer, beneficiary=replace(payee, bank_account=account), ispb="00000000")
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, _, a, b, _, _ = result.content.decode("ascii").splitlines()
+    assert len(a) == len(b) == 240
+    assert a[13:23] == "A000009001"
+    assert b[13:16] == "B05"
+    assert b[81:89] == "00000000"
+
+
 def test_pix_banking_data_sicredi_can_share_batch_with_keys(remittance, pix_banking_transfer):
     first = pix_transfer("+5511991234567")
     middle = replace(pix_banking_transfer, amount=Decimal("0.07"))
@@ -162,7 +176,6 @@ def test_pix_banking_data_sicredi_can_share_batch_with_keys(remittance, pix_bank
     ({"ispb": "ABCDEFGH"}, {}, "ispb"),
     ({"ispb": "1234567"}, {}, "ispb"),
     ({"ispb": "012345678"}, {}, "ispb"),
-    ({"ispb": "00000000"}, {}, "ispb"),
     ({"message": "Motivo"}, {}, "message"),
     ({"pix_txid": "X" * 31}, {}, "pix_txid"),
     ({"pix_key": "", "ispb": None}, {}, "pix_key"),
