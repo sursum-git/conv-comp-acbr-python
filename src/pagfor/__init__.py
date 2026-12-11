@@ -96,6 +96,10 @@ from .sicoob_concession_return import (
     SicoobConcessionReturnPayment, parse_sicoob_concession_return,
 )
 from .sicredi import SicrediPagForGenerator
+from .sicredi_boleto_return import (
+    SicrediBoletoReturn, SicrediBoletoReturnBatch, SicrediBoletoReturnJ52, SicrediBoletoReturnParty,
+    SicrediBoletoReturnPayment, parse_sicredi_boleto_return,
+)
 from .sicredi_account_return import (
     SicrediAccountReturn, SicrediAccountReturnBatch, SicrediAccountReturnPayment,
     SicrediReturnAuthentication, parse_sicredi_account_return,
@@ -276,6 +280,12 @@ __all__ = [
     "SicoobReturnAuthentication",
     "parse_sicoob_account_return",
     "SicrediPagForGenerator",
+    "SicrediBoletoReturn",
+    "SicrediBoletoReturnBatch",
+    "SicrediBoletoReturnJ52",
+    "SicrediBoletoReturnParty",
+    "SicrediBoletoReturnPayment",
+    "parse_sicredi_boleto_return",
     "SicrediAccountReturn",
     "SicrediAccountReturnBatch",
     "SicrediAccountReturnPayment",

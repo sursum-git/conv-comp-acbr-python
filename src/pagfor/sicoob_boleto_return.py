@@ -2,30 +2,19 @@
 
 from dataclasses import dataclass, replace
 from datetime import date
-from decimal import Decimal
 from operator import attrgetter
 
 from ._account_return import (
     AccountReturn, AccountReturnBatch, aligned_identifier, identifiable_text, read_authentication, unique_account_identities,
 )
-from ._boleto_return import BoletoFields, _boleto_segment, _matches_name
-from ._cnab240_return import _check_duplicate_keys, _document, _occurrences, _physical_groups, _positive_digits, _read_amount
+from ._boleto_return import BoletoFields, BoletoReturnParty, BoletoReturnPaymentFields, _boleto_segment, _matches_name
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
 
 
 @dataclass(frozen=True, slots=True)
-class SicoobBoletoReturnParty:
-    registration_type: str
-    registration_number: str
-    name: str
-
-    @classmethod
-    def _read(cls, field: str):
-        return cls(field[0], field[1:16], field[16:].rstrip(" "))
-
-    def _identified(self) -> bool:
-        return (self.registration_number.startswith("0") and _document(self.registration_type, self.registration_number[1:])
-                and identifiable_text(self.name))
+class SicoobBoletoReturnParty(BoletoReturnParty):
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,21 +41,7 @@ class SicoobBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
-class SicoobBoletoReturnPayment:
-    sequence: int
-    movement: str
-    barcode: str
-    beneficiary_name: str
-    due_date: date | None
-    title_amount: Decimal | None
-    discount: Decimal | None
-    addition: Decimal | None
-    payment_date: date | None
-    payment_amount: Decimal | None
-    payer_reference: str
-    our_number: str
-    currency_code: str
-    occurrences: tuple[str, ...]
+class SicoobBoletoReturnPayment(BoletoReturnPaymentFields):
     j52: SicoobBoletoReturnJ52 | None
     raw_j52: str | None
     raw_j53: str | None

@@ -464,6 +464,10 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 
 ## PagFor Sicredi
 
+**Retorno de boletos.** Use `parse_sicredi_boleto_return(conteudo_em_bytes, production=True)` para arquivos de produção `089`, lote `040`, formas `30` e `31`. O Sicredi usa serviço `03` na remessa e `01` no retorno. Cada item de `resultado.batches[i].payments` reúne código de barras, Seu Número, datas, valores, partes do J52, autenticação e protocolo do Z.
+
+A baixa automática exige confirmação `00`, identificação única e valores conciliados. Agendamentos `BD`, cancelamentos `BF`, títulos com ajustes e lançamentos sem comprovante ficam para conferência. O leitor também preserva o Nosso Número quando vier preenchido. A homologação bancária está pendente. [Guia Sicredi, seções 4.4, 5.6–5.7 e 5.14](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Critérios de baixa](docs/pagfor-cobertura.md#retorno-de-boletos-no-sicredi)
+
 **Cancelar um agendamento.** Passe os bytes da remessa de inclusão aceita pelo Sicredi a `SicrediPagForGenerator().generate_cancellation(original_content, payer_references=("NF-005",), last_file_sequence=80, generated_at=datetime(2026, 12, 11, 16, 30))`. Nesse exemplo, o NSA da exclusão será 81. A seleção usa o Seu Número exatamente como consta no arquivo original. A biblioteca aceita um lote convencional de crédito em conta ou TED (`089/045`), ou de boletos Sicredi ou de outros bancos (`089/040`). Confira o retorno `BF` para saber se o banco efetuou a exclusão. [Guia vigente, seção 6](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
 O Nosso Número deve estar em branco nesses arquivos de remessa. Os convênios que exigem o número atribuído pelo banco para cancelar e as inclusões legadas `082/042` do gerador ACBr/Python requerem conferência com o Sicredi. A homologação do procedimento com a cooperativa está pendente. [Perfis e referências da manutenção](docs/pagfor-cobertura.md#cancelamento-de-pagamentos-em-conta-e-boletos-no-sicredi)

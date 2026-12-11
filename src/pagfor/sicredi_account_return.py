@@ -1,5 +1,6 @@
 """Leitura de retornos Sicredi de fornecedores em conta (A, B e Z)."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -107,7 +108,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
         raise ValueError(f"Lote {number}: esperado retorno Sicredi C/20 nas formas 01 ou 41, versão 045.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
-    production = (production and _origin(header) and header[17:72] == identity and header[16] == " "
+    production = (production and _origin(header) and header[17:72] == identity[:55] and header[16] == " "
                   and header[222:230] == " " * 8 and set(head_codes + tail_codes) <= {"00"}
                   and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and trailer[59:230] == " " * 171)
     payments = tuple(_payment(group, form, production, generated_on)
@@ -119,8 +120,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                                      head_codes, tail_codes, total, payments)
 
 
-def parse_sicredi_account_return(content: bytes, *, production: bool = False) -> SicrediAccountReturn:
-    """Lê retornos Sicredi 089/045 de crédito em conta e TED. Informe o ambiente de origem para habilitar a baixa."""
+def _read_sicredi_return(content: bytes, production: bool, read_batch: Callable, empty_message: str):
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
     rows = _read_rows(content, b"748", "Sicredi")
@@ -136,8 +136,16 @@ def parse_sicredi_account_return(content: bytes, *, production: bool = False) ->
                  and header[166:171].isascii() and header[166:171].isdigit()
                  and header[171:191] == " " * 20 and header[211:] == " " * 29
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
-    batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=header[17:72]), confirmed,
-                         "Esperado ao menos um lote de pagamentos em conta Sicredi.")
+    batches = _read_lots(rows, partial(read_batch, generated_on=generated_on, identity=header[17:102]), confirmed,
+                         empty_message)
+    return version, int(sequence), generated_on, confirmed, batches
+
+
+def parse_sicredi_account_return(content: bytes, *, production: bool = False) -> SicrediAccountReturn:
+    """Lê retornos Sicredi 089/045 de crédito em conta e TED. Informe o ambiente de origem para habilitar a baixa."""
+    version, sequence, generated_on, confirmed, batches = _read_sicredi_return(
+        content, production, _parse_batch, "Esperado ao menos um lote de pagamentos em conta Sicredi.",
+    )
     if confirmed:
         batches = unique_account_identities(batches)
-    return SicrediAccountReturn(version, int(sequence), generated_on, batches)
+    return SicrediAccountReturn(version, sequence, generated_on, batches)

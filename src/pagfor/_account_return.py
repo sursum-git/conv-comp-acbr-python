@@ -71,7 +71,7 @@ def aligned_identifier(field: str) -> bool:
     return field.isascii() and identifiable_text(field)
 
 
-def unique_account_identities(batches, *, normalize: Callable[[str], str] = str):
+def unique_account_identities(batches, *, normalize: Callable[[str], str | None] = str):
     """Compara identidades segundo o perfil bancário, preservando os valores do retorno."""
     batches = _check_duplicate_keys(batches, lambda p: normalize(p.our_number))
     batches = _check_duplicate_keys(batches, lambda p: normalize(p.authentication.code) if p.authentication else None)
