@@ -7,7 +7,7 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
-from ._pix import _INTERNATIONAL_STATIC_KEY, _transfer_b_fields
+from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_registration, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
@@ -47,14 +47,12 @@ def _pix_b(payment: PixTransferPayment, account: BankAccount, sequence: int) -> 
     _digits(account.account_digit, 1, "account_digit", exact=True)
     if account.account_type not in ("01", "02", "03"):
         raise _InvalidField("account_type", "Informe conta corrente (01), de pagamento (02) ou poupança (03).")
-    registration = _registration(payment.beneficiary.tax_id)
+    registration = _pix_registration(payment.beneficiary.tax_id)
     if not registration[1:].strip("0"):
         raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")
-    if payment.pix_key == payment.beneficiary.tax_id:
-        raise _InvalidField("pix_key", "A iniciação por CPF/CNPJ no Sicoob aguarda confirmação do leiaute.")
     if payment.message != "":
         raise _InvalidField("message", "O Sicoob reserva a área de mensagem em branco no Pix.")
-    fields = _transfer_b_fields(payment, registration, static_keys=_INTERNATIONAL_STATIC_KEY,
+    fields = _transfer_b_fields(payment, registration, static_keys=_STATIC_KEY_WITH_ALPHANUMERIC_CNPJ,
                                 reserved_width=35, message_width=60, key_width=99, allow_txid=True)
     return _record(_BANK, "00013", f"{sequence:05d}", fields, "000000", " " * 8)
 

@@ -21,6 +21,7 @@ _SISPAG_STATIC_KEY = re.compile(
 )
 _INTERNATIONAL_STATIC_KEY = re.compile(r"\+[1-9][0-9]{1,14}|" + _SISPAG_STATIC_KEY.pattern)
 _CNPJ = re.compile(r"[A-Z0-9]{12}[0-9]{2}")
+_STATIC_KEY_WITH_ALPHANUMERIC_CNPJ = re.compile(_INTERNATIONAL_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
 _URL_SEGMENT = r"(?:[a-zA-Z0-9._~!$&'()*+,;=:@-]|%[a-fA-F0-9]{2})+"
 _DYNAMIC_LOCATION = re.compile(rf"(?:{_DNS_LABEL}\.)+{_DNS_TLD}(?:/{_URL_SEGMENT})+")
 

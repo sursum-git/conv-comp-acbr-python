@@ -71,7 +71,7 @@ def test_sicoob_pix_rejects_incomplete_destination(remittance, pix, field, value
 
 @pytest.mark.parametrize("field,value,expected", [
     ("beneficiary", IdentifiedParty("José", "01234567890"), "bank_account"),
-    ("pix_key", "01234567890", "pix_key"), ("pix_key", "12345678000195", "pix_key"),
+    ("pix_key", "11234567890", "pix_key"), ("pix_key", "12345678000195", "pix_key"),
     ("pix_key", "chave@example", "pix_key"), ("pix_key", "5585991234567", "pix_key"),
     ("message", "mensagem", "message"), ("ispb", "00000000", "ispb"), ("pix_txid", "x" * 36, "pix_txid"),
 ])
@@ -84,6 +84,35 @@ def test_sicoob_pix_rejects_unsupported_fields(remittance, pix, field, value, ex
 def test_sicoob_pix_requires_document_for_every_key(remittance, pix, tax_id):
     result = generate(replace(remittance, payments=(replace(pix, beneficiary=replace(pix.beneficiary, tax_id=tax_id)),)))
     assert result.content is None and result.errors[0].field == "tax_id"
+
+
+@pytest.mark.parametrize("document,kind", [
+    ("01234567890", "1"), ("01234567000195", "2"), ("AB12CD34000195", "2"),
+])
+def test_sicoob_pix_document_appears_as_registration_and_key(remittance, pix, document, kind):
+    receiver = replace(pix.beneficiary, tax_id=document)
+    payment = replace(pix, beneficiary=receiver, pix_key=document)
+    other = replace(pix, beneficiary=receiver, pix_key="Teste@Exemplo.com")
+    result = generate(replace(remittance, payments=(payment, other)))
+    assert not result.errors
+    header, batch, a, b, second_a, second_b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert header[163:166] == "087" and batch[9:16] == "2045045"
+    assert a[17:43] == second_a[17:43] == "00900101234 0000000034568 "
+    assert a[215:217] == second_a[215:217] == "01"
+    assert b[:32] == "7560001300002B03 " + kind + document.zfill(14)
+    assert b[32:127] == " " * 95 and b[127:226] == document.ljust(99)
+    assert b[226:] == "000000" + " " * 8
+    assert second_b[:32] == "7560001300004B02 " + kind + document.zfill(14)
+    assert second_b[127:226] == "teste@exemplo.com".ljust(99)
+    assert subtotal[17:41] == "000006" + f"{2460:018d}" and trailer[17:29] == "000001000008"
+
+
+def test_sicoob_pix_mismatched_document_does_not_return_partial_file(remittance, pix):
+    receiver = replace(pix.beneficiary, tax_id="AB12CD34000195")
+    wrong = replace(pix, beneficiary=receiver, pix_key="AB12CD34000196", reference="Outra")
+    result = generate(replace(remittance, payments=(pix, wrong)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("pix_key", "Outra")
 
 
 def test_sicoob_pix_requires_own_batch(remittance, pix, boleto, concession):

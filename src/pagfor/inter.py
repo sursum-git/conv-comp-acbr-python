@@ -7,11 +7,8 @@ from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _finish_trans
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_supplier import _SupplierBatch
 from .diagnostics import GenerationResult
-from ._pix import _CNPJ, _INTERNATIONAL_STATIC_KEY, _pix_registration, _transfer_b_fields
+from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_registration, _transfer_b_fields
 from .models import BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance, PixTransferPayment
-
-
-_TRANSFER_KEYS = re.compile(_INTERNATIONAL_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
 
 
 class _InterPixBatch(_SupplierBatch):
@@ -57,7 +54,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str
         reference, _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
         " " * 20, "0" * 23, registration[1:], "0" * 10, " " * 39,
     )
-    fields = _transfer_b_fields(payment, registration, static_keys=_TRANSFER_KEYS, reserved_width=35,
+    fields = _transfer_b_fields(payment, registration, static_keys=_STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, reserved_width=35,
                                 message_width=60, key_width=99, allow_txid=True, allow_ispb=True,
                                 document_in_registration_only=True, registration_number_only_for_document_key=True)
     ispb = "0" * 8 if payment.ispb is None else _digits(payment.ispb, 8, "ispb", exact=True)
