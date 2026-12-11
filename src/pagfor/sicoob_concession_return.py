@@ -12,7 +12,7 @@ from ._account_return import (
     unique_account_identities,
 )
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount, _read_date
-from ._collection_barcode import _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
+from ._collection_barcode import FIRST_BRL_DAY, _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
 
 
@@ -65,8 +65,8 @@ def _payment(group: list[str], production: bool, generated_on: date | None) -> S
     settled = (production and row[14:17] == "000" and codes == ("00",) and not tax
                and aligned_identifier(payer) and aligned_identifier(ours) and row[162:230] == " " * 68
                and bool(name) and not name.startswith(" ") and name.isprintable()
-               and due is not None and due != date.min and day is not None and generated_on is not None
-               and date.min < day <= generated_on
+               and due is not None and due >= FIRST_BRL_DAY and day is not None and generated_on is not None
+               and FIRST_BRL_DAY <= day <= generated_on
                and amount is not None and amount > 0 and _ordinary_collection_profile(barcode)
                and _has_collection_identity(barcode) and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0)
                and z is not None and auth is not None and aligned_identifier(auth.code) and aligned_identifier(auth.protocol)

@@ -81,11 +81,24 @@ def test_sicoob_o_preserves_multiple_w_complements_and_its_z():
 
 
 @pytest.mark.parametrize("position,field", [(92, "due_date"), (100, "payment_date")])
-def test_sicoob_o_keeps_sentinel_date_for_manual_reconciliation(position, field):
-    data = contents(batch(o((position, "01010001")), z(seq=2)))
+@pytest.mark.parametrize("raw,expected", [
+    ("01010001", date.min),
+    ("02010001", date(1, 1, 2)),
+    ("01011900", date(1900, 1, 1)),
+    ("30061994", date(1994, 6, 30)),
+])
+def test_sicoob_o_keeps_dates_before_the_real_for_manual_reconciliation(position, field, raw, expected):
+    data = contents(batch(o((position, raw)), z(seq=2)))
     payment, = pagfor.parse_sicoob_concession_return(data, production=True).batches[0].payments
-    assert getattr(payment, field) == date.min
+    assert getattr(payment, field) == expected
     assert not payment.is_settled
+
+
+def test_sicoob_o_accepts_the_first_day_of_the_real():
+    data = contents(batch(o((92, "0107199401071994")), z(seq=2)))
+    payment, = pagfor.parse_sicoob_concession_return(data, production=True).batches[0].payments
+    assert payment.due_date == payment.payment_date == date(1994, 7, 1)
+    assert payment.is_settled
 
 
 @pytest.mark.parametrize("barcode", [

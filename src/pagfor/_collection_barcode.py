@@ -1,8 +1,12 @@
 """Validação do dígito geral e do valor efetivo em código de arrecadação óptico."""
 
+from datetime import date
 from decimal import Decimal
 
 from ._cnab240_return import _positive_digits, _read_amount
+
+
+FIRST_BRL_DAY = date(1994, 7, 1)
 
 
 def _mod10(digits: str) -> int:
