@@ -6,9 +6,8 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, ItauPagForGenerator, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, ItauPagForGenerator, MunicipalTaxPayment, PaymentRemittance, PixTransferPayment,
 )
-from pagfor import models
 
 
 @pytest.fixture
@@ -315,7 +314,7 @@ def test_concession_optical_and_typed_codes_in_48_columns(remittance, concession
 
 @pytest.fixture
 def municipal_tax():
-    return models.MunicipalTaxPayment(
+    return MunicipalTaxPayment(
         "81640000000362700060002000102000000457986595", "Empresa Sul",
         date(2026, 12, 20), date(2026, 12, 19), Decimal("36.27"), "iptu-1",
     )

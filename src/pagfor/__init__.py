@@ -140,6 +140,7 @@ from .models import (
     SantanderScheduleInstruction,
     SantanderTaxScheduleInstruction,
     LicensingPayment,
+    MunicipalTaxPayment,
     PaymentRemittance,
     PixTransferPayment,
 )
@@ -265,6 +266,7 @@ __all__ = [
     "ItauReturnBeneficiary",
     "ItauReturnInvoice",
     "LicensingPayment",
+    "MunicipalTaxPayment",
     "PagForGenerator",
     "PaymentRemittance",
     "PixTransferPayment",

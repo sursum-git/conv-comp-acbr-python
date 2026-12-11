@@ -271,9 +271,9 @@ O leitor mantém para conferência a arrecadação de uso exclusivo do banco (se
 A baixa requer produção, ocorrência `00`, J52 compatível com pagador e beneficiário, protocolo válido em Z, boleto em reais com valor e fator de vencimento conferidos e lote conciliado. Ocorrências de agendamento ou exclusão, ajustes de desconto ou acréscimo e registros sem J52 ou Z ficam para conferência. O perfil convencional cobre somente o compromisso `01`. DDA, J53 de agregador e Pix QR Code (forma `47`) seguem fora deste leitor. A homologação bancária permanece pendente. [J e J52 convencional no MO37270](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=21) · [Protocolo Z](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=40) · [Código de barras de boleto Caixa](https://www.caixa.gov.br/Downloads/cobranca-caixa/ESP_COD_BARRAS_SIGCB_COBRANCA_CAIXA.pdf#page=28)
 
 
-A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13` e N `16/17/18/22/25/27/35`. A instrução leva um único registro de detalhe. O Nosso Número ocupa 135–149 em A e 216–230 em J, N e O. A alteração de valor (517) e a manutenção das formas históricas `21` (DARJ) e `26` (licenciamento) permanecem pendentes. [Leiautes, totais e tributos do SISPAG](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=54)
+A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13/19` e N `16/17/18/22/25/27/35`. A instrução leva um único registro de detalhe. O Nosso Número ocupa 135–149 em A e 216–230 em J, N e O. A alteração de valor (517) e a manutenção das formas históricas `21` (DARJ) e `26` (licenciamento) permanecem pendentes. [Leiautes, totais e tributos do SISPAG](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=54)
 
-`ItauPagForGenerator().generate(remittance)` gera um lote por arquivo, na versão ACBr `081`. Pagamentos a fornecedores usam o serviço `20` e tributos sem código de barras usam o serviço `22`. Transferências usam lote `040`. Boletos, QR Pix, contas de concessionárias e tributos usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
+`ItauPagForGenerator().generate(remittance)` gera um lote por arquivo, na versão ACBr `081`. Pagamentos a fornecedores usam o serviço `20` e tributos usam o serviço `22`. Transferências usam lote `040`. Boletos, QR Pix, contas de concessionárias e tributos usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
 
 | Modalidade | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
@@ -352,6 +352,8 @@ pagamento = PixTransferPayment(
 ```
 
 Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 dígitos da leitura óptica ou os 48 da representação digitável. No segmento O, a leitura óptica recebe quatro espaços à direita. A validação dos códigos é estrutural. Para J e O, informe `our_number=""`, pois o Itaú atribui o nosso número no retorno. Execute `python examples/generate_pagfor_itau.py --boleto boleto.rem`, `--pix pix.rem` ou `--concessionaria conta.rem` para gerar cada exemplo. [Manual SISPAG, segmentos J, J52 e O](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
+
+Para IPTU, ISS e outros tributos municipais, use `MunicipalTaxPayment` em arquivo exclusivo. Ele gera o lote `C/22/19/030` e o segmento O no perfil ACBr de arquivo `081`. Informe um código municipal iniciado por `81`, com 44 dígitos ópticos ou 48 da linha digitável, identificador `6` ou `8` para valor em reais e valor compatível com `payment_amount`; `taxpayer_name`, vencimento, pagamento e `payer_reference` são obrigatórios. Para excluir (`999`) ou reagendar (`519`), use `ItauScheduleInstruction` com `payment_form="19"` e o Nosso Número devolvido pelo banco; reagendamento exige a nova data. Homologue o convênio antes da produção. [Manual SISPAG, O e movimentos](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=34)
 
 ### Guias tributárias no segmento N do Itaú
 
