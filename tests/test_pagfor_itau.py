@@ -33,6 +33,16 @@ def pix_transfer(key, document="01234567890"):
                               Decimal("150.09"), "nf-32", key)
 
 
+@pytest.fixture
+def pix_banking_transfer():
+    account = BankAccount("001", "321", "X", "1234567890", "1", account_type="01")
+    beneficiary = Beneficiary("Loja Azul", "98765432000101", account)
+    return PixTransferPayment(
+        beneficiary, date(2026, 12, 18), Decimal("150.09"), "pix-b05", None,
+        message="Mensagem B05", pix_txid="B05TXID",
+    )
+
+
 @pytest.mark.parametrize("key,document,code", [
     ("+5511991234567", "01234567890", "01"),
     ("Loja@example.com", "01234567890", "02"),
@@ -60,6 +70,67 @@ def test_itau_pix_transfer_key_layout(remittance, key, document, code):
     assert b2[32:127] == " " * 30 + "Lote 123".ljust(65)
     assert subtotal[17:41] == "000006000000000000015010"
     assert trailer[17:29] == "000001000008"
+
+
+def test_itau_pix_banking_data_writes_acbr_b05(pix_banking_transfer, remittance):
+    second = replace(pix_banking_transfer, amount=Decimal("0.01"), reference="pix-b05-2", pix_txid=None, message="")
+
+    result = generate(replace(remittance, payments=(pix_banking_transfer, second)))
+
+    assert result.errors == ()
+    header, batch, a1, b1, a2, b2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(record) == 240 for record in (header, batch, a1, b1, a2, b2, subtotal, trailer))
+    assert batch[:17] == "34100011C2045040 "
+    assert a1[17:20] == "009"
+    assert a1[20:43] == "00100321 001234567890X1"
+    assert a1[104:119] == "000000000100000"
+    assert b1[:17] == "3410001300001B05 "
+    assert b1[17:32] == "298765432000101"
+    assert b1[32:62] == "B05TXID".ljust(30)
+    assert b1[62:127] == "Mensagem B05".ljust(65)
+    assert b1[127:227] == " " * 100 and b1[227:] == " " * 13
+    assert a2[8:14] == "00002A" and b2[8:14] == "00002B"
+    assert a2[104:119] == "000000000100000"
+    assert b2[17:32] == "298765432000101"
+    assert b2[32:127] == " " * 95
+    assert subtotal[17:41] == "000006000000000000015010"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("payment_changes,account_changes,field", [
+    ({"beneficiary": IdentifiedParty("Sem conta", "01234567890")}, {}, "beneficiary"),
+    ({"beneficiary": Beneficiary("Sem conta", "01234567890", None)}, {}, "bank_account"),
+    ({}, {"account_type": None}, "account_type"),
+    ({}, {"account_type": "PG"}, "account_type"),
+    ({}, {"account_type": "02"}, "account_type"),
+    ({}, {"account_type": "03"}, "account_type"),
+    ({"ispb": "12345678"}, {}, "ispb"),
+    ({}, {"bank_code": "000"}, "bank_code"),
+    ({"pix_txid": "X" * 31}, {}, "pix_txid"),
+    ({"message": "X" * 66}, {}, "message"),
+])
+def test_itau_pix_banking_data_rejects_invalid_second_item_atomically(
+    pix_banking_transfer, remittance, payment_changes, account_changes, field,
+):
+    default_beneficiary = replace(
+        pix_banking_transfer.beneficiary,
+        bank_account=replace(pix_banking_transfer.beneficiary.bank_account, **account_changes),
+    )
+    beneficiary = payment_changes.get("beneficiary", default_beneficiary)
+    changes = {name: value for name, value in payment_changes.items() if name != "beneficiary"}
+    bad = replace(pix_banking_transfer, reference="b05-invalido", beneficiary=beneficiary, **changes)
+
+    result = generate(replace(remittance, payments=(pix_banking_transfer, bad)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "b05-invalido")]
+
+
+def test_itau_pix_banking_data_rejects_empty_key(pix_banking_transfer, remittance):
+    result = generate(replace(remittance, payments=(replace(pix_banking_transfer, pix_key=""),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("pix_key", "pix-b05")]
 
 
 def test_itau_pix_transfer_with_bank_account_for_dict_validation(remittance):

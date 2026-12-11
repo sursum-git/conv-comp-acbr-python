@@ -9,7 +9,9 @@ from ._cnab240 import (
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
 from ._itau_collection import _confirmed_barcode
-from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _transfer_b_fields
+from ._pix import (
+    _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields,
+)
 from ._itau_tributos import _TAX_FORMS, _tax_details
 from ._itau_manutencao import _schedule_details
 from .models import (
@@ -73,25 +75,57 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
     raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
 
 
+def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str, str, str]:
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o favorecido com conta bancária.")
+    bank_account = beneficiary.bank_account
+    if not isinstance(bank_account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária.")
+    destination = _digits(bank_account.bank_code, 3, "bank_code", exact=True)
+    if destination == "000":
+        raise _InvalidField("bank_code", "Informe o banco do favorecido.")
+    if bank_account.account_type != "01":
+        raise _InvalidField("account_type", "Informe conta corrente (01) no Pix por dados bancários Itaú.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "O Pix por dados bancários Itaú não aceita ISPB.")
+    account = _account_fields(bank_account, pix_dict=True)
+    registration = _pix_registration(beneficiary.tax_id)
+    fields = (
+        "B05 " + registration
+        + _transfer_txid_message_fields(payment, txid_width=30, message_width=65, allow_txid=True)
+        + " " * 100
+    )
+    return destination, account, registration, "01", fields
+
+
 def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_tax_id: str) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
-    if not isinstance(beneficiary, Beneficiary) and not (pix and isinstance(beneficiary, IdentifiedParty)):
-        raise _InvalidField("beneficiary", "Informe o favorecido.")
-    registration = _registration(beneficiary.tax_id)
-    if not pix and beneficiary.tax_id == company_tax_id:
-        raise _InvalidField("tax_id", "Informe uma conta de fornecedor de outra titularidade.")
-    prefix = f"34100013{index:05d}"
-    if isinstance(beneficiary, Beneficiary):
-        account = _account_fields(beneficiary.bank_account, pix_dict=pix)
-        destination = beneficiary.bank_account.bank_code
+    pix_banking_data = pix and payment.pix_key is None
+    if pix_banking_data:
+        destination, account, registration, transfer_identifier, fields = _pix_banking_data_fields(payment)
     else:
-        destination, account = "000", "00000 " + "0" * 12 + "  "
+        if not isinstance(beneficiary, Beneficiary) and not (pix and isinstance(beneficiary, IdentifiedParty)):
+            raise _InvalidField("beneficiary", "Informe o favorecido.")
+        registration = _registration(beneficiary.tax_id)
+        if not pix and beneficiary.tax_id == company_tax_id:
+            raise _InvalidField("tax_id", "Informe uma conta de fornecedor de outra titularidade.")
+        if isinstance(beneficiary, Beneficiary):
+            account = _account_fields(beneficiary.bank_account, pix_dict=pix)
+            destination = beneficiary.bank_account.bank_code
+        else:
+            destination, account = "000", "00000 " + "0" * 12 + "  "
+    prefix = f"34100013{index:05d}"
     if pix:
         form, doc, ted = "45", "  ", "     "
-        chamber, transfer_identification = "009", "0" * 8 + "04" + "0" * 5
-        fields = _transfer_b_fields(payment, registration, static_keys=_SISPAG_STATIC_KEY,
-                                    reserved_width=30, message_width=65, key_width=100)
+        chamber = "009"
+        if pix_banking_data:
+            transfer_identification = "0" * 8 + transfer_identifier + "0" * 5
+        else:
+            transfer_identification = "0" * 8 + "04" + "0" * 5
+            fields = _transfer_b_fields(payment, registration, static_keys=_SISPAG_STATIC_KEY,
+                                        reserved_width=30, message_width=65, key_width=100)
         identification = _record(prefix, fields, " " * 13)
     else:
         form, doc, ted = _transfer_fields(payment, destination)
