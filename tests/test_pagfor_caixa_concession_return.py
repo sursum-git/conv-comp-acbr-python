@@ -40,7 +40,7 @@ def content(*batches, environment="P", version="080", direction="2", count=None,
             reserved="", filler=""):
     details = [row for group in batches for row in group]
     return b"\r\n".join([
-        record((1, "10400000"), (9, filler), (18, ORIGIN + "07" + environment), (46, "0000"), (53, ACCOUNT),
+        record((1, "10400000"), (9, filler), (18, ORIGIN + "07" + environment), (46, "0000"), (53, ACCOUNT), (73, "EMPRESA"),
                (103, bank), (143, direction + "16122026121500000022" + version + density), (172, reserved), (226, "000")),
         *details,
         record((1, "10499999"), (18, f"{len(batches):06d}{count or len(details) + 2:06d}000000")),

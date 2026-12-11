@@ -1,6 +1,5 @@
 """Retorno Caixa CNAB 240 de arrecadação com código de barras (O/Z)."""
 
-from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
@@ -8,8 +7,8 @@ from decimal import Decimal
 from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
 from ._collection_barcode import _payment_value_matches
 from .caixa_account_return import (
-    CaixaReturnAuthentication, _positive, _read_authentication, _read_caixa_return, _valid_authentication,
-    _valid_batch_controls,
+    CaixaReturnAuthentication, _file_matches_payment_profile, _positive, _read_authentication, _read_caixa_return,
+    _valid_authentication, _valid_batch_controls, _without_duplicate_receipts,
 )
 
 
@@ -72,12 +71,6 @@ def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> Cai
                                         reference, ours, row[162:230], codes, auth, settled)
 
 
-def _file_matches_collection_profile(header: str) -> bool:
-    return (header[8:17] == " " * 9 and header[41:52] == "    0000   "
-            and header[102:142] == "CAIXA".ljust(40) and header[166:171] == "01600"
-            and header[211:] == " " * 14 + "000" + " " * 12)
-
-
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None,
            file_header: str) -> CaixaConcessionReturnBatch:
     header, trailer = rows[0], rows[-1]
@@ -85,7 +78,7 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/22/11 de arrecadação, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
-    candidate = (candidate and _file_matches_collection_profile(file_header)
+    candidate = (candidate and _file_matches_payment_profile(file_header)
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
     payments = tuple(_payment(group, candidate, generated_on) for group in _physical_groups(number, rows[1:-1], "OZ"))
     total = _read_amount(trailer[23:41])
@@ -100,27 +93,11 @@ def _reference_key(batch: CaixaConcessionReturnBatch, payment: CaixaConcessionRe
     return batch.agreement_code, payment.payer_reference.lstrip("0"), payment.payment_date
 
 
-def _without_duplicates(batches: tuple[CaixaConcessionReturnBatch, ...]) -> tuple[CaixaConcessionReturnBatch, ...]:
-    references = Counter(_reference_key(batch, payment) for batch in batches for payment in batch.payments)
-    protocols = Counter(payment.authentication.protocol for batch in batches for payment in batch.payments
-                        if payment.authentication)
-    checked_batches = []
-    for batch in batches:
-        payments = []
-        for payment in batch.payments:
-            auth = payment.authentication
-            if payment.is_settled and auth and (references[_reference_key(batch, payment)] > 1 or protocols[auth.protocol] > 1):
-                payment = replace(payment, is_settled=False)
-            payments.append(payment)
-        checked_batches.append(replace(batch, payments=tuple(payments)))
-    return tuple(checked_batches)
-
-
 def parse_caixa_concession_return(content: bytes, *, production: bool = False) -> CaixaConcessionReturn:
     """Lê O/Z Caixa 080/041. Informe production=True para arquivos de produção confirmados."""
     version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
         content, production, _batch, "Esperado ao menos um lote de arrecadação Caixa.",
     )
     if candidate:
-        batches = _without_duplicates(batches)
+        batches = _without_duplicate_receipts(batches, _reference_key)
     return CaixaConcessionReturn(version, sequence, generated_on, environment, batches)

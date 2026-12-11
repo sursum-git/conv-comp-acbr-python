@@ -180,6 +180,28 @@ def _valid_batch_controls(header: str, trailer: str, file_header: str, codes: tu
             and trailer[8:17] == " " * 9 and trailer[41:65] == "0" * 24 and trailer[65:230] == " " * 165)
 
 
+def _file_matches_payment_profile(header: str) -> bool:
+    return (header[8:17] == " " * 9 and header[41:52] == "    0000   "
+            and header[102:142] == "CAIXA".ljust(40) and header[166:171] == "01600"
+            and header[211:] == " " * 14 + "000" + " " * 12)
+
+
+def _without_duplicate_receipts(batches: tuple[_ReturnBatch, ...], reference_key: Callable) -> tuple[_ReturnBatch, ...]:
+    references = Counter(reference_key(batch, payment) for batch in batches for payment in batch.payments)
+    protocols = Counter(payment.authentication.protocol for batch in batches for payment in batch.payments
+                        if payment.authentication)
+    checked_batches = []
+    for batch in batches:
+        payments = []
+        for payment in batch.payments:
+            auth = payment.authentication
+            if payment.is_settled and auth and (references[reference_key(batch, payment)] > 1 or protocols[auth.protocol] > 1):
+                payment = replace(payment, is_settled=False)
+            payments.append(payment)
+        checked_batches.append(replace(batch, payments=tuple(payments)))
+    return tuple(checked_batches)
+
+
 def _read_caixa_return(content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str
                        ) -> tuple[str, int, date | None, str, bool, tuple[_ReturnBatch, ...]]:
     if not isinstance(production, bool):

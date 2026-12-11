@@ -24,6 +24,10 @@ from .caixa_account_return import (
     CaixaAccountReturn, CaixaAccountReturnBatch, CaixaAccountReturnPayment, CaixaReturnAuthentication,
     parse_caixa_account_return,
 )
+from .caixa_boleto_return import (
+    CaixaBoletoReturn, CaixaBoletoReturnBatch, CaixaBoletoReturnJ52, CaixaBoletoReturnParty,
+    CaixaBoletoReturnPayment, parse_caixa_boleto_return,
+)
 from .caixa_concession_return import (
     CaixaConcessionReturn, CaixaConcessionReturnBatch, CaixaConcessionReturnPayment, parse_caixa_concession_return,
 )
@@ -118,6 +122,12 @@ __all__ = [
     "parse_bradesco_account_return",
     "CaixaPagForConfig",
     "CaixaPagForGenerator",
+    "CaixaBoletoReturn",
+    "CaixaBoletoReturnBatch",
+    "CaixaBoletoReturnJ52",
+    "CaixaBoletoReturnParty",
+    "CaixaBoletoReturnPayment",
+    "parse_caixa_boleto_return",
     "CaixaConcessionReturn",
     "CaixaConcessionReturnBatch",
     "CaixaConcessionReturnPayment",
