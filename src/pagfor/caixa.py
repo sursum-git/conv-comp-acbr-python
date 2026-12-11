@@ -30,7 +30,10 @@ class CaixaPagForConfig:
 class _Cancellation:
     original_agreement_code: str
     last_file_sequence: int
-    payment_type: type[AccountPayment] | type[BoletoPayment] | type[ConcessionPayment]
+    payment_type: (
+        type[AccountPayment] | type[BoletoPayment] | type[ConcessionPayment]
+        | tuple[type[GpsPayment], type[DarfPayment]]
+    )
 
     def validate(self, remittance: PaymentRemittance) -> None:
         agreement = _digits(self.original_agreement_code, 12, "original_agreement_code", exact=True)
@@ -137,7 +140,7 @@ def _boleto_our_number(value: str, width: int, field: str) -> str:
     return (" " * width if value == "" else _identifier(value, 9, field).ljust(width))
 
 
-def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str, int, str]:
+def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, movement: str = "000") -> tuple[str, int, str]:
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
     revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
@@ -162,6 +165,7 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str,
         raise _InvalidField(field, "Informe um CPF ou CNPJ válido.")
     detail, cents = _federal_tax_segment(
         payment, sequence, "104", "  " + revenue, payment.payer_reference.ljust(20), " " * 20, " " * 10,
+        movement=movement,
     )
     return detail, cents, form
 
@@ -175,7 +179,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
     if cancellation is not None:
         cancellation.validate(remittance)
-        payment_types = (cancellation.payment_type,)
+        payment_types = (cancellation.payment_type if isinstance(cancellation.payment_type, tuple)
+                         else (cancellation.payment_type,))
     else:
         payment_types = (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, GpsPayment)
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
@@ -186,13 +191,13 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     details = []
     batch_form = None
     previous_document = None
-    cancellation_keys: set[tuple[str, str]] = set()
+    cancellation_keys: set[tuple[str, ...]] = set()
     total = 0
     for payment in payments:
         if not isinstance(payment, payment_types):
             if cancellation is not None:
                 kind = {AccountPayment: "pagamentos em conta", BoletoPayment: "boletos",
-                        ConcessionPayment: "contas de arrecadação"}[cancellation.payment_type]
+                        ConcessionPayment: "contas de arrecadação"}.get(cancellation.payment_type, "tributos federais")
                 raise _InvalidField("payments", f"A exclusão Caixa aceita apenas {kind}.")
             if isinstance(payment, DarfSimplesPayment):
                 error = _InvalidField("payments", "A remessa Caixa não aceita DARF Simples (N3).")
@@ -206,11 +211,15 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
             document = _digits(reference, 20 if single_detail else 6, field)
             number = int(document)
+            tax_cancellation = cancellation is not None and isinstance(payment, (GpsPayment, DarfPayment))
             if cancellation is not None:
-                key = (document, _date_field(payment.payment_date, "payment_date"))
-                if number == 0 or key in cancellation_keys:
-                    raise _InvalidField(field, "Informe número original positivo e sem repetição na mesma data.")
-                cancellation_keys.add(key)
+                if not tax_cancellation:
+                    key = (document, _date_field(payment.payment_date, "payment_date"))
+                    if number == 0 or key in cancellation_keys:
+                        raise _InvalidField(field, "Informe número original positivo e sem repetição na mesma data.")
+                    cancellation_keys.add(key)
+                elif number == 0:
+                    raise _InvalidField(field, "Informe o Seu Número original positivo.")
             elif number == 0 or (previous_document is not None and number != previous_document + 1):
                 raise _InvalidField(field, "Use números de documento positivos e consecutivos no arquivo.")
             sequence = len(details) + 1
@@ -230,7 +239,12 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
             elif isinstance(payment, (GpsPayment, DarfPayment)):
-                detail, cents, form = _tax_segment(payment, sequence)
+                detail, cents, form = _tax_segment(payment, sequence, movement="900" if cancellation else "000")
+                if tax_cancellation:
+                    key = (document, _date_field(payment.payment_date, "payment_date"), f"{cents:015d}")
+                    if number == 0 or key in cancellation_keys:
+                        raise _InvalidField(field, "Informe a identidade original única: Seu Número, data e valor.")
+                    cancellation_keys.add(key)
                 records = (detail,)
             else:
                 a, b, form, cents = _segments(payment, sequence, document, movement="900" if cancellation else "000")
@@ -272,6 +286,12 @@ class CaixaPagForGenerator:
                                          last_file_sequence: int) -> GenerationResult:
         """Exclui os agendamentos de arrecadação selecionados com um O por conta original."""
         cancellation = _Cancellation(original_agreement_code, last_file_sequence, ConcessionPayment)
+        return self._generate(remittance, cancellation=cancellation)
+
+    def generate_tax_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                  last_file_sequence: int) -> GenerationResult:
+        """Exclui agendamentos N1 ou N2 preservando Seu Número, data e valor da guia original."""
+        cancellation = _Cancellation(original_agreement_code, last_file_sequence, (GpsPayment, DarfPayment))
         return self._generate(remittance, cancellation=cancellation)
 
     def _generate(self, remittance: PaymentRemittance | None, *,

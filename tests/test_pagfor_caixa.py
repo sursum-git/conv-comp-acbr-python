@@ -537,6 +537,85 @@ def test_federal_tax_batch_limit_counts_one_detail_per_guide(remittance, gps):
     assert result.content is None and result.errors[0].field == "payments"
 
 
+def cancel_tax(remittance, *, agreement="001234010098", last_sequence=6):
+    return CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_tax_cancellation(
+        remittance, original_agreement_code=agreement, last_file_sequence=last_sequence,
+    )
+
+
+def test_caixa_tax_cancellation_preserves_original_gps_identity_and_zeros_financial_total(remittance, gps):
+    later = replace(
+        gps, payer_reference="99123456789012345678", payment_date=date(2026, 12, 19),
+        tax_amount=Decimal("12.34"), other_entities_amount=Decimal("0"), monetary_update_amount=Decimal("0"),
+    )
+
+    result = cancel_tax(replace(remittance, payments=(later, gps)))
+
+    assert result.errors == ()
+    header, batch, first, second, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, first, second, subtotal, trailer))
+    assert header[157:166] == "000007080"
+    assert batch[:17] == "10400011C2217041 " and batch[32:44] == "001234010098"
+    for sequence, row, original in ((1, first, later), (2, second, gps)):
+        inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()[2]
+        assert row[:17] == f"10400013{sequence:05d}N900"
+        assert row[17:] == inclusion[17:]
+    assert first[17:37] == later.payer_reference
+    assert (first[87:110], second[87:110]) == ("19122026" + f"{1234:015d}", "18122026" + f"{12345:015d}")
+    assert subtotal[17:65] == "000004" + "0" * 42
+    assert trailer[17:29] == "000001000006"
+
+
+def test_caixa_tax_cancellation_preserves_the_darf_original_detail(remittance, darf):
+    result = cancel_tax(replace(remittance, sequence=8, payments=(darf,)), last_sequence=7)
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    inclusion = generate(replace(remittance, payments=(darf,))).content.decode("ascii").splitlines()[2]
+    assert header[157:163] == "000008" and batch[:17] == "10400011C2216041 "
+    assert detail[:17] == "1040001300001N900" and detail[17:] == inclusion[17:]
+    assert detail[17:37] == darf.payer_reference and detail[37:57] == " " * 20
+    assert subtotal[17:41] == "000003" + "0" * 18 and trailer[17:29] == "000001000005"
+
+
+def test_caixa_tax_cancellation_uses_document_date_and_value_as_the_identity(remittance, gps):
+    first = replace(gps, payer_reference="42", tax_amount=Decimal("12.34"), other_entities_amount=Decimal("0"),
+                    monetary_update_amount=Decimal("0"))
+    different_value = replace(first, tax_amount=Decimal("12.35"))
+    duplicate = replace(first)
+
+    assert cancel_tax(replace(remittance, payments=(first, different_value))).errors == ()
+    result = cancel_tax(replace(remittance, payments=(first, duplicate)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payer_reference", "42")]
+
+
+@pytest.mark.parametrize("payments,field,reference", [
+    (("gps", "darf"), "payments", "9" * 20),
+    (("gps", "account"), "payments", "28"),
+])
+def test_caixa_tax_cancellation_rejects_mixed_forms_atomically(remittance, gps, darf, payments, field, reference):
+    account, = remittance.payments
+    choices = {"gps": gps, "darf": darf, "account": account}
+    result = cancel_tax(replace(remittance, payments=tuple(choices[item] for item in payments)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [
+        (field, reference if payments[-1] != "account" else None)
+    ]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"payer_reference": "0"}, "payer_reference"), ({"our_number": "99"}, "our_number"),
+    ({"payment_date": None}, "payment_date"), ({"tax_amount": Decimal("0")}, "tax_amount"),
+])
+def test_caixa_tax_cancellation_requires_the_original_n_identity(remittance, gps, changes, field):
+    invalid = replace(gps, **changes)
+    result = cancel_tax(replace(remittance, payments=(invalid,)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
 def test_concession_rejects_mixed_batches(remittance, boleto, concession):
     for other in (remittance.payments[0], boleto):
         for payments, reference in (((other, concession), concession.payer_reference), ((concession, other), "28")):
