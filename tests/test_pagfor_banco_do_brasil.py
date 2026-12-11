@@ -299,6 +299,15 @@ def internal_payment(payment):
     )
 
 
+def test_bb_rejects_ted_by_ispb_for_internal_destination(remittance):
+    payment = replace(internal_payment(remittance.payments[0]), clearing_house_code="988", ispb="12345678")
+
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("clearing_house_code", payment.reference)
+
+
 def test_two_internal_payments_use_account_credit_and_exact_totals(remittance):
     first = internal_payment(remittance.payments[0])
     second = replace(first, reference="fatura-02", amount=Decimal("1.010"))

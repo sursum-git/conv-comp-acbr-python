@@ -60,10 +60,15 @@ def _segment(payment: AccountPayment, index: int) -> tuple[tuple[str, ...], int,
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     if destination == "001" and account.branch_account_digit is not None:
         raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
+    ispb_ted = payment.clearing_house_code == "988"
+    if ispb_ted and destination == "001":
+        raise _InvalidField("clearing_house_code", "A câmara 988 exige TED para banco externo.")
+    if ispb_ted and payment.transfer_method != "TED":
+        raise _InvalidField("transfer_method", "A câmara 988 exige TED.")
     method, doc, ted = _transfer(payment, destination, "001", ted_chambers=("018", "988"))
-    if payment.clearing_house_code == "988" and payment.ispb is None:
+    if ispb_ted and payment.ispb is None:
         raise _InvalidField("ispb", "Informe o ISPB para TED pela câmara 988.")
-    if payment.clearing_house_code != "988" and payment.ispb is not None:
+    if not ispb_ted and payment.ispb is not None:
         raise _InvalidField("ispb", "O ISPB só é aceito para TED pela câmara 988.")
     cents = _cents(payment.amount)
     clearing_house = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)
@@ -75,7 +80,7 @@ def _segment(payment: AccountPayment, index: int) -> tuple[tuple[str, ...], int,
         " " * 20, "0" * 23, " " * 40, doc, ted,
         " " * 5, "0" * 11,
     )
-    records = (line, _ispb_segment(payment, index + 1)) if payment.clearing_house_code == "988" else (line,)
+    records = (line, _ispb_segment(payment, index + 1)) if ispb_ted else (line,)
     return records, cents, method
 
 
