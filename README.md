@@ -16,7 +16,7 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 
 | Pagamento | Leiaute |
 | --- | --- |
-| Crédito em conta | Segmento A |
+| Crédito em conta | Segmento A, com B convencional opcional |
 | Transferência Pix por chave | Serviço `20`, forma `45`, segmentos A e B |
 | Boleto de outro banco | Serviço `98`, forma `31`, segmentos J e J52 |
 | Conta de concessionária ou tributo com código de barras | Serviço `98`, forma `11`, um segmento O por pagamento |
@@ -29,7 +29,9 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 | DPVAT | Serviço `98`, forma `27`, um registro N com complemento N6 por guia |
 | Licenciamento | Serviço `98`, forma `26`, um registro N com complemento N7 por guia |
 
-Para TED por ISPB, use um `AccountPayment` para banco de destino externo, com `transfer_method="TED"`, `clearing_house_code="988"`, finalidade de cinco dígitos em `transfer_code` e `ispb` de oito dígitos. O gerador acrescenta o segmento B com o ISPB; a TED convencional pela câmara `018` continua sem esse complemento. Homologue o convênio antes de produção.
+Para incluir o B convencional nos pagamentos em conta do BB, informe `bb_conventional_b=True` no `AccountPayment`. A opção é opt-in, mantém a remessa anterior quando omitida ou `False` e serve para crédito interno (forma `01`), TED ou DOC (forma `03`). O gerador acrescenta B logo após A, com o CPF/CNPJ do favorecido e campos neutros; endereço, vencimento, valores auxiliares, segmento C e múltiplos B ainda não fazem parte desse contrato. A TED convencional pela câmara `018` só recebe B com essa opção.
+
+Para TED por ISPB, use um `AccountPayment` para banco de destino externo, com `transfer_method="TED"`, `clearing_house_code="988"`, finalidade de cinco dígitos em `transfer_code` e `ispb` de oito dígitos. O gerador preserva o B específico com ISPB. Não combine `bb_conventional_b=True` e `ispb` no mesmo pagamento. O B adicional conta como linha física, mas o valor continua contado uma vez; o lote aceita no máximo 99.999 detalhes físicos. O ACBr incrementa o sequencial de B, embora o exemplo público do BB de 2019 deixe 9–13 em branco. Homologue o convênio antes de produção. [Manual BB, segmento B](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=11) · [Escritor BB no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L233-L330)
 
 Para transferir por chave, monte um lote de `PixTransferPayment` com `IdentifiedParty(nome, cpf_ou_cnpj)`. Informe telefone internacional, e-mail, CPF/CNPJ do favorecido ou chave aleatória em `pix_key`. A referência tem 20 dígitos. Em `12345678901200001234`, por exemplo, `123456` aparece no extrato do favorecido, `789012` identifica o débito do pagador em todo o lote e `00001234` volta para controle da empresa. O TXID opcional comporta 35 posições. Informe `ispb` com oito dígitos quando a instituição destinatária não tiver código de compensação. [Manual BB de junho de 2026, A Pix](https://www.bb.com.br/docs/portal/disem/PgtVer03BB.pdf#page=14) · [Campos da chave em B](https://www.bb.com.br/docs/portal/disem/PgtVer03BB.pdf#page=16)
 
