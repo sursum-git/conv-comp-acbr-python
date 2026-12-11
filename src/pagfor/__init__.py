@@ -47,6 +47,9 @@ from .caixa_boleto_return import (
 from .caixa_concession_return import (
     CaixaConcessionReturn, CaixaConcessionReturnBatch, CaixaConcessionReturnPayment, parse_caixa_concession_return,
 )
+from .caixa_tax_return import (
+    CaixaTaxReturn, CaixaTaxReturnBatch, CaixaTaxReturnGuide, CaixaTaxReturnPayment, parse_caixa_tax_return,
+)
 from .cecred import CecredPagForGenerator
 from .cresol import CresolPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
@@ -202,6 +205,11 @@ __all__ = [
     "CaixaConcessionReturnBatch",
     "CaixaConcessionReturnPayment",
     "parse_caixa_concession_return",
+    "CaixaTaxReturn",
+    "CaixaTaxReturnBatch",
+    "CaixaTaxReturnGuide",
+    "CaixaTaxReturnPayment",
+    "parse_caixa_tax_return",
     "CaixaAccountReturn",
     "CaixaAccountReturnBatch",
     "CaixaAccountReturnPayment",

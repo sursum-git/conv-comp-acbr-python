@@ -1,0 +1,99 @@
+from datetime import date
+from decimal import Decimal
+
+import pagfor
+import pytest
+
+from pagfor_bb_return_fixtures import record
+from test_pagfor_caixa_concession_return import PROTOCOL, REFERENCE, batch, content, z
+
+
+def n(sequence=1, lot=1, form="16", **changes):
+    fields = {
+        1: f"104{lot:04d}3{sequence:05d}N000", 18: REFERENCE, 58: "Comércio Sul",
+        88: "15122026", 96: "000000000012345", 111: "  0211", 117: "01",
+        119: "12345678000195", 133: form, 231: "00",
+    }
+    if form == "16":
+        fields.update({135: "30112026", 143: "00000000000000042", 160: "000000000010000",
+                       175: "000000000002000", 190: "000000000000345", 205: "18122026"})
+    else:
+        fields.update({135: "112026", 141: "000000000010000", 156: "000000000002000", 171: "000000000000345"})
+    fields.update((int(key[1:]), value) for key, value in changes.items())
+    return record(*fields.items())
+
+
+def file(*details, form="16", total=12345, **options):
+    return content(batch(*details, form=form, total=total), **options)
+
+
+@pytest.mark.parametrize("form", ["16", "17"])
+def test_caixa_tax_return_preserves_both_guides_and_their_receipts(form):
+    payload = file(n(form=form), z(), form=form)
+    result = pagfor.parse_caixa_tax_return(payload, production=True)
+    assert isinstance(result, pagfor.CaixaTaxReturn)
+    assert (result.file_version, result.file_sequence, result.environment) == ("080", 22, "P")
+    group, = result.batches
+    assert (group.agreement_code, group.form, group.total_amount) == ("001234010098", form, Decimal("123.45"))
+    payment, = group.payments
+    assert isinstance(payment, pagfor.CaixaTaxReturnPayment)
+    assert (payment.sequence, payment.movement, payment.payer_reference, payment.our_number) == (1, "000", REFERENCE, "")
+    assert (payment.taxpayer_name, payment.payment_date, payment.payment_amount) == ("Comércio Sul", date(2026, 12, 15), Decimal("123.45"))
+    guide = payment.guide
+    assert (guide.revenue_code, guide.registration_type, guide.registration_number, guide.tax_code) == (
+        "  0211", "01", "12345678000195", form,
+    )
+    assert guide.principal == Decimal("100")
+    if form == "16":
+        assert (guide.period, guide.reference, guide.due_date) == ("30112026", "00000000000000042", date(2026, 12, 18))
+        assert (guide.penalty, guide.interest) == (Decimal("20"), Decimal("3.45"))
+    else:
+        assert (guide.period, guide.other_entities, guide.monetary_update) == ("112026", Decimal("20"), Decimal("3.45"))
+    assert payment.authentication.protocol == PROTOCOL and payment.authentication.sequence == 2
+    assert payment.is_settled
+    assert not pagfor.parse_caixa_tax_return(payload).batches[0].payments[0].is_settled
+
+
+def test_caixa_darf_accepts_numeric_cpf_and_unassigned_tax_reference():
+    detail = n(p117="02", p119="00052998224725", p143="0" * 17)
+    payment, = pagfor.parse_caixa_tax_return(file(detail, z()), production=True).batches[0].payments
+    assert payment.guide.registration_number == "00052998224725"
+    assert payment.guide.reference == "0" * 17
+    assert payment.is_settled
+
+
+@pytest.mark.parametrize("details, options", [
+    ((n(),), {}), ((n(), z()), {"environment": "T"}), ((n(p231="BD"), z()), {}),
+    ((n(p1="1040001300001N900", p231="BF"), z()), {"total": 0}),
+    ((n(p231="0001"), z()), {}), ((n(p38="NUMERO DO BANCO"), z()), {}),
+    ((n(p18=" 123"), z()), {}), ((n(p88="01011900"), z()), {}), ((n(p88="17122026"), z()), {}),
+    ((n(p111="  6106"), z()), {}), ((n(p111="0211  "), z()), {}),
+    ((n(p117="03"), z()), {}), ((n(p119="12345678000194"), z()), {}),
+    ((n(p133="17"), z()), {}), ((n(p135="31112026"), z()), {}),
+    ((n(p160="000000000010001"), z()), {}), ((n(p217="12345678000195"), z()), {}),
+    ((n(), z(protocol="0" * 25)), {}), ((n(), z(reserved="X")), {}), ((n(), z()), {"total": 12346}),
+])
+def test_caixa_tax_requires_financial_evidence_and_preserves_manual_cases(details, options):
+    payment, = pagfor.parse_caixa_tax_return(file(*details, **options), production=True).batches[0].payments
+    assert not payment.is_settled
+    assert payment.raw_guide == details[0][110:230].decode("latin-1")
+
+
+@pytest.mark.parametrize("first_ref,second_ref,protocol,settled", [
+    ("123", "000123", "2" * 25, False), ("123", "456", PROTOCOL, False), ("123", "456", "2" * 25, True),
+])
+def test_caixa_tax_detects_repeated_references_and_receipts_across_batches(first_ref, second_ref, protocol, settled):
+    first = batch(n(p18=first_ref), z(), form="16", total=12345)
+    second = batch(n(lot=2, form="17", p18=second_ref), z(lot=2, protocol=protocol), lot=2, form="17", total=12345)
+    result = pagfor.parse_caixa_tax_return(content(first, second), production=True)
+    assert [entry.payments[0].is_settled for entry in result.batches] == [settled, settled]
+
+
+@pytest.mark.parametrize("details,form", [
+    ((n(), z()), "11"), ((z(sequence=1), n(sequence=2)), "16"),
+    ((n(), z(sequence=3)), "16"), ((n(), z(), z(sequence=3)), "16"),
+    ((n(), record((1, "1040001300002B"))), "16"),
+])
+def test_caixa_tax_rejects_wrong_form_or_unbound_complement(details, form):
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_tax_return(file(*details, form=form), production=True)
