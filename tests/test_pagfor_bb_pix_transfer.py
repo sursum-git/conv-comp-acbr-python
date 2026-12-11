@@ -15,6 +15,8 @@ def pix(key, document="12345678901", **options):
 
 @pytest.mark.parametrize("key,doc,code", [
     ("+5511998765432", "12345678901", "001"), ("PagTo@Empresa.COM", "AB345678000195", "002"),
+    ("Grupo@Empresa", "12345678901", "002"), ("grupo@Empresa.123", "12345678901", "002"),
+    ("a"*69 + "@EMPRESA", "12345678901", "002"),
     ("12345678901", "12345678901", "003"), ("AB345678000195", "AB345678000195", "003"),
     ("123E4567-E89B-12D3-A456-426614174000", "12345678000195", "004"),
 ])
@@ -65,6 +67,8 @@ def test_bb_pix_uses_key_even_when_party_has_an_account(remittance):
 
 @pytest.mark.parametrize("changes,field", [
     ({"pix_key":"https://example.com/a"}, "pix_key"), ({"pix_key":"12345678902"}, "pix_key"),
+    ({"pix_key":"grupo@empresa..com"}, "pix_key"), ({"pix_key":"grupo@-empresa"}, "pix_key"),
+    ({"pix_key":"a"*70 + "@empresa"}, "pix_key"),
     ({"reference":"FATURA-1"}, "reference"), ({"ispb":"1234"}, "ispb"),
     ({"pix_txid":"X"*36}, "pix_txid"), ({"message":"RECADO"}, "message"),
 ])

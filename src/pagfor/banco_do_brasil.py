@@ -10,7 +10,7 @@ from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
-from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_registration, _transfer_b_fields
+from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
@@ -76,7 +76,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str
     a = _record("00100013", f"{sequence:05d}", "A000009", "0" * 8, " ", "0" * 12, "  ",
                 _text(beneficiary.name, 30, "name"), reference, _date_field(payment.payment_date, "payment_date"),
                 "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 52, "0" * 11)
-    fields = _transfer_b_fields(payment, _pix_registration(beneficiary.tax_id), static_keys=_STATIC_KEY_WITH_ALPHANUMERIC_CNPJ,
+    fields = _transfer_b_fields(payment, _pix_registration(beneficiary.tax_id), static_keys=_STATIC_KEY,
                                 reserved_width=35, message_width=60, key_width=99, allow_txid=True, allow_ispb=True,
                                 document_in_registration_only=True, numeric_key_code=True)
     ispb = "0" * 8 if payment.ispb is None else _digits(payment.ispb, 8, "ispb", exact=True)
