@@ -53,12 +53,14 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
     header, head, *details, tail, trailer = rows
     form = head[11:13]
     account = head[9:16] in ("2001045", "2041045")
+    # A seção 5.2 reserva brancos em 223–230. A crítica AB também prevê 01 em 223–224.
     if (header[:17] != "74800000" + " " * 9 or header[102:143] != "SICREDI".ljust(40) + "1"
             or header[163:166] != "089" or not header[166:171].isdigit()
             or header[171:191] != " " * 20 or header[211:] != " " * 29
             or not _positive_digits(header[157:163]) or not _origin(header)
             or head[:9] != "74800011C" or not (account or head[9:16] in ("0330040", "0331040"))
-            or head[16] != " " or head[17:102] != header[17:102] or head[222:] != " " * 18
+            or head[16] != " " or head[17:102] != header[17:102]
+            or head[222:224] not in ("  ", "01") or head[224:] != " " * 16
             or any(row[3:8] != "00013" for row in details)
             or tail[:23] != "74800015" + " " * 9 + f"{len(details) + 2:06d}"
             or tail[41:] != "0" * 18 + " " * 181
@@ -68,8 +70,9 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
         created = datetime.strptime(header[143:157], "%d%m%Y%H%M%S")
     except ValueError:
         raise ValueError("Data ou hora de geração inválida no arquivo de origem.") from None
-    if created.strftime("%d%m%Y%H%M%S") != header[143:157] or generated_at.replace(tzinfo=None) < created:
-        raise _InvalidField("generated_at", "A geração da exclusão deve ocorrer a partir da inclusão original.")
+    cancellation_time = generated_at.replace(tzinfo=None, microsecond=0)
+    if created.strftime("%d%m%Y%H%M%S") != header[143:157] or cancellation_time <= created:
+        raise _InvalidField("generated_at", "O horário da exclusão em segundos deve ser posterior ao da inclusão original.")
     if last_file_sequence < int(header[157:163]):
         raise _InvalidField("last_file_sequence", "O último NSA deve incluir a remessa original.")
     requested, found = set(payer_references), set()
@@ -95,7 +98,7 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
         raise _InvalidField("payer_references", "Há referência selecionada ausente da remessa original.")
     if tail[23:41] != f"{original_total:018d}":
         raise ValueError("O total do lote de origem diverge dos pagamentos.")
-    new_header = header[:143] + generated_at.strftime("%d%m%Y%H%M%S") + f"{last_file_sequence + 1:06d}" + header[163:]
+    new_header = header[:143] + cancellation_time.strftime("%d%m%Y%H%M%S") + f"{last_file_sequence + 1:06d}" + header[163:]
     new_tail = tail[:17] + f"{len(selected) + 2:06d}{selected_total:018d}" + tail[41:]
     new_trailer = trailer[:23] + f"{len(selected) + 4:06d}" + trailer[29:]
     return "\r\n".join((new_header, head, *selected, new_tail, new_trailer, "")).encode("ascii")

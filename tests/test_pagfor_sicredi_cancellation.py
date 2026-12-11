@@ -58,6 +58,22 @@ def test_reissues_selected_original_pairs_in_bank_order(original):
     assert out[-1] == changed(original[-1], 23, "000008")
 
 
+@pytest.mark.parametrize("micros", [0, 999999])
+def test_cancellation_must_serialize_a_later_second(original, micros):
+    instant = datetime.strptime(original[0][143:157], "%d%m%Y%H%M%S")
+    result = cancel(original, generated_at=instant.replace(microsecond=micros))
+    assert result.content is None and result.errors[0].field == "generated_at"
+
+
+def test_cancellation_preserves_accepted_bank_debit_marker(original):
+    original[1] = changed(original[1], 222, "01")
+    result = cancel(original, generated_at=datetime(2026, 12, 10, 9, 5, 4))
+    assert result.errors == ()
+    assert result.content.decode().splitlines()[1] == original[1]
+    for pos, value in [(222, "02"), (224, "X"), (239, "X")]:
+        assert cancel([original[0], changed(original[1], pos, value), *original[2:]]).content is None
+
+
 @pytest.mark.parametrize("options", [
     {"payer_references": ()}, {"payer_references": ("missing",)}, {"payer_references": ("doc-01", "doc-01")},
     {"payer_references": ("",)}, {"payer_references": "doc-01"}, {"last_file_sequence": 77},
