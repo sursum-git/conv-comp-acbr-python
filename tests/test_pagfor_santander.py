@@ -618,6 +618,54 @@ def test_santander_pix_transfer_positions(remittance, key, document, code):
     assert subtotal[17:41] == "000006000000000000002520" and trailer[17:29] == "000001000008"
 
 
+@pytest.mark.parametrize("document,registration", [
+    ("01234567890", "100001234567890"),
+    ("AB123456000189", "2AB123456000189"),
+])
+def test_santander_pix_banking_data_writes_b05_with_and_without_message(remittance, document, registration):
+    first = pix_transfer(remittance, None, document)
+    account = replace(first.beneficiary.bank_account, account_type="01")
+    second = replace(first, amount=Decimal("0.07"), message="Fat 2", reference="nf-2",
+                     beneficiary=replace(first.beneficiary, bank_account=account))
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _, batch, a, b, a2, b2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "03300011C2045031 "
+    assert a[:43] == "0330001300001A00000903300123 0000000045678 "
+    assert b == ("0330001300002B05 " + registration + " " * 35 + " " * 60 + " " * 99 + " " * 6
+                 + "00000000")
+    assert a2[:14] == "0330001300003A"
+    assert b2[:17] == "0330001300004B05 "
+    assert b2[17:32] == registration
+    assert b2[32:67] == " " * 35
+    assert b2[67:127] == "Fat 2".ljust(60)
+    assert b2[127:232] == " " * 105 and b2[232:] == "00000000"
+    assert subtotal[17:41] == "000006000000000000002520" and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"account_type": "03"}, "account_type"),
+    ({"account_type": "02"}, "account_type"),
+    ({"bank_code": "000"}, "bank_code"),
+    ({"ispb": "12345678"}, "ispb"),
+    ({"pix_txid": "txid"}, "pix_txid"),
+    ({"message": "X" * 61}, "message"),
+])
+def test_santander_pix_banking_data_rejects_unsupported_routes_atomically(remittance, changes, field):
+    first = pix_transfer(remittance, None)
+    account_changes = {name: value for name, value in changes.items() if name in {"account_type", "bank_code"}}
+    payment_changes = {name: value for name, value in changes.items() if name not in account_changes}
+    beneficiary = replace(first.beneficiary, bank_account=replace(first.beneficiary.bank_account, **account_changes))
+    bad = replace(first, reference="invalido", beneficiary=beneficiary, **payment_changes)
+
+    result = generate(replace(remittance, payments=(first, bad)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "invalido")]
+
+
 @pytest.mark.parametrize("account_type,expected", [(None, "  "), ("01", "  "), ("03", "PP")])
 def test_santander_pix_transfer_account_type_in_segment_a(remittance, account_type, expected):
     first = pix_transfer(remittance)

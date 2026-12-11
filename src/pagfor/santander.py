@@ -68,6 +68,26 @@ def _company_fields(company: Company, *, pix_transfer: bool = False) -> str:
     return registration + agreement + account + _text(company.name, 30, "name")
 
 
+def _validate_pix_banking_account(account: BankAccount) -> None:
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária.")
+    if account.account_type == "03":
+        raise _InvalidField("account_type", "A poupança Pix por dados bancários Santander ainda não é suportada.")
+    if account.account_type == "02":
+        raise _InvalidField("account_type", "A conta de pagamento Pix exige o segmento C Santander.")
+    if account.account_type not in (None, "01"):
+        raise _InvalidField("account_type", "Informe conta corrente (01) no Pix por dados bancários Santander.")
+
+
+def _pix_banking_data_b_fields(payment: PixTransferPayment, beneficiary: Beneficiary) -> str:
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "O Pix por dados bancários Santander ainda não aceita ISPB.")
+    if payment.pix_txid not in (None, ""):
+        raise _InvalidField("pix_txid", "Deixe o TXID em branco no Pix por dados bancários Santander.")
+    message = " " * 60 if payment.message == "" else _identifier(payment.message, 60, "message")
+    return "B05 " + _pix_registration(beneficiary.tax_id) + " " * 35 + message + " " * 99
+
+
 def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tuple[str, str, int, str]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
@@ -75,6 +95,9 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
         raise _InvalidField("bank_account", "Informe a conta de crédito e o banco do favorecido no segmento A Santander.")
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
+    pix_banking_data = pix and payment.pix_key is None
+    if pix_banking_data:
+        _validate_pix_banking_account(beneficiary.bank_account)
     account = _account_fields(beneficiary.bank_account, beneficiary=True, pix=pix)
     destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
     complementary_purpose = "  "
@@ -84,8 +107,10 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
         form, chamber, doc, ted = "45", "009", "  ", "     "
         if beneficiary.bank_account.account_type == "03":
             complementary_purpose = "PP"
-        fields = _transfer_b_fields(payment, _pix_registration(beneficiary.tax_id), static_keys=_TRANSFER_KEYS,
-                                    reserved_width=35, message_width=60, key_width=99)
+        fields = (_pix_banking_data_b_fields(payment, beneficiary) if pix_banking_data else _transfer_b_fields(
+            payment, _pix_registration(beneficiary.tax_id), static_keys=_TRANSFER_KEYS,
+            reserved_width=35, message_width=60, key_width=99,
+        ))
         identification = _record("03300013", f"{sequence + 1:05d}", fields, " " * 6, "0" * 8)
     else:
         form, doc, ted = _transfer(payment, destination, "033")
