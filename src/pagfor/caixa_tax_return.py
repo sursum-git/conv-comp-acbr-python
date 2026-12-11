@@ -1,6 +1,6 @@
 """Retorno Caixa CNAB 240 de DARF normal (N2) e GPS (N1)."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 
@@ -12,6 +12,10 @@ from .caixa_account_return import (
     CaixaReturnAuthentication, _digits, _file_matches_payment_profile, _positive, _read_authentication,
     _read_caixa_return, _valid_authentication, _valid_batch_controls, _without_duplicate_receipts,
 )
+
+
+_NO_OCCURRENCES = " " * 10
+_CONFIRMED_OCCURRENCE = "00" + " " * 8
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +48,7 @@ class CaixaTaxReturnPayment:
     occurrences: tuple[str, ...]
     authentication: CaixaReturnAuthentication | None
     is_settled: bool
+    raw_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +62,8 @@ class CaixaTaxReturnBatch:
     trailer_occurrences: tuple[str, ...]
     total_amount: Decimal | None
     payments: tuple[CaixaTaxReturnPayment, ...]
+    raw_header_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
+    raw_trailer_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,13 +111,15 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     payer_reference, our_number, taxpayer_name = (row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87)))
     day, amount = _read_date(row[87:95]), _read_amount(row[95:110])
     guide, codes = _guide(row, form), _occurrences(row)
-    settled = (candidate and row[14:17] == "000" and codes == ("00",)
+    raw_occurrences = row[230:]
+    settled = (candidate and row[14:17] == "000" and raw_occurrences == _CONFIRMED_OCCURRENCE
                and _positive(payer_reference) and not our_number and identifiable_text(taxpayer_name)
                and day is not None and generated_on is not None and FIRST_BRL_DAY <= day <= generated_on
                and amount is not None and amount > 0 and _guide_matches(row, guide, form, day, amount)
                and authentication is not None and _valid_authentication(authentication))
     return CaixaTaxReturnPayment(int(row[8:13]), row[14:17], payer_reference, our_number, taxpayer_name,
-                                 day, amount, guide, row[110:230], codes, authentication, settled)
+                                 day, amount, guide, row[110:230], codes, authentication, settled,
+                                 raw_occurrences=raw_occurrences)
 
 
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None,
@@ -121,8 +130,11 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
             or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/22 de tributos 16/17, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
+    raw_header_occurrences, raw_trailer_occurrences = header[230:], trailer[230:]
+    valid_controls = (_NO_OCCURRENCES, _CONFIRMED_OCCURRENCE)
     hour = file_header[151:157]
     candidate = (candidate and _file_matches_payment_profile(file_header)
+                 and raw_header_occurrences in valid_controls and raw_trailer_occurrences in valid_controls
                  and _digits(hour) and hour[:2] < "24" and hour[2:4] < "60" and hour[4:6] < "60"
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
     payments = tuple(_payment(group, form, candidate, generated_on)
@@ -132,7 +144,8 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
     if None in amounts or total != sum(amounts) or any(payment.movement not in ("000", "900") for payment in payments):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)
     return CaixaTaxReturnBatch(number, form, header[18:32], header[32:44], header[52:72],
-                                header_codes, trailer_codes, total, payments)
+                                header_codes, trailer_codes, total, payments,
+                                raw_header_occurrences=raw_header_occurrences, raw_trailer_occurrences=raw_trailer_occurrences)
 
 
 def _reference_key(batch: CaixaTaxReturnBatch, payment: CaixaTaxReturnPayment) -> tuple[str, str, date | None]:

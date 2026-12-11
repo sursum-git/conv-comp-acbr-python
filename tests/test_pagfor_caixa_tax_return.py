@@ -97,6 +97,30 @@ def test_caixa_tax_requires_valid_file_hour_for_settlement(hour, settled):
     assert payment.is_settled == settled
 
 
+@pytest.mark.parametrize("line", [1, 2, 4], ids=["batch-header", "detail-n", "batch-trailer"])
+@pytest.mark.parametrize("offset", [0, 2, 8])
+def test_caixa_tax_only_accepts_confirmation_in_first_occurrence_pair(line, offset):
+    lines = file(n(), z()).splitlines()
+    raw = (" " * offset + "00").ljust(10)
+    lines[line] = lines[line][:230] + raw.encode("ascii")
+    batch_result, = pagfor.parse_caixa_tax_return(b"\r\n".join(lines), production=True).batches
+    payment, = batch_result.payments
+    assert payment.is_settled == (offset == 0)
+    occurrences, raw_occurrences = {
+        1: (batch_result.header_occurrences, batch_result.raw_header_occurrences),
+        2: (payment.occurrences, payment.raw_occurrences),
+        4: (batch_result.trailer_occurrences, batch_result.raw_trailer_occurrences),
+    }[line]
+    assert occurrences == ("00",) and raw_occurrences == raw
+
+
+def test_caixa_tax_requires_detail_confirmation_and_preserves_blank_occurrences():
+    batch_result, = pagfor.parse_caixa_tax_return(file(n(p231=" " * 10), z()), production=True).batches
+    payment, = batch_result.payments
+    assert not payment.is_settled and payment.occurrences == ()
+    assert payment.raw_occurrences == batch_result.raw_header_occurrences == batch_result.raw_trailer_occurrences == " " * 10
+
+
 @pytest.mark.parametrize("form,first_changes,second_changes,settled", [
     ("16", {}, {}, False),
     ("16", {}, {"p143": "00000000000000043"}, True),
