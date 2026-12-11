@@ -668,6 +668,8 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.
 
 Para crédito interno, o segmento B grava `AccountPayment.ispb` nas posições 233–240, completando o campo com zeros à esquerda. O valor padrão é `00000000`. Para TED e DOC, o campo fica em branco conforme o ACBr. Use uma modalidade por arquivo e `test_mode=False`. A homologação com o Safra está pendente. [Leiautes publicados pelo banco](https://www.safra.com.br/servicos/pessoa-juridica/cash-management.htm)
 
+O retorno A/B/Z de fornecedores aguarda confirmação do leiaute de retorno para o serviço `20` e as formas `01` e `03` da remessa. [Evidências do retorno Safra](docs/pagfor-cobertura.md#retorno-em-conta-no-safra)
+
 Para boletos em reais, passe um `BoletoPayment` por título com o código de barras de 44 dígitos, pagador e beneficiário. O gerador escolhe a forma `30` para títulos do Safra e `31` para os de outros bancos. Cada pagamento gera J e J52. Use `sacador_avalista` se houver.
 
 Para cobranças Pix por QR Code (forma `47`), use `pix_key` para a chave do QR estático ou o endereço da cobrança dinâmica, e `pix_txid` quando informado no QR. Envie `barcode=""` para preencher o campo com espaços ou 44 zeros para preenchê-lo com zeros. Informe o valor a pagar em `payment_amount`. Um QR sem vencimento nem valor nominal aceita `due_date=None` e `title_amount=Decimal("0")`. A remessa contém J, J52 convencional e J52 Pix para cada cobrança, até 33.333 cobranças por lote.
