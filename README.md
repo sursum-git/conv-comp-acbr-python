@@ -121,6 +121,10 @@ No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de
 
 ## PagFor Bradesco
 
+**Retorno de tributos sem código de barras.** Use `parse_bradesco_tax_return(conteudo_em_bytes, production=True)` para ler lotes de tributos Multipag `C/22` versão `012` em arquivo `089`. Cada pagamento em `resultado.batches[i].payments` traz as referências da empresa e do banco, as ocorrências, o comprovante Z e os campos específicos da guia em `payment.guide`. Informe produção apenas para arquivos recebidos pelo canal de produção do banco.
+
+DARF, GPS e GARE-SP podem receber baixa quando a guia, o comprovante e os totais conferem. O período de apuração do DARF Simples tem descrições divergentes no manual e fica disponível como recebido para conferência. A homologação bancária está pendente. [Formas, campos e critérios de baixa](docs/pagfor-cobertura.md#retorno-de-tributos-no-bradesco)
+
 **Retorno de arrecadação.** Use `parse_bradesco_concession_return(conteudo_em_bytes)` para ler contas e tributos com código de barras em arquivo Multipag `089`, lote `C/22/11` versão `012`. Em `resultado.batches[i].payments`, cada lançamento conserva as referências de 20 posições, as ocorrências, o valor e o comprovante Z quando presente.
 
 Informe `production=True` ao receber o arquivo no canal de produção. A baixa automática exige inclusão com ocorrência `00` isolada, código de barras com valor efetivo em reais, identificadores, aviso de débito e comprovante compatíveis. FGTS dos convênios 0181/0182, os complementos W, B ou 5 e os comprovantes com informação OBB ficam para conferência. A homologação com retorno real permanece pendente. [Campos e critérios da arrecadação Bradesco](docs/pagfor-cobertura.md#retorno-de-arrecadação-no-bradesco)
