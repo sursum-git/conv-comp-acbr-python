@@ -41,6 +41,10 @@ class BradescoTaxReturnGuide:
     active_debt: str | None = None
     installment: str | None = None
 
+    @property
+    def _numeric_revenue(self) -> str:
+        return self.revenue_code.rstrip(" ").lstrip("0")
+
 
 @dataclass(frozen=True, slots=True)
 class BradescoTaxReturnPayment:
@@ -104,7 +108,7 @@ def _guide_matches(row: str, guide: BradescoTaxReturnGuide, form: str, day: date
     if form == "16":
         period = _read_date(guide.period)
         fees = (guide.penalty, guide.interest)
-        controls = _positive_digits(guide.reference) and row[212:230] == " " * 18
+        controls = guide._numeric_revenue != "6106" and _positive_digits(guide.reference) and row[212:230] == " " * 18
     else:
         period = _read_date("01" + guide.period)
         if form == "17":
@@ -135,8 +139,7 @@ def _payment(group: list[str], confirmed: bool, generated: date | None, form: st
 
 
 def _guide_identity(payment: BradescoTaxReturnPayment):
-    revenue_code = payment.guide.revenue_code.rstrip(" ").lstrip("0")
-    return replace(payment.guide, revenue_code=revenue_code), payment.payment_date, payment.payment_amount
+    return replace(payment.guide, revenue_code=payment.guide._numeric_revenue), payment.payment_date, payment.payment_amount
 
 
 def parse_bradesco_tax_return(content: bytes, *, production: bool = False) -> BradescoTaxReturn:

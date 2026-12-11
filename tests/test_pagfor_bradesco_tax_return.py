@@ -60,6 +60,15 @@ def test_darf_accepts_cpf_and_left_aligned_revenue():
     assert item.is_settled and item.guide.revenue_code == "1708  "
 
 
+@pytest.mark.parametrize("revenue", ["006106", "6106  "])
+def test_darf_with_simples_revenue_preserves_the_guide_for_review(revenue):
+    row = n("16", (111, revenue))
+    item = read(row, z())
+    assert item.guide.tax_code == "16" and item.guide.revenue_code == revenue
+    assert item.raw_complement == row[110:230].decode("latin-1")
+    assert item.authentication.protocol == "0Protocolo" and not item.is_settled
+
+
 @pytest.mark.parametrize("form,changes", [
     ("16", ((15,"300"),)), ("16", ((231,"BD"),)), ("16", ((18," "*20),)), ("16", ((38,"0"*20),)),
     ("16", ((58," "*30),)), ("16", ((88,"31122026"),)), ("16", ((88,"01010001"),)),
