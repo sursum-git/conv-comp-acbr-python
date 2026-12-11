@@ -47,6 +47,9 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
         raise _InvalidField("bank_account", "Conta do favorecido obrigatória.")
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     account_fields = _account(account, account.branch_account_digit)
+    pix_by_bank_data = pix and payment.pix_key is None
+    if not pix_by_bank_data:
+        registration = _registration(beneficiary.tax_id)
     if pix:
         if destination == "000":
             raise _InvalidField("bank_code", "Informe o banco de destino.")
@@ -54,13 +57,12 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
             raise _InvalidField("branch_number", "Informe a agência do favorecido.")
         if int(account.account_number) == 0:
             raise _InvalidField("account_number", "Informe o número da conta do favorecido.")
-        if payment.pix_key is None:
+        if pix_by_bank_data:
             registration, banking_data = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type)
             ispb = banking_data[14:22]
             txid_message = _transfer_txid_message_fields(payment, txid_width=35, message_width=60, allow_txid=True)
             fields = f"B05 {registration}{txid_message}{account.account_type}" + " " * 97
         else:
-            registration = _registration(beneficiary.tax_id)
             if account.account_type not in ("01", "02", "03"):
                 raise _InvalidField("account_type", "Informe o tipo de conta do favorecido (01, 02 ou 03).")
             if payment.pix_key == beneficiary.tax_id:
@@ -75,7 +77,6 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
         information = banking_data + " " * 16
         identification = _record("23700013", f"{index + 1:05d}", fields, "000000", ispb)
     else:
-        registration = _registration(beneficiary.tax_id)
         method, doc, ted = _transfer(payment, destination, "237")
         chamber = payment.clearing_house_code
         if destination == "237" and chamber != "000":

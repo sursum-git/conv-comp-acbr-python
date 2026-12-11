@@ -230,6 +230,18 @@ def test_pix_full_destination_reports_invalid_payment(remittance, pix, field, va
     assert result.content is None and [(err.field, err.reference) for err in result.errors] == [(expected, "incorreto")]
 
 
+def test_pix_by_email_validates_tax_id_before_zero_bank_code(remittance, pix):
+    account = replace(pix.beneficiary.bank_account, bank_code="000")
+    payee = replace(pix.beneficiary, tax_id="123", bank_account=account)
+    payment = replace(pix, beneficiary=payee, pix_key="loja@exemplo.com")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "tax_id", "Pedido42")
+
+
 @pytest.mark.parametrize("field,value", [
     ("account_type", None), ("account_type", "99"), ("bank_code", "000"),
     ("branch_number", "0"), ("account_number", "0"),
