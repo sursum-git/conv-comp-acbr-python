@@ -1,12 +1,12 @@
 from dataclasses import replace
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -401,6 +401,140 @@ def test_invalid_second_concession_is_atomic(remittance, concession, changes, fi
     assert result.content is None
     error, = result.errors
     assert (error.field, error.reference) == (field, invalid.payer_reference)
+
+
+@pytest.fixture
+def gps():
+    return GpsPayment(
+        "2100", "CNPJ", "12345678000195", "João Previdência", "112026", Decimal("120.00"), Decimal("2.00"),
+        Decimal("1.45"), date(2026, 12, 18), "000028", "",
+    )
+
+
+@pytest.fixture
+def darf():
+    return DarfPayment(
+        "0211", "52998224725", "João Receita", date(2026, 11, 30), "0042", Decimal("99.01"), Decimal("2.03"),
+        Decimal("0.04"), date(2026, 12, 20), date(2026, 12, 18), "9" * 20, "",
+    )
+
+
+@pytest.mark.parametrize("fixture,form,reference,name,total,environment", [
+    ("gps", "17", "000028", "JOAO PREVIDENCIA", "000000000012345", "T"),
+    ("darf", "16", "9" * 20, "JOAO RECEITA", "000000000010108", "P"),
+])
+def test_federal_tax_has_caixa_headers_and_one_detail_per_guide(
+    remittance, request, fixture, form, reference, name, total, environment,
+):
+    payment = request.getfixturevalue(fixture)
+    remittance = replace(remittance, payments=(payment,), test_mode=environment == "T")
+    result = generate(remittance, environment=environment)
+    assert result.errors == ()
+    file_header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (file_header, batch, detail, subtotal, trailer))
+    assert file_header[:8] == "10400000" and file_header[38:41] == "07" + environment
+    assert file_header[142] == "1" and file_header[163:166] == "080"
+    assert batch[:17] == "10400011C22" + form + "041 " and batch[32:46] == "00123401009807"
+    assert detail[:17] == "1040001300001N000" and detail[17:37] == reference.ljust(20)
+    assert detail[37:57] == " " * 20 and detail[57:87] == name.ljust(30)
+    assert detail[87:110] == "18122026" + total
+    assert detail[230:] == " " * 10
+    assert subtotal[:41] == "10400015" + " " * 9 + "000003000" + total
+    assert subtotal[41:65] == "0" * 24 and subtotal[65:] == " " * 175
+    assert trailer[:35] == "10499999" + " " * 9 + "000001000005000000"
+
+
+def test_gps_writes_competence_and_counts_consecutive_references(remittance, gps):
+    second = replace(gps, payer_reference="29", contributor_type="CPF", contributor_id="52998224725",
+                     competence="122026", tax_amount=Decimal("1.010"), other_entities_amount=Decimal("0"),
+                     monetary_update_amount=Decimal("0"))
+    with localcontext() as context:
+        context.prec = 3
+        result = generate(replace(remittance, payments=(gps, second)))
+    assert result.errors == ()
+    _, _, n1, n2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert n1[110:140] == "  2100011234567800019517112026"
+    assert n1[140:155] == "000000000012000"
+    assert n1[155:170] == "000000000000200"
+    assert n1[170:185] == "000000000000145"
+    assert n1[185:230] == " " * 45
+    assert n2[8:17] == "00002N000" and n2[17:37] == "29".ljust(20)
+    assert n2[116:140] == "020005299822472517122026"
+    assert n2[140:185] == "000000000000101" + "0" * 30
+    assert subtotal[17:41] == "000004000000000000012446"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_darf_writes_period_reference_and_amounts_in_order(remittance, darf):
+    result = generate(replace(remittance, payments=(darf,)))
+    assert result.errors == ()
+    detail = result.content.decode("ascii").splitlines()[2]
+    assert detail[110:134] == "  0211020005299822472516"
+    assert detail[134:142] == "30112026"
+    assert detail[142:159] == "00000000000000042"
+    assert detail[159:174] == "000000000009901"
+    assert detail[174:189] == "000000000000203"
+    assert detail[189:204] == "000000000000004"
+    assert detail[204:212] == "20122026" and detail[212:230] == " " * 18
+
+
+@pytest.mark.parametrize("fixture,field,value", [
+    ("gps", "payer_reference", "0"), ("gps", "payer_reference", "000028"), ("gps", "payer_reference", "30"),
+    ("gps", "payer_reference", "REF029"), ("gps", "payer_reference", "1" * 21), ("gps", "our_number", "29"),
+    ("gps", "revenue_code", "0000"), ("gps", "revenue_code", "21A0"), ("gps", "revenue_code", "211"),
+    ("gps", "contributor_id", "12345678000194"), ("gps", "contributor_id", "52998224725"),
+    ("gps", "contributor_type", "NIT_PIS_PASEP"), ("gps", "competence", "132026"), ("gps", "competence", "110000"),
+    ("gps", "payment_date", "18122026"), ("gps", "tax_amount", Decimal("0")),
+    ("gps", "other_entities_amount", Decimal("1.001")), ("gps", "monetary_update_amount", Decimal("NaN")),
+    ("darf", "revenue_code", "6106"), ("darf", "taxpayer_tax_id", "52998224726"), ("darf", "period", None),
+    ("darf", "due_date", None), ("darf", "reference", "1" * 18), ("darf", "reference", "42A"),
+    ("darf", "penalty_amount", Decimal("-0.01")),
+])
+def test_invalid_second_federal_tax_is_atomic(remittance, request, fixture, field, value):
+    first = replace(request.getfixturevalue(fixture), payer_reference="28")
+    second = replace(first, **{"payer_reference": "29", field: value})
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, second.payer_reference)]
+
+
+def test_darf_accepts_zero_tax_reference_but_rejects_amount_overflow(remittance, darf):
+    zero_reference = replace(darf, reference="0")
+    result = generate(replace(remittance, payments=(zero_reference,)))
+    assert result.errors == () and result.content.splitlines()[2][142:159] == b"0" * 17
+    oversized = replace(darf, principal_amount=Decimal("9999999999999.99"))
+    result = generate(replace(remittance, payments=(oversized,)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("total", darf.payer_reference)]
+
+
+def test_federal_tax_rejects_mixed_batches(remittance, gps, darf, boleto, concession):
+    account, = remittance.payments
+    for other in (darf, account, boleto, concession):
+        for first, second in ((gps, other), (other, gps)):
+            reference = second.reference if isinstance(second, AccountPayment) else second.payer_reference
+            result = generate(replace(remittance, payments=(first, second)))
+            assert result.content is None
+            assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+def test_caixa_rejects_darf_simples_explicitly(remittance, gps):
+    simples = DarfSimplesPayment("52998224725", "João Receita", date(2026, 11, 30), Decimal("100"),
+                                 Decimal("1"), Decimal("1"), Decimal("0"), Decimal("0"), date(2026, 12, 18), "29", "")
+    for payments in ((simples,), (gps, simples)):
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == ("payments", "29")
+        assert "DARF Simples" in error.message and "N3" in error.message
+
+
+def test_federal_tax_batch_limit_counts_one_detail_per_guide(remittance, gps):
+    payments = (replace(gps, revenue_code=""),) + (gps,) * 99998
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None and result.errors[0].field == "revenue_code"
+    result = generate(replace(remittance, payments=payments + (gps,)))
+    assert result.content is None and result.errors[0].field == "payments"
 
 
 def test_concession_rejects_mixed_batches(remittance, boleto, concession):

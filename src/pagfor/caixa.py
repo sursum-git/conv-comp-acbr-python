@@ -5,12 +5,17 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _conventional_boleto
+from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
+from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
-from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance
+from .models import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
+    DarfSimplesPayment, GpsPayment, PaymentRemittance,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +83,7 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
         f"{remittance.sequence:06d}", "08001600", " " * 54, "000", " " * 12,
     )
     batch = _record(
-        "10400011C", "22" if form == "11" else "20", form, "041 ", registration, agreement, parameter, " " * 6,
+        "10400011C", "22" if form in ("11", "16", "17") else "20", form, "041 ", registration, agreement, parameter, " " * 6,
         account, name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return header, batch
@@ -132,6 +137,35 @@ def _boleto_our_number(value: str, width: int, field: str) -> str:
     return (" " * width if value == "" else _identifier(value, 9, field).ljust(width))
 
 
+def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str, int, str]:
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
+    revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+    if revenue == "0000":
+        raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
+    if isinstance(payment, GpsPayment):
+        form, field = "17", "contributor_id"
+        if payment.contributor_type not in ("CPF", "CNPJ"):
+            raise _InvalidField("contributor_type", "Informe CPF ou CNPJ para a GPS Caixa.")
+        cpf = payment.contributor_type == "CPF"
+        document = _digits(payment.contributor_id, 11 if cpf else 14, field, exact=True).zfill(14)
+        competence = _digits(payment.competence, 6, "competence", exact=True)
+        if competence[2:] == "0000":
+            raise _InvalidField("competence", "Informe uma competência com ano diferente de 0000.")
+    else:
+        form, field = "16", "taxpayer_tax_id"
+        if revenue == "6106":
+            raise _InvalidField("revenue_code", "A Caixa não arrecada por arquivo a receita 6106 do DARF Simples (N3).")
+        document = _tax_id(payment.taxpayer_tax_id, field)
+        cpf = len(payment.taxpayer_tax_id) == 11
+    if not valid_numeric_registration(document, cpf=cpf):
+        raise _InvalidField(field, "Informe um CPF ou CNPJ válido.")
+    detail, cents = _federal_tax_segment(
+        payment, sequence, "104", "  " + revenue, payment.payer_reference.ljust(20), " " * 20, " " * 10,
+    )
+    return detail, cents, form
+
+
 def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
            cancellation: _Cancellation | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
@@ -143,9 +177,10 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         cancellation.validate(remittance)
         payment_types = (cancellation.payment_type,)
     else:
-        payment_types = (AccountPayment, BoletoPayment, ConcessionPayment)
+        payment_types = (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, GpsPayment)
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
-    limit = 99999 if batch_type is ConcessionPayment else 49999
+    single_detail = batch_type in (ConcessionPayment, DarfPayment, GpsPayment)
+    limit = 99999 if single_detail else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos.")
     details = []
@@ -159,13 +194,17 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 kind = {AccountPayment: "pagamentos em conta", BoletoPayment: "boletos",
                         ConcessionPayment: "contas de arrecadação"}[cancellation.payment_type]
                 raise _InvalidField("payments", f"A exclusão Caixa aceita apenas {kind}.")
-            raise _InvalidField("payments", "Informe um pagamento em conta, boleto ou conta de arrecadação.")
+            if isinstance(payment, DarfSimplesPayment):
+                error = _InvalidField("payments", "A remessa Caixa não aceita DARF Simples (N3).")
+                error.reference = payment.payer_reference
+                raise error
+            raise _InvalidField("payments", "Informe um pagamento em conta, boleto, conta de arrecadação, GPS ou DARF.")
         reference, field = ((payment.reference, "reference") if isinstance(payment, AccountPayment)
                             else (payment.payer_reference, "payer_reference"))
         try:
             if not isinstance(payment, batch_type):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-            document = _digits(reference, 20 if batch_type is ConcessionPayment else 6, field)
+            document = _digits(reference, 20 if single_detail else 6, field)
             number = int(document)
             if cancellation is not None:
                 key = (document, _date_field(payment.payment_date, "payment_date"))
@@ -190,6 +229,9 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 )
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
+            elif isinstance(payment, (GpsPayment, DarfPayment)):
+                detail, cents, form = _tax_segment(payment, sequence)
+                records = (detail,)
             else:
                 a, b, form, cents = _segments(payment, sequence, document, movement="900" if cancellation else "000")
                 if batch_form is not None and batch_form != form:
@@ -208,7 +250,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
 
 
 class CaixaPagForGenerator:
-    """Gera um lote Caixa de pagamentos em conta, boletos ou arrecadação por código de barras."""
+    """Gera um lote Caixa de pagamentos em conta, boletos, arrecadação, GPS ou DARF."""
 
     def __init__(self, config: CaixaPagForConfig):
         self.config = config
