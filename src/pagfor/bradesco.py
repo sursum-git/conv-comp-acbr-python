@@ -4,15 +4,18 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _unique_schedule_number,
+    _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
+from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
+from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoScheduleInstruction, Company,
-    ConcessionPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    ConcessionPayment, DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    PixTransferPayment,
 )
 
 
@@ -86,6 +89,34 @@ def _our_number(value: str, width: int, field: str) -> str:
     return " " * width if value == "" else _identifier(value, width, field)
 
 
+def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str, int, str]:
+    revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+    if revenue == "0000":
+        raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "Deixe o Nosso Número em branco na inclusão de tributos Bradesco.")
+    if isinstance(payment, GpsPayment):
+        form, field = "17", "contributor_id"
+        if payment.contributor_type not in ("CPF", "CNPJ"):
+            raise _InvalidField("contributor_type", "Informe CPF ou CNPJ para a GPS Bradesco.")
+        cpf = payment.contributor_type == "CPF"
+        document = _digits(payment.contributor_id, 11 if cpf else 14, field, exact=True).zfill(14)
+        competence = _digits(payment.competence, 6, "competence", exact=True)
+        if competence[2:] == "0000":
+            raise _InvalidField("competence", "Informe uma competência com ano diferente de 0000.")
+    else:
+        form, field = "16", "taxpayer_tax_id"
+        if revenue == "6106":
+            raise _InvalidField("revenue_code", "A receita 6106 identifica DARF Simples (N3).")
+        document = _tax_id(payment.taxpayer_tax_id, field)
+        cpf = len(payment.taxpayer_tax_id) == 11
+    if not valid_numeric_registration(document, cpf=cpf):
+        raise _InvalidField(field, "Informe um CPF ou CNPJ válido.")
+    reference = _identifier(payment.payer_reference, 20, "payer_reference")
+    detail, cents = _federal_tax_segment(payment, sequence, "237", revenue + "  ", reference, " " * 20, " " * 10)
+    return detail, cents, form
+
+
 def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
@@ -139,13 +170,14 @@ def _build(remittance: PaymentRemittance) -> bytes:
     maintenance = isinstance(payments[0], BradescoScheduleInstruction)
     first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
-    limit = 99999 if concession_batch or maintenance else 49999
+    tax_batch = isinstance(first, (GpsPayment, DarfPayment))
+    limit = 99999 if concession_batch or tax_batch or maintenance else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
     details = []
     batch_method = None
-    mixed_batch = "Separe pagamentos em conta, Pix por chave, boletos e concessionárias em lotes distintos."
+    mixed_batch = "Separe os pagamentos por modalidade em lotes distintos."
     total = 0
     seen_numbers = set()
     for entry in payments:
@@ -181,10 +213,19 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 reference = payment.payer_reference
                 if not concession_batch:
                     raise _InvalidField("payments", mixed_batch)
-                detail, cents = _concession_segment(payment, len(details) + 1, "237")
+                detail, cents = _concession_segment(payment, sequence, "237")
                 records, method = (detail,), "11"
+            elif isinstance(payment, DarfSimplesPayment):
+                reference = payment.payer_reference
+                raise _InvalidField("payments", "DARF Simples (N3) aguarda confirmação do leiaute de remessa Bradesco.")
+            elif isinstance(payment, (GpsPayment, DarfPayment)):
+                reference = payment.payer_reference
+                if not tax_batch or isinstance(payment, GpsPayment) != isinstance(first, GpsPayment):
+                    raise _InvalidField("payments", mixed_batch)
+                detail, cents, method = _tax_segment(payment, sequence)
+                records = (detail,)
             else:
-                raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto ou concessionária.")
+                raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto, concessionária, GPS ou DARF.")
             if instruction:
                 records = (_schedule_record(entry, records[0], len(details) + 1, seen_numbers),)
         except _InvalidField as error:
@@ -195,7 +236,8 @@ def _build(remittance: PaymentRemittance) -> bytes:
         total += cents
     pix = batch_method in ("45", "47")
     account_batch = isinstance(first, (AccountPayment, PixTransferPayment))
-    if concession_batch:
+    collection_batch = concession_batch or tax_batch
+    if collection_batch:
         service, layout = "22", "012"
     else:
         service, layout = "20", "045" if account_batch else "040"
@@ -206,7 +248,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
     )
     batch = _record(
         "23700011C", service, batch_method, layout, " ", company, " " * 70, "00000", " " * 35,
-        "0" * 8, " " * 2, "01" if pix or account_batch or concession_batch else "  ", " " * 16,
+        "0" * 8, " " * 2, "01" if pix or account_batch or collection_batch else "  ", " " * 16,
     )
     return _finish_transfer_file("237", header, batch, details, total)
 
