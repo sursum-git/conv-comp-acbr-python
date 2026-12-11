@@ -37,6 +37,9 @@ from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
 from .hsbc import HsbcPagForGenerator
 from .inter import InterPagForGenerator
+from .inter_account_return import (
+    InterAccountReturn, InterAccountReturnBatch, InterAccountReturnPayment, parse_inter_account_return,
+)
 from .itau import ItauPagForGenerator
 from .itau_concession_return import (
     ItauConcessionReturn, ItauConcessionReturnBatch, ItauConcessionReturnPayment, parse_itau_concession_return,
@@ -153,6 +156,10 @@ __all__ = [
     "HsbcPagForGenerator",
     "IdentifiedParty",
     "InterPagForGenerator",
+    "InterAccountReturn",
+    "InterAccountReturnBatch",
+    "InterAccountReturnPayment",
+    "parse_inter_account_return",
     "IpvaPayment",
     "ItauScheduleInstruction",
     "SantanderScheduleInstruction",
