@@ -17,7 +17,7 @@ from ._tax_return import valid_numeric_registration
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
-    SantanderScheduleInstruction,
+    SantanderScheduleInstruction, SantanderTaxScheduleInstruction,
 )
 
 
@@ -182,6 +182,14 @@ def _schedule_account(instruction: SantanderScheduleInstruction, a: str, b: str,
     return a[:14] + movement + a[17:134] + number + a[154:]
 
 
+def _schedule_tax(instruction: SantanderTaxScheduleInstruction, n: str, seen: set[str]) -> str:
+    if instruction.action not in ("block", "unblock"):
+        raise _InvalidField("action", "Informe block para bloquear ou unblock para desbloquear.")
+    number = _unique_schedule_number(instruction.our_number, seen, "Santander")
+    movement = "510" if instruction.action == "block" else "511"
+    return n[:14] + movement + n[17:37] + number + n[57:]
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -195,7 +203,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
-    maintenance = isinstance(payments[0], SantanderScheduleInstruction)
+    maintenance = isinstance(payments[0], (SantanderScheduleInstruction, SantanderTaxScheduleInstruction))
+    instruction_type = type(payments[0]) if maintenance else None
     first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
     tax_batch = isinstance(first, (GpsPayment, DarfPayment))
@@ -215,12 +224,14 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     for entry in payments:
         reference = None
         try:
-            instruction = isinstance(entry, SantanderScheduleInstruction)
-            if instruction != maintenance:
+            instruction = isinstance(entry, (SantanderScheduleInstruction, SantanderTaxScheduleInstruction))
+            if instruction != maintenance or (instruction and type(entry) is not instruction_type):
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment = entry.original_payment if instruction else entry
-            if instruction and not isinstance(payment, AccountPayment):
+            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, AccountPayment):
                 raise _InvalidField("original_payment", "Informe um pagamento em conta Santander ou uma TED.")
+            if isinstance(entry, SantanderTaxScheduleInstruction) and not isinstance(payment, (GpsPayment, DarfPayment)):
+                raise _InvalidField("original_payment", "Informe uma guia GPS ou DARF Santander.")
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
                 payment_type = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
@@ -252,6 +263,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 if not tax_batch or not isinstance(payment, type(first)):
                     raise _InvalidField("payments", "GPS e DARF exigem lotes separados no Santander.")
                 segment, cents, form = _federal_tax(payment, len(details) + 1)
+                if isinstance(entry, SantanderTaxScheduleInstruction):
+                    segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
             elif isinstance(payment, DarfSimplesPayment):
                 reference = payment.payer_reference

@@ -127,6 +127,65 @@ def test_santander_federal_taxes_reject_darf_simples_explicitly(remittance, darf
     assert "DARF Simples" in error.message
 
 
+@pytest.mark.parametrize("payment,action,movement,number,total", [
+    ("gps", "block", "510", "RET-GPS", "000000000000010200"),
+    ("darf", "unblock", "511", "RET-DARF", "000000000000010325"),
+])
+def test_tax_schedule_preserves_original_guide_and_financial_total(
+    remittance, request, payment, action, movement, number, total,
+):
+    original_payment = replace(request.getfixturevalue(payment), our_number="")
+    original = generate(replace(remittance, payments=(original_payment,))).content.decode("ascii").splitlines()
+    instruction = pagfor.SantanderTaxScheduleInstruction(original_payment, number, action)
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert len(rows) == 5 and all(len(row) == 240 for row in rows)
+    assert rows[:2] == original[:2] and rows[3:] == original[3:]
+    assert rows[1][:17] == original[1][:17]
+    assert rows[2] == original[2][:14] + movement + original[2][17:37] + number.ljust(20) + original[2][57:]
+    assert rows[3][17:41] == "000003" + total
+
+
+@pytest.mark.parametrize("action", ["cancel", "authorize", "514", "999"])
+def test_tax_schedule_rejects_cancel_and_undocumented_actions(remittance, gps, action):
+    instruction = pagfor.SantanderTaxScheduleInstruction(replace(gps, our_number=""), "RET-GPS", action)
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.content is None
+    assert result.errors[0].field == "action"
+
+
+@pytest.mark.parametrize("number", ["", " 0 0", "RET ", "é", "A" * 21])
+def test_tax_schedule_requires_a_unique_returned_bank_number(remittance, gps, number):
+    original = replace(gps, our_number="")
+    first = pagfor.SantanderTaxScheduleInstruction(original, "RET", "block")
+    entries = (first, replace(first, original_payment=replace(original, payer_reference="GPS-02"), our_number=number))
+
+    result = generate(replace(remittance, payments=entries))
+
+    assert result.content is None
+    assert result.errors[0].field == "our_number"
+
+
+def test_tax_schedule_rejects_mixed_guides_and_darf_simples(remittance, gps, darf, darf_simples):
+    original_gps = replace(gps, our_number="")
+    original_darf = replace(darf, our_number="")
+    instruction = pagfor.SantanderTaxScheduleInstruction(original_gps, "RET-GPS", "block")
+    invalid_n3 = pagfor.SantanderTaxScheduleInstruction(darf_simples, "RET-N3", "block")
+    for entries, field in (
+        ((instruction, original_gps), "payments"),
+        ((instruction, pagfor.SantanderTaxScheduleInstruction(original_darf, "RET-DARF", "block")), "payments"),
+        ((invalid_n3,), "original_payment"),
+    ):
+        result = generate(replace(remittance, payments=entries))
+        assert result.content is None
+        assert result.errors[0].field == field
+
+
 @pytest.mark.parametrize("ted,form", [(False, "01"), (True, "03")])
 def test_schedule_preserves_original_details_and_totals(remittance, ted, form):
     first = remittance.payments[0]

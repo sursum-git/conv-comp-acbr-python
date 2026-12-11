@@ -302,6 +302,15 @@ class SantanderScheduleInstruction:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderTaxScheduleInstruction:
+    """Bloqueio ou desbloqueio de guia GPS ou DARF no Santander."""
+
+    original_payment: GpsPayment | DarfPayment
+    our_number: str
+    action: Literal["block", "unblock"]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauScheduleInstruction:
     """Comando SISPAG para um pagamento já identificado pelo banco no retorno."""
 
@@ -334,6 +343,7 @@ class PaymentRemittance:
         | IpvaPayment
         | ItauScheduleInstruction
         | SantanderScheduleInstruction
+        | SantanderTaxScheduleInstruction
         | LicensingPayment,
         ...,
     ]
