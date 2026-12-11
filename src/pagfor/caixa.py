@@ -144,6 +144,8 @@ def _boleto_our_number(value: str, width: int, field: str) -> str:
 def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company) -> tuple[list[str], str, int]:
     if payment.barcode in ("", " " * 44):
         payment = replace(payment, barcode="0" * 44)
+    if payment.pix_txid == "***":
+        payment = replace(payment, pix_txid=None)
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
     if payment.sacador_avalista is not None:

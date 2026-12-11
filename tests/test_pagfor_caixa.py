@@ -167,6 +167,14 @@ def test_caixa_dynamic_qr_layout(remittance, qr_boleto, barcode, txid):
     assert trailer[17:29] == "000001000006"
 
 
+def test_caixa_dynamic_qr_leaves_txid_blank_for_br_code_placeholder(remittance, qr_boleto):
+    payment = replace(qr_boleto, pix_txid="***")
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    j52 = result.content.decode("ascii").split("\r\n")[3]
+    assert j52[210:] == " " * 30
+
+
 def test_caixa_dynamic_qr_sequences_physical_records_and_sums_each_payment_once(remittance, qr_boleto):
     location = "pix.example.com/cobv/" + "Z" * 56
     assert len(location) == 77
@@ -193,6 +201,8 @@ def test_caixa_dynamic_qr_sequences_physical_records_and_sums_each_payment_once(
     ({"pix_key": "pix.example.com/cob/ABC"}, "pix_key"),
     ({"pix_key": "pix.example.com/cobv/cob/ABC"}, "pix_key"),
     ({"pix_key": "pix.example.com/cobv/"}, "pix_key"),
+    pytest.param({"pix_key": "pix.example.com/cobv/."}, "pix_key", id="dot-token"),
+    pytest.param({"pix_key": "pix.example.com/cobv/.."}, "pix_key", id="dot-dot-token"),
     ({"pix_txid": "A" * 31}, "pix_txid"),
     ({"due_date": None}, "due_date"),
     ({"payment_date": None}, "payment_date"),

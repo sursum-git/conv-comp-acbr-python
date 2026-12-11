@@ -54,9 +54,13 @@ def _is_cobv_location(key: str) -> bool:
     if not isinstance(key, str) or len(key) > 77:
         return False
     try:
-        return _pix_address_kind(key, allow_https=False) == "dynamic" and key.rsplit("/", 2)[-2] == "cobv"
+        kind = _pix_address_kind(key, allow_https=False)
     except _InvalidField:
         return False
+    if kind != "dynamic":
+        return False
+    resource, token = key.rsplit("/", 2)[-2:]
+    return resource == "cobv" and token not in (".", "..")
 
 
 def _static_txid(value: str | None) -> str | None:
