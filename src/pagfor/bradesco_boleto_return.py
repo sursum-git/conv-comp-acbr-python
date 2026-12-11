@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from re import fullmatch
 
 from ._account_return import unique_account_identities
 from ._boleto_return import FIRST_DUE_FACTOR_DAY, _barcode_matches, _boleto_segment, _matches_name
@@ -95,7 +96,7 @@ def _j52(row: str) -> BradescoBoletoReturnJ52:
 
 def _parties_match(detail: BradescoBoletoReturnJ52, beneficiary_name: str, header: str) -> bool:
     payer, beneficiary, guarantor = detail.payer, detail.beneficiary, detail.guarantor
-    return (detail.instruction == "00" and detail.raw_reserved == " " * 53
+    return (detail.instruction == "01" and detail.raw_reserved == " " * 53
             and _party_is_identified(payer) and payer.registration_type == header[17]
             and payer.registration_number == "0" + header[18:32] and _matches_name(payer.name, header[72:102].rstrip(" "))
             and _party_is_identified(beneficiary) and _matches_name(beneficiary.name, beneficiary_name)
@@ -146,8 +147,10 @@ def _batch(number: int, rows: list[str], production: bool, *, file_header: str,
         raise ValueError(f"Lote {number}: esperado retorno Multipag C/20 de boletos, versão 040.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     bank_name = file_header[102:132].rstrip(" ")
+    clock = file_header[151:157]
     candidate = (production and header[17:102] == file_header[17:102] and header[16] == " "
                  and bank_name in ("BRADESCO", "BANCO BRADESCO S.A", "BANCO BRADESCO S.A.")
+                 and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock) is not None
                  and file_header[166:171] in ("01600", "06250") and file_header[174:191] == " " * 17
                  and header[222:230] == " " * 8 and set(head_codes + tail_codes) <= {"00"}
                  and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and _digits(trailer[59:65])

@@ -25,7 +25,7 @@ def j(sequence=1, **changes):
     return record(*fields.items())
 
 
-def j52(sequence=2, payer=PAYER, beneficiary=BENEFICIARY, guarantor="0" * 16, trailer="", movement="00"):
+def j52(sequence=2, payer=PAYER, beneficiary=BENEFICIARY, guarantor="0" * 16, trailer="", movement="01"):
     return complement("J", sequence, (15, " " + movement + "52"), (20, payer), (76, beneficiary),
                       (132, guarantor), (188, trailer))
 
@@ -38,10 +38,10 @@ def batch(*details, form="30", number=1, total=12345, version="040", codes=""):
     )
 
 
-def contents(*lots, marker="   ", direction="2", bank="BANCO BRADESCO S.A", count=None):
+def contents(*lots, marker="   ", direction="2", bank="BANCO BRADESCO S.A", count=None, clock="120000"):
     details = [row for lot in lots for row in lot]
     rows = [record((1, "23700000"), (18, ORIGIN), (103, bank),
-                   (143, direction + "1612202612000000004508901600"), (172, marker)), *details,
+                   (143, direction + "16122026" + clock + "00004508901600"), (172, marker)), *details,
             record((1, "23799999"), (18, f"{len(lots):06d}{count or len(details) + 2:06d}000000"))]
     return b"\r\n".join(rows) + b"\r\n"
 
@@ -72,7 +72,7 @@ def test_multipag_reads_j_j52_z_and_confirms_a_conventional_boleto(bank, form):
     ((j(p115=f"{100:015d}", p153=f"{12245:015d}"), j52(), z(3)), {"total": 12245}),
     ((j(p203="0" * 20), j52(), z(3)), {}), ((j(p203=" " + OUR_NUMBER[:19]), j52(), z(3)), {}),
     ((j(p62=""), j52(beneficiary=BENEFICIARY[:16] + " " * 30 + "Loja"), z(3)), {}),
-    ((j(), j52(payer=BENEFICIARY), z(3)), {}), ((j(), j52(movement="01"), z(3)), {}),
+    ((j(), j52(payer=BENEFICIARY), z(3)), {}),
     ((j(), j52(trailer="X"), z(3)), {}), ((j(), j52(), change(z(3), 104, "PIX")), {}),
     ((j(), j52(), change(z(3), 79, " X".ljust(25))), {}), ((j(), j52(), change(z(3), 231, "BD")), {}),
     ((j(), j52(), z(3)), {"total": 0}), ((j(), j52(), z(3)), {"codes": "HA"}),
@@ -81,6 +81,23 @@ def test_multipag_retains_nonconclusive_evidence_without_settlement(details, opt
     item, = pagfor.parse_bradesco_boleto_return(contents(batch(*details, **options)), production=True).batches[0].payments
     assert not item.is_settled
     assert item.our_number == details[0][202:222].decode().rstrip(" ")
+
+
+@pytest.mark.parametrize("movement,settled", [("01", True), ("00", False), ("02", False), ("  ", False)])
+def test_multipag_conventional_j52_uses_c004_entry_movement(movement, settled):
+    data = contents(batch(j(), j52(movement=movement), z(3)))
+    item, = pagfor.parse_bradesco_boleto_return(data, production=True).batches[0].payments
+    assert item.j52.instruction == movement and item.is_settled is settled
+
+
+@pytest.mark.parametrize("clock,settled", [
+    ("000000", True), ("235959", True), ("240000", False), ("126000", False),
+    ("125960", False), ("      ", False), ("12000X", False),
+])
+def test_multipag_requires_valid_generation_clock_to_settle(clock, settled):
+    data = contents(batch(j(), j52(), z(3)), clock=clock)
+    item, = pagfor.parse_bradesco_boleto_return(data, production=True).batches[0].payments
+    assert item.payer_reference == REFERENCE and item.is_settled is settled
 
 
 def test_multipag_special_complements_and_pix_stay_manual():
