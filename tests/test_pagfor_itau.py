@@ -8,6 +8,7 @@ from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, ItauPagForGenerator, PaymentRemittance, PixTransferPayment,
 )
+from pagfor import models
 
 
 @pytest.fixture
@@ -301,13 +302,77 @@ def test_concession_optical_and_typed_codes_in_48_columns(remittance, concession
     result = generate(replace(remittance, payments=(concession, replace(concession, barcode=typed))))
     assert result.errors == ()
     _, batch, optical, line, subtotal, trailer = result.content.decode("ascii").splitlines()
-    assert batch[:17] == "34100011C2013030 "
+    assert batch == ("34100011C2013030 201234567000189" + " " * 20
+                     + "01234 000000078901 5COMERCIO CEARA".ljust(50)
+                     + " " * 70 + "00000" + " " * 35 + "0" * 8 + " " * 20)
     assert optical == ("3410001300001O000" + concession.barcode + " " * 4 + "Agua Sul".ljust(30)
                        + "20122026REA" + "0" * 15 + "00000000000362719122026" + "0" * 15
                        + "   000000000   " + "fat-a".ljust(20) + " " * 21 + "0" * 25)
     assert line[:65] == "3410001300002O000" + typed
     assert subtotal[17:] == "000004000000000000007254" + "0" * 15 + " " * 184
     assert trailer[17:29] == "000001000006"
+
+
+@pytest.fixture
+def municipal_tax():
+    return models.MunicipalTaxPayment(
+        "81640000000362700060002000102000000457986595", "Empresa Sul",
+        date(2026, 12, 20), date(2026, 12, 19), Decimal("36.27"), "iptu-1",
+    )
+
+
+@pytest.mark.parametrize("optical,typed", [
+    ("81640000000362700060002000102000000457986595", "816400000005362700060001200010200000004579865959"),
+    ("81810000000362700060002000102000000457986695", "818100000006362700060005200010200005004579866958"),
+    ("81830000000362700060002000102000000457986595", "818300000000362700060005200010200005004579865951"),
+])
+def test_municipal_o_layout_preserves_optical_and_typed_codes(remittance, municipal_tax, optical, typed):
+    payments = (replace(municipal_tax, barcode=optical), replace(municipal_tax, barcode=typed))
+    result = generate(replace(remittance, payments=payments))
+    assert result.errors == ()
+    header, batch, first, second, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert header[14:17] == "081"
+    assert batch[:17] == "34100011C2219030 "
+    assert batch[222:230] == " " * 8
+    fields = ("Empresa Sul".ljust(30) + "20122026REA" + "0" * 15
+              + "00000000000362719122026" + "0" * 15 + "   000000000   "
+              + "iptu-1".ljust(20) + " " * 46)
+    assert first == "3410001300001O000" + optical + " " * 4 + fields
+    assert second == "3410001300002O000" + typed + fields
+    assert subtotal == "34100015" + " " * 9 + "000004000000000000007254" + "0" * 15 + " " * 184
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "84610000000362700060002000102000000457986595"}, "barcode"),
+    ({"barcode": "81740000000362700060002000102000000457986595"}, "barcode"),
+    ({"barcode": "81940000000362700060002000102000000457986595"}, "barcode"),
+    ({"barcode": "81650000000362700060002000102000000457986595"}, "barcode"),
+    ({"barcode": "816400000006362700060001200010200000004579865959"}, "barcode"),
+    ({"barcode": "818100000007362700060005200010200005004579866958"}, "barcode"),
+    ({"barcode": "816" + "A" * 41}, "barcode"),
+    ({"barcode": "816"}, "barcode"),
+    ({"payment_amount": Decimal("36.28")}, "barcode"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"payer_reference": " "}, "payer_reference"),
+    ({"taxpayer_name": " "}, "taxpayer_name"),
+    ({"due_date": None}, "due_date"),
+    ({"payment_date": None}, "payment_date"),
+])
+def test_municipal_rejects_invalid_second_payment_atomically(remittance, municipal_tax, changes, field):
+    second = replace(municipal_tax, **({"payer_reference": "iptu-2"} | changes))
+    result = generate(replace(remittance, payments=(municipal_tax, second)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, second.payer_reference)
+
+
+def test_municipal_requires_separate_batch_from_concession(remittance, municipal_tax, concession):
+    for first, second in [(municipal_tax, concession), (concession, municipal_tax)]:
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == ("payments", second.payer_reference)
 
 
 @pytest.mark.parametrize("kind,changes,field", [
