@@ -63,7 +63,7 @@ def test_boleto_caixa_layout(remittance, boleto, bank, form):
     *records, end = result.content.decode("ascii").split("\r\n")
     header, batch, j, j52, j2, j52b, subtotal, trailer = records
     assert end == "" and all(len(record) == 240 for record in records)
-    assert header[40] == "T" and header[163:166] == "080"
+    assert header[40] == "T" and header[163:166] == "080" and header[171:174] == "   "
     assert batch[:17] == "10400011C20" + form + "041 "
     assert j[:61] == "1040001300001J000" + first.barcode
     assert j[61:99] == "AGUA".ljust(30) + "16122026"
@@ -102,6 +102,17 @@ def test_invalid_second_boleto_is_atomic(remittance, boleto, changes, field):
     assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.payer_reference)
 
 
+@pytest.mark.parametrize("bank", ["104", "341"])
+@pytest.mark.parametrize("key", ["chave", "empresa@example.com", "pix.example.com/cob/ABC"])
+def test_caixa_conventional_boleto_preserves_diagnostic_for_unsupported_pix_key(remittance, boleto, bank, key):
+    invalid = replace(boleto, barcode=bank + boleto.barcode[3:], pix_key=key)
+    result = generate(replace(remittance, payments=(invalid,)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "pix_key", "28")
+    assert error.message == "O J52 convencional não aceita dados PIX."
+
+
 @pytest.mark.parametrize("first_boleto", [True, False])
 def test_mixed_account_and_boleto_is_atomic(remittance, boleto, first_boleto):
     account, = remittance.payments
@@ -121,6 +132,117 @@ def test_boleto_requires_positive_consecutive_scheduling_numbers(remittance, bol
     assert result.content is None
     error, = result.errors
     assert (error.code, error.field, error.reference) == ("invalid_field", "payer_reference", references[-1])
+
+
+@pytest.fixture
+def qr_boleto(boleto):
+    return replace(boleto, barcode="", pix_key="Pix.Example.com/api/cobv/Ab9",
+                   payer=IdentifiedParty("servicos ceará", "01234567000189"))
+
+
+@pytest.mark.parametrize("barcode,txid", [
+    ("", "Tx-ABC123"), (" " * 44, None), ("0" * 44, "A" * 30),
+])
+def test_caixa_dynamic_qr_layout(remittance, qr_boleto, barcode, txid):
+    payment = replace(qr_boleto, barcode=barcode, pix_txid=txid)
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(record) for record in records] == [240] * 6
+    header, batch, j, j52, subtotal, trailer = records
+    assert header[163:166] == "080"
+    assert header[170:175] == "0PIX "
+    assert batch[:17] == "10400011C2047041 "
+    assert j[:61] == "1040001300001J000" + "0" * 44
+    assert j[61:99] == "AGUA".ljust(30) + "16122026"
+    assert j[99:152] == "00000000001230000000000000010000000000000002515122026"
+    assert j[152:182] == "000000000012225" + "0" * 15
+    assert j[182:] == "000028" + " " * 34 + "09" + " " * 16
+    assert j52[:19] == "1040001300002J   52"
+    assert j52[19:131] == ("2001234567000189" + "SERVICOS CEARA".ljust(40)
+                           + "1000001234567890" + "JOSE".ljust(40))
+    assert j52[131:210] == "Pix.Example.com/api/cobv/Ab9".ljust(79)
+    assert j52[210:] == (txid or "").ljust(30)
+    assert subtotal[17:41] == "000004000000000000012225"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_caixa_dynamic_qr_sequences_physical_records_and_sums_each_payment_once(remittance, qr_boleto):
+    location = "pix.example.com/cobv/" + "Z" * 56
+    assert len(location) == 77
+    second = replace(qr_boleto, payer_reference="29", pix_key=location, payment_amount=Decimal("1.01"))
+    result = generate(replace(remittance, payments=(qr_boleto, second)))
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(record) for record in records] == [240] * 8
+    _, _, j1, j52_1, j2, j52_2, subtotal, trailer = records
+    assert [record[8:19] for record in (j1, j52_1, j2, j52_2)] == [
+        "00001J00000", "00002J   52", "00003J00000", "00004J   52",
+    ]
+    assert j2[152:167] == "000000000000101"
+    assert j2[182:188] == "000029"
+    assert j52_2[131:] == location + " " * 32
+    assert subtotal[17:41] == "000006000000000000012326"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"pix_key": "pix.example.com/cobv/" + "Z" * 57}, "pix_key"),
+    ({"pix_key": "empresa@example.com"}, "pix_key"),
+    ({"pix_key": "https://pix.example.com/cobv/ABC"}, "pix_key"),
+    ({"pix_key": "pix.example.com/cob/ABC"}, "pix_key"),
+    ({"pix_key": "pix.example.com/cobv/cob/ABC"}, "pix_key"),
+    ({"pix_key": "pix.example.com/cobv/"}, "pix_key"),
+    ({"pix_txid": "A" * 31}, "pix_txid"),
+    ({"due_date": None}, "due_date"),
+    ({"payment_date": None}, "payment_date"),
+    ({"title_amount": None}, "title_amount"),
+    ({"title_amount": Decimal("0.00")}, "title_amount"),
+    ({"payment_amount": None}, "payment_amount"),
+    ({"payment_amount": Decimal("0.00")}, "payment_amount"),
+    ({"barcode": "1049" + "1" * 40}, "barcode"),
+    ({"barcode": " "}, "barcode"),
+    ({"barcode": "0" * 43}, "barcode"),
+    ({"our_number": "123"}, "our_number"),
+    ({"payer": IdentifiedParty("Serviços Ceará", "12345678000195")}, "payer.tax_id"),
+    ({"payer": IdentifiedParty("Outra empresa", "01234567000189")}, "payer.name"),
+    ({"sacador_avalista": IdentifiedParty("João", "01234567890")}, "sacador_avalista"),
+])
+def test_caixa_dynamic_qr_rejects_invalid_second_payment_atomically(remittance, qr_boleto, changes, field):
+    invalid = replace(qr_boleto, payer_reference="29", **changes)
+    result = generate(replace(remittance, payments=(qr_boleto, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "29")
+
+
+def test_caixa_dynamic_qr_requires_a_cnpj_for_the_company(remittance, qr_boleto):
+    company = replace(remittance.company, tax_id="01234567890")
+    payment = replace(qr_boleto, payer=IdentifiedParty(company.name, company.tax_id))
+    result = generate(replace(remittance, company=company, payments=(payment,)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "tax_id", "28")
+
+
+@pytest.mark.parametrize("other_type,field", [
+    ("caixa_boleto", "barcode"), ("external_boleto", "barcode"),
+    ("account", "payments"), ("concession", "payments"), ("gps", "payments"), ("darf", "payments"),
+])
+@pytest.mark.parametrize("qr_first", [True, False])
+def test_caixa_dynamic_qr_requires_an_exclusive_batch(remittance, qr_boleto, boleto, concession, gps, darf,
+                                                     other_type, field, qr_first):
+    other = {
+        "caixa_boleto": boleto, "external_boleto": replace(boleto, barcode="341" + boleto.barcode[3:]),
+        "account": remittance.payments[0], "concession": concession, "gps": gps, "darf": darf,
+    }[other_type]
+    other_reference = "reference" if other_type == "account" else "payer_reference"
+    other = replace(other, **{other_reference: "29" if qr_first else "28"})
+    payments = (qr_boleto, other) if qr_first else (other, replace(qr_boleto, payer_reference="29"))
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "29")
 
 
 def test_internal_credit_generates_caixa_headers_details_and_totals(remittance):
@@ -270,6 +392,14 @@ def test_caixa_boleto_cancellation_preserves_originals_and_repeats_only_selected
 def test_caixa_boleto_cancellation_rejects_invalid_identity_and_qr(remittance, boleto, field, value):
     result = cancel_boleto(replace(remittance, payments=(replace(boleto, **{field: value}),)))
     assert result.content is None and result.errors[0].field == field
+
+
+def test_caixa_boleto_cancellation_still_rejects_dynamic_qr(remittance, qr_boleto):
+    result = cancel_boleto(replace(remittance, payments=(qr_boleto,)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "pix_key", "28")
+    assert error.message == "O J52 convencional não aceita dados PIX."
 
 
 def test_caixa_boleto_cancellation_validates_duplicate_keys_and_mixed_forms(remittance, boleto):

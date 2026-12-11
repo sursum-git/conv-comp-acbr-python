@@ -50,6 +50,15 @@ def _pix_address_kind(key: str | None, *, allow_https: bool, static_keys: re.Pat
     raise _InvalidField("pix_key", "Informe uma chave Pix ou o endereço da cobrança com domínio e caminho.")
 
 
+def _is_cobv_location(key: str) -> bool:
+    if not isinstance(key, str) or len(key) > 77:
+        return False
+    try:
+        return _pix_address_kind(key, allow_https=False) == "dynamic" and key.rsplit("/", 2)[-2] == "cobv"
+    except _InvalidField:
+        return False
+
+
 def _static_txid(value: str | None) -> str | None:
     """Normaliza o marcador de ausência do BR Code e valida o identificador estático."""
     if value in (None, "", "***"):

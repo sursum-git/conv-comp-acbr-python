@@ -1,20 +1,21 @@
 """Remessa Caixa CNAB 240 de pagamento a fornecedor, arquivo 080 e lote 041."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer,
 )
-from ._cnab240_boleto import _conventional_boleto
+from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
+from ._pix import _is_cobv_location
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
-    DarfSimplesPayment, GpsPayment, PaymentRemittance,
+    DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -83,7 +84,7 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
         "10400000", " " * 9, registration, agreement[:6], parameter, config.environment,
         "    0000   ", account, name, "CAIXA".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
-        f"{remittance.sequence:06d}", "08001600", " " * 54, "000", " " * 12,
+        f"{remittance.sequence:06d}", "08001600", "PIX" if form == "47" else "   ", " " * 51, "000", " " * 12,
     )
     batch = _record(
         "10400011C", "22" if form in ("11", "16", "17") else "20", form, "041 ", registration, agreement, parameter, " " * 6,
@@ -138,6 +139,45 @@ def _boleto_reference(value: str, width: int, field: str) -> str:
 
 def _boleto_our_number(value: str, width: int, field: str) -> str:
     return (" " * width if value == "" else _identifier(value, 9, field).ljust(width))
+
+
+def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company) -> tuple[list[str], str, int]:
+    if payment.barcode in ("", " " * 44):
+        payment = replace(payment, barcode="0" * 44)
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
+    if payment.sacador_avalista is not None:
+        raise _InvalidField("sacador_avalista", "O J52 Pix Caixa não aceita sacador ou avalista.")
+    if not isinstance(company, Company):
+        raise _InvalidField("company", "Informe a empresa.")
+    company_document = _digits(company.tax_id, 14, "tax_id", exact=True)
+    payer = payment.payer
+    if not isinstance(payer, IdentifiedParty):
+        raise _InvalidField("payer", "Informe o nome e o CNPJ do convenente.")
+    if payer.tax_id != company_document:
+        raise _InvalidField("payer.tax_id", "Use o CNPJ do convenente.")
+    if _text(payer.name, 40, "payer.name") != _text(company.name, 40, "name"):
+        raise _InvalidField("payer.name", "Use o nome do convenente.")
+    records, cents = _boleto_segments(
+        payment, sequence, "104", payer_reference_formatter=_boleto_reference,
+        our_number_formatter=_boleto_our_number, j52_movement="  ", optional_txid=True, qr_blank_barcode=True,
+    )
+    return records, "47", cents
+
+
+def _boleto(payment: BoletoPayment, sequence: int, company: Company, *, cancellation: bool) -> tuple[list[str], str, int]:
+    if cancellation:
+        if payment.our_number != "":
+            raise _InvalidField("our_number", "Deixe em branco o número do banco na exclusão de boleto.")
+    elif payment.pix_key is not None:
+        if _is_cobv_location(payment.pix_key):
+            return _pix_boleto(payment, sequence, company)
+        if payment.barcode in ("", " " * 44, "0" * 44):
+            raise _InvalidField("pix_key", "Informe o endereço Pix CobV sem protocolo, de até 77 posições.")
+    return _conventional_boleto(
+        payment, sequence, "104", payer_reference_formatter=_boleto_reference,
+        our_number_formatter=_boleto_our_number, j52_movement="  ", movement="999" if cancellation else "000",
+    )
 
 
 def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, movement: str = "000") -> tuple[str, int, str]:
@@ -229,14 +269,10 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 detail, cents = _concession_segment(payment, sequence, "104", movement="900" if cancellation else "000")
                 records, form = (detail,), "11"
             elif isinstance(payment, BoletoPayment):
-                if cancellation and payment.our_number != "":
-                    raise _InvalidField("our_number", "Deixe em branco o número do banco na exclusão de boleto.")
-                records, form, cents = _conventional_boleto(
-                    payment, sequence, "104", payer_reference_formatter=_boleto_reference,
-                    our_number_formatter=_boleto_our_number, j52_movement="  ",
-                    movement="999" if cancellation else "000",
-                )
+                records, form, cents = _boleto(payment, sequence, remittance.company, cancellation=cancellation is not None)
                 if batch_form is not None and batch_form != form:
+                    if "47" in (batch_form, form):
+                        raise _InvalidField("barcode", "Separe o Pix QR em um lote próprio.")
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
             elif isinstance(payment, (GpsPayment, DarfPayment)):
                 detail, cents, form = _tax_segment(payment, sequence, movement="900" if cancellation else "000")
