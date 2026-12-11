@@ -417,3 +417,7 @@ def test_public_licensing_payment_model_is_accepted_in_remittance(remittance):
     assert guide.due_date is None
     with pytest.raises(FrozenInstanceError):
         guide.withdrawal_option = "1"
+
+
+def test_account_payment_defaults_bb_conventional_b_to_false(remittance):
+    assert remittance.payments[0].bb_conventional_b is False

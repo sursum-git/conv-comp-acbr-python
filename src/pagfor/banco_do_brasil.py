@@ -20,6 +20,7 @@ from .models import (
 
 
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
+_MAX_DETAIL_RECORDS = 99_999
 
 
 def _company_fields(remittance: PaymentRemittance, *, pix: bool = False) -> str:
@@ -39,13 +40,11 @@ def _company_fields(remittance: PaymentRemittance, *, pix: bool = False) -> str:
     ))
 
 
-def _ispb_segment(payment: AccountPayment, index: int) -> str:
-    beneficiary = payment.beneficiary
+def _account_b_segment(tax_id: str, index: int, ispb_field: str) -> str:
     return _record(
-        "00100013", f"{index:05d}", "B   ", _registration(beneficiary.tax_id),
-        " " * 30, "00000", " " * 50, "00000", " " * 3, " " * 2,
-        "0" * 8, "0" * 75, " " * 15, "0", "0" * 6,
-        _digits(payment.ispb, 8, "ispb", exact=True),
+        "00100013", f"{index:05d}", "B   ", _registration(tax_id),
+        " " * 30, "0" * 5, " " * 50, "0" * 5, " " * 5, "0" * 83,
+        " " * 15, "0", "0" * 6, ispb_field,
     )
 
 
@@ -60,16 +59,23 @@ def _segment(payment: AccountPayment, index: int) -> tuple[tuple[str, ...], int,
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     if destination == "001" and account.branch_account_digit is not None:
         raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
+    if type(payment.bb_conventional_b) is not bool:
+        raise _InvalidField("bb_conventional_b", "A opção de segmento B convencional deve ser booleana.")
     ispb_ted = payment.clearing_house_code == "988"
     if ispb_ted and destination == "001":
         raise _InvalidField("clearing_house_code", "A câmara 988 exige TED para banco externo.")
     if ispb_ted and payment.transfer_method != "TED":
         raise _InvalidField("transfer_method", "A câmara 988 exige TED.")
     method, doc, ted = _transfer(payment, destination, "001", ted_chambers=("018", "988"))
+    if ispb_ted and payment.bb_conventional_b:
+        raise _InvalidField("bb_conventional_b", "TED pela câmara 988 já utiliza o segmento B com ISPB.")
     if ispb_ted and payment.ispb is None:
         raise _InvalidField("ispb", "Informe o ISPB para TED pela câmara 988.")
     if not ispb_ted and payment.ispb is not None:
         raise _InvalidField("ispb", "O ISPB só é aceito para TED pela câmara 988.")
+    include_b = ispb_ted or payment.bb_conventional_b
+    if index + include_b > _MAX_DETAIL_RECORDS:
+        raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
     cents = _cents(payment.amount)
     clearing_house = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)
     line = _record(
@@ -80,8 +86,10 @@ def _segment(payment: AccountPayment, index: int) -> tuple[tuple[str, ...], int,
         " " * 20, "0" * 23, " " * 40, doc, ted,
         " " * 5, "0" * 11,
     )
-    records = (line, _ispb_segment(payment, index + 1)) if ispb_ted else (line,)
-    return records, cents, method
+    if not include_b:
+        return (line,), cents, method
+    ispb_field = _digits(payment.ispb, 8, "ispb", exact=True) if ispb_ted else " " * 8
+    return (line, _account_b_segment(beneficiary.tax_id, index + 1, ispb_field)), cents, method
 
 
 def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
@@ -199,9 +207,11 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         raise _InvalidField("generated_at", "Data e hora da geração obrigatórias.")
     if not isinstance(remittance.test_mode, bool):
         raise _InvalidField("test_mode", "O modo de teste deve ser booleano.")
-    if not isinstance(remittance.payments, tuple) or not 1 <= len(remittance.payments) <= 99999:
+    if not isinstance(remittance.payments, tuple) or not remittance.payments:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
     first_payment = remittance.payments[0]
+    if not isinstance(first_payment, AccountPayment) and len(remittance.payments) > _MAX_DETAIL_RECORDS:
+        raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
     pix = isinstance(first_payment, PixTransferPayment)
     company_fields = _company_fields(remittance, pix=pix)
     bank_name = "BANCO DO BRASIL SA" if pix else "BANCO DO BRASIL"
@@ -211,8 +221,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         f"{remittance.sequence:06d}", "003", "0" * 5, " " * 54, "0" * 15,
     )
     if isinstance(first_payment, (BoletoPayment, PixTransferPayment)):
-        if len(remittance.payments) * 2 > 99999:
-            raise _InvalidField("payments", "O lote excede 99999 registros de detalhe.")
+        if len(remittance.payments) * 2 > _MAX_DETAIL_RECORDS:
+            raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
         batch_type, batch_service, batch_method = (PixTransferPayment, "20", "45") if pix else (BoletoPayment, "98", "31")
     elif isinstance(first_payment, ConcessionPayment):
         batch_type, batch_service, batch_method = ConcessionPayment, "98", "11"

@@ -3,6 +3,7 @@ import sys
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal, localcontext
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,7 @@ from pagfor import (
     DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
     PagForGenerator, PaymentRemittance,
 )
+from pagfor import banco_do_brasil
 
 
 @pytest.fixture
@@ -1437,3 +1439,106 @@ def test_licensing_requires_exclusive_batch(remittance, licensing, request, othe
     (error,) = result.errors
     assert (error.code, error.field, error.reference) == ("invalid_field", "payments", licensing.payer_reference)
     assert "licenciamento" in error.message
+
+
+def account_payment_variant(payment, kind):
+    if kind == "internal":
+        return internal_payment(payment)
+    if kind == "DOC":
+        return replace(payment, clearing_house_code="700", transfer_method="DOC", transfer_code="07")
+    if kind == "ISPB":
+        return replace(payment, clearing_house_code="988", ispb="12345678")
+    return payment
+
+
+@pytest.mark.parametrize(("kind", "baseline"), [
+    ("internal", "0e130b6fa130cc8fcc9e4db8c284b8be27676a352ab932632ba386298b638c3a"),
+    ("TED", "6d6a2d5fb8ed6b10f9bd20a5984507ac68cb1b2f714e0c046cf3a539bf5a72d6"),
+    ("DOC", "4c39bcdf2226c25e4df4c614e96b2f6d738fa76567b929e8edaac01a4e6f2681"),
+    ("ISPB", "f7a4768fc92d5b51e345953030710fff7a1f27cdd52a05f28fa6aae77f2dc1a3"),
+])
+def test_bb_conventional_b_false_keeps_original_bytes(remittance, kind, baseline):
+    payment = account_payment_variant(remittance.payments[0], kind)
+    generator = PagForGenerator()
+    default = generator.generate(replace(remittance, payments=(payment,)))
+    assert default.errors == ()
+    assert sha256(default.content).hexdigest() == baseline
+
+    payment = replace(payment, bb_conventional_b=False)
+    explicit = generator.generate(replace(remittance, payments=(payment,)))
+    assert explicit == default
+
+
+@pytest.mark.parametrize(("kind", "form", "chamber"), [
+    ("internal", b"01", b"000"),
+    ("TED", b"03", b"018"),
+    ("DOC", b"03", b"700"),
+])
+@pytest.mark.parametrize(("tax_id", "registration"), [
+    ("01234567890", b"100001234567890"),
+    ("01234567000189", b"201234567000189"),
+])
+def test_bb_conventional_b_layout(remittance, kind, form, chamber, tax_id, registration):
+    payment = account_payment_variant(remittance.payments[0], kind)
+    payment = replace(
+        payment, bb_conventional_b=True, beneficiary=replace(payment.beneficiary, tax_id=tax_id),
+    )
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, batch, detail, identification, subtotal, trailer = result.content.splitlines()
+    assert batch[11:13] == form
+    assert detail[8:20] == b"00001A000" + chamber
+    assert len(identification) == 240
+    assert identification == (
+        b"0010001300002B   " + registration + b" " * 30 + b"0" * 5
+        + b" " * 50 + b"0" * 5 + b" " * 5 + b"0" * 83
+        + b" " * 15 + b"0000000" + b" " * 8
+    )
+    assert subtotal[17:41] == b"000004000000000000012345"
+    assert trailer[17:29] == b"000001000006"
+
+
+def test_bb_conventional_b_mixed_with_plain_ted_and_ispb(remittance):
+    plain = remittance.payments[0]
+    conventional = replace(plain, bb_conventional_b=True)
+    ispb = replace(plain, reference="ted-ispb", clearing_house_code="988", ispb="12345678",
+                   amount=Decimal("2.50"))
+    plain = replace(plain, reference="ted-plain", amount=Decimal("1.01"))
+    result = PagForGenerator().generate(replace(remittance, payments=(conventional, plain, ispb)))
+
+    assert result.errors == ()
+    _, batch, *details, subtotal, trailer = result.content.splitlines()
+    assert batch[11:13] == b"03"
+    assert [line[8:14] for line in details] == [b"00001A", b"00002B", b"00003A", b"00004A", b"00005B"]
+    assert details[1][232:240] == b" " * 8
+    assert details[4][232:240] == b"12345678"
+    assert subtotal[17:41] == b"000007000000000000012696"
+    assert trailer[17:29] == b"000001000009"
+
+
+@pytest.mark.parametrize("invalid", [None, 0, 1, "false"])
+def test_bb_conventional_b_rejects_non_boolean_after_valid_payment(remittance, invalid):
+    first = remittance.payments[0]
+    bad = replace(first, reference="invalid-flag", bb_conventional_b=invalid)
+    assert_error(replace(remittance, payments=(first, bad)), "bb_conventional_b", bad.reference)
+
+
+def test_bb_conventional_b_rejects_ispb_conflict_after_valid_payment(remittance):
+    first = remittance.payments[0]
+    bad = replace(first, reference="invalid-ispb", clearing_house_code="988", ispb="12345678",
+                  bb_conventional_b=True)
+    assert_error(replace(remittance, payments=(first, bad)), "bb_conventional_b", bad.reference)
+
+
+def test_bb_conventional_b_physical_limit_precedes_formatting(remittance, monkeypatch):
+    first = remittance.payments[0]
+    follow_up = replace(first, reference="limite", bb_conventional_b=True)
+    batch = replace(remittance, payments=(first, follow_up))
+
+    monkeypatch.setattr(banco_do_brasil, "_MAX_DETAIL_RECORDS", 3, raising=False)
+    assert PagForGenerator().generate(batch).errors == ()
+
+    monkeypatch.setattr(banco_do_brasil, "_MAX_DETAIL_RECORDS", 2)
+    follow_up = replace(follow_up, amount=Decimal("-1"))
+    assert_error(replace(batch, payments=(first, follow_up)), "payments", follow_up.reference)

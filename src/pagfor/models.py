@@ -44,6 +44,7 @@ class AccountPayment:
     transfer_method: str | None = None
     transfer_code: str | None = None
     ispb: str | None = None
+    bb_conventional_b: bool = False
 
 
 @dataclass(frozen=True, slots=True)
