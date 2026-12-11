@@ -42,7 +42,7 @@ from .caixa_account_return import (
 )
 from .caixa_boleto_return import (
     CaixaBoletoReturn, CaixaBoletoReturnBatch, CaixaBoletoReturnJ52, CaixaBoletoReturnParty,
-    CaixaBoletoReturnPayment, parse_caixa_boleto_return,
+    CaixaBoletoReturnPayment, CaixaBoletoReturnPixJ52, parse_caixa_boleto_return,
 )
 from .caixa_concession_return import (
     CaixaConcessionReturn, CaixaConcessionReturnBatch, CaixaConcessionReturnPayment, parse_caixa_concession_return,
@@ -210,6 +210,7 @@ __all__ = [
     "CaixaBoletoReturnJ52",
     "CaixaBoletoReturnParty",
     "CaixaBoletoReturnPayment",
+    "CaixaBoletoReturnPixJ52",
     "parse_caixa_boleto_return",
     "CaixaConcessionReturn",
     "CaixaConcessionReturnBatch",

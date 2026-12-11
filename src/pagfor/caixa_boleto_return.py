@@ -29,6 +29,15 @@ class CaixaBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaBoletoReturnPixJ52:
+    sequence: int
+    payer: CaixaBoletoReturnParty
+    beneficiary: CaixaBoletoReturnParty
+    pix_location: str
+    pix_txid: str
+
+
+@dataclass(frozen=True, slots=True)
 class CaixaBoletoReturnPayment:
     sequence: int
     movement: str
@@ -49,6 +58,7 @@ class CaixaBoletoReturnPayment:
     j52: CaixaBoletoReturnJ52 | None
     authentication: CaixaReturnAuthentication | None
     is_settled: bool
+    pix_j52: CaixaBoletoReturnPixJ52 | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +99,11 @@ def _j52(row: str) -> CaixaBoletoReturnJ52:
                               None if absent else _party(guarantor), row[187:])
 
 
+def _pix_j52(row: str) -> CaixaBoletoReturnPixJ52:
+    return CaixaBoletoReturnPixJ52(int(row[8:13]), _party(row[19:75]), _party(row[75:131]),
+                                   row[131:210].rstrip(" "), row[210:240].rstrip(" "))
+
+
 def _parties_match(detail: str, supplement: CaixaBoletoReturnJ52, name: str, header: str) -> bool:
     payer, beneficiary, guarantor = supplement.payer, supplement.beneficiary, supplement.guarantor
     payer_name = header[72:102].rstrip(" ")
@@ -104,7 +119,8 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
     row, *complements = rows
     details = {_boleto_segment(detail): detail for detail in complements}
     j52_row, z = details.get("J52"), details.get("Z")
-    supplement = _j52(j52_row) if j52_row else None
+    supplement = _j52(j52_row) if j52_row and form in ("30", "31") else None
+    pix_supplement = _pix_j52(j52_row) if j52_row and form == "47" else None
     auth = _read_authentication(z) if z else None
     barcode, name = row[17:61], row[61:91].rstrip(" ")
     due, raw_payment_date = _read_date(row[91:99]), row[144:152]
@@ -112,7 +128,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
     nominal, discount, addition, paid = (_read_amount(row[position:position + 15]) for position in (99, 114, 129, 152))
     reference, ours, currency = row[182:188], row[202:211].rstrip(" "), row[222:224]
     codes = _occurrences(row)
-    settled = (candidate and row[14:17] == "000" and codes == ("00",)
+    settled = (form != "47" and candidate and row[14:17] == "000" and codes == ("00",)
                and _positive(reference) and row[188:222] == " " * 34 and currency == "09" and row[224:230] == " " * 6
                and due is not None and payment_date is not None and generated_on is not None
                and FIRST_DUE_FACTOR_DAY <= payment_date <= generated_on
@@ -122,21 +138,25 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
                and auth is not None and _valid_authentication(auth))
     return CaixaBoletoReturnPayment(int(row[8:13]), row[14:17], barcode, name, due, nominal, discount, addition,
                                      payment_date, raw_payment_date, paid, reference, ours, row[188:202].rstrip(" "), currency, codes,
-                                     supplement, auth, settled)
+                                     supplement, auth, settled, pix_supplement)
 
 
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None,
            file_header: str) -> CaixaBoletoReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
-    if (len(rows) < 3 or header[7:11] != "1C20" or form not in ("30", "31") or header[13:16] != "041"
+    if (len(rows) < 3 or header[7:11] != "1C20" or form not in ("30", "31", "47") or header[13:16] != "041"
+            or (form == "47" and file_header[171:174] != "PIX")
+            or (form in ("30", "31") and file_header[171:174] == "PIX")
             or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Caixa C/20 de boletos 30/31, versão 041.")
+        raise ValueError(f"Lote {number}: esperado retorno Caixa C/20 de boletos 30/31/47, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
-    candidate = (candidate and _file_matches_payment_profile(file_header)
+    candidate = (form != "47" and candidate and _file_matches_payment_profile(file_header)
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
-    payments = tuple(_payment(group, form, candidate, generated_on, file_header)
-                     for group in _physical_groups(number, rows[1:-1], ("J", "J52", "Z"), identify=_boleto_segment))
+    groups = tuple(_physical_groups(number, rows[1:-1], ("J", "J52", "Z"), identify=_boleto_segment))
+    if form == "47" and any(not any(_boleto_segment(row) == "J52" for row in group[1:]) for group in groups):
+        raise ValueError(f"Lote {number}: forma 47 exige complemento J52 Pix.")
+    payments = tuple(_payment(group, form, candidate, generated_on, file_header) for group in groups)
     total = _read_amount(trailer[23:41])
     amounts = [payment.payment_amount for payment in payments if payment.movement == "000"]
     if None in amounts or total != sum(amounts) or any(payment.movement not in ("000", "999") for payment in payments):
@@ -150,7 +170,7 @@ def _reference_key(batch: CaixaBoletoReturnBatch, payment: CaixaBoletoReturnPaym
 
 
 def parse_caixa_boleto_return(content: bytes, *, production: bool = False) -> CaixaBoletoReturn:
-    """Lê J/J52/Z Caixa 080/041 para boletos 30/31. Informe a origem de produção para permitir a baixa."""
+    """Lê J/J52/Z Caixa 080/041 para boletos 30/31 e Pix QR 47, sem baixa do Pix."""
     version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
         content, production, _batch, "Esperado ao menos um lote de boletos Caixa.",
     )

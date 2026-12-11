@@ -34,6 +34,12 @@ def j52(sequence=2, lot=1, *, payer=PAYER, beneficiary=BENEFICIARY, guarantor="0
                   (76, beneficiary), (132, guarantor), (188, filler))
 
 
+def pix_j52(sequence=2, lot=1, *, payer=PAYER, beneficiary=BENEFICIARY,
+            location="Pix.Example.com/api/cobv/Ab9", txid="Tx-ABC123"):
+    return record((1, f"104{lot:04d}3{sequence:05d}J   52"), (20, payer),
+                  (76, beneficiary), (132, location), (211, txid))
+
+
 def batch(*details, lot=1, form="30", version="041", total=12345, codes="", commitment="010098", service="20"):
     return (
         record((1, f"104{lot:04d}1C{service}{form}{version}"), (18, ORIGIN + commitment + "07"), (53, ACCOUNT)),
@@ -122,6 +128,52 @@ def test_caixa_j_checks_duplicate_documents_and_protocols_across_batches(referen
     ))
     result = pagfor.parse_caixa_boleto_return(payload, production=True)
     assert all(group.payments[0].is_settled is settled for group in result.batches)
+
+
+def test_caixa_pix_qr_j52_preserves_offsets_without_automatic_settlement():
+    payload = content(batch(j(), pix_j52(), z(3), form="47"), reserved="PIX")
+    item, = pagfor.parse_caixa_boleto_return(payload, production=True).batches[0].payments
+
+    assert isinstance(item.pix_j52, pagfor.CaixaBoletoReturnPixJ52)
+    assert item.j52 is None
+    assert (item.sequence, item.pix_j52.sequence, item.authentication.sequence) == (1, 2, 3)
+    assert item.pix_j52.payer.name == "EMPRESA"
+    assert item.pix_j52.beneficiary.name == "LOJA DO SUL"
+    assert item.pix_j52.pix_location == "Pix.Example.com/api/cobv/Ab9"
+    assert item.pix_j52.pix_txid == "Tx-ABC123"
+    assert not item.is_settled
+
+
+def test_caixa_pix_qr_j52_accepts_missing_z_without_automatic_settlement():
+    payload = content(batch(j(), pix_j52(), form="47"), reserved="PIX")
+    item, = pagfor.parse_caixa_boleto_return(payload, production=True).batches[0].payments
+
+    assert item.authentication is None
+    assert item.pix_j52 is not None
+    assert not item.is_settled
+
+
+@pytest.mark.parametrize("reserved", ["", "P1X"])
+def test_caixa_pix_qr_requires_exact_file_header_marker(reserved):
+    payload = content(batch(j(), pix_j52(), form="47"), reserved=reserved)
+
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_boleto_return(payload, production=True)
+
+
+def test_caixa_pix_qr_requires_j52_complement():
+    payload = content(batch(j(), form="47"), reserved="PIX")
+
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_boleto_return(payload, production=True)
+
+
+@pytest.mark.parametrize("form", ["30", "31"])
+def test_caixa_conventional_boleto_rejects_pix_file_header_marker(form):
+    payload = content(batch(j(), j52(), form=form), reserved="PIX")
+
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_boleto_return(payload, production=True)
 
 
 @pytest.mark.parametrize("payload", [
