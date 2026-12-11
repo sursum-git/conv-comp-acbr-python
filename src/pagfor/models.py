@@ -63,7 +63,7 @@ class PixTransferPayment:
     payment_date: date
     amount: Decimal
     reference: str
-    pix_key: str
+    pix_key: str | None
     message: str = ""
     pix_txid: str | None = None
     ispb: str | None = None

@@ -9,7 +9,7 @@ from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
-from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _transfer_b_fields
+from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
 from ._sicredi_cancellation import cancellation
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -80,31 +80,51 @@ def _tax_segment(
     return segment
 
 
+def _pix_destination(account: BankAccount) -> str:
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+    if account.account_digit == " ":
+        account = replace(account, account_digit="0")
+    combined = None if account.branch_account_digit == " " else account.branch_account_digit
+    return _digits(account.bank_code, 3, "bank_code", exact=True) + _account(
+        account, combined, allow_blank_branch_digit=True,
+    )
+
+
 @dataclass(frozen=True)
 class _SicrediBatch(_TransferBatch042):
     historical_taxes: bool = False
 
     def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
         beneficiary = payment.beneficiary
-        if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
-            raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
-        registration = _registration(beneficiary.tax_id)
-        destination = "0" * 8 + " " + "0" * 13 + " "
-        if isinstance(beneficiary, Beneficiary):
+        if payment.pix_key is None:
+            if not isinstance(beneficiary, Beneficiary):
+                raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")
             account = beneficiary.bank_account
-            if not isinstance(account, BankAccount):
-                raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
-            if account.account_digit == " ":
-                account = replace(account, account_digit="0")
-            combined = None if account.branch_account_digit == " " else account.branch_account_digit
-            destination = _digits(account.bank_code, 3, "bank_code", exact=True) + _account(
-                account, combined, allow_blank_branch_digit=True,
-            )
+            destination = _pix_destination(account)
+            registration, banking_block = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type)
+        else:
+            if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
+                raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
+            registration = _registration(beneficiary.tax_id)
+            destination = "0" * 8 + " " + "0" * 13 + " "
+            if isinstance(beneficiary, Beneficiary):
+                destination = _pix_destination(beneficiary.bank_account)
+            banking_block = None
+
         cents = _cents(payment.amount)
         a = self._segment_a(payment, sequence, cents, "009", destination, " " * 7)
-        fields = _transfer_b_fields(payment, registration, static_keys=_SISPAG_STATIC_KEY, reserved_width=30,
-                                    message_width=65, key_width=99, allow_txid=True, document_in_registration_only=True)
-        b = _record("74800013", f"{sequence + 1:05d}", fields, " " * 14)
+        if banking_block is None:
+            fields = _transfer_b_fields(
+                payment, registration, static_keys=_SISPAG_STATIC_KEY, reserved_width=30,
+                message_width=65, key_width=99, allow_txid=True, document_in_registration_only=True,
+            )
+            b = _record("74800013", f"{sequence + 1:05d}", fields, " " * 14)
+        else:
+            if payment.message != "":
+                raise _InvalidField("message", "Deixe a mensagem vazia no Pix por dados bancários.")
+            txid = " " * 30 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 30, "pix_txid")
+            b = _record("74800013", f"{sequence + 1:05d}", "B05 ", registration, txid, " " * 5, banking_block, " " * 149)
         return (a, b), cents
 
     def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:

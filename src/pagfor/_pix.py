@@ -2,7 +2,7 @@
 
 import re
 
-from ._cnab240 import _InvalidField, _identifier, _registration
+from ._cnab240 import _InvalidField, _digits, _identifier, _registration
 from .models import PixTransferPayment
 
 
@@ -30,6 +30,16 @@ def _pix_registration(document: str) -> str:
     if isinstance(document, str) and _CNPJ.fullmatch(document):
         return "2" + document
     return _registration(document)
+
+
+def _pix_banking_data(tax_id: str, ispb: str | None, account_type: str | None) -> tuple[str, str]:
+    registration = _registration(tax_id)
+    if account_type not in ("01", "02", "03"):
+        raise _InvalidField("account_type", "Informe o tipo de conta 01, 02 ou 03.")
+    participant = _digits(ispb, 8, "ispb", exact=True)
+    if participant == "00000000":
+        raise _InvalidField("ispb", "Informe o ISPB do favorecido diferente de 00000000.")
+    return registration, registration[1:] + participant + account_type
 
 
 def _pix_address_kind(key: str | None, *, allow_https: bool, static_keys: re.Pattern[str] = _STATIC_KEY) -> str:

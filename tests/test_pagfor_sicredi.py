@@ -41,14 +41,17 @@ def test_pix_transfer_layout_sicredi(remittance, key, doc, code, encoded):
     assert all(len(line) == 240 for line in lines)
     header, batch, a1, b1, a2, b2, subtotal, trailer = lines
     assert header[163:166] == "082" and batch[:17] == "74800011C2045042 "
-    assert a1[:43] == "7480001300001A000009" + "0" * 8 + " " + "0" * 13 + " "
-    assert a1[43:134] == ("JOSE".ljust(30) + item.reference.ljust(20) + "15122026BRL"
-                           + "0" * 15 + "000000000001995")
-    assert a1[177:217] == " " * 40
+    expected_a = (
+        "7480001300001A000009" + "0" * 8 + " " + "0" * 13 + " " + "JOSE".ljust(30)
+        + item.reference.ljust(20) + "15122026BRL" + "0" * 15 + "000000000001995"
+        + " " * 20 + "0" * 23 + " " * 52 + "0" + " " * 10
+    )
     registration = ("1" if len(doc) == 11 else "2") + doc.zfill(14)
-    assert b1 == "7480001300002B" + code + " " + registration + " " * 95 + encoded.ljust(99) + " " * 14
-    assert a2[:14] == "7480001300003A" and b2[:14] == "7480001300004B"
-    assert b2[32:127] == "Ref123".ljust(30) + "Lote 2".ljust(65)
+    expected_b = "7480001300002B" + code + " " + registration + " " * 95 + encoded.ljust(99) + " " * 14
+    assert a1 == expected_a
+    assert b1 == expected_b
+    assert a2 == "7480001300003" + expected_a[13:119] + "000000000000005" + expected_a[134:]
+    assert b2 == ("7480001300004" + expected_b[13:32] + "Ref123".ljust(30) + "Lote 2".ljust(65) + expected_b[127:])
     assert subtotal[17:41] == "000006000000000000002000" and trailer[17:29] == "000001000008"
 
 
@@ -87,6 +90,95 @@ def test_pix_transfer_sicredi_invalid_second_guide_is_atomic(remittance, changes
     result = generate(replace(remittance, payments=(first, second)))
     assert result.content is None
     assert [(e.field, e.reference) for e in result.errors] == [(field, second.reference)]
+
+
+
+@pytest.fixture
+def pix_banking_transfer():
+    account = BankAccount("341", "4321", "5", "123", "8", "X", "01")
+    beneficiary = Beneficiary("José", "01234567890", account)
+    return replace(pix_transfer(), beneficiary=beneficiary, pix_key=None, ispb="01234567")
+
+
+@pytest.mark.parametrize("document,account_type,account_digit,txid,registration,banking_block,destination", [
+    ("01234567890", "01", "8", None, "100001234567890", "000012345678900123456701", "3410432150000000001238X"),
+    ("98765432000101", "02", " ", "", "298765432000101", "987654320001010123456702", "3410432150000000001230X"),
+    ("01234567890", "03", "8", "TX1234567890123456789012345678",
+     "100001234567890", "000012345678900123456703", "3410432150000000001238X"),
+])
+def test_pix_banking_data_sicredi_layout(
+    remittance, pix_banking_transfer, document, account_type, account_digit, txid, registration, banking_block, destination,
+):
+    payee = pix_banking_transfer.beneficiary
+    account = replace(payee.bank_account, account_type=account_type, account_digit=account_digit)
+    item = replace(pix_banking_transfer, beneficiary=replace(payee, tax_id=document, bank_account=account), pix_txid=txid)
+    result = generate(replace(remittance, payments=(item,)))
+
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert [len(line) for line in records] == [240] * 6
+    _, batch, a, b, subtotal, trailer = records
+    assert batch[:17] == "74800011C2045042 "
+    assert a == (
+        "7480001300001A000009" + destination + "JOSE".ljust(30) + "ref-123456789012".ljust(20)
+        + "15122026BRL" + "0" * 15 + "000000000001995" + " " * 20 + "0" * 23 + " " * 52 + "0" + " " * 10
+    )
+    assert b[:17] == "7480001300002B05 "
+    assert b[17:32] == registration
+    assert b[32:62] == (txid or "").ljust(30)
+    assert b[62:67] == " " * 5
+    assert b[67:91] == banking_block
+    assert b[91:] == " " * 149
+    assert subtotal[17:41] == "000004000000000000001995"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_pix_banking_data_sicredi_can_share_batch_with_keys(remittance, pix_banking_transfer):
+    first = pix_transfer("+5511991234567")
+    middle = replace(pix_banking_transfer, amount=Decimal("0.07"))
+    last = replace(pix_transfer("6ABCBDE0-1234-5678-90AB-112233445566"), amount=Decimal("0.03"))
+    result = generate(replace(remittance, payments=(first, middle, last)))
+
+    assert result.errors == ()
+    lines = result.content.decode("ascii").splitlines()
+    assert [len(line) for line in lines] == [240] * 10
+    assert lines[1][:17] == "74800011C2045042 "
+    assert [line[8:17] for line in lines[2:8]] == [
+        "00001A000", "00002B01 ", "00003A000", "00004B05 ", "00005A000", "00006B04 ",
+    ]
+    assert lines[8][17:41] == "000008000000000000002005"
+    assert lines[9][17:29] == "000001000010"
+
+
+@pytest.mark.parametrize("payment_changes,account_changes,field", [
+    ({"beneficiary": IdentifiedParty("José", "01234567890")}, {}, "beneficiary"),
+    ({"beneficiary": Beneficiary("José", "01234567890", None)}, {}, "bank_account"),
+    ({}, {"account_number": "ABC"}, "account_number"),
+    ({}, {"account_digit": ""}, "account_digit"),
+    ({}, {"account_type": None}, "account_type"),
+    ({}, {"account_type": "04"}, "account_type"),
+    ({"ispb": None}, {}, "ispb"),
+    ({"ispb": "ABCDEFGH"}, {}, "ispb"),
+    ({"ispb": "1234567"}, {}, "ispb"),
+    ({"ispb": "012345678"}, {}, "ispb"),
+    ({"ispb": "00000000"}, {}, "ispb"),
+    ({"message": "Motivo"}, {}, "message"),
+    ({"pix_txid": "X" * 31}, {}, "pix_txid"),
+    ({"pix_key": "", "ispb": None}, {}, "pix_key"),
+])
+def test_pix_banking_data_sicredi_invalid_second_item_is_atomic(
+    remittance, pix_banking_transfer, payment_changes, account_changes, field,
+):
+    payee = pix_banking_transfer.beneficiary
+    account = replace(payee.bank_account, **account_changes)
+    changes = {"reference": "item-2", "beneficiary": replace(payee, bank_account=account), **payment_changes}
+    second = replace(pix_banking_transfer, **changes)
+    result = generate(replace(remittance, payments=(pix_transfer(), second)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "item-2")
 
 
 def test_pix_transfer_sicredi_batch_restrictions(remittance, boleto):
