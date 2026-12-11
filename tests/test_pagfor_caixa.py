@@ -418,3 +418,49 @@ def test_concession_limit_uses_one_detail_per_payment(remittance, concession):
     assert at_limit.errors[0].field == "payer_reference"
     over_limit = generate(replace(remittance, payments=(concession,) * 100000))
     assert over_limit.errors[0].field == "payments"
+
+
+def cancel_concession(remittance, *, agreement="001234010098", last_sequence=6):
+    return CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_concession_cancellation(
+        remittance, original_agreement_code=agreement, last_file_sequence=last_sequence,
+    )
+
+
+def test_caixa_cancels_only_selected_concessions_with_original_twenty_position_reference(remittance, concession):
+    later = replace(concession, payer_reference="99123456789012345678", payment_date=date(2026, 12, 19),
+                    payment_amount=Decimal("12.34"))
+    short = replace(concession, payer_reference="00012")
+    result = cancel_concession(replace(remittance, payments=(later, short)))
+    assert not result.errors
+    header, batch, first, second, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in (header, batch, first, second, subtotal, trailer))
+    assert header[157:166] == "000007080" and batch[:17] == "10400011C2211041 " and batch[32:44] == "001234010098"
+    for index, row, original in ((1, first, later), (2, second, short)):
+        inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()[2]
+        assert row[:17] == f"10400013{index:05d}O900" and row[17:] == inclusion[17:]
+    assert first[99:142] == "19122026" + f"{1234:015d}" + "99123456789012345678"
+    assert second[122:142] == "00012".ljust(20) and second[142:] == " " * 98
+    assert subtotal[17:65] == "000004" + "0" * 42 and trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("field,value", [
+    ("our_number", "112"), ("payer_reference", "0"), ("payer_reference", "1" * 21), ("payer_reference", "A01"),
+    ("payment_date", None), ("payment_amount", Decimal("0")), ("barcode", "8" * 48),
+])
+def test_caixa_concession_cancellation_requires_original_fields(remittance, concession, field, value):
+    invalid = replace(concession, **{field: value})
+    result = cancel_concession(replace(remittance, payments=(invalid,)))
+    assert result.content is None and (result.errors[0].field, result.errors[0].reference) == (field, invalid.payer_reference)
+
+
+def test_caixa_concession_cancellation_reuses_agreement_sequence_and_date_identity(remittance, concession, boleto):
+    base = replace(remittance, payments=(concession,))
+    assert cancel_concession(base, agreement="001234010097").errors[0].field == "original_agreement_code"
+    assert cancel_concession(base, last_sequence=7).errors[0].field == "sequence"
+    repeated = replace(concession, payer_reference="1234567", payment_amount=Decimal("74"))
+    result = cancel_concession(replace(base, payments=(concession, repeated)))
+    assert result.content is None and result.errors[0].field == "payer_reference"
+    assert not cancel_concession(replace(base, payments=(concession, replace(repeated, payment_date=date(2026, 12, 16))))).errors
+    for other in (remittance.payments[0], boleto):
+        for entries in ((other,), (concession, other), (other, concession)):
+            assert cancel_concession(replace(base, payments=entries)).errors[0].field == "payments"
