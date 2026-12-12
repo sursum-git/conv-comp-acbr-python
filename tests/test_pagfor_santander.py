@@ -645,8 +645,22 @@ def test_santander_pix_banking_data_writes_b05_with_and_without_message(remittan
     assert subtotal[17:41] == "000006000000000000002520" and trailer[17:29] == "000001000008"
 
 
+def test_santander_pix_banking_data_writes_b05_savings_account(remittance):
+    first = pix_transfer(remittance, None)
+    account = replace(first.beneficiary.bank_account, account_type="03")
+    payment = replace(first, beneficiary=replace(first.beneficiary, bank_account=account))
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, _, a, b, _, _ = result.content.decode("ascii").splitlines()
+    assert a[224:226] == "PP"
+    assert b[13:17] == "B05 "
+    assert b[127:129] == "03"
+    assert b[129:226] == " " * 97
+
+
 @pytest.mark.parametrize("changes,field", [
-    ({"account_type": "03"}, "account_type"),
     ({"account_type": "02"}, "account_type"),
     ({"bank_code": "000"}, "bank_code"),
     ({"ispb": "12345678"}, "ispb"),

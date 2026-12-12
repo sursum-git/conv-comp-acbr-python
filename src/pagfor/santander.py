@@ -71,12 +71,10 @@ def _company_fields(company: Company, *, pix_transfer: bool = False) -> str:
 def _validate_pix_banking_account(account: BankAccount) -> None:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
-    if account.account_type == "03":
-        raise _InvalidField("account_type", "A poupança Pix por dados bancários Santander ainda não é suportada.")
     if account.account_type == "02":
         raise _InvalidField("account_type", "A conta de pagamento Pix exige o segmento C Santander.")
-    if account.account_type not in (None, "01"):
-        raise _InvalidField("account_type", "Informe conta corrente (01) no Pix por dados bancários Santander.")
+    if account.account_type not in (None, "01", "03"):
+        raise _InvalidField("account_type", "Informe conta corrente (01) ou poupança (03) no Pix por dados bancários Santander.")
 
 
 def _pix_banking_data_b_fields(payment: PixTransferPayment, beneficiary: Beneficiary) -> str:
@@ -85,7 +83,8 @@ def _pix_banking_data_b_fields(payment: PixTransferPayment, beneficiary: Benefic
     if payment.pix_txid not in (None, ""):
         raise _InvalidField("pix_txid", "Deixe o TXID em branco no Pix por dados bancários Santander.")
     message = " " * 60 if payment.message == "" else _identifier(payment.message, 60, "message")
-    return "B05 " + _pix_registration(beneficiary.tax_id) + " " * 35 + message + " " * 99
+    account_type = "03" if beneficiary.bank_account.account_type == "03" else "  "
+    return "B05 " + _pix_registration(beneficiary.tax_id) + " " * 35 + message + account_type + " " * 97
 
 
 def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tuple[str, str, int, str]:
