@@ -59,10 +59,10 @@ class IdentifiedParty:
 class PixTransferPayment:
     """Transferência Pix por chave ou por dados bancários, conforme o banco.
 
-    Quando o adaptador oferece suporte, `pix_key=None` solicita Pix por dados
-    bancários. Informe um `Beneficiary` com `BankAccount` e tipo de conta,
-    além do ISPB em `ispb`. No Pix por chave, os dados da conta podem ser
-    usados para conferência, conforme o banco.
+    Quando um adaptador oferece suporte, `pix_key=None` solicita Pix por dados
+    bancários e exige um `Beneficiary` com `BankAccount`. O tipo de conta e o
+    uso ou rejeição de `ispb` dependem do banco. No Pix por chave, os dados da
+    conta podem ser usados para conferência, conforme o banco.
     """
 
     beneficiary: IdentifiedParty | Beneficiary
