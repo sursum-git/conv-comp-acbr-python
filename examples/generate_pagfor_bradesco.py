@@ -13,6 +13,7 @@ from pagfor import (
     BradescoPagForGenerator,
     Company,
     ConcessionPayment,
+    FGTSPayment,
     IdentifiedParty,
     PaymentRemittance,
 )
@@ -24,6 +25,7 @@ def main() -> None:
     modalidade.add_argument("--boleto", action="store_true", help="gera um título Bradesco em reais")
     modalidade.add_argument("--pix", action="store_true", help="gera um pagamento por QR Code estático")
     modalidade.add_argument("--concessionaria", action="store_true", help="gera uma conta de concessionária")
+    modalidade.add_argument("--fgts", action="store_true", help="gera uma guia FGTS com O e W1")
     parser.add_argument(
         "saida",
         nargs="?",
@@ -70,6 +72,14 @@ def main() -> None:
             barcode="846" + "0" * 41, concessionaire_name="Companhia de Água",
             due_date=date(2026, 12, 20), payment_date=date(2026, 12, 18),
             payment_amount=Decimal("123.45"), payer_reference="AGUA-001",
+        )
+    elif args.fgts:
+        payment = FGTSPayment(
+            revenue_code="418", contributor_type="CNPJ", contributor_id=company.tax_id,
+            contributor_name=company.name, barcode="846" + "0" * 41,
+            fgts_identifier="FGTS-EXEMPLO", seal_number="LACRE-1", seal_digit="D1",
+            payment_date=date(2026, 12, 18), payment_amount=Decimal("123.45"),
+            payer_reference="FGTS-001", due_date=date(2026, 12, 20),
         )
     else:
         payment = AccountPayment(

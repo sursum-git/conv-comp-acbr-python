@@ -12,6 +12,7 @@ import pytest
     (["--boleto", "boleto.rem"], "boleto.rem", b"JJ", b"30"),
     (["--pix", "pix.rem"], "pix.rem", b"JJ", b"47"),
     (["--concessionaria", "agua.rem"], "agua.rem", b"O", b"11"),
+    (["--fgts", "fgts.rem"], "fgts.rem", b"OW", b"11"),
 ])
 def test_pagfor_bradesco_example_writes_cnab_240(tmp_path, arguments, filename, segments, form):
     root = Path(__file__).resolve().parents[1]

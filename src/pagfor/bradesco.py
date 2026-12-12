@@ -8,6 +8,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import (
     _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields, _transfer_txid_message_fields,
@@ -16,9 +17,12 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoScheduleInstruction, Company,
-    ConcessionPayment, DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PixTransferPayment,
 )
+
+
+_FGTS_REVENUE_CODES = {"0418", "0604", "0327", "0337", "0345"}
 
 
 def _company_fields(company: Company) -> str:
@@ -130,6 +134,18 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str,
     return detail, cents, form
 
 
+def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
+    revenue = _digits(payment.revenue_code, 4, "revenue_code")
+    if revenue not in _FGTS_REVENUE_CODES:
+        raise _InvalidField("revenue_code", "Informe uma receita FGTS contratada para a remessa Bradesco.")
+    concession = ConcessionPayment(
+        payment.barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
+        payment.payment_amount, payment.payer_reference, payment.our_number,
+    )
+    detail, cents = _concession_segment(concession, sequence, "237")
+    return (detail, _fgts_w1_segment(payment, sequence + 1, "237")), cents
+
+
 def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
@@ -194,8 +210,9 @@ def _build(remittance: PaymentRemittance) -> bytes:
     maintenance = isinstance(payments[0], BradescoScheduleInstruction)
     first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
+    fgts_batch = isinstance(first, FGTSPayment)
     tax_batch = isinstance(first, (GpsPayment, DarfPayment))
-    limit = 99999 if concession_batch or tax_batch or maintenance else 49999
+    limit = 49999 if fgts_batch else 99999 if concession_batch or tax_batch or maintenance else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
@@ -211,6 +228,9 @@ def _build(remittance: PaymentRemittance) -> bytes:
             if maintenance != instruction:
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment = entry.original_payment if instruction else entry
+            if instruction and isinstance(payment, FGTSPayment):
+                reference = payment.payer_reference
+                raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
             if instruction and isinstance(payment, DarfSimplesPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("original_payment", "O cancelamento de DARF Simples (N3) aguarda cobertura da remessa Bradesco.")
@@ -250,6 +270,12 @@ def _build(remittance: PaymentRemittance) -> bytes:
                     raise _InvalidField("payments", mixed_batch)
                 detail, cents = _concession_segment(payment, sequence, "237")
                 records, method = (detail,), "11"
+            elif isinstance(payment, FGTSPayment):
+                reference = payment.payer_reference
+                if not fgts_batch:
+                    raise _InvalidField("payments", mixed_batch)
+                records, cents = _fgts_segments(payment, sequence)
+                method = "11"
             elif isinstance(payment, DarfSimplesPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("payments", "DARF Simples (N3) aguarda confirmação do leiaute de remessa Bradesco.")
@@ -260,7 +286,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 detail, cents, method = _tax_segment(payment, sequence)
                 records = (detail,)
             else:
-                raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto, concessionária, GPS ou DARF.")
+                raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto, concessionária, FGTS, GPS ou DARF.")
             if instruction:
                 records = (_schedule_record(entry, records[0], len(details) + 1, seen_numbers),)
         except _InvalidField as error:
@@ -271,7 +297,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
         total += cents
     pix = batch_method in ("45", "47")
     account_batch = isinstance(first, (AccountPayment, PixTransferPayment))
-    collection_batch = concession_batch or tax_batch
+    collection_batch = concession_batch or fgts_batch or tax_batch
     if collection_batch:
         service, layout = "22", "012"
     else:

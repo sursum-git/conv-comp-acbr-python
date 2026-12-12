@@ -5,8 +5,9 @@ from decimal import Decimal, localcontext
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
-    DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoScheduleInstruction, Company,
+    ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
+    PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -727,4 +728,140 @@ def test_federal_tax_batch_limit_uses_one_physical_detail_per_guide(remittance, 
     result = generate(replace(remittance, payments=payments))
     assert result.content is None and result.errors[0].field == "revenue_code"
     result = generate(replace(remittance, payments=payments + (gps,)))
+    assert result.content is None and result.errors[0].field == "payments"
+
+
+@pytest.fixture
+def fgts():
+    return FGTSPayment(
+        revenue_code="418", contributor_type="CNPJ", contributor_id="12345678000195",
+        contributor_name="Empresa Contribuinte", barcode="846" + "0" * 41,
+        fgts_identifier="FGTS-001", seal_number="LACRE-1", seal_digit="D1",
+        payment_date=date(2026, 12, 18), payment_amount=Decimal("12.01"),
+        payer_reference="FGTS-01", due_date=date(2026, 12, 20),
+    )
+
+
+def test_fgts_keeps_legacy_positional_constructor_and_bradesco_defaults():
+    guide = FGTSPayment(
+        "418", "CNPJ", "12345678000195", "Empresa Contribuinte", "846" + "0" * 41,
+        "FGTS-001", "LACRE-1", "D1", date(2026, 12, 18), Decimal("12.01"), "FGTS-01", "",
+    )
+    assert guide.due_date is None
+    assert guide.concessionaire_name == "CAIXA ECONOMICA FEDERAL"
+
+
+def test_fgts_writes_bradesco_o_w1_sequences_and_totals(remittance, fgts):
+    cei = replace(
+        fgts, revenue_code="345", contributor_type="CEI", contributor_id="123456789012",
+        payer_reference="FGTS-02", payment_amount=Decimal("0.99"),
+    )
+    result = generate(replace(remittance, payments=(fgts, cei)))
+
+    assert result.errors == ()
+    header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in (header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer))
+    assert (first_o[8:17], second_o[8:17]) == ("00001O000", "00003O000")
+    assert (first_w1[8:16], second_w1[8:16]) == ("00002W19", "00004W19")
+    assert first_o[:61] == "2370001300001O000" + fgts.barcode
+    assert first_o[61:91] == "CAIXA ECONOMICA FEDERAL".ljust(30)
+    assert first_o[91:122] == "2012202618122026000000000001201"
+    assert second_o[:61] == "2370001300003O000" + cei.barcode
+    assert batch[:17] == "23700011C2211012 " and batch[222:224] == "01"
+
+    assert first_w1[:16] == "2370001300002W19"
+    assert first_w1[16:176] == " " * 160
+    assert first_w1[176:178] == "01"
+    assert first_w1[178:184] == "0418  "
+    assert first_w1[184:200] == "01" + fgts.contributor_id
+    assert first_w1[200:216] == fgts.fgts_identifier.ljust(16)
+    assert first_w1[216:225] == fgts.seal_number.ljust(9)
+    assert first_w1[225:227] == fgts.seal_digit
+    assert first_w1[227:] == " " * 13
+    assert second_w1[:16] == "2370001300004W19"
+    assert second_w1[178:184] == "0345  "
+    assert second_w1[184:200] == "04" + "00123456789012"
+    assert second_w1[200:227] == first_w1[200:227]
+    assert second_w1[227:] == " " * 13
+    assert subtotal[17:41] == "000006000000000000001300"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("revenue_code,serialized", [
+    ("418", "0418  "), ("0604", "0604  "), ("327", "0327  "), ("337", "0337  "), ("345", "0345  "),
+])
+def test_fgts_accepts_only_documented_bradesco_revenue_codes(remittance, fgts, revenue_code, serialized):
+    result = generate(replace(remittance, payments=(replace(fgts, revenue_code=revenue_code),)))
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[3][178:184] == serialized
+
+
+@pytest.mark.parametrize("revenue_code", ["0417", "4180", "0000", "0605", "0181", "418A"])
+def test_fgts_rejects_noncontracted_bradesco_revenue_codes(remittance, fgts, revenue_code):
+    invalid = replace(fgts, revenue_code=revenue_code, payer_reference="FGTS-receita-inv")
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", invalid.payer_reference)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"contributor_type": "CPF"}, "contributor_type"),
+    ({"contributor_id": "1" * 13}, "contributor_id"),
+    ({"contributor_type": "CEI", "contributor_id": "1" * 14}, "contributor_id"),
+])
+def test_fgts_rejects_invalid_contributor_type_or_document(remittance, fgts, changes, field):
+    invalid = replace(fgts, payer_reference="FGTS-contrib-inv", **changes)
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "8" * 43}, "barcode"), ({"barcode": "1" + "0" * 43}, "barcode"),
+    ({"due_date": None}, "due_date"), ({"concessionaire_name": ""}, "concessionaire_name"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"), ({"payer_reference": "x" * 21}, "payer_reference"),
+    ({"our_number": "x" * 21}, "our_number"),
+])
+def test_fgts_reuses_o_validation_atomically(remittance, fgts, changes, field):
+    invalid = replace(fgts, **{"payer_reference": "FGTS-o-invalido", **changes})
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"fgts_identifier": ""}, "fgts_identifier"), ({"fgts_identifier": "x" * 17}, "fgts_identifier"),
+    ({"seal_number": ""}, "seal_number"), ({"seal_number": "x" * 10}, "seal_number"),
+    ({"seal_digit": ""}, "seal_digit"), ({"seal_digit": "x" * 3}, "seal_digit"),
+])
+def test_fgts_rejects_invalid_w1_identifiers_atomically(remittance, fgts, changes, field):
+    invalid = replace(fgts, payer_reference="FGTS-w1-invalido", **changes)
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+def test_fgts_must_be_in_a_dedicated_bradesco_batch(remittance, fgts, concession, boleto, pix, gps):
+    account, = remittance.payments
+    for other in (account, concession, boleto, pix, gps):
+        for payments in ((fgts, other), (other, fgts)):
+            last = payments[-1]
+            reference = last.reference if isinstance(last, (AccountPayment, PixTransferPayment)) else last.payer_reference
+            result = generate(replace(remittance, payments=payments))
+            assert result.content is None
+            assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+def test_fgts_rejects_bradesco_maintenance(remittance, fgts):
+    instruction = BradescoScheduleInstruction(fgts, "RET-FGTS-01", "cancel")
+    result = generate(replace(remittance, payments=(instruction,)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("original_payment", fgts.payer_reference)]
+
+
+def test_fgts_limit_counts_two_physical_details_per_guide(remittance, fgts):
+    payments = (replace(fgts, barcode=""),) + (fgts,) * 49998
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None and result.errors[0].field == "barcode"
+    result = generate(replace(remittance, payments=payments + (fgts,)))
     assert result.content is None and result.errors[0].field == "payments"

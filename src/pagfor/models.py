@@ -190,6 +190,8 @@ class FGTSPayment:
     payment_amount: Decimal
     payer_reference: str = ""
     our_number: str = ""
+    due_date: date | None = None
+    concessionaire_name: str = "CAIXA ECONOMICA FEDERAL"
 
 
 @dataclass(frozen=True, slots=True)
