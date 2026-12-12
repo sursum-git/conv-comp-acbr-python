@@ -10,6 +10,7 @@ from ._cnab240 import (
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
 from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._santander_account import _destination
@@ -20,7 +21,7 @@ from ._santander_vehicle_taxes import (
 from ._tax_return import valid_numeric_registration
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, SantanderScheduleInstruction, SantanderTaxScheduleInstruction,
 )
 
@@ -29,6 +30,7 @@ _TRANSFER_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
 _SCHEDULE_TED_PURPOSES = frozenset(("00001", "00002", "00003", "00005", "00006", "00007", "00008",
                                     "00009", "00010", "00101"))
 _SANTANDER_VEHICLE_FORMS = frozenset(("25", "26", "27"))
+_SANTANDER_FGTS_REVENUE_CODES = frozenset(("0418", "0604"))
 
 
 def _account_fields(account: BankAccount, *, beneficiary: bool, pix: bool = False) -> str:
@@ -198,6 +200,23 @@ def _federal_tax(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str,
     return detail, cents, form
 
 
+def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
+    revenue = _digits(payment.revenue_code, 4, "revenue_code")
+    if revenue not in _SANTANDER_FGTS_REVENUE_CODES:
+        raise _InvalidField("revenue_code", "Informe a receita 0418 ou 0604 para o FGTS Santander.")
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
+    concession = ConcessionPayment(
+        payment.barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
+        payment.payment_amount, payment.payer_reference, payment.our_number,
+    )
+    detail, cents = _concession_segment(concession, sequence, "033")
+    return (
+        detail,
+        _fgts_w1_segment(payment, sequence + 1, "033", serialized_revenue="000000", cnpj_kind="02"),
+    ), cents
+
+
 def _schedule_account(instruction: SantanderScheduleInstruction, a: str, b: str, form: str, seen: set[str]) -> str:
     payment = instruction.original_payment
     account_type = payment.beneficiary.bank_account.account_type
@@ -242,13 +261,14 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     instruction_type = type(payments[0]) if maintenance else None
     first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
+    fgts_batch = isinstance(first, FGTSPayment)
     federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment))
     ipva_batch = isinstance(first, IpvaPayment)
     dpvat_batch = isinstance(first, DpvatPayment)
     licensing_batch = isinstance(first, LicensingPayment)
     vehicle_tax_batch = ipva_batch or dpvat_batch or licensing_batch
     tax_batch = federal_tax_batch or vehicle_tax_batch
-    limit = 99999 if concession_batch or tax_batch else 49999
+    limit = 49999 if fgts_batch else 99999 if concession_batch or tax_batch else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company, pix_transfer=isinstance(first, PixTransferPayment))
@@ -270,6 +290,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment = entry.original_payment if instruction else entry
             if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, AccountPayment):
+                if isinstance(payment, FGTSPayment):
+                    reference = payment.payer_reference
                 raise _InvalidField("original_payment", "Informe um pagamento em conta Santander ou uma TED.")
             if isinstance(entry, SantanderTaxScheduleInstruction):
                 reference = getattr(payment, "payer_reference", None)
@@ -301,6 +323,12 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                     raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
                 segment, cents = _concession_segment(payment, len(details) + 1, "033")
                 records, form = (segment,), "11"
+            elif isinstance(payment, FGTSPayment):
+                reference = payment.payer_reference
+                if not fgts_batch:
+                    raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
+                records, cents = _fgts_segments(payment, len(details) + 1)
+                form = "11"
             elif isinstance(payment, IpvaPayment):
                 reference = payment.payer_reference
                 if not ipva_batch:
@@ -341,8 +369,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         total += cents
         batch_form = form
     # N3/IPVA, N4/DPVAT e N5/licenciamento do Santander v11.7: serviço 22, versão 010.
-    version = "010" if batch_form in _SANTANDER_VEHICLE_FORMS else "030" if batch_form in ("11", "16", "17", "30", "31") else "031"
-    service = "22" if concession_batch or tax_batch else "20"
+    version = "010" if fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS else "030" if batch_form in ("11", "16", "17", "30", "31") else "031"
+    service = "22" if concession_batch or fgts_batch or tax_batch else "20"
     batch = _record(
         "03300011C", service, batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )

@@ -11,6 +11,7 @@ import pytest
     (["--boleto", "titulos.rem"], "titulos.rem", b"2031030", b"JJ"),
     (["--pix", "qr.rem"], "qr.rem", b"2047031", b"JJ"),
     (["--concessionaria", "contas.rem"], "contas.rem", b"2211030", b"O"),
+    (["--fgts", "fgts.rem"], "fgts.rem", b"2211010", b"OW"),
 ])
 def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segments):
     root = Path(__file__).resolve().parents[1]
@@ -27,3 +28,5 @@ def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segm
     for sequence, record in enumerate(records[2:-2], start=1):
         assert record[8:13] == f"{sequence:05d}".encode("ascii")
     assert bytes(record[13] for record in records[2:-2]) == segments
+    if args[:1] == ["--fgts"]:
+        assert records[3][14:16] == b"19"

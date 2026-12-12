@@ -7,9 +7,11 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance,
 )
+from pagfor._cnab240 import _InvalidField
+from pagfor._cnab240_fgts import _fgts_w1_segment
 
 
 @pytest.fixture
@@ -891,6 +893,132 @@ def test_santander_concessions(remittance, concession):
     assert detail2[107:142] == "000000000000308" + "agua-2".ljust(20)
     assert subtotal[17:41] == "000004000000000000002051"
     assert trailer[17:] == "000001000006" + " " * 211
+
+
+@pytest.fixture
+def fgts():
+    return FGTSPayment(
+        revenue_code="418", contributor_type="CNPJ", contributor_id="12345678000195",
+        contributor_name="Empresa Contribuinte", barcode="846" + "0" * 41,
+        fgts_identifier="FGTS-001", seal_number="LACRE-1", seal_digit="D1",
+        payment_date=date(2026, 12, 18), payment_amount=Decimal("12.01"),
+        payer_reference="FGTS-01", due_date=date(2026, 12, 20),
+    )
+
+
+def test_santander_fgts_writes_o_w1_sequences_totals_and_v010_profile(remittance, fgts):
+    cnpj = replace(fgts, revenue_code="0418")
+    cei = replace(
+        fgts, revenue_code="604", contributor_type="CEI", contributor_id="123456789012",
+        payer_reference="FGTS-02", payment_amount=Decimal("0.99"),
+    )
+
+    result = generate(replace(remittance, payments=(cnpj, cei)))
+
+    assert result.errors == ()
+    header, lot, first_o, first_w1, second_o, second_w1, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, lot, first_o, first_w1, second_o, second_w1, subtotal, trailer))
+    assert lot[:17] == "03300011C2211010 "
+    assert (first_o[8:17], first_w1[8:16], second_o[8:17], second_w1[8:16]) == (
+        "00001O000", "00002W19", "00003O000", "00004W19",
+    )
+    assert first_o[:61] == "0330001300001O000" + cnpj.barcode
+    assert second_o[:61] == "0330001300003O000" + cei.barcode
+    assert first_o[142:162] == " " * 20
+    assert first_w1[16:178] == " " * 160 + "01"
+    assert first_w1[178:200] == "000000" + "02" + cnpj.contributor_id
+    assert second_w1[178:200] == "000000" + "04" + "00" + cei.contributor_id
+    assert first_w1[200:227] == (fgts.fgts_identifier.ljust(16) + fgts.seal_number.ljust(9) + fgts.seal_digit)
+    assert second_w1[200:227] == first_w1[200:227]
+    assert subtotal[17:41] == "000006000000000000001300"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_santander_fgts_helper_preserves_bradesco_default_and_accepts_santander_profile(fgts):
+    bradesco = _fgts_w1_segment(fgts, 2, "237")
+    santander = _fgts_w1_segment(fgts, 2, "033", serialized_revenue="000000", cnpj_kind="02")
+
+    assert bradesco == (
+        "2370001300002W19" + " " * 160 + "01" + "0418  " + "01" + fgts.contributor_id
+        + fgts.fgts_identifier.ljust(16) + fgts.seal_number.ljust(9) + fgts.seal_digit + " " * 13
+    )
+    assert santander[:16] == "0330001300002W19"
+    assert santander[178:200] == "000000" + "02" + fgts.contributor_id
+
+
+@pytest.mark.parametrize("kwargs,field", [
+    ({"serialized_revenue": "00000"}, "serialized_revenue"),
+    ({"serialized_revenue": "00000A"}, "serialized_revenue"),
+    ({"cnpj_kind": "2"}, "cnpj_kind"),
+    ({"cnpj_kind": "0A"}, "cnpj_kind"),
+])
+def test_santander_fgts_helper_validates_profile_fields(fgts, kwargs, field):
+    with pytest.raises(_InvalidField) as error:
+        _fgts_w1_segment(fgts, 2, "033", **kwargs)
+    assert error.value.field == field
+
+
+@pytest.mark.parametrize("revenue_code", ["327", "337", "345", "0417", "4180"])
+def test_santander_fgts_rejects_uncontracted_revenue_atomically(remittance, fgts, revenue_code):
+    invalid = replace(fgts, revenue_code=revenue_code, payer_reference="FGTS-receita-invalida")
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", invalid.payer_reference)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"our_number": "BANCO"}, "our_number"),
+    ({"barcode": "8" * 43}, "barcode"),
+    ({"barcode": "1" + "0" * 43}, "barcode"),
+    ({"due_date": None}, "due_date"),
+    ({"concessionaire_name": ""}, "concessionaire_name"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"payer_reference": "x" * 21}, "payer_reference"),
+    ({"contributor_type": "CPF"}, "contributor_type"),
+    ({"contributor_id": "1" * 13}, "contributor_id"),
+    ({"contributor_type": "CEI", "contributor_id": "1" * 14}, "contributor_id"),
+    ({"fgts_identifier": ""}, "fgts_identifier"),
+    ({"seal_number": ""}, "seal_number"),
+    ({"seal_digit": ""}, "seal_digit"),
+])
+def test_santander_fgts_validates_required_fields_atomically(remittance, fgts, changes, field):
+    invalid = replace(fgts, **{"payer_reference": "FGTS-invalida", **changes})
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+def test_santander_fgts_requires_dedicated_batch_and_rejects_maintenance(remittance, fgts, concession, boleto, gps):
+    account, = remittance.payments
+    for first, second, reference in [
+        (fgts, account, account.reference), (account, fgts, fgts.payer_reference),
+        (fgts, concession, concession.payer_reference), (concession, fgts, fgts.payer_reference),
+        (fgts, boleto, boleto.payer_reference), (boleto, fgts, fgts.payer_reference),
+        (fgts, gps, gps.payer_reference), (gps, fgts, fgts.payer_reference),
+    ]:
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+    for instruction in (
+        pagfor.SantanderScheduleInstruction(fgts, "RET-FGTS-01", "block"),
+        pagfor.SantanderTaxScheduleInstruction(fgts, "RET-FGTS-02", "block"),
+    ):
+        result = generate(replace(remittance, payments=(instruction,)))
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [("original_payment", fgts.payer_reference)]
+
+
+def test_santander_fgts_limit_counts_two_physical_details_per_guide(remittance, fgts):
+    payments = (replace(fgts, barcode=""),) + (fgts,) * 49998
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None and result.errors[0].field == "barcode"
+    result = generate(replace(remittance, payments=payments + (fgts,)))
+    assert result.content is None and result.errors[0].field == "payments"
 
 
 @pytest.mark.parametrize("changes,field", [

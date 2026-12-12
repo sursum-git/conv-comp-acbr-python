@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito em conta, boleto, QR Pix ou concessionária com dados fictícios."""
+"""Gera uma remessa Santander de crédito em conta, boleto, QR Pix, concessionária ou FGTS fictício."""
 
 import argparse
 from datetime import date, datetime
@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, FGTSPayment, IdentifiedParty,
     PaymentRemittance, SantanderPagForGenerator,
 )
 
@@ -17,6 +17,7 @@ def main() -> None:
     group.add_argument("--boleto", action="store_true", help="Gera boleto de outro banco.")
     group.add_argument("--pix", action="store_true", help="Gera cobrança por QR Pix dinâmico.")
     group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
+    group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
     company = Company(
@@ -38,6 +39,14 @@ def main() -> None:
             barcode="82660000001234500010000000000000000000000000", concessionaire_name="Águas Exemplo",
             due_date=date(2026, 12, 18), payment_date=date(2026, 12, 17),
             payment_amount=Decimal("123.45"), payer_reference="AGUA-100",
+        )
+    elif args.fgts:
+        payment = FGTSPayment(
+            revenue_code="418", contributor_type="CNPJ", contributor_id=company.tax_id,
+            contributor_name=company.name, barcode="846" + "0" * 41,
+            fgts_identifier="FGTS-100", seal_number="LACRE-100", seal_digit="1",
+            payment_date=date(2026, 12, 17), payment_amount=Decimal("123.45"),
+            payer_reference="FGTS-100", due_date=date(2026, 12, 18),
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("033", "9876", " ", "456", "4"))

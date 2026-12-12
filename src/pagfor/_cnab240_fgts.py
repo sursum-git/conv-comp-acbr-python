@@ -4,10 +4,16 @@ from ._cnab240 import _InvalidField, _digits, _identifier, _record
 from .models import FGTSPayment
 
 
-def _fgts_w1_segment(guide: FGTSPayment, sequence: int, bank: str) -> str:
+def _fgts_w1_segment(
+    guide: FGTSPayment, sequence: int, bank: str, *, serialized_revenue: str | None = None,
+    cnpj_kind: str = "01",
+) -> str:
     """Serializa o segmento W1 de uma guia FGTS de arrecadação."""
+    revenue = (_digits(guide.revenue_code, 4, "revenue_code") + "  " if serialized_revenue is None
+               else _digits(serialized_revenue, 6, "serialized_revenue", exact=True))
+    cnpj_kind = _digits(cnpj_kind, 2, "cnpj_kind", exact=True)
     if guide.contributor_type == "CNPJ":
-        contributor_kind, contributor_width = "01", 14
+        contributor_kind, contributor_width = cnpj_kind, 14
     elif guide.contributor_type == "CEI":
         contributor_kind, contributor_width = "04", 12
     else:
@@ -17,7 +23,7 @@ def _fgts_w1_segment(guide: FGTSPayment, sequence: int, bank: str) -> str:
     ).zfill(14)
     return _record(
         bank, "00013", f"{sequence:05d}", "W19", " " * 160, "01",
-        _digits(guide.revenue_code, 4, "revenue_code") + "  ", contributor_kind, contributor_id,
+        revenue, contributor_kind, contributor_id,
         _identifier(guide.fgts_identifier, 16, "fgts_identifier"),
         _identifier(guide.seal_number, 9, "seal_number"),
         _identifier(guide.seal_digit, 2, "seal_digit"), " " * 13,
