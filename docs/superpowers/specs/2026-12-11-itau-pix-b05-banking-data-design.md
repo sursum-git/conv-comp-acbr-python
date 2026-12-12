@@ -8,7 +8,7 @@ Converter o caminho tcpDadosBancarios do ACBrPagFor para o adaptador Itaú sem a
 
 O escritor Delphi TArquivoW_Itau.GeraSegmentoA grava banco, agência/conta, câmara 009 e IDTipoTransfencia em A.113–114. Quando PixTipoChave é tcpDadosBancarios, GeraSegmentoB grava o código 05, inscrição, PixTXID, mensagem e chave em branco. A fonte é a revisão ACBr 2784a56 adotada pela matriz do projeto.
 
-O manual público SISPAG v085 documenta A.113–114 como 01 (corrente), PG (pagamento), 03 (poupança) e 04 (chave), mas só descreve B.15–16 01–04, com B.33–62 em branco. Um perfil oficial Itaú BBA permite TXID nesse intervalo. Portanto, B05 deve ser exposto como conversão do ACBr, nunca como confirmação de aceite do SISPAG público.
+O manual público SISPAG v085 documenta A.113–114 como 01 (corrente), PG (pagamento), 03 (poupança) e 04 (chave), e B.15–16 como 01–04. A tabela pública de B mostra B.33–62 em branco, enquanto a nota 38 trata o TXID como opcional; nenhuma delas documenta B05. Portanto, B05 deve ser exposto como conversão do ACBr, nunca como confirmação de aceite do SISPAG público.
 
 ## Contrato desta entrega
 
