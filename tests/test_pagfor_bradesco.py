@@ -609,6 +609,14 @@ def darf():
     )
 
 
+@pytest.fixture
+def darf_simples():
+    return DarfSimplesPayment(
+        "52998224725", "João Receita", date(2026, 11, 30), Decimal("100"), Decimal("1"),
+        Decimal("1"), Decimal("0"), Decimal("0"), date(2026, 12, 18), "SIMPLES-01", "",
+    )
+
+
 @pytest.mark.parametrize("fixture,form,total,reference,name", [
     ("gps", "17", "000000000012345", "GPS-01", "JOAO PREVIDENCIA"),
     ("darf", "16", "000000000010108", "DARF-01", "JOAO RECEITA"),
@@ -712,10 +720,8 @@ def test_federal_tax_rejects_mixed_batches_in_both_orders(remittance, gps, darf,
             assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
 
 
-def test_darf_simples_is_explicitly_unsupported_in_bradesco_remittance(remittance, darf):
-    simples = DarfSimplesPayment("52998224725", "João Receita", date(2026, 11, 30), Decimal("100"), Decimal("1"),
-                                 Decimal("1"), Decimal("0"), Decimal("0"), date(2026, 12, 18), "SIMPLES-01", "")
-    for payments in ((simples,), (darf, simples)):
+def test_darf_simples_is_explicitly_unsupported_in_bradesco_remittance(remittance, darf, darf_simples):
+    for payments in ((darf_simples,), (darf, darf_simples)):
         result = generate(replace(remittance, payments=payments))
         assert result.content is None
         error, = result.errors
@@ -998,23 +1004,28 @@ def test_gare_sp_rejects_bradesco_maintenance(remittance, gare_sp):
     assert [(error.field, error.reference) for error in result.errors] == [("original_payment", gare_sp.payer_reference)]
 
 
-@pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "concession", "fgts", "gps", "darf"])
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "concession", "fgts", "gps", "darf", "darf_simples"])
 @pytest.mark.parametrize("gare_first", [True, False])
 def test_gare_sp_requires_an_exclusive_batch_in_both_orders(
-    remittance, gare_sp, boleto, pix, concession, fgts, gps, darf, other_kind, gare_first,
+    remittance, gare_sp, boleto, pix, concession, fgts, gps, darf, darf_simples, other_kind, gare_first,
 ):
     account, = remittance.payments
     other = {
         "account": account, "boleto": boleto, "pix": pix, "concession": concession,
-        "fgts": fgts, "gps": gps, "darf": darf,
+        "fgts": fgts, "gps": gps, "darf": darf, "darf_simples": darf_simples,
     }[other_kind]
     payments = (gare_sp, other) if gare_first else (other, gare_sp)
-    rejected = other if gare_first else gare_sp
-    reference = rejected.reference if isinstance(rejected, (AccountPayment, PixTransferPayment)) else rejected.payer_reference
     result = generate(replace(remittance, payments=payments))
 
     assert result.content is None
-    assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+    error, = result.errors
+    if other_kind == "darf_simples":
+        assert (error.field, error.reference) == ("payments", darf_simples.payer_reference)
+        assert error.message == "DARF Simples (N3) aguarda confirmação do leiaute de remessa Bradesco."
+    else:
+        rejected = other if gare_first else gare_sp
+        reference = rejected.reference if isinstance(rejected, (AccountPayment, PixTransferPayment)) else rejected.payer_reference
+        assert (error.field, error.reference) == ("payments", reference)
 
 
 @pytest.mark.parametrize("other_tax_type", ["DR", "ITCMD"])
