@@ -1,4 +1,4 @@
-"""Remessa Sicoob CNAB 240 para pagamentos em conta, boletos, arrecadação e tributos."""
+"""Remessa Sicoob CNAB 240 para pagamentos em conta, boletos, arrecadação, FGTS e tributos."""
 
 from datetime import datetime
 
