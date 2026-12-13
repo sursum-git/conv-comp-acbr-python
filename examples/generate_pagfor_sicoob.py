@@ -1,4 +1,4 @@
-"""Gera uma remessa Sicoob de crédito em conta, boleto ou arrecadação com dados fictícios."""
+"""Gera uma remessa Sicoob de crédito em conta, boleto, arrecadação ou FGTS com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance, SicoobPagForGenerator,
+    FGTSPayment, IdentifiedParty, PaymentRemittance, SicoobPagForGenerator,
 )
 
 
@@ -16,6 +16,7 @@ def main() -> None:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta de concessionária.")
+    modes.add_argument("--fgts", action="store_true", help="Gera uma guia FGTS com os segmentos O e W1.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicoob.rem"))
     args = parser.parse_args()
     company = Company(
@@ -35,6 +36,14 @@ def main() -> None:
             barcode="8" + "1" * 43, concessionaire_name="Companhia de Água",
             due_date=date(2026, 12, 19), payment_date=date(2026, 12, 18),
             payment_amount=Decimal("123.45"), payer_reference="AGUA-100",
+        )
+    elif args.fgts:
+        payment = FGTSPayment(
+            revenue_code="418", contributor_type="CNPJ", contributor_id=company.tax_id,
+            contributor_name=company.name, barcode="846" + "0" * 41,
+            fgts_identifier="FGTS-100", seal_number="LACRE-100", seal_digit="1",
+            payment_date=date(2026, 12, 18), payment_amount=Decimal("123.45"),
+            payer_reference="FGTS-100", due_date=date(2026, 12, 19),
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("756", "9876", "1", "456", "4"))

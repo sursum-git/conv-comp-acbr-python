@@ -7,7 +7,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -287,6 +287,124 @@ def test_sicoob_concession_detail_sequence_limit(remittance, concession):
     assert (result.errors[0].field, result.errors[0].reference) == ("barcode", "Guia-2")
     overflow = generate(replace(remittance, payments=within_limit + (concession,)))
     assert (overflow.errors[0].field, overflow.errors[0].reference) == ("payments", None)
+
+
+@pytest.fixture
+def fgts():
+    return FGTSPayment(
+        revenue_code="418", contributor_type="CNPJ", contributor_id="12345678000195",
+        contributor_name="Empresa Contribuinte", barcode="846" + "0" * 41,
+        fgts_identifier="FGTS-001", seal_number="LACRE-1", seal_digit="D1",
+        payment_date=date(2026, 12, 18), payment_amount=Decimal("12.01"),
+        payer_reference="FGTS-01", due_date=date(2026, 12, 20),
+    )
+
+
+def test_sicoob_fgts_writes_o_w1_sequences_offsets_and_totals(remittance, fgts):
+    cnpj = replace(fgts, revenue_code="0418")
+    cei = replace(
+        fgts, revenue_code="604", contributor_type="CEI", contributor_id="123456789012",
+        payer_reference="FGTS-02", payment_amount=Decimal("0.99"),
+    )
+
+    result = generate(replace(remittance, payments=(cnpj, cei)))
+
+    assert result.errors == ()
+    header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer))
+    assert header[:8] == "75600000" and header[163:166] == "087"
+    assert batch[:17] == "75600011C2211012 " and batch[222:240] == "01" + " " * 16
+    assert (first_o[8:17], first_w1[8:16], second_o[8:17], second_w1[8:16]) == (
+        "00001O000", "00002W19", "00003O000", "00004W19",
+    )
+    assert first_o[:61] == "7560001300001O000" + cnpj.barcode
+    assert second_o[:61] == "7560001300003O000" + cei.barcode
+    assert first_o[61:91] == second_o[61:91] == " " * 30
+    assert first_o[91:122] == "2012202618122026000000000001201"
+    assert first_w1[176:178] == second_w1[176:178] == "01"
+    assert first_w1[178:184] == "0418  "
+    assert second_w1[178:184] == "0604  "
+    assert first_w1[184:200] == "01" + cnpj.contributor_id
+    assert second_w1[184:200] == "04" + "00" + cei.contributor_id
+    assert first_w1[200:227] == (
+        fgts.fgts_identifier.ljust(16) + fgts.seal_number.ljust(9) + fgts.seal_digit
+    )
+    assert second_w1[200:227] == first_w1[200:227]
+    assert subtotal[17:41] == "000006000000000000001300"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("concessionaire_name", ["", "Caixa preenchida", "X" * 31])
+def test_sicoob_fgts_ignores_concessionaire_name_in_o(remittance, fgts, concessionaire_name):
+    result = generate(replace(remittance, payments=(replace(fgts, concessionaire_name=concessionaire_name),)))
+
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][61:91] == " " * 30
+
+
+@pytest.mark.parametrize("short,complete,serialized", [
+    ("418", "0418", "0418  "), ("604", "0604", "0604  "), ("327", "0327", "0327  "),
+    ("337", "0337", "0337  "), ("345", "0345", "0345  "),
+])
+def test_sicoob_fgts_normalizes_documented_revenue_codes(remittance, fgts, short, complete, serialized):
+    short_result = generate(replace(remittance, payments=(replace(fgts, revenue_code=short),)))
+    complete_result = generate(replace(remittance, payments=(replace(fgts, revenue_code=complete),)))
+
+    assert short_result.errors == complete_result.errors == ()
+    assert short_result.content.decode("ascii").splitlines()[3][178:184] == serialized
+    assert complete_result.content.decode("ascii").splitlines()[3][178:184] == serialized
+
+
+@pytest.mark.parametrize("revenue_code", ["0417", "4180", "0000", "0605", "0181", "418A"])
+def test_sicoob_fgts_rejects_uncontracted_revenue_atomically(remittance, fgts, revenue_code):
+    invalid = replace(fgts, revenue_code=revenue_code, payer_reference="FGTS-receita-invalida")
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", invalid.payer_reference)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "8" * 43}, "barcode"), ({"barcode": "8" * 48}, "barcode"),
+    ({"barcode": "1" + "0" * 43}, "barcode"), ({"due_date": None}, "due_date"),
+    ({"payment_date": None}, "payment_date"), ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"payer_reference": "x" * 21}, "payer_reference"), ({"our_number": "x" * 21}, "our_number"),
+    ({"contributor_type": "CPF"}, "contributor_type"), ({"contributor_id": "1" * 13}, "contributor_id"),
+    ({"contributor_type": "CEI", "contributor_id": "1" * 14}, "contributor_id"),
+    ({"fgts_identifier": ""}, "fgts_identifier"), ({"fgts_identifier": "x" * 17}, "fgts_identifier"),
+    ({"seal_number": ""}, "seal_number"), ({"seal_number": "x" * 10}, "seal_number"),
+    ({"seal_digit": ""}, "seal_digit"), ({"seal_digit": "x" * 3}, "seal_digit"),
+])
+def test_sicoob_fgts_validates_o_w1_fields_atomically(remittance, fgts, changes, field):
+    invalid = replace(fgts, **{"payer_reference": "FGTS-invalida", **changes})
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+def test_sicoob_fgts_requires_an_exclusive_batch(remittance, fgts, pix, concession, boleto, gps, darf, darf_simples):
+    account, = remittance.payments
+    for other in (account, pix, concession, boleto, gps, darf, darf_simples):
+        for payments in ((fgts, other), (other, fgts)):
+            last = payments[-1]
+            reference = last.reference if isinstance(last, (AccountPayment, PixTransferPayment)) else last.payer_reference
+            result = generate(replace(remittance, payments=payments))
+            assert result.content is None
+            assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+def test_sicoob_fgts_limit_is_49999_guides_with_two_physical_details(remittance, fgts):
+    within_limit = (replace(fgts, barcode="", payer_reference="FGTS-invalida"),) + (fgts,) * 49998
+
+    result = generate(replace(remittance, payments=within_limit))
+    assert [(error.field, error.reference) for error in result.errors] == [("barcode", "FGTS-invalida")]
+
+    result = generate(replace(remittance, payments=within_limit + (fgts,)))
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
 
 
 @pytest.fixture

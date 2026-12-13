@@ -10,17 +10,20 @@ from ._cnab240_boleto import (
     _account_or_boleto_details, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
 )
 from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_fgts import _fgts_w1_segment
+from ._cnab240_supplier import _concession_segment
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
-    DarfSimplesPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
+    DarfSimplesPayment, FGTSPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
 _BANK = "756"
 _FEDERAL_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
+_FGTS_REVENUE_CODES = {"0418", "0604", "0327", "0337", "0345"}
 
 
 def _account_fields(account: BankAccount, *, allow_blank_branch_digit: bool = False) -> str:
@@ -175,6 +178,36 @@ def _tax_batch_details(payments) -> tuple[list[str], str, int]:
     return details, form, total
 
 
+def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
+    revenue = _digits(payment.revenue_code, 4, "revenue_code")
+    if revenue not in _FGTS_REVENUE_CODES:
+        raise _InvalidField("revenue_code", "Informe uma receita FGTS contratada para a remessa Sicoob.")
+    concession = ConcessionPayment(
+        payment.barcode, "FGTS", payment.due_date, payment.payment_date,
+        payment.payment_amount, payment.payer_reference, payment.our_number,
+    )
+    detail, cents = _concession_segment(concession, sequence, _BANK)
+    detail = detail[:61] + " " * 30 + detail[91:]
+    return (detail, _fgts_w1_segment(payment, sequence + 1, _BANK)), cents
+
+
+def _fgts_batch_details(payments) -> tuple[list[str], str, int]:
+    details = []
+    total = 0
+    for payment in payments:
+        reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+        try:
+            if not isinstance(payment, FGTSPayment):
+                raise _InvalidField("payments", "Separe as guias FGTS em um lote próprio.")
+            records, cents = _fgts_segments(payment, len(details) + 1)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend(records)
+        total += cents
+    return details, "11", total
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -188,8 +221,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    fgts_batch = isinstance(payments[0], FGTSPayment)
     tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
-    limit = 99999 if tax_batch or isinstance(payments[0], ConcessionPayment) else 49999
+    limit = 49999 if fgts_batch else 99999 if tax_batch or isinstance(payments[0], ConcessionPayment) else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
@@ -198,13 +232,21 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "08701600", " " * 69,
     )
+    if fgts_batch:
+        details, batch_form, total = _fgts_batch_details(payments)
+    else:
+        fgts = next((payment for payment in payments if isinstance(payment, FGTSPayment)), None)
+        if fgts is not None:
+            error = _InvalidField("payments", "Separe as guias FGTS em um lote próprio.")
+            error.reference = fgts.payer_reference
+            raise error
     if tax_batch:
         details, batch_form, total = _tax_batch_details(payments)
-    else:
+    elif not fgts_batch:
         details, batch_form, total = _account_or_boleto_details(
             payments, _segments, _boleto, concession_bank=_BANK, pix_segments=_segments,
         )
-    if tax_batch or batch_form == "11":
+    if fgts_batch or tax_batch or batch_form == "11":
         service, version = "22", "012"
     else:
         service, version = "20", "040" if isinstance(payments[0], BoletoPayment) else "045"
@@ -219,7 +261,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
 
 
 class SicoobPagForGenerator:
-    """Gera um lote Sicoob em conta (A/B), de boletos (J/J52), arrecadação (O) ou tributos (N)."""
+    """Gera um lote Sicoob em conta, boletos, arrecadação, FGTS (O/W1) ou tributos."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

@@ -31,3 +31,21 @@ def test_sicoob_example_writes_remittance(tmp_path, args, filename, segment):
     else:
         assert records[1][:17] == b"75600011C2001045 "
         assert records[3][8:14] == b"00002B"
+
+
+def test_sicoob_example_writes_fgts_o_w1_remittance(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_sicoob.py"), "--fgts", "fgts.rem"],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    *records, end = (tmp_path / "fgts.rem").read_bytes().split(b"\r\n")
+    assert end == b""
+    assert [len(line) for line in records] == [240] * 6
+    assert records[0][163:166] == b"087"
+    assert records[1][:17] == b"75600011C2211012 "
+    assert bytes(record[13] for record in records[2:-2]) == b"OW"
+    assert records[2][8:13] == b"00001" and records[3][8:13] == b"00002"
+    assert records[3][14:16] == b"19"
