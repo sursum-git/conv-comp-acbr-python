@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoScheduleInstruction, Company,
-    ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
+    ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty,
     PaymentRemittance, PixTransferPayment,
 )
 
@@ -865,3 +865,176 @@ def test_fgts_limit_counts_two_physical_details_per_guide(remittance, fgts):
     assert result.content is None and result.errors[0].field == "barcode"
     result = generate(replace(remittance, payments=payments + (fgts,)))
     assert result.content is None and result.errors[0].field == "payments"
+
+
+@pytest.fixture
+def gare_sp():
+    return GareSpPayment(
+        tax_type="ICMS", revenue_code="0462", taxpayer_tax_id="12345678000195", taxpayer_name="Comércio Ceará",
+        due_date=date(2026, 12, 15), state_registration="123456789012", label_number="54321", reference="112026",
+        installment_number="3", revenue_amount=Decimal("1234.56"), penalty_amount=Decimal("7.89"),
+        interest_amount=Decimal("0.42"), payment_date=date(2026, 12, 18), payer_reference="GARE-01", our_number="",
+    )
+
+
+@pytest.mark.parametrize("tax_type,form", [("ICMS", "22"), ("DR", "23"), ("ITCMD", "24")])
+def test_gare_sp_writes_bradesco_n4_at_every_contract_offset(remittance, gare_sp, tax_type, form):
+    result = generate(replace(remittance, payments=(replace(gare_sp, tax_type=tax_type),)))
+
+    assert result.errors == ()
+    header, batch, n4, subtotal, trailer, terminator = result.content.decode("ascii").split("\r\n")
+    assert terminator == ""
+    assert all(len(record) == 240 for record in (header, batch, n4, subtotal, trailer))
+    assert header[:8] == "23700000" and header[163:174] == "08901600   "
+    assert batch[:17] == "23700011C22" + form + "012 "
+    assert batch[17:102] == header[17:102] and batch[222:] == "01" + " " * 16
+    assert n4[:17] == "2370001300001N000"
+    assert n4[17:37] == "GARE-01".ljust(20)
+    assert n4[37:57] == " " * 20
+    assert n4[57:87] == "COMERCIO CEARA".ljust(30)
+    assert n4[87:95] == "18122026"
+    assert n4[95:110] == "000000000124287"
+    assert n4[110:116] == "0462  "
+    assert n4[116:118] == "01"
+    assert n4[118:132] == "12345678000195"
+    assert n4[132:134] == form
+    assert n4[134:142] == "15122026"
+    assert n4[142:154] == "123456789012"
+    assert n4[154:167] == "0000000054321"
+    assert n4[167:173] == "112026"
+    assert n4[173:186] == "0000000000003"
+    assert n4[186:201] == "000000000123456"
+    assert n4[201:215] == "00000000000042"
+    assert n4[215:229] == "00000000000789"
+    assert n4[229:240] == " " * 11
+    assert subtotal[17:41] == "000003000000000000124287"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_gare_sp_sequences_totals_references_and_cpf(remittance, gare_sp):
+    second = replace(
+        gare_sp, taxpayer_tax_id="52998224725", payer_reference="GARE-02", reference="012027",
+        revenue_amount=Decimal("0.950"), penalty_amount=Decimal("0"), interest_amount=Decimal("0"),
+    )
+
+    with localcontext() as context:
+        context.prec = 3
+        result = generate(replace(remittance, payments=(gare_sp, second)))
+
+    assert result.errors == ()
+    _, batch, first, second, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "23700011C2222012 "
+    assert (first[8:17], second[8:17]) == ("00001N000", "00002N000")
+    assert second[17:37] == "GARE-02".ljust(20)
+    assert second[95:110] == "000000000000095"
+    assert second[116:132] == "0200052998224725"
+    assert second[167:173] == "012027"
+    assert second[201:229] == "0" * 28
+    assert subtotal[17:41] == "000004000000000000124382"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_gare_sp_keeps_interest_before_penalty_at_field_limits(remittance, gare_sp):
+    payment = replace(
+        gare_sp, revenue_amount=Decimal("0.02"), interest_amount=Decimal("999999999999.99"),
+        penalty_amount=Decimal("999999999999.99"),
+    )
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    n4 = result.content.decode("ascii").splitlines()[2]
+    assert n4[95:110] == "200000000000000"
+    assert n4[186:201] == "000000000000002"
+    assert n4[201:215] == "9" * 14
+    assert n4[215:229] == "9" * 14
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"tax_type": "IPVA"}, "tax_type"), ({"tax_type": []}, "tax_type"),
+    ({"revenue_code": "046"}, "revenue_code"), ({"revenue_code": "0000"}, "revenue_code"),
+    ({"taxpayer_tax_id": "123"}, "taxpayer_tax_id"),
+    ({"taxpayer_tax_id": "12345678901"}, "taxpayer_tax_id"),
+    ({"taxpayer_tax_id": "12345678000194"}, "taxpayer_tax_id"),
+    ({"taxpayer_name": ""}, "taxpayer_name"), ({"taxpayer_name": "X" * 31}, "taxpayer_name"),
+    ({"payer_reference": ""}, "payer_reference"), ({"payer_reference": "X" * 21}, "payer_reference"),
+    ({"due_date": "15122026"}, "due_date"), ({"payment_date": None}, "payment_date"),
+    ({"state_registration": "123"}, "state_registration"), ({"state_registration": "1" * 13}, "state_registration"),
+    ({"label_number": "5432X"}, "label_number"), ({"label_number": "1" * 14}, "label_number"),
+    ({"reference": "12026"}, "reference"), ({"reference": "132026"}, "reference"),
+    ({"reference": "110000"}, "reference"), ({"installment_number": "1X"}, "installment_number"),
+    ({"installment_number": "1" * 14}, "installment_number"),
+    ({"revenue_amount": Decimal("0")}, "revenue_amount"), ({"revenue_amount": Decimal("1.001")}, "revenue_amount"),
+    ({"revenue_amount": Decimal("10000000000000")}, "revenue_amount"),
+    ({"interest_amount": Decimal("-0.01")}, "interest_amount"), ({"interest_amount": Decimal("0.001")}, "interest_amount"),
+    ({"interest_amount": Decimal("1000000000000")}, "interest_amount"),
+    ({"penalty_amount": Decimal("-0.01")}, "penalty_amount"), ({"penalty_amount": Decimal("0.001")}, "penalty_amount"),
+    ({"penalty_amount": Decimal("1000000000000")}, "penalty_amount"),
+    ({"our_number": "BANCO"}, "our_number"), ({"receipt_messages": ("comprovante",)}, "receipt_messages"),
+])
+def test_gare_sp_invalid_fields_abort_the_whole_batch(remittance, gare_sp, changes, field):
+    invalid = replace(gare_sp, **{"payer_reference": "GARE-INVALIDA", **changes})
+    result = generate(replace(remittance, payments=(gare_sp, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+def test_gare_sp_rejects_total_that_does_not_fit_n4(remittance, gare_sp):
+    invalid = replace(
+        gare_sp, payer_reference="GARE-TOTAL", revenue_amount=Decimal("9999999999999.99"),
+        interest_amount=Decimal("0.01"),
+    )
+    result = generate(replace(remittance, payments=(gare_sp, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("total", "GARE-TOTAL")]
+
+
+def test_gare_sp_rejects_bradesco_maintenance(remittance, gare_sp):
+    instruction = BradescoScheduleInstruction(gare_sp, "RET-N4-01", "cancel")
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("original_payment", gare_sp.payer_reference)]
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "concession", "fgts", "gps", "darf"])
+@pytest.mark.parametrize("gare_first", [True, False])
+def test_gare_sp_requires_an_exclusive_batch_in_both_orders(
+    remittance, gare_sp, boleto, pix, concession, fgts, gps, darf, other_kind, gare_first,
+):
+    account, = remittance.payments
+    other = {
+        "account": account, "boleto": boleto, "pix": pix, "concession": concession,
+        "fgts": fgts, "gps": gps, "darf": darf,
+    }[other_kind]
+    payments = (gare_sp, other) if gare_first else (other, gare_sp)
+    rejected = other if gare_first else gare_sp
+    reference = rejected.reference if isinstance(rejected, (AccountPayment, PixTransferPayment)) else rejected.payer_reference
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+@pytest.mark.parametrize("other_tax_type", ["DR", "ITCMD"])
+@pytest.mark.parametrize("gare_first", [True, False])
+def test_gare_sp_forms_cannot_share_a_batch_in_both_orders(remittance, gare_sp, other_tax_type, gare_first):
+    other = replace(gare_sp, tax_type=other_tax_type, payer_reference="GARE-02")
+    payments = (gare_sp, other) if gare_first else (other, gare_sp)
+    rejected = other if gare_first else gare_sp
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", rejected.payer_reference)]
+
+
+def test_gare_sp_allows_99999_guides_but_rejects_100000(remittance, gare_sp):
+    payments = (replace(gare_sp, revenue_code=""),) + (gare_sp,) * 99998
+    result = generate(replace(remittance, payments=payments))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", gare_sp.payer_reference)]
+
+    result = generate(replace(remittance, payments=payments + (gare_sp,)))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
