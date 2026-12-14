@@ -219,11 +219,8 @@ def _valid_financial_controls(header: str, trailer: str, file_header: str, codes
                  and trailer[65:230] == " " * 165)
 
 
-def _read_multipag_return(
-    content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str,
-) -> tuple[str, int, date | None, str, bool, tuple[_ReturnBatch, ...]]:
-    if not isinstance(production, bool):
-        raise TypeError("Informe production como booleano.")
+def _read_multipag_rows(content: bytes) -> tuple[list[str], str, int, date | None, str]:
+    """Lê o envelope físico comum dos retornos Multipag 089."""
     rows = _read_rows(content, b"237", "Bradesco")
     if len(rows) < 2 or rows[0][:8] != "23700000" or rows[-1][:8] != "23799999" or rows[0][142] != "2":
         raise ValueError("Esperados cabeçalho de retorno Bradesco e trailer de arquivo.")
@@ -232,12 +229,22 @@ def _read_multipag_return(
     if version != "089" or not _digits(sequence) or int(sequence) == 0:
         raise ValueError("Esperado retorno Multipag versão 089 com sequencial de arquivo válido.")
     generated_on = _read_date(header[143:151])
+    return rows, version, int(sequence), generated_on, marker
+
+
+def _read_multipag_return(
+    content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str,
+) -> tuple[str, int, date | None, str, bool, tuple[_ReturnBatch, ...]]:
+    if not isinstance(production, bool):
+        raise TypeError("Informe production como booleano.")
+    rows, version, sequence, generated_on, marker = _read_multipag_rows(content)
+    header, trailer = rows[0], rows[-1]
     confirmed = (production and _document(header[17], header[18:32]) and _identifier(header[32:52])
                  and _account(header[52:72]) and marker == "   " and header[8:17] == " " * 9
                  and header[132:142] == " " * 10 and header[211:240] == " " * 29
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)
     batches = _read_lots(rows, partial(read_batch, file_header=header, generated_on=generated_on), confirmed, empty_message)
-    return version, int(sequence), generated_on, marker, confirmed, batches
+    return version, sequence, generated_on, marker, confirmed, batches
 
 
 def parse_bradesco_account_return(content: bytes, *, production: bool = False) -> BradescoAccountReturn:

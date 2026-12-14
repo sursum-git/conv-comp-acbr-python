@@ -43,6 +43,10 @@ from .bradesco_boleto_return import (
     BradescoBoletoReturn, BradescoBoletoReturnBatch, BradescoBoletoReturnJ52, BradescoBoletoReturnParty,
     BradescoBoletoReturnPayment, parse_bradesco_boleto_return,
 )
+from .bradesco_dda_return import (
+    BradescoDdaReturn, BradescoDdaReturnBatch, BradescoDdaReturnH, BradescoDdaReturnParty,
+    BradescoDdaReturnPayer, BradescoDdaReturnTitle, BradescoDdaReturnY03, parse_bradesco_dda_return,
+)
 from .caixa import CaixaPagForConfig, CaixaPagForGenerator
 from .caixa_account_return import (
     CaixaAccountReturn, CaixaAccountReturnBatch, CaixaAccountReturnPayment, CaixaReturnAuthentication,
@@ -226,6 +230,14 @@ __all__ = [
     "BradescoBoletoReturnParty",
     "BradescoBoletoReturnPayment",
     "parse_bradesco_boleto_return",
+    "BradescoDdaReturn",
+    "BradescoDdaReturnBatch",
+    "BradescoDdaReturnH",
+    "BradescoDdaReturnParty",
+    "BradescoDdaReturnPayer",
+    "BradescoDdaReturnTitle",
+    "BradescoDdaReturnY03",
+    "parse_bradesco_dda_return",
     "BradescoReturnAdditionalData",
     "BradescoReturnAuthentication",
     "BradescoReturnDebitList",
