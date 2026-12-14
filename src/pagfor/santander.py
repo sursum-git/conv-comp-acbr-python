@@ -89,24 +89,37 @@ def _pix_banking_data_b_fields(payment: PixTransferPayment, beneficiary: Benefic
     return "B05 " + _pix_registration(beneficiary.tax_id) + " " * 35 + message + account_type + " " * 97
 
 
-def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tuple[str, str, int, str]:
+def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tuple[tuple[str, ...], int, str, str]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
     if pix and isinstance(beneficiary, IdentifiedParty):
         raise _InvalidField("bank_account", "Informe a conta de crédito e o banco do favorecido no segmento A Santander.")
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
+    beneficiary_account = beneficiary.bank_account
+    if not isinstance(beneficiary_account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária.")
     pix_banking_data = pix and payment.pix_key is None
     if pix_banking_data:
-        _validate_pix_banking_account(beneficiary.bank_account)
-    account = _account_fields(beneficiary.bank_account, beneficiary=True, pix=pix)
-    destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
+        _validate_pix_banking_account(beneficiary_account)
+    payment_account = not pix and beneficiary_account.account_type == "02"
+    if payment_account:
+        account = "00000 " + "0" * 12 + "  "
+        payment_account_number = _digits(
+            beneficiary_account.payment_account_number, 20, "payment_account_number", exact=True,
+        )
+    else:
+        if not pix and beneficiary_account.payment_account_number is not None:
+            raise _InvalidField("payment_account_number", "Informe conta de pagamento somente com account_type 02.")
+        account = _account_fields(beneficiary_account, beneficiary=True, pix=pix)
+        payment_account_number = None
+    destination = _digits(beneficiary_account.bank_code, 3, "bank_code", exact=True)
     complementary_purpose = "  "
     if pix:
         if destination == "000":
             raise _InvalidField("bank_code", "Informe o banco do favorecido.")
         form, chamber, doc, ted = "45", "009", "  ", "     "
-        if beneficiary.bank_account.account_type == "03":
+        if beneficiary_account.account_type == "03":
             complementary_purpose = "PP"
         fields = (_pix_banking_data_b_fields(payment, beneficiary) if pix_banking_data else _transfer_b_fields(
             payment, _pix_registration(beneficiary.tax_id), static_keys=_TRANSFER_KEYS,
@@ -114,6 +127,15 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
         ))
         identification = _record("03300013", f"{sequence + 1:05d}", fields, " " * 6, "0" * 8)
     else:
+        if payment_account:
+            if payment.transfer_method != "TED":
+                raise _InvalidField("transfer_method", "Conta de pagamento Santander aceita somente TED.")
+            if payment.clearing_house_code != "018":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED em conta de pagamento.")
+            if destination == "033":
+                raise _InvalidField("bank_code", "A conta de pagamento TED deve usar banco favorecido externo.")
+            if payment.ispb is not None:
+                raise _InvalidField("ispb", "Conta de pagamento Santander não aceita ISPB nesta rota.")
         form, doc, ted = _transfer(payment, destination, "033")
         chamber = payment.clearing_house_code
         if form == "01" and chamber != "000":
@@ -130,7 +152,11 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
         _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
         " " * 20, "0" * 23, " " * 40, doc, ted, complementary_purpose, " " * 3, "0", " " * 10,
     )
-    return detail, identification, cents, form
+    records = (detail, identification)
+    if payment_account:
+        records += (_record("03300013", f"{sequence + 2:05d}", "C", " " * 3, "0" * 110,
+                            payment_account_number, " " * 93),)
+    return records, cents, form, "23" if payment_account else "20"
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]:
@@ -266,12 +292,15 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
     federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment, DarfSimplesPayment))
+    payment_account_batch = (isinstance(first, AccountPayment) and isinstance(first.beneficiary, Beneficiary)
+                             and isinstance(first.beneficiary.bank_account, BankAccount)
+                             and first.beneficiary.bank_account.account_type == "02")
     ipva_batch = isinstance(first, IpvaPayment)
     dpvat_batch = isinstance(first, DpvatPayment)
     licensing_batch = isinstance(first, LicensingPayment)
     vehicle_tax_batch = ipva_batch or dpvat_batch or licensing_batch
     tax_batch = federal_tax_batch or vehicle_tax_batch
-    limit = 49999 if fgts_batch else 99999 if concession_batch or tax_batch else 49999
+    limit = 33333 if payment_account_batch else 49999 if fgts_batch else 99999 if concession_batch or tax_batch else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company, pix_transfer=isinstance(first, PixTransferPayment))
@@ -283,6 +312,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     details = []
     total = 0
     batch_form = None
+    batch_service = None
     seen_numbers = set()
     seen_vehicle_tax_keys: set[tuple[str, ...]] = set()
     for entry in payments:
@@ -305,12 +335,15 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 payment_type = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
                 if not isinstance(first, payment_type):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
-                a, b, cents, form = _segments(payment, len(details) + 1)
+                records, cents, form, entry_service = _segments(payment, len(details) + 1)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+                if batch_service is not None and entry_service != batch_service:
+                    raise _InvalidField("payments", "Separe TED convencional e TED para conta de pagamento em lotes distintos.")
                 if instruction:
+                    a, b, *_ = records
                     a = _schedule_account(entry, a, b, form, seen_numbers)
-                records = (a, b)
+                    records = (a, b)
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
@@ -368,10 +401,12 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         details.extend(records)
         total += cents
         batch_form = form
+        if isinstance(payment, (AccountPayment, PixTransferPayment)):
+            batch_service = entry_service
     # N3/IPVA, N4/DPVAT e N5/licenciamento do manual Santander: serviço 22, versão 010.
     # O N3 DARF Simples do ACBr usa a forma 18 e a versão 030.
     version = "010" if fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS else "030" if batch_form in ("11", "16", "17", "18", "30", "31") else "031"
-    service = "22" if concession_batch or fgts_batch or tax_batch else "20"
+    service = "22" if concession_batch or fgts_batch or tax_batch else batch_service or "20"
     batch = _record(
         "03300011C", service, batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )

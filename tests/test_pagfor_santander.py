@@ -1138,6 +1138,89 @@ def external(payment, method, chamber, purpose):
                    bank_code="001")), transfer_method=method, clearing_house_code=chamber, transfer_code=purpose)
 
 
+def payment_account_ted(remittance):
+    account = BankAccount("001", "", "", "", "", account_type="02", payment_account_number="00000000000000004567")
+    beneficiary = Beneficiary("Conta de Pagamento", "01234567890", account)
+    return AccountPayment(beneficiary, date(2026, 12, 15), Decimal("25.13"), "CONTA-PAG-01", "018", "TED", "00010")
+
+
+def test_santander_ted_payment_account_writes_c23_with_physical_abc_sequence(remittance):
+    result = generate(replace(remittance, payments=(payment_account_ted(remittance),)))
+
+    assert result.errors == ()
+    header, batch, a, b, c, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, a, b, c, subtotal, trailer))
+    assert batch[:17] == "03300011C2303031 "
+    assert a[:23] == "0330001300001A000018001"
+    assert a[23:43] == "00000 " + "0" * 12 + "  "
+    assert a[43:93] == "CONTA DE PAGAMENTO".ljust(30) + "CONTA-PAG-01".ljust(20)
+    assert a[217:224] == "  00010"
+    assert b[:32] == "0330001300002B   100001234567890"
+    assert c[:17] == "0330001300003C   "
+    assert c[17:127] == "0" * 110
+    assert c[127:147] == "00000000000000004567"
+    assert c[147:] == " " * 93
+    assert subtotal[17:41] == "000005000000000000002513"
+    assert trailer[17:29] == "000001000007"
+
+
+def test_santander_ted_payment_account_keeps_sequences_and_total_for_two_payments(remittance):
+    first = payment_account_ted(remittance)
+    second = replace(first, amount=Decimal("0.01"), reference="CONTA-PAG-02")
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _, batch, *details, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and batch[:17] == "03300011C2303031 "
+    assert [row[8:13] for row in details] == ["00001", "00002", "00003", "00004", "00005", "00006"]
+    assert "".join(row[13] for row in details) == "ABCABC"
+    assert subtotal[17:41] == "000008000000000000002514"
+    assert trailer[17:29] == "000001000010"
+
+
+@pytest.mark.parametrize("account_changes,payment_changes,field", [
+    ({"payment_account_number": None}, {}, "payment_account_number"),
+    ({"payment_account_number": "1" * 19}, {}, "payment_account_number"),
+    ({"payment_account_number": "A" * 20}, {}, "payment_account_number"),
+    ({"bank_code": "033"}, {}, "bank_code"),
+    ({}, {"clearing_house_code": "810"}, "clearing_house_code"),
+    ({}, {"transfer_method": "DOC", "clearing_house_code": "700", "transfer_code": "07"}, "transfer_method"),
+    ({}, {"ispb": "12345678"}, "ispb"),
+])
+def test_santander_ted_payment_account_rejects_invalid_route_atomically(
+        remittance, account_changes, payment_changes, field):
+    first = payment_account_ted(remittance)
+    account = replace(first.beneficiary.bank_account, **account_changes)
+    invalid = replace(first, beneficiary=replace(first.beneficiary, bank_account=account), reference="CONTA-INVALID", **payment_changes)
+
+    result = generate(replace(remittance, payments=(first, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "CONTA-INVALID")]
+
+
+def test_santander_ted_payment_account_rejects_mixed_c20_and_maintenance(remittance):
+    payment = payment_account_ted(remittance)
+    conventional_ted = external(remittance.payments[0], "TED", "018", "00010")
+
+    mixed = generate(replace(remittance, payments=(payment, conventional_ted)))
+    scheduled = generate(replace(remittance, payments=(pagfor.SantanderScheduleInstruction(payment, "RET-01", "block"),)))
+
+    assert mixed.content is None and mixed.errors[0].field == "payments"
+    assert scheduled.content is None and scheduled.errors[0].field == "original_payment"
+
+
+def test_santander_ted_payment_account_rejects_more_than_33333_guides(remittance):
+    payment = payment_account_ted(remittance)
+
+    result = generate(replace(remittance, payments=(payment,) * 33334))
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+    assert "33333" in result.errors[0].message
+
+
 @pytest.mark.parametrize("method,chamber,purpose,wire", [
     ("DOC", "700", "07", "07     "), ("TED", "018", "00010", "  00010"),
 ])

@@ -15,6 +15,7 @@ class BankAccount:
     account_digit: str
     branch_account_digit: str | None = None
     account_type: str | None = None
+    payment_account_number: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

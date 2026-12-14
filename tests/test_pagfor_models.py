@@ -124,6 +124,15 @@ def test_remittance_keeps_internal_and_external_payments(remittance):
     assert external.transfer_code == "00010"
 
 
+def test_bank_account_keeps_payment_account_number_as_compatible_last_field():
+    conventional = BankAccount("001", "1234", "5", "456", "7")
+    payment_account = BankAccount("001", "", "", "", "", None, "02", "00000000000000004567")
+
+    assert conventional.payment_account_number is None
+    assert payment_account.account_type == "02"
+    assert payment_account.payment_account_number == "00000000000000004567"
+
+
 def test_payment_allows_omitting_ted_and_doc_fields(remittance):
     internal = remittance.payments[0]
     payment = AccountPayment(
