@@ -53,3 +53,9 @@ boletos.
 - Regressão Bradesco: `515 passed` nos testes `test_pagfor_bradesco*.py`.
 - Suíte completa: `3848 passed` com `pytest -q -p no:cacheprovider`.
 - Revisão independente: nenhum achado Critical ou Important.
+
+## Integração
+
+- Integrado por fast-forward no `master`: `0975f0f` → `4d9b2cd`.
+- Validação no `master`: `3848 passed` com `pytest -q -p no:cacheprovider`.
+- Próximo passo: envio para `origin/master`.
