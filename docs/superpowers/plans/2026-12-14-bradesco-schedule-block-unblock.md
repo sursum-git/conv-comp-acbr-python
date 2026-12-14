@@ -70,16 +70,16 @@ Commit: `feat(pagfor): bloqueia agendamentos Bradesco`.
 - Consumes: comportamento 510/511 validado na Task 1.
 - Produces: uso, limites e homologação descritos ao integrador.
 
-- [ ] **Step 1: Atualizar guia e matriz Bradesco**
+- [x] **Step 1: Atualizar guia e matriz Bradesco**
 
 Documentar as ações, segmentos permitidos, ausência de data nova e as modalidades explicitamente recusadas.
 
-- [ ] **Step 2: Executar a suíte completa**
+- [x] **Step 2: Executar a suíte completa**
 
 Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 Expected: PASS.
 
-- [ ] **Step 3: Registrar evidências e commit**
+- [x] **Step 3: Registrar evidências e commit**
 
 Commit: `docs: documenta bloqueio de agendamentos Bradesco`.
 
@@ -98,3 +98,4 @@ Commit: `docs: documenta bloqueio de agendamentos Bradesco`.
 - RED: `13 failed, 3 passed` para as ações ainda desconhecidas.
 - GREEN focado: `16 passed, 286 deselected`.
 - Regressão Bradesco: `302 passed`.
+- Suíte completa: `3891 passed in 133.27s`.
