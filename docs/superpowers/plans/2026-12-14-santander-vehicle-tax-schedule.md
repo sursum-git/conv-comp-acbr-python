@@ -74,18 +74,18 @@ Commit: `feat(pagfor): adiciona manutencao veicular Santander`
 - Consumes: comportamento validado na Task 1.
 - Produces: limites de uso e exigência de homologação documentados.
 
-- [ ] **Step 1: Documentar as formas e limites**
+- [x] **Step 1: Documentar as formas e limites**
 
 Adicionar a manutenção veicular ao trecho Santander do README e da matriz de
 cobertura, incluindo `510/511`, formas 25/27/26, Nosso Número retornado e
 homologação do convênio.
 
-- [ ] **Step 2: Executar a suíte completa**
+- [x] **Step 2: Executar a suíte completa**
 
 Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 Expected: PASS.
 
-- [ ] **Step 3: Registrar evidências e commit**
+- [x] **Step 3: Registrar evidências e commit**
 
 Marcar tarefas concluídas, registrar RED/GREEN e commit:
 `docs: documenta manutencao veicular Santander`.
@@ -103,3 +103,4 @@ Marcar tarefas concluídas, registrar RED/GREEN e commit:
 - RED: `8 failed` nos contratos veiculares por `original_payment` rejeitado.
 - GREEN focado: `8 passed, 214 deselected` em `-k "vehicle and schedule"`.
 - Regressão Santander: `222 passed` em `tests/test_pagfor_santander.py`.
+- Suíte completa: `3872 passed` com `pytest -q -p no:cacheprovider`.
