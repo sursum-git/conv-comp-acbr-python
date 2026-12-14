@@ -15,6 +15,14 @@ def o(*fields, lot=1, seq=1):
                   (231, "00"), *fields)
 
 
+def w1(*fields, lot=1, seq=2):
+    return detail(
+        "W19", seq, lot, (177, "01"), (179, "000000"), (185, "02"),
+        (187, "12345678000195"), (201, "1234567890123456"), (217, "123456789"),
+        (226, "01"), (231, "00"), *fields,
+    )
+
+
 def batch(*rows, number=1, profile="2211030", amount=3627, header=(), trailer=()):
     return [record((1, f"033{number:04}1C" + profile), (18, COMPANY), *header), *rows,
             record((1, f"033{number:04}5"), (18, f"{len(rows)+2:06}{amount:018}"+"0"*18+"000002"), *trailer)]
@@ -66,6 +74,39 @@ def test_w_complements_preserved_without_inventing_a_santander_layout():
     item, = result.batches[0].payments
     assert item.raw_w_complements == tuple(row.decode("ascii") for row in extras)
     assert item.authentication.sequence == 4 and not item.is_settled
+
+
+def test_santander_o_exposes_fgts_w1_alongside_raw_return_evidence():
+    """Catches dropping Santander W1 evidence or inventing its local values."""
+    supplement = w1()
+    item, = parse(batch(o(), supplement, z(seq=3))).batches[0].payments
+
+    fgts, = item.fgts_w1_complements
+    assert (fgts.sequence, fgts.tax_identifier, fgts.revenue_code) == (2, "01", "000000")
+    assert (fgts.contributor_type, fgts.contributor_id) == ("02", "12345678000195")
+    assert (fgts.fgts_identifier, fgts.seal_number, fgts.seal_digit, fgts.occurrences) == (
+        "1234567890123456", "123456789", "01", ("00",),
+    )
+    assert item.raw_w_complements == (supplement.decode("ascii"),)
+    assert not item.is_settled
+
+
+def test_santander_o_keeps_only_confirmed_fgts_w1s_structured_and_in_physical_order():
+    """Catches false FGTS decoding while retaining CEI and unknown W evidence."""
+    cei = w1((185, "04"), (187, "00123456789012"), seq=2)
+    unknown_tax = w1((177, "02"), seq=3)
+    unknown_subtype = detail("W11", 4, 1, (177, "01"))
+    cnpj = w1(seq=5)
+    item, = parse(batch(o(), cei, unknown_tax, unknown_subtype, cnpj, z(seq=6))).batches[0].payments
+
+    assert [(entry.sequence, entry.revenue_code, entry.contributor_type, entry.contributor_id)
+            for entry in item.fgts_w1_complements] == [
+        (2, "000000", "04", "00123456789012"), (5, "000000", "02", "12345678000195"),
+    ]
+    assert item.raw_w_complements == tuple(
+        row.decode("ascii") for row in (cei, unknown_tax, unknown_subtype, cnpj)
+    )
+    assert item.authentication.sequence == 6 and not item.is_settled
 
 
 @pytest.mark.parametrize("key", ["reference","number","barcode","code","protocol"])
