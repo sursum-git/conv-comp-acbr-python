@@ -1,4 +1,4 @@
-"""Retorno Caixa CNAB 240 de arrecadação com código de barras (O/Z)."""
+"""Retorno Caixa CNAB 240 de arrecadação com código de barras (O/W/Z)."""
 
 from dataclasses import dataclass, replace
 from datetime import date
@@ -27,6 +27,7 @@ class CaixaConcessionReturnPayment:
     occurrences: tuple[str, ...]
     authentication: CaixaReturnAuthentication | None
     is_settled: bool
+    raw_w_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,7 +54,9 @@ class CaixaConcessionReturn:
 
 def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> CaixaConcessionReturnPayment:
     row, *complements = rows
-    auth = _read_authentication(complements[0]) if complements else None
+    w_complements = tuple(complement for complement in complements if complement[13] == "W")
+    z = next((complement for complement in complements if complement[13] == "Z"), None)
+    auth = _read_authentication(z) if z is not None else None
     barcode, name = row[17:61], row[61:91].rstrip(" ")
     due, payment_date = _read_date(row[91:99]), _read_date(row[99:107])
     amount = _read_amount(row[107:122])
@@ -64,9 +67,9 @@ def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> Cai
                and due is not None and payment_date is not None and generated_on is not None and payment_date <= generated_on
                and amount is not None and amount > 0 and _ordinary_collection_profile(barcode)
                and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0)
-               and auth is not None and _valid_authentication(auth))
+                and auth is not None and _valid_authentication(auth) and not w_complements)
     return CaixaConcessionReturnPayment(int(row[8:13]), row[14:17], barcode, name, due, payment_date, amount,
-                                        reference, ours, row[162:230], codes, auth, settled)
+                                         reference, ours, row[162:230], codes, auth, settled, w_complements)
 
 
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None,
@@ -78,7 +81,10 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
     candidate = (candidate and _file_matches_payment_profile(file_header)
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
-    payments = tuple(_payment(group, candidate, generated_on) for group in _physical_groups(number, rows[1:-1], "OZ"))
+    payments = tuple(
+        _payment(group, candidate, generated_on)
+        for group in _physical_groups(number, rows[1:-1], "OWZ", repeatable=("W",))
+    )
     total = _read_amount(trailer[23:41])
     amounts = [payment.payment_amount for payment in payments if payment.movement == "000"]
     if None in amounts or total != sum(amounts) or any(payment.movement not in ("000", "900") for payment in payments):
@@ -92,7 +98,7 @@ def _reference_key(batch: CaixaConcessionReturnBatch, payment: CaixaConcessionRe
 
 
 def parse_caixa_concession_return(content: bytes, *, production: bool = False) -> CaixaConcessionReturn:
-    """Lê O/Z Caixa 080/041. Informe production=True para arquivos de produção confirmados."""
+    """Lê O/W/Z Caixa 080/041. Informe production=True para arquivos de produção confirmados."""
     version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
         content, production, _batch, "Esperado ao menos um lote de arrecadação Caixa.",
     )

@@ -28,6 +28,10 @@ def z(sequence=2, lot=1, *, protocol=PROTOCOL, tax_auth="", reserved=""):
     return record((1, f"104{lot:04d}3{sequence:05d}Z"), (15, tax_auth), (79, protocol), (104, reserved))
 
 
+def w(sequence=2, lot=1, *, complement="COMPLEMENTO FGTS"):
+    return record((1, f"104{lot:04d}3{sequence:05d}W19"), (17, complement))
+
+
 def batch(*details, lot=1, service="22", form="11", version="041", total=3627, codes="", commitment="010098"):
     return (
         record((1, f"104{lot:04d}1C{service}{form}{version}"), (18, ORIGIN + commitment + "07"), (53, ACCOUNT)),
@@ -62,6 +66,7 @@ def test_caixa_o_z_financial_return_preserves_offsets_and_settles(barcode, cents
     assert payment.payment_amount == Decimal(cents) / 100
     assert payment.payer_reference == REFERENCE and payment.our_number == ""
     assert (payment.sequence, payment.authentication.sequence, payment.authentication.protocol) == (1, 2, PROTOCOL)
+    assert payment.raw_w_complements == ()
     assert payment.is_settled
     assert not pagfor.parse_caixa_concession_return(payload).batches[0].payments[0].is_settled
 
@@ -103,6 +108,17 @@ def test_caixa_o_z_needs_production_environment_in_header():
     assert not payment.is_settled
 
 
+def test_caixa_fgts_o_w_z_preserves_repeated_w_complements_and_blocks_settlement():
+    first_w, second_w = w(2), w(3, complement="SEGUNDO COMPLEMENTO")
+    payload = content(batch(o(), first_w, second_w, z(4)))
+
+    payment, = pagfor.parse_caixa_concession_return(payload, production=True).batches[0].payments
+
+    assert payment.raw_w_complements == (first_w.decode("ascii"), second_w.decode("ascii"))
+    assert payment.authentication.sequence == 4
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize("barcode,settled", [
     ("89650000000362701040002000102000000457986596", False),
     ("85650000000362701810002000102000000457986596", False),
@@ -133,7 +149,6 @@ def test_caixa_o_z_requires_the_confirmed_header_to_settle(options):
     content(batch(o(), service="20")), content(batch(o(), form="13")), content(batch(o(), commitment="030098")),
     content(batch(o()), direction="1"), content(batch(o()), count=12),
     content(batch(z(1), o(2))), content(batch(o(), z(1))), content(batch(o(), z(), z(3))), content(batch()),
-    content(batch(o(), record((1, "1040001300002W")))),
 ])
 def test_caixa_o_z_rejects_other_profiles_and_invalid_envelopes(payload):
     with pytest.raises(ValueError):

@@ -6,7 +6,8 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
+    PaymentRemittance,
 )
 
 
@@ -825,3 +826,156 @@ def test_caixa_concession_cancellation_reuses_agreement_sequence_and_date_identi
     for other in (remittance.payments[0], boleto):
         for entries in ((other,), (concession, other), (other, concession)):
             assert cancel_concession(replace(base, payments=entries)).errors[0].field == "payments"
+
+
+def _fgts_barcode(amount, *, segment="5", agreement="0181", indicator="6"):
+    cents = int(amount * 100)
+    raw = f"8{segment}{indicator}0{cents:011d}{agreement}" + "0" * 25
+    digits = raw[:3] + raw[4:]
+    if indicator == "6":
+        products = (int(digit) * (2 - index % 2) for index, digit in enumerate(reversed(digits)))
+        dac = -sum(product if product < 10 else product - 9 for product in products) % 10
+    elif indicator == "8":
+        remainder = sum(int(digit) * (2 + index % 8) for index, digit in enumerate(reversed(digits))) % 11
+        dac = 0 if remainder < 2 else 11 - remainder
+    else:
+        dac = 0
+    return raw[:3] + str(dac) + raw[4:]
+
+
+@pytest.fixture
+def fgts():
+    return FGTSPayment(
+        revenue_code="418", contributor_type="CNPJ", contributor_id="12345678000195",
+        contributor_name="Empresa Contribuinte", barcode="85650000000362701810002000102000000457986596",
+        fgts_identifier="0000000187963460", seal_number="LACRE-001", seal_digit="D1",
+        payment_date=date(2026, 12, 15), payment_amount=Decimal("36.27"), payer_reference="1",
+        our_number="", due_date=date(2026, 12, 18), concessionaire_name="FGTS",
+    )
+
+
+def test_caixa_fgts_writes_local_o_w1_pairs_offsets_and_totals(remittance, fgts):
+    cei = replace(
+        fgts, revenue_code="0604", contributor_type="CEI", contributor_id="123456789012",
+        barcode=_fgts_barcode(Decimal("0.03"), indicator="8"), payment_amount=Decimal("0.03"),
+        payer_reference="2", fgts_identifier="0000000000028100", seal_number="", seal_digit="",
+    )
+
+    result = generate(replace(remittance, payments=(fgts, cei)))
+
+    assert result.errors == ()
+    header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(row) == 240 for row in (header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer))
+    assert header[163:166] == "080" and batch[:17] == "10400011C2211041 " and batch[220:] == " " * 20
+    assert (first_o[:17], first_w1[:16], second_o[:17], second_w1[:16]) == (
+        "1040001300001O000", "1040001300002W19", "1040001300003O000", "1040001300004W19",
+    )
+    assert first_o[17:61] == fgts.barcode and second_o[17:61] == cei.barcode
+    assert first_w1[16:176] == " " * 160 and second_w1[16:176] == " " * 160
+    assert first_w1[176:184] == "01" + " " * 6 and second_w1[176:184] == "01" + " " * 6
+    assert first_w1[184:200] == "1 " + fgts.contributor_id
+    assert second_w1[184:200] == "4 " + cei.contributor_id + " " * 2
+    assert first_w1[200:227] == fgts.fgts_identifier + fgts.seal_number + fgts.seal_digit
+    assert second_w1[200:227] == cei.fgts_identifier + " " * 11
+    assert first_w1[227:] == second_w1[227:] == " " * 13
+    assert subtotal[17:41] == "000006000000000000003630"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("short,complete", [("418", "0418"), ("604", "0604")])
+def test_caixa_fgts_normalizes_only_documented_revenue_codes(remittance, fgts, short, complete):
+    short_result = generate(replace(remittance, payments=(replace(fgts, revenue_code=short),)))
+    complete_result = generate(replace(remittance, payments=(replace(fgts, revenue_code=complete),)))
+
+    assert short_result.errors == complete_result.errors == ()
+    assert short_result.content.decode("ascii").splitlines()[3][178:184] == " " * 6
+    assert complete_result.content.decode("ascii").splitlines()[3][178:184] == " " * 6
+
+
+@pytest.mark.parametrize("revenue_code", ["0417", "4180", "0000", "0605", "0181", "327", "337", "345", "418A"])
+def test_caixa_fgts_rejects_other_revenue_codes_atomically(remittance, fgts, revenue_code):
+    invalid = replace(fgts, revenue_code=revenue_code, payer_reference="2")
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", "2")]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": _fgts_barcode(Decimal("36.27")) + "0000"}, "barcode"),
+    ({"barcode": _fgts_barcode(Decimal("36.27"), segment="4")}, "barcode"),
+    ({"barcode": _fgts_barcode(Decimal("36.27"), agreement="0182")}, "barcode"),
+    ({"barcode": _fgts_barcode(Decimal("36.27"), indicator="7")}, "barcode"),
+    ({"barcode": "8560" + _fgts_barcode(Decimal("36.27"))[4:]}, "barcode"),
+    ({"barcode": _fgts_barcode(Decimal("36.28"))}, "barcode"),
+    ({"payer_reference": "0"}, "payer_reference"),
+    ({"payer_reference": "A"}, "payer_reference"),
+    ({"payer_reference": "1" * 21}, "payer_reference"),
+    ({"our_number": "BANCO"}, "our_number"),
+    ({"due_date": None}, "due_date"),
+    ({"payment_date": None}, "payment_date"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"payment_amount": Decimal("36.271")}, "payment_amount"),
+])
+def test_caixa_fgts_validates_barcode_o_fields_and_is_atomic(remittance, fgts, changes, field):
+    invalid = replace(fgts, **{"payer_reference": "2", **changes})
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"contributor_type": "CPF"}, "contributor_type"),
+    ({"contributor_id": "12345678000194"}, "contributor_id"),
+    ({"contributor_type": "CEI", "contributor_id": "1" * 11}, "contributor_id"),
+    ({"contributor_type": "CEI", "contributor_id": "1" * 13}, "contributor_id"),
+    ({"contributor_type": "", "contributor_id": "123456789012"}, "contributor_type"),
+    ({"contributor_type": "CNPJ", "contributor_id": ""}, "contributor_id"),
+    ({"fgts_identifier": "0000000187963400"}, "fgts_identifier"),
+    ({"fgts_identifier": "0000000187963461"}, "fgts_identifier"),
+    ({"seal_number": "X" * 10}, "seal_number"),
+    ({"seal_digit": "X" * 3}, "seal_digit"),
+])
+def test_caixa_fgts_validates_contributor_identifier_and_optional_seals_atomically(remittance, fgts, changes, field):
+    invalid = replace(fgts, payer_reference="2", **changes)
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "2")]
+
+
+def test_caixa_fgts_allows_only_the_empty_contributor_pair(remittance, fgts):
+    empty = replace(fgts, contributor_type="", contributor_id="")
+
+    result = generate(replace(remittance, payments=(empty,)))
+
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[3][184:200] == " " * 16
+
+
+def test_caixa_fgts_requires_consecutive_references_and_exclusive_batch(remittance, fgts, concession):
+    account, = remittance.payments
+    nonconsecutive = replace(fgts, payer_reference="3")
+    result = generate(replace(remittance, payments=(fgts, nonconsecutive)))
+    assert [(error.field, error.reference) for error in result.errors] == [("payer_reference", "3")]
+    for first, second in ((fgts, account), (account, fgts), (fgts, concession), (concession, fgts)):
+        reference = second.reference if isinstance(second, AccountPayment) else second.payer_reference
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+def test_caixa_fgts_limit_is_49999_guides_and_cancellation_is_refused(remittance, fgts):
+    within_limit = (replace(fgts, barcode="", payer_reference="1"),) + (fgts,) * 49998
+    result = generate(replace(remittance, payments=within_limit))
+    assert [(error.field, error.reference) for error in result.errors] == [("barcode", "1")]
+    result = generate(replace(remittance, payments=within_limit + (fgts,)))
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
+    result = CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_concession_cancellation(
+        replace(remittance, payments=(fgts,)), original_agreement_code="001234010098", last_file_sequence=6,
+    )
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", fgts.payer_reference)]

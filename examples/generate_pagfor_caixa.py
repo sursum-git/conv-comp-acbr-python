@@ -1,4 +1,4 @@
-"""Gera uma remessa Caixa de teste para crédito em conta, boleto ou concessionária."""
+"""Gera uma remessa Caixa de teste para crédito em conta, boleto, concessionária ou FGTS."""
 
 import argparse
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, FGTSPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -16,6 +16,7 @@ def main() -> None:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--boleto", action="store_true", help="Gerar boleto de outro banco com J/J52.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar conta de arrecadação com segmento O.")
+    modes.add_argument("--fgts", action="store_true", help="Gerar guia FGTS Caixa com O/W1.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_caixa.rem"))
     args = parser.parse_args()
 
@@ -43,6 +44,14 @@ def main() -> None:
             barcode="84610000000362700060002000102000000457986596", concessionaire_name="Água Exemplo",
             due_date=date(2026, 12, 18), payment_date=date(2026, 12, 18),
             payment_amount=Decimal("36.27"), payer_reference="1",
+        )
+    elif args.fgts:
+        payment = FGTSPayment(
+            revenue_code="0418", contributor_type="CNPJ", contributor_id="12345678000195",
+            contributor_name=company.name, barcode="85650000000362701810002000102000000457986596",
+            fgts_identifier="0000000187963460", seal_number="", seal_digit="",
+            payment_date=date(2026, 12, 18), payment_amount=Decimal("36.27"), payer_reference="1",
+            due_date=date(2026, 12, 18), concessionaire_name="FGTS",
         )
     else:
         payment = AccountPayment(

@@ -11,6 +11,7 @@ import pytest
     (["saida.rem"], "saida.rem", "01", ("A", "B")),
     (["--boleto", "boleto.rem"], "boleto.rem", "31", ("J", "J")),
     (["--concessionaria", "agua.rem"], "agua.rem", "11", ("O",)),
+    (["--fgts", "fgts.rem"], "fgts.rem", "11", ("O", "W")),
 ])
 def test_caixa_example_writes_test_remittance(tmp_path, arguments, filename, form, segments):
     root = Path(__file__).resolve().parents[1]
