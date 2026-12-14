@@ -81,7 +81,7 @@ Expected: PASS.
 
 - [x] **Step 1: Atualizar cobertura e README**
 - [x] **Step 2: Rodar suíte completa e `git diff --check`**
-- [ ] **Step 3: Revisar, registrar, integrar no `master` e publicar**
+- [x] **Step 3: Revisar, registrar, integrar no `master` e publicar**
 
 ## Self-Review
 
