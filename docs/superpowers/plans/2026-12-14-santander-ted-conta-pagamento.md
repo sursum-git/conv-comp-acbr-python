@@ -146,12 +146,12 @@
 - Consumes: alterações e testes das tarefas 1–3.
 - Produces: feature revisada, integrada e publicada em `master`.
 
-- [ ] **Step 1: revisar toda a branch independentemente**
+- [x] **Step 1: revisar toda a branch independentemente**
 
   Solicitar revisão somente leitura dos bytes A/B/C, sequenciamento, limite,
   validações e semântica de retorno manual.
 
-- [ ] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
