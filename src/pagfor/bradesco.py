@@ -235,6 +235,12 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
             raise _InvalidField("action", "A arrecadação Bradesco aceita somente cancelamento.")
         fields[14:17] = "519"
         fields[date_start:date_start + 8] = _date_field(instruction.new_payment_date, "new_payment_date")
+    elif instruction.action in ("block", "unblock"):
+        if instruction.new_payment_date is not None:
+            raise _InvalidField("new_payment_date", "Bloqueio e liberação usam a data do agendamento original.")
+        if primary[13] not in ("A", "J"):
+            raise _InvalidField("action", "Bloqueio e liberação Bradesco aceitam somente pagamentos A ou J.")
+        fields[14:17] = "510" if instruction.action == "block" else "511"
     elif instruction.action == "cancel":
         if instruction.new_payment_date is not None:
             raise _InvalidField("new_payment_date", "A exclusão usa a data do agendamento original.")

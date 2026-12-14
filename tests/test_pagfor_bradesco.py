@@ -58,6 +58,67 @@ def test_schedule_commands_preserve_original_primary_and_total(remittance, bolet
     assert trailer[17:29] == "000001000006"
 
 
+@pytest.mark.parametrize("kind,form,number_start", [
+    ("account", "01", 134), ("TED", "03", 134), ("DOC", "03", 134),
+    ("own", "30", 202), ("other", "31", 202),
+])
+@pytest.mark.parametrize("action,movement", [("block", "510"), ("unblock", "511")])
+def test_schedule_block_and_unblock_preserve_a_or_j_primary_and_total(
+    remittance, boleto, kind, form, number_start, action, movement,
+):
+    """Catches any mutation outside the documented 510/511 maintenance fields."""
+    original = remittance.payments[0]
+    if kind in ("TED", "DOC"):
+        original = external(original, kind)
+    elif kind in ("own", "other"):
+        original = replace(boleto, our_number="", barcode=("237" if kind == "own" else "341") + boleto.barcode[3:])
+    inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()
+    instruction = BradescoScheduleInstruction(original, f"RET-{action}", action)
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    expected = list(inclusion[2])
+    expected[8:13] = "00001"
+    expected[14:17] = movement
+    expected[number_start:number_start + 20] = instruction.our_number.ljust(20)
+    assert header == inclusion[0] and batch == inclusion[1] and batch[11:13] == form
+    assert detail == "".join(expected) and len(detail) == 240
+    assert detail[17:number_start] == inclusion[2][17:number_start]
+    assert detail[number_start + 20:] == inclusion[2][number_start + 20:]
+    assert subtotal[17:23] == "000003" and int(subtotal[23:41]) == int(inclusion[-2][23:41])
+    assert trailer[17:29] == "000001000005"
+
+
+@pytest.mark.parametrize("action", ["block", "unblock"])
+def test_schedule_block_and_unblock_reject_new_payment_date_atomically(remittance, action):
+    instruction = BradescoScheduleInstruction(
+        remittance.payments[0], "RET-SEM-DATA", action, date(2027, 1, 4),
+    )
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("new_payment_date", "NF-a01")]
+
+
+@pytest.mark.parametrize("fixture,field,expected_reference", [
+    ("pix", "original_payment", None), ("gps", "action", "GPS-01"),
+    ("concession", "action", "Conta-a01"), ("fgts", "original_payment", "FGTS-01"),
+])
+def test_schedule_block_and_unblock_reject_non_a_or_j_atomically(
+    remittance, request, fixture, field, expected_reference,
+):
+    original = request.getfixturevalue(fixture)
+    instruction = BradescoScheduleInstruction(original, "RET-FORA-AJ", "block")
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, expected_reference)]
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"our_number": ""}, "our_number"), ({"our_number": "0 00 "}, "our_number"),
     ({"our_number": "A" * 21}, "our_number"), ({"action": "release"}, "action"),

@@ -305,7 +305,8 @@ class BradescoScheduleInstruction:
     """Manutenção Multipag identificada pelo Nosso Número retornado pelo banco.
 
     Para tributos N1–N4 e arrecadação O, somente ``action="cancel"`` é
-    aceita.
+    aceita. ``block`` e ``unblock`` são exclusivos de pagamentos A/J
+    convencionais.
     """
 
     original_payment: (
@@ -313,7 +314,7 @@ class BradescoScheduleInstruction:
         | GpsPayment
     )
     our_number: str
-    action: Literal["cancel", "reschedule"]
+    action: Literal["cancel", "reschedule", "block", "unblock"]
     new_payment_date: date | None = None
 
 
