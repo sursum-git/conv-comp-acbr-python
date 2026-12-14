@@ -101,6 +101,7 @@ def test_cancellation_accepts_one_current_concession_as_a_five_record_file():
     lambda rows: [rows[0], changed(rows[1], 13, "042"), *rows[2:]],
     lambda rows: [*rows[:2], changed(rows[2], 14, "999"), *rows[3:]],
     lambda rows: [*rows[:2], changed(rows[2], 230, "BD"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 17, "1" * 44), *rows[3:]],
     lambda rows: [*rows[:2], changed(rows[2], 142, "BANCO"), *rows[3:]],
     lambda rows: [*rows[:2], changed(rows[2], 162, "RESERVADO"), *rows[3:]],
     lambda rows: [*rows[:2], changed(rows[2], 91, "32122026"), *rows[3:]],
@@ -131,6 +132,16 @@ def test_cancellation_allows_an_unselected_optional_concession_reference():
 
     assert result.errors == ()
     assert result.content.decode("latin-1").splitlines()[2][14:17] == "999"
+
+
+def test_cancellation_preserves_the_accepted_blank_lot_marker_for_current_concession():
+    original = current_concession(concession_o("GUIA-01"))
+    original[1] = changed(original[1], 222, "  ")
+
+    result = cancel_concession(original, payer_references=("GUIA-01",))
+
+    assert result.errors == ()
+    assert result.content.decode("latin-1").splitlines()[1] == original[1]
 
 
 def test_cancellation_limits_current_concessions_to_ten_thousand_details():
