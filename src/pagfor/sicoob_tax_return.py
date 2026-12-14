@@ -10,7 +10,7 @@ from ._cnab240_return import (
     _raw_occurrences_are_blank_or_confirmed, _raw_occurrences_are_confirmed, _read_amount, _read_date,
 )
 from ._collection_barcode import FIRST_BRL_DAY
-from ._tax_return import valid_numeric_registration
+from ._tax_return import read_federal_tax_guide, valid_numeric_registration
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
 
 
@@ -74,21 +74,7 @@ class SicoobTaxReturn(AccountReturn):
 
 
 def _guide(row: str, form: str) -> SicoobTaxReturnGuide:
-    common = (row[110:114], row[116:118], row[118:132], row[132:134])
-    if form == "17":
-        return SicoobTaxReturnGuide(
-            *common, row[134:140], _read_amount(row[140:155]),
-            other_entities=_read_amount(row[155:170]), monetary_update=_read_amount(row[170:185]),
-        )
-    if form == "18":
-        return SicoobTaxReturnGuide(
-            *common, row[134:142], _read_amount(row[164:179]), gross_revenue=_read_amount(row[142:157]),
-            percentage=_read_amount(row[157:164]), penalty=_read_amount(row[179:194]), interest=_read_amount(row[194:209]),
-        )
-    return SicoobTaxReturnGuide(
-        *common, row[134:142], _read_amount(row[159:174]), reference=row[142:159],
-        due_date=_read_date(row[204:212]), penalty=_read_amount(row[174:189]), interest=_read_amount(row[189:204]),
-    )
+    return read_federal_tax_guide(row, form, SicoobTaxReturnGuide)
 
 
 def _valid_gps_competence(field: str, day: date) -> bool:
