@@ -11,12 +11,12 @@ baixa O/Z convencional, e interpretação indevida de W/FGTS.
 
 ## Tarefas
 
-- [ ] Criar testes vermelhos para O/W*/Z, dois pagamentos, W bruto, bloqueio de
+- [x] Criar testes vermelhos para O/W*/Z, dois pagamentos, W bruto, bloqueio de
   baixa e ordens inválidas.
-- [ ] Adicionar `raw_w_complements` compatível ao modelo de retorno BB.
-- [ ] Reutilizar `_physical_groups` para validar e agrupar O/W/Z; conservar Z e
+- [x] Adicionar `raw_w_complements` compatível ao modelo de retorno BB.
+- [x] Reutilizar `_physical_groups` para validar e agrupar O/W/Z; conservar Z e
   bloquear baixa quando houver W.
-- [ ] Executar testes focados e a suíte completa.
-- [ ] Atualizar README e matriz de cobertura com a leitura manual de W/FGTS.
-- [ ] Fazer revisão independente, commit, merge em `master`, push e verificar
+- [x] Executar testes focados e a suíte completa.
+- [x] Atualizar README e matriz de cobertura com a leitura manual de W/FGTS.
+- [x] Fazer revisão independente, commit, merge em `master`, push e verificar
   sincronização remota.
