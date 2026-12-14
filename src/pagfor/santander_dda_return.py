@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from ._cnab240_return import _physical_groups, _read_amount, _read_date, _read_decimal, _read_lots
+from ._cnab240_return import _physical_groups, _read_amount, _read_dda_date, _read_decimal, _read_lots
 from .santander_account_return import _read_santander_file
 
 
@@ -123,11 +123,6 @@ def _party(record: str, start: int, name_size: int) -> SantanderDdaReturnParty:
                                    record[start + 16:start + 16 + name_size].rstrip(" "))
 
 
-def _dda_date(raw: str) -> date | None:
-    """Mantém as sentinelas DDA (à vista e contra-apresentação) fora do calendário."""
-    return None if raw in ("11111111", "99999999") else _read_date(raw)
-
-
 def _h(record: str) -> SantanderDdaReturnH:
     if record[14] != " ":
         raise ValueError("Segmento H DDA Santander com preenchimento inválido na posição 15.")
@@ -136,9 +131,9 @@ def _h(record: str) -> SantanderDdaReturnH:
     discount_two_date_raw, discount_three_date_raw, fine_date_raw = record[74:82], record[98:106], record[122:130]
     return SantanderDdaReturnH(
         int(record[8:13]), record[15:17], _party(record, 17, 40), record[73], discount_two_date_raw,
-        _dda_date(discount_two_date_raw), discount_two_raw, _read_amount(discount_two_raw), record[97],
-        discount_three_date_raw, _dda_date(discount_three_date_raw), discount_three_raw,
-        _read_amount(discount_three_raw), record[121], fine_date_raw, _dda_date(fine_date_raw), fine_raw,
+        _read_dda_date(discount_two_date_raw), discount_two_raw, _read_amount(discount_two_raw), record[97],
+        discount_three_date_raw, _read_dda_date(discount_three_date_raw), discount_three_raw,
+        _read_amount(discount_three_raw), record[121], fine_date_raw, _read_dda_date(fine_date_raw), fine_raw,
         _read_amount(fine_raw), allowance_raw, _read_amount(allowance_raw), record[160:200].rstrip(" "),
         record[200:240].rstrip(" "),
     )
@@ -177,12 +172,12 @@ def _title(group: list[str]) -> SantanderDdaReturnTitle:
     nominal_raw, quantity_raw, interest_raw, discount_amount_raw = g[115:130], g[130:145], g[189:204], g[213:228]
     currency = g[145:147]
     return SantanderDdaReturnTitle(
-        int(g[8:13]), g[15:17], g[17:61], _party(g, 61, 30), due_raw, _dda_date(due_raw),
+        int(g[8:13]), g[15:17], g[17:61], _party(g, 61, 30), due_raw, _read_dda_date(due_raw),
         nominal_raw, _read_decimal(nominal_raw, 2 if currency == "09" else 5),
         quantity_raw, _read_decimal(quantity_raw, 5), currency, g[147:162].rstrip(" "), g[162:167], g[167],
-        g[168:178].rstrip(" "), g[178], g[179:181], issued_raw, _dda_date(issued_raw), interest_raw,
-        _read_amount(interest_raw), g[204], discount_raw, _dda_date(discount_raw), discount_amount_raw,
-        _read_amount(discount_amount_raw), g[228], g[229:231], deadline_raw, _dda_date(deadline_raw), g[239],
+        g[168:178].rstrip(" "), g[178], g[179:181], issued_raw, _read_dda_date(issued_raw), interest_raw,
+        _read_amount(interest_raw), g[204], discount_raw, _read_dda_date(discount_raw), discount_amount_raw,
+        _read_amount(discount_amount_raw), g[228], g[229:231], deadline_raw, _read_dda_date(deadline_raw), g[239],
         _h(h_row) if h_row else None, _y53(y_row) if y_row else None, tuple(group),
     )
 

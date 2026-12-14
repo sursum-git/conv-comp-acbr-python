@@ -83,6 +83,10 @@ from .itau_account_return import (
     ItauAccountReturn, ItauAccountReturnBatch, ItauAccountReturnPayment, ItauReturnAuthentication,
     ItauReturnBeneficiary, ItauReturnInvoice, parse_itau_account_return,
 )
+from .itau_dda_return import (
+    ItauDdaReturn, ItauDdaReturnBatch, ItauDdaReturnH, ItauDdaReturnParty, ItauDdaReturnTitle,
+    parse_itau_dda_return,
+)
 from .safra import SafraPagForGenerator
 from .santander import SantanderPagForGenerator
 from .santander_concession_return import (
@@ -305,6 +309,12 @@ __all__ = [
     "ItauReturnAuthentication",
     "ItauReturnBeneficiary",
     "ItauReturnInvoice",
+    "ItauDdaReturn",
+    "ItauDdaReturnBatch",
+    "ItauDdaReturnH",
+    "ItauDdaReturnParty",
+    "ItauDdaReturnTitle",
+    "parse_itau_dda_return",
     "LicensingPayment",
     "MunicipalTaxPayment",
     "PagForGenerator",

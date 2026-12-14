@@ -238,12 +238,18 @@ def parse_itau_account_return(content: bytes, *, production: bool = False) -> It
     return ItauAccountReturn(*_read_itau_file(content, production, _parse_batch, "pagamentos em conta"))
 
 
-def _read_itau_file(content: bytes, production: bool, parse_batch, description: str):
-    if not isinstance(production, bool):
-        raise TypeError("Informe production como booleano.")
+def _read_itau_rows(content: bytes) -> list[str]:
+    """Lê o envelope físico comum dos retornos Itaú de 240 posições."""
     rows = _read_rows(content, b"341", "Itaú")
     if len(rows) < 2 or rows[0][:8] != "34100000" or rows[0][142] != "2" or rows[-1][:8] != "34199999":
         raise ValueError("Esperados cabeçalho de retorno Itaú e trailer de arquivo.")
+    return rows
+
+
+def _read_itau_file(content: bytes, production: bool, parse_batch, description: str):
+    if not isinstance(production, bool):
+        raise TypeError("Informe production como booleano.")
+    rows = _read_itau_rows(content)
     header = rows[0]
     version = header[14:17]
     if version not in ("080", "081"):

@@ -80,6 +80,11 @@ def _read_date(field: str) -> date | None:
     return None
 
 
+def _read_dda_date(field: str) -> date | None:
+    """Lê data DDA sem confundir à vista e contra-apresentação com calendário."""
+    return None if field in ("11111111", "99999999") else _read_date(field)
+
+
 def _read_amount(cents: str) -> Decimal | None:
     return Decimal(f"{cents[:-2]}.{cents[-2:]}") if cents.isascii() and cents.isdigit() else None
 
