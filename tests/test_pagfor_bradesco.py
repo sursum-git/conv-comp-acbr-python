@@ -103,15 +103,16 @@ def test_schedule_block_and_unblock_reject_new_payment_date_atomically(remittanc
     assert [(error.field, error.reference) for error in result.errors] == [("new_payment_date", "NF-a01")]
 
 
+@pytest.mark.parametrize("action", ["block", "unblock"])
 @pytest.mark.parametrize("fixture,field,expected_reference", [
     ("pix", "original_payment", None), ("gps", "action", "GPS-01"),
     ("concession", "action", "Conta-a01"), ("fgts", "original_payment", "FGTS-01"),
 ])
 def test_schedule_block_and_unblock_reject_non_a_or_j_atomically(
-    remittance, request, fixture, field, expected_reference,
+    remittance, request, action, fixture, field, expected_reference,
 ):
     original = request.getfixturevalue(fixture)
-    instruction = BradescoScheduleInstruction(original, "RET-FORA-AJ", "block")
+    instruction = BradescoScheduleInstruction(original, "RET-FORA-AJ", action)
 
     result = generate(replace(remittance, payments=(instruction,)))
 
@@ -132,6 +133,17 @@ def test_schedule_rejects_invalid_instruction(remittance, changes, field):
     command = replace(BradescoScheduleInstruction(remittance.payments[0], "001", "cancel"), **changes)
     result = generate(replace(remittance, payments=(command,)))
     assert result.content is None and result.errors[0].field == field
+
+
+def test_schedule_invalid_action_lists_all_supported_actions(remittance):
+    command = BradescoScheduleInstruction(remittance.payments[0], "001", "release")
+
+    result = generate(replace(remittance, payments=(command,)))
+
+    assert result.content is None
+    assert [(error.field, error.message) for error in result.errors] == [
+        ("action", "Informe cancel, reschedule, block ou unblock."),
+    ]
 
 
 def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto, pix):

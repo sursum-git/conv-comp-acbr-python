@@ -85,8 +85,8 @@ Commit: `docs: documenta bloqueio de agendamentos Bradesco`.
 
 ### Revisão e publicação
 
-- [ ] Solicitar revisão independente da branch.
-- [ ] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
+- [x] Solicitar revisão independente da branch.
+- [x] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
 - [ ] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
@@ -99,3 +99,6 @@ Commit: `docs: documenta bloqueio de agendamentos Bradesco`.
 - GREEN focado: `16 passed, 286 deselected`.
 - Regressão Bradesco: `302 passed`.
 - Suíte completa: `3891 passed in 133.27s`.
+- Revisão independente: nenhum achado Critical; um Important documental corrigido (FGTS não possui manutenção) e dois Minor também corrigidos (diagnóstico e cobertura de `unblock`).
+- Correção pós-revisão: RED `1 failed, 8 passed` para o diagnóstico de ação inválida; GREEN focado `9 passed, 298 deselected`; verificação textual confirmou Pix/FGTS sem manutenção.
+- Suíte completa pós-correção: `3896 passed in 117.80s`.

@@ -27,9 +27,10 @@ convencional, o gerador deve:
 
 ## Limites deliberados
 
-- Pix e boleto Pix permanecem fora da manutenção Bradesco.
-- N, O e FGTS aceitam somente o cancelamento já existente. O manual só
-  associa bloqueio/liberação aos segmentos A e J.
+- Pix e FGTS permanecem sem manutenção. Boleto Pix também permanece fora da
+  manutenção Bradesco.
+- N e O aceitam somente o cancelamento já existente. O manual só associa
+  bloqueio/liberação aos segmentos A e J.
 - Não são incluídos novos modelos nem chamadas bancárias; o arquivo ainda
   exige homologação do convênio antes de produção.
 
@@ -39,4 +40,3 @@ Testes posicionais devem cobrir crédito em conta, TED, DOC, boleto próprio e
 de outro banco, nas duas ações. Eles devem comparar todo o registro original
 fora sequencial, movimento e Nosso Número, conferir os trailers e provar que
 data nova ou modalidades não permitidas abortam a remessa sem saída parcial.
-

@@ -246,7 +246,7 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
             raise _InvalidField("new_payment_date", "A exclusão usa a data do agendamento original.")
         fields[14:17] = "999"
     else:
-        raise _InvalidField("action", "Informe cancel ou reschedule.")
+        raise _InvalidField("action", "Informe cancel, reschedule, block ou unblock.")
     return "".join(fields)
 
 
