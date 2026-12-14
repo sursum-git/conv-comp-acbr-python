@@ -32,13 +32,17 @@ def auth(sequence=2, lot=1, codes="00", filler=" "):
                   (79, "0" + "P" * 24), (104, filler), (231, codes))
 
 
-def make_batch(*rows, lot=1, form="01", codes="", total=12345):
+def make_batch(*rows, lot=1, service="20", form="01", codes="", total=12345):
     return (
-        record((1, f"033{lot:04d}1C20{form}031"), (18, ORIGIN)),
+        record((1, f"033{lot:04d}1C{service}{form}031"), (18, ORIGIN)),
         *rows,
         record((1, f"033{lot:04d}5"), (18, f"{len(rows) + 2:06d}{total:018d}" + "0" * 18 + "000321"),
                (231, codes)),
     )
+
+
+def payment_account_complement(sequence=3, lot=1, number="00000000000000004567"):
+    return record((1, f"033{lot:04d}3{sequence:05d}C   "), (18, "0" * 110), (128, number))
 
 
 def make_file(*batches, operation="2", version="060", codes="", count=None):
@@ -135,6 +139,54 @@ def test_ted_reads_its_b_before_optional_z_and_requires_document_for_settlement(
     missing = pagfor.parse_santander_account_return(make_file(make_batch(ted, auth(), form="03")),
                                                     production=True).batches[0].payments[0]
     assert not missing.is_settled
+
+
+def test_ted_payment_account_return_reads_c23_and_preserves_c_without_settlement():
+    ted = detail(p18="018001", p24="00000 " + "0" * 12 + "  ")
+    receiver = record((1, "0330001300002B"), (18, "212345678000195"))
+    c = payment_account_complement()
+    returned = pagfor.parse_santander_account_return(
+        make_file(make_batch(ted, receiver, c, auth(4), service="23", form="03")), production=True,
+    )
+
+    batch = returned.batches[0]
+    payment, = batch.payments
+    assert batch.service == "23" and batch.form == "03"
+    assert payment.credited_payment_account == "00000000000000004567"
+    assert payment.raw_c_complement == c[14:].decode("latin-1")
+    assert payment.authentication.sequence == 4
+    assert not payment.is_settled
+
+
+@pytest.mark.parametrize("rows", [
+    lambda: (detail(p18="018001"), payment_account_complement(sequence=2)),
+    lambda: (detail(p18="018001"), record((1, "0330001300002B"), (18, "212345678000195"))),
+    lambda: (detail(p18="018001"), payment_account_complement(sequence=2),
+             record((1, "0330001300003B"), (18, "212345678000195"))),
+])
+def test_ted_payment_account_return_requires_b_and_c_in_order(rows):
+    with pytest.raises(ValueError):
+        pagfor.parse_santander_account_return(make_file(make_batch(*rows(), service="23", form="03")))
+
+
+def test_ted_payment_account_return_rejects_invalid_sequence_or_route():
+    ted = detail(p18="018001")
+    receiver = record((1, "0330001300002B"), (18, "212345678000195"))
+    invalid_sequence = make_file(make_batch(ted, receiver, payment_account_complement(sequence=2), service="23", form="03"))
+    invalid_form = make_file(make_batch(ted, receiver, payment_account_complement(), service="23", form="01"))
+
+    for content in (invalid_sequence, invalid_form):
+        with pytest.raises(ValueError):
+            pagfor.parse_santander_account_return(content)
+
+
+def test_ted_conventional_return_keeps_c20_service_and_has_no_c_complement():
+    returned = pagfor.parse_santander_account_return(make_file(make_batch(detail())))
+    batch = returned.batches[0]
+    payment, = batch.payments
+
+    assert batch.service == "20"
+    assert payment.credited_payment_account is None and payment.raw_c_complement is None
 
 
 @pytest.mark.parametrize("form,route,digit,settled", [

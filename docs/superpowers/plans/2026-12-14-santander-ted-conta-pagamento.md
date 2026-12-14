@@ -78,25 +78,25 @@
   `SantanderAccountReturnPayment.credited_payment_account` e
   `raw_c_complement`.
 
-- [ ] **Step 1: escrever testes vermelhos de retorno C/23**
+- [x] **Step 1: escrever testes vermelhos de retorno C/23**
 
   Criar retorno sintético `C/23/03/031` com A/B/C/Z, verificar serviço,
   número de C.128–147 e bruto C; exigir `is_settled=False`. Cobrir ausência
   de B/C, C fora de ordem, sequencial físico inválido e regressão C/20.
 
-- [ ] **Step 2: executar os testes novos para confirmar falha**
+- [x] **Step 2: executar os testes novos para confirmar falha**
 
   Run: `C:\anaconda3\python.exe -m pytest -q tests\test_pagfor_santander_account_return.py -k "payment_account" -p no:cacheprovider`
 
   Expected: FAIL porque o parser só aceita C/20 e grupos ABZ.
 
-- [ ] **Step 3: implementar leitura do serviço 23**
+- [x] **Step 3: implementar leitura do serviço 23**
 
   Aceitar somente forma 03/versão 031 para serviço 23, agrupar `A/B/C/Z`,
   tornar B e C obrigatórios, preservar C e impedir baixa automática sem
   mudar as condições de C/20.
 
-- [ ] **Step 4: executar os testes de retorno Santander**
+- [x] **Step 4: executar os testes de retorno Santander**
 
   Run: `C:\anaconda3\python.exe -m pytest -q tests\test_pagfor_santander_account_return.py -p no:cacheprovider`
 
