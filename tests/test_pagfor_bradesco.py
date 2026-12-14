@@ -229,10 +229,51 @@ def test_pix_full_destination_and_batch(remittance, pix, key, code, kind):
     assert subtotal[17:41] == "000006000000000000001060" and trailer[17:29] == "000001000008"
 
 
+@pytest.mark.parametrize("tax_id,account_type,ispb,txid,message", [
+    ("01234567890", "01", "00000000", None, ""),
+    ("12345678000195", "03", "01234567", "Tx-42", "Mensagem Pix"),
+])
+def test_pix_document_key_writes_bradesco_a_and_b03(remittance, pix, tax_id, account_type, ispb, txid, message):
+    payee = pix.beneficiary
+    account = replace(payee.bank_account, account_type=account_type)
+    payment = replace(
+        pix, beneficiary=replace(payee, tax_id=tax_id, bank_account=account),
+        pix_key=tax_id, pix_txid=txid, message=message, ispb=ispb,
+    )
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    registration = ("1" if len(tax_id) == 11 else "2") + tax_id.zfill(14)
+    assert end == "" and all(len(line) == 240 for line in (header, batch, a, b, subtotal, trailer))
+    assert header[163:174] == "08901600PIX"
+    assert batch[:17] == "23700011C2045045 " and batch[222:224] == "01"
+    assert a[177:191] == registration[1:]
+    assert a[191:199] == ispb
+    assert a[199:217] == account_type + " " * 16
+    assert b[:17] == "2370001300002B03 "
+    assert b[17:32] == registration
+    assert b[32:67] == (txid or "").ljust(35)
+    assert b[67:127] == message.ljust(60)
+    assert b[127:226] == tax_id.ljust(99)
+    assert b[226:232] == "000000" and b[232:240] == ispb
+    assert subtotal[17:41] == "000004000000000000000530" and trailer[17:29] == "000001000006"
+
+
+def test_pix_document_key_requires_matching_beneficiary_tax_id(remittance, pix):
+    invalid = replace(pix, pix_key="52998224725")
+
+    result = generate(replace(remittance, payments=(invalid,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("pix_key", "Pedido42")]
+
+
 @pytest.mark.parametrize("field,value,expected", [
     ("beneficiary", IdentifiedParty("José", "01234567890"), "bank_account"),
     ("ispb", None, "ispb"), ("ispb", "1234", "ispb"),
-    ("pix_key", "01234567890", "pix_key"), ("pix_key", "cliente@local", "pix_key"),
+    ("pix_key", "52998224725", "pix_key"), ("pix_key", "cliente@local", "pix_key"),
     ("pix_txid", "x" * 36, "pix_txid"), ("message", "x" * 61, "message"),
 ])
 def test_pix_full_destination_reports_invalid_payment(remittance, pix, field, value, expected):
@@ -333,7 +374,7 @@ def test_pix_banking_data_shares_batch_with_keys(remittance, pix):
     ({"pix_txid": "T" * 36}, {}, {}, "pix_txid"),
     ({"message": "M" * 61}, {}, {}, "message"),
     ({"pix_key": ""}, {}, {}, "pix_key"),
-    ({"pix_key": "12345678000195"}, {"tax_id": "12345678000195"}, {}, "pix_key"),
+    ({"pix_key": "52998224725"}, {"tax_id": "12345678000195"}, {}, "pix_key"),
 ])
 def test_invalid_pix_banking_data_aborts_batch(remittance, pix, payment_changes, payee_changes, account_changes, field):
     account = replace(pix.beneficiary.bank_account, **account_changes)

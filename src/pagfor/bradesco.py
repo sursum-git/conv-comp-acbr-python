@@ -70,8 +70,6 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
         else:
             if account.account_type not in ("01", "02", "03"):
                 raise _InvalidField("account_type", "Informe o tipo de conta do favorecido (01, 02 ou 03).")
-            if payment.pix_key == beneficiary.tax_id:
-                raise _InvalidField("pix_key", "O preenchimento da chave CPF/CNPJ no segmento B aguarda confirmação.")
             ispb = _digits(payment.ispb, 8, "ispb", exact=True)
             banking_data = registration[1:] + ispb + account.account_type
             fields = _transfer_b_fields(
