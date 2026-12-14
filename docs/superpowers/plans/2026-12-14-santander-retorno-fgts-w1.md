@@ -99,7 +99,7 @@
   Solicitar revisão somente leitura da compatibilidade, reconhecimento
   restrito, preservação bruta e proibição de baixa.
 
-- [ ] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
