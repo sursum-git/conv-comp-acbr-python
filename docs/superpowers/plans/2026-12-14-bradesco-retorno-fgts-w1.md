@@ -111,12 +111,12 @@
 - Consumes: `fgts_w1_complements` da Tarefa 2.
 - Produces: documentação pública do retorno W1 e registro de execução.
 
-- [ ] **Step 1: documentar o W1 estruturado e o limite de baixa**
+- [x] **Step 1: documentar o W1 estruturado e o limite de baixa**
 
   Atualizar a seção Bradesco e a matriz com campos expostos, preservação do W
   bruto e ausência de baixa automática/homologação.
 
-- [ ] **Step 2: executar regressões e suíte completa**
+- [x] **Step 2: executar regressões e suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
