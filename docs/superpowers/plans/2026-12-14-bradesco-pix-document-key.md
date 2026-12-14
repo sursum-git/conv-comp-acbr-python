@@ -86,8 +86,8 @@ Commit: `docs: documenta chave Pix CPF CNPJ Bradesco`.
 
 ### Revisão e publicação
 
-- [ ] Solicitar revisão independente da branch.
-- [ ] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
+- [x] Solicitar revisão independente da branch.
+- [x] Corrigir achados Critical ou Important com RED, GREEN e suíte completa (nenhum achado).
 - [ ] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
@@ -98,3 +98,4 @@ Commit: `docs: documenta chave Pix CPF CNPJ Bradesco`.
 - GREEN focado: `3 passed, 283 deselected` em `-k "document_key"`.
 - Regressão Bradesco: `286 passed` em `tests/test_pagfor_bradesco.py`.
 - Suíte completa: `3875 passed` em 101.11s.
+- Revisão independente: nenhum achado Critical, Important ou Minor; pronto para merge técnico. Homologação bancária B03 continua pendente.
