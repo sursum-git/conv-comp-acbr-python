@@ -75,7 +75,7 @@
 
 - [x] Solicitar revisão independente da branch.
 - [x] Corrigir achados Critical ou Important com teste RED e GREEN.
-- [ ] Integrar por fast-forward no `master`, executar a suíte no `master` e enviar ao repositório principal.
+- [x] Integrar por fast-forward no `master`, executar a suíte no `master` e enviar ao repositório principal.
 
 ## Revisão independente
 
@@ -86,4 +86,10 @@ leitor selecionar escala `5` para moeda variável. Não houve achado Critical.
 A segunda revisão independente dos offsets e trailers não encontrou achado
 Critical ou Important. Após a correção: regressão Santander `442 passed` e
 suíte completa `3828 passed`.
+
+## Publicação
+
+- Integrado por fast-forward no `master` a partir de `16347ab` até `5dae1cc`.
+- Validação no `master`: `3828 passed` com `-p no:cacheprovider`.
+- Push para o repositório principal pendente deste registro de publicação.
 
