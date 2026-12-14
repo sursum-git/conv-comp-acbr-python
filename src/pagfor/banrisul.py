@@ -8,11 +8,12 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
+from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
-    PaymentRemittance, PixTransferPayment,
+    DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -119,6 +120,36 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     return records, "47", cents
 
 
+def _tax_identifier(value: str, field: str) -> str:
+    return " " * 20 if value == "" else _identifier(value, 20, field)
+
+
+def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment) -> tuple[str, str]:
+    if isinstance(payment, GpsPayment):
+        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+        if revenue == "0000":
+            raise _InvalidField("revenue_code", "Informe o código de receita da GPS.")
+        return "17", revenue
+    if isinstance(payment, DarfPayment):
+        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+        if revenue == "0000":
+            raise _InvalidField("revenue_code", "Informe o código de receita do DARF.")
+        if revenue == "6106":
+            raise _InvalidField("revenue_code", "A receita 6106 identifica o DARF Simples (N3).")
+        return "16", revenue
+    if payment.due_date is not None:
+        raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
+    return "18", "6106"
+
+
+def _tax_batch_details(payments) -> tuple[list[str], str, int]:
+    return _federal_tax_batch_details(
+        payments, _BANK, _tax_profile, _tax_identifier,
+        mixed_message="Informe um único tipo de tributo por lote Banrisul.",
+        allow_thirteenth_salary=True,
+    )
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -132,7 +163,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
-    limit = 99999 if isinstance(payments[0], ConcessionPayment) else 49999
+    tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
+    limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
@@ -141,19 +173,29 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "10701600", " " * 69,
     )
-    details, batch_form, total = _account_or_boleto_details(
-        payments, _segments, _boleto, concession_bank=_BANK,
-        pix_segments=partial(_pix_segments, generated_date=generated.date()),
-    )
-    service = "22" if batch_form == "11" else "20"
+    if tax_batch:
+        details, batch_form, total = _tax_batch_details(payments)
+    else:
+        tax_payment = next((payment for payment in payments if isinstance(payment, _FEDERAL_TAX_PAYMENTS)), None)
+        if tax_payment is not None:
+            error = _InvalidField("payments", "Separe os tributos federais em um lote próprio.")
+            error.reference = tax_payment.payer_reference
+            raise error
+        details, batch_form, total = _account_or_boleto_details(
+            payments, _segments, _boleto, concession_bank=_BANK,
+            pix_segments=partial(_pix_segments, generated_date=generated.date()),
+        )
+    service = "22" if tax_batch or batch_form == "11" else "20"
+    version = "012" if tax_batch else "107"
     batch = _record(
-        _BANK, "00011C", service, batch_form, "107 ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        _BANK, "00011C", service, batch_form, version + " ", company, " " * 70,
+        "00000", " " * 35, "0" * 8, " " * 20,
     )
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
 class BanrisulPagForGenerator:
-    """Gera um lote Banrisul de pagamentos em conta, Pix por chave, boletos ou arrecadação."""
+    """Gera um lote Banrisul de pagamentos, arrecadação ou tributos federais."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:

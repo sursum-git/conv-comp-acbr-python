@@ -1,4 +1,4 @@
-"""Gera uma remessa Banrisul de crédito em conta, boleto, Pix QR ou arrecadação com dados fictícios."""
+"""Gera uma remessa Banrisul de pagamentos, Pix QR, arrecadação ou tributos com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, BanrisulPagForGenerator, Beneficiary, BoletoPayment,
-    Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -18,6 +18,9 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gerar um boleto de outro banco.")
     modes.add_argument("--pix-qr", action="store_true", help="Gerar uma cobrança Pix por QR Code.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
+    modes.add_argument("--gps", action="store_true", help="Gerar uma GPS sem código de barras.")
+    modes.add_argument("--darf", action="store_true", help="Gerar um DARF normal sem código de barras.")
+    modes.add_argument("--darf-simples", action="store_true", help="Gerar um DARF Simples sem código de barras.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("041", "1234", "0", "5378", "6"), "0142")
     day = date(2026, 12, 15)
@@ -32,6 +35,21 @@ def main() -> None:
             "", "", day, Decimal("19.95"), Decimal("0"), Decimal("0"), day, Decimal("19.95"),
             "PIX-100", "", IdentifiedParty(company.name, company.tax_id), IdentifiedParty("", ""),
             pix_key="financeiro@exemplo.com", pix_txid="TXID-EXEMPLO",
+        )
+    elif args.gps:
+        payment = GpsPayment(
+            "2100", "CNPJ", company.tax_id, company.name, "112026", Decimal("19.95"), Decimal("0"),
+            Decimal("0"), day, "GPS-100", "",
+        )
+    elif args.darf:
+        payment = DarfPayment(
+            "0561", company.tax_id, company.name, date(2026, 11, 30), "00000000000012345",
+            Decimal("19.95"), Decimal("0"), Decimal("0"), day, day, "DARF-100", "",
+        )
+    elif args.darf_simples:
+        payment = DarfSimplesPayment(
+            company.tax_id, company.name, date(2026, 11, 30), Decimal("1000.00"), Decimal("6.00"),
+            Decimal("60.00"), Decimal("0"), Decimal("0"), day, "DAS-100", "",
         )
     elif args.concessionaria:
         payment = ConcessionPayment(

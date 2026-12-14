@@ -625,7 +625,7 @@ for lote in retorno.batches:
 
 O leitor verifica a baixa de crédito em conta corrente Banrisul (01) pela ocorrência 00, referências, conta de destino, datas, valor integral e total do lote. Se houver Z, confere a autenticação com o Nosso Número, a data efetiva e o valor. Conta substituída em C, TED (03/41/43), poupança (05), OP (10) e Pix (45) seguem para conciliação manual. A homologação com retornos reais do convênio está pendente. [Segmentos A/B](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=13) · [Autenticação BanriPag](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=27)
 
-`BanrisulPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `041`. O arquivo e o lote usam a versão `107` do ACBr. Cada `AccountPayment` gera um segmento A com a referência de até 20 caracteres ASCII e um B com o CPF ou CNPJ do favorecido. Informe o convênio numérico de até seis dígitos e use `"0"` para o DV da agência da empresa. O gerador completa o convênio com zeros à esquerda.
+`BanrisulPagForGenerator().generate(remittance)` gera um lote de fornecedores, arrecadação ou tributos federais para o banco `041`. O arquivo usa a versão `107`; os lotes usuais usam `107` e os tributários N usam `012`. Cada `AccountPayment` gera um segmento A com a referência de até 20 caracteres ASCII e um B com o CPF ou CNPJ do favorecido. Informe o convênio numérico de até seis dígitos e use `"0"` para o DV da agência da empresa. O gerador completa o convênio com zeros à esquerda.
 
 | Modalidade | Forma do lote | Câmara | Finalidade |
 | --- | --- | --- | --- |
@@ -635,6 +635,9 @@ O leitor verifica a baixa de crédito em conta corrente Banrisul (01) pela ocorr
 | Pix por chave | `45` | `009` ou `888` | Use `PixTransferPayment`. Informe `ispb` com oito dígitos para selecionar a câmara `888`. |
 | Boleto em reais | `30` ou `31` | — | Use `BoletoPayment` com barcode de 44 dígitos. |
 | Pix por QR Code | `47` | — | Use `BoletoPayment` com `pix_key` e barcode vazio, em espaços ou zerado. |
+| GPS sem código de barras | `17` | — | Use `GpsPayment` em lote exclusivo `C/22/17/012`. |
+| DARF normal sem código de barras | `16` | — | Use `DarfPayment` em lote exclusivo `C/22/16/012`. |
+| DARF Simples sem código de barras | `18` | — | Use `DarfSimplesPayment` em lote exclusivo `C/22/18/012`. |
 
 Use uma modalidade por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf)
 
@@ -650,7 +653,9 @@ Para uma cobrança Pix por QR Code, use um lote exclusivo de `BoletoPayment` na 
 
 Para incluir contas ou tributos com código de barras de arrecadação, passe um lote de `ConcessionPayment`. Informe o código de 44 dígitos iniciado por `8`, o nome da concessionária ou órgão público, as datas de vencimento e pagamento, o valor e a referência da empresa (`payer_reference`). Cada pagamento gera um segmento O com serviço `22` e forma `11`. As referências são alfanuméricas e o campo opcional `our_number` fica em branco quando omitido. Execute `python examples/generate_pagfor_banrisul.py --concessionaria arrecadacao.rem` com `PYTHONPATH=src` para gerar um exemplo. [Manual BanriPag, seções 4.1.1 e 4.1.1.8](https://pt.scribd.com/document/806738088/Banrisul-Contas-a-Pagar-Brr-Layout-Febraban-Cnab-240-Versao-14-06-24)
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta, `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para um boleto convencional ou `python examples/generate_pagfor_banrisul.py --pix-qr pix.rem` para uma cobrança Pix por QR Code.
+**Tributos federais sem código de barras.** Use uma tupla exclusiva de `GpsPayment`, `DarfPayment` ou `DarfSimplesPayment`. Cada guia gera uma única linha N de 240 posições: GPS usa N1/forma `17`, DARF normal N2/forma `16` e DARF Simples N3/forma `18`. O arquivo continua `107`, mas o lote é `C/22/<forma>/012`. A receita tem quatro dígitos e dois espaços; `6106` é reservada ao DARF Simples. GPS aceita os tipos CNAB de contribuinte, incluindo CNPJ, CPF, NIT/PIS/PASEP, CEI, NB, título, DEBCAD e referência. No DARF Simples, `due_date` deve ficar `None`, pois N3 não possui essa posição. Manutenção e retorno tributário ainda não são cobertos; homologue o convênio e a modalidade antes de produção. [Manual BanriPag, N1–N3](https://banrisul.com.br/bob/data/Contas_a_Pagar_BanriPag_-_Layout_FEBRABAN_CNAB_240_versao_29012025.pdf?cache=56#page=25) · [regra de versão do ACBr](https://www.projetoacbr.com.br/forum/topic/76046-pagfor-subir-novos-fontes/)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta, `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para um boleto convencional, `python examples/generate_pagfor_banrisul.py --pix-qr pix.rem` para uma cobrança Pix por QR Code, ou `--gps`, `--darf` e `--darf-simples` para as respectivas guias fictícias.
 
 ## PagFor CECRED (Ailos)
 

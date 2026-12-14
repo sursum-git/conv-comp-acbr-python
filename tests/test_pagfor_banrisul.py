@@ -5,7 +5,10 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment,
+    GpsPayment, IdentifiedParty, PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -153,6 +156,130 @@ def test_concession_batch_limits_and_diagnostics(remittance, concession, boleto)
         assert result.content is None
         error, = result.errors
         assert (error.field, error.reference) == (field, reference)
+
+
+@pytest.fixture
+def gps():
+    return GpsPayment(
+        "2100", "NIT_PIS_PASEP", "12345678901", "Comércio Sul", "112026", Decimal("14.30"),
+        Decimal("1.70"), Decimal("0.25"), date(2026, 12, 15), "GPS-100", "BANCO-100",
+    )
+
+
+@pytest.fixture
+def darf():
+    return DarfPayment(
+        "0561", "12345678000195", "Comércio Sul", date(2026, 11, 30), "00000000000012345",
+        Decimal("20.00"), Decimal("0.30"), Decimal("0.20"), date(2026, 12, 12), date(2026, 12, 15),
+        "DARF-100", "BANCO-101",
+    )
+
+
+@pytest.fixture
+def darf_simples():
+    return DarfSimplesPayment(
+        "12345678000195", "Comércio Sul", date(2026, 11, 30), Decimal("10000.00"), Decimal("6.00"),
+        Decimal("600.00"), Decimal("1.20"), Decimal("0.80"), date(2026, 12, 15), "DAS-100", "BANCO-102",
+    )
+
+
+@pytest.mark.parametrize("fixture_name,form,revenue,kind,total", [
+    ("gps", "17", "2100  ", "03", 1625),
+    ("darf", "16", "0561  ", "01", 2050),
+    ("darf_simples", "18", "6106  ", "01", 60200),
+])
+def test_federal_tax_writes_banripag_n_and_correct_envelope(
+    remittance, request, fixture_name, form, revenue, kind, total,
+):
+    payment = request.getfixturevalue(fixture_name)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in records] == [240] * 5
+    header, batch, detail, subtotal, trailer = records
+    assert header[163:166] == "107"
+    assert batch[:17] == f"04100011C22{form}012 "
+    assert detail[:17] == "0410001300001N000"
+    assert detail[17:37] == payment.payer_reference.ljust(20)
+    assert detail[37:57] == payment.our_number.ljust(20)
+    assert detail[57:87] == "COMERCIO SUL".ljust(30)
+    assert detail[87:110] == "15122026" + f"{total:015d}"
+    assert detail[110:116] == revenue and detail[116:118] == kind
+    assert subtotal[17:41] == f"000003{total:018d}"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_federal_tax_writes_n1_n2_and_n3_complements(remittance, gps, darf, darf_simples):
+    gps_line = generate(replace(remittance, payments=(gps,))).content.split(b"\r\n")[2].decode()
+    darf_line = generate(replace(remittance, payments=(darf,))).content.split(b"\r\n")[2].decode()
+    simples_line = generate(replace(remittance, payments=(darf_simples,))).content.split(b"\r\n")[2].decode()
+
+    assert gps_line[118:230] == (
+        "12345678901".zfill(14) + "17" + "112026" + "000000000001430" + "000000000000170"
+        + "000000000000025" + " " * 45
+    )
+    assert darf_line[118:230] == (
+        "12345678000195" + "16" + "30112026" + "00000000000012345" + "000000000002000"
+        + "000000000000030" + "000000000000020" + "12122026" + " " * 18
+    )
+    assert simples_line[118:230] == (
+        "12345678000195" + "18" + "30112026" + "000000001000000" + "0000600"
+        + "000000000060000" + "000000000000120" + "000000000000080" + " " * 21
+    )
+
+
+@pytest.mark.parametrize("first_name,second_name,reference", [
+    ("gps", "darf", "DARF-100"),
+    ("darf", "darf_simples", "DAS-100"),
+])
+def test_federal_tax_requires_a_single_guide_type(remittance, request, first_name, second_name, reference):
+    result = generate(replace(
+        remittance,
+        payments=(request.getfixturevalue(first_name), request.getfixturevalue(second_name)),
+    ))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("payments", reference)
+
+
+@pytest.mark.parametrize("tax_first", [False, True])
+def test_federal_tax_requires_its_own_batch(remittance, gps, tax_first):
+    account, = remittance.payments
+    payments = (gps, account) if tax_first else (account, gps)
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    error, = result.errors
+    assert error.field == "payments"
+    assert error.reference == (account.reference if tax_first else gps.payer_reference)
+
+
+@pytest.mark.parametrize("fixture_name,changes,field", [
+    ("gps", {"revenue_code": "0000"}, "revenue_code"),
+    ("gps", {"contributor_type": "UNKNOWN"}, "contributor_type"),
+    ("darf", {"revenue_code": "6106"}, "revenue_code"),
+    ("darf_simples", {"due_date": date(2026, 12, 12)}, "due_date"),
+])
+def test_federal_tax_rejects_invalid_data_atomically(remittance, request, fixture_name, changes, field):
+    payment = replace(request.getfixturevalue(fixture_name), **changes)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, payment.payer_reference)
+
+
+def test_federal_tax_batch_limit_is_one_n_per_guide(remittance, gps):
+    result = generate(replace(remittance, payments=(gps,) * 100000))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("payments", None)
 
 
 @pytest.fixture

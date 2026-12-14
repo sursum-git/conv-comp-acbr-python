@@ -17,14 +17,17 @@ def test_banrisul_example_help_mentions_pix_qr():
     assert b"Pix QR" in run.stdout
 
 
-@pytest.mark.parametrize("args,filename,form,segments", [
-    ([], "pagamentos_banrisul.rem", b"01", (b"A", b"B")),
-    (["exemplo.rem"], "exemplo.rem", b"01", (b"A", b"B")),
-    (["--boleto", "boleto.rem"], "boleto.rem", b"31", (b"J", b"J")),
-    (["--pix-qr", "pix.rem"], "pix.rem", b"47", (b"J", b"J")),
-    (["--concessionaria", "conta.rem"], "conta.rem", b"11", (b"O",)),
+@pytest.mark.parametrize("args,filename,service,form,version,segments", [
+    ([], "pagamentos_banrisul.rem", b"20", b"01", b"107", (b"A", b"B")),
+    (["exemplo.rem"], "exemplo.rem", b"20", b"01", b"107", (b"A", b"B")),
+    (["--boleto", "boleto.rem"], "boleto.rem", b"20", b"31", b"107", (b"J", b"J")),
+    (["--pix-qr", "pix.rem"], "pix.rem", b"20", b"47", b"107", (b"J", b"J")),
+    (["--concessionaria", "conta.rem"], "conta.rem", b"22", b"11", b"107", (b"O",)),
+    (["--gps", "gps.rem"], "gps.rem", b"22", b"17", b"012", (b"N",)),
+    (["--darf", "darf.rem"], "darf.rem", b"22", b"16", b"012", (b"N",)),
+    (["--darf-simples", "das.rem"], "das.rem", b"22", b"18", b"012", (b"N",)),
 ])
-def test_banrisul_example_writes_remittance(tmp_path, args, filename, form, segments):
+def test_banrisul_example_writes_remittance(tmp_path, args, filename, service, form, version, segments):
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"), *args], cwd=tmp_path,
@@ -35,7 +38,6 @@ def test_banrisul_example_writes_remittance(tmp_path, args, filename, form, segm
     assert end == b""
     assert [len(line) for line in records] == [240] * (4 + len(segments))
     assert records[0][163:166] == b"107"
-    service = b"22" if form == b"11" else b"20"
-    assert records[1][:17] == b"04100011C" + service + form + b"107 "
+    assert records[1][:17] == b"04100011C" + service + form + version + b" "
     for index, segment in enumerate(segments, start=1):
         assert records[index + 1][8:14] == f"{index:05}".encode() + segment

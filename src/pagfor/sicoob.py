@@ -9,7 +9,7 @@ from ._cnab240 import (
 from ._cnab240_boleto import (
     _account_or_boleto_details, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
 )
-from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
 from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields
@@ -22,7 +22,6 @@ from .models import (
 
 
 _BANK = "756"
-_FEDERAL_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
 _FGTS_REVENUE_CODES = {"0418", "0604", "0327", "0337", "0345"}
 
 
@@ -159,23 +158,10 @@ def _tax_identifier(value: str, field: str) -> str:
 
 
 def _tax_batch_details(payments) -> tuple[list[str], str, int]:
-    tax_type = next(kind for kind in _FEDERAL_TAX_PAYMENTS if isinstance(payments[0], kind))
-    details = []
-    total = 0
-    for sequence, payment in enumerate(payments, 1):
-        if not isinstance(payment, tax_type):
-            raise _InvalidField("payments", "Informe um único tipo de tributo por lote Sicoob.")
-        try:
-            form, revenue = _tax_profile(payment)
-            payer = _tax_identifier(payment.payer_reference, "payer_reference")
-            ours = _tax_identifier(payment.our_number, "our_number")
-            detail, cents = _federal_tax_segment(payment, sequence, _BANK, revenue.ljust(6), payer, ours, " " * 10)
-        except _InvalidField as error:
-            error.reference = payment.payer_reference
-            raise
-        details.append(detail)
-        total += cents
-    return details, form, total
+    return _federal_tax_batch_details(
+        payments, _BANK, _tax_profile, _tax_identifier,
+        mixed_message="Informe um único tipo de tributo por lote Sicoob.",
+    )
 
 
 def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
