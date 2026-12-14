@@ -97,12 +97,12 @@
 - Consumes: tarefas 1–2 concluídas.
 - Produces: entrega revisada e publicada em `master`.
 
-- [ ] **Step 1: solicitar revisão independente da branch**
+- [x] **Step 1: solicitar revisão independente da branch**
 
   Revisar envelope, offsets, critérios de baixa, evidências brutas e
   compatibilidade pública.
 
-- [ ] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
