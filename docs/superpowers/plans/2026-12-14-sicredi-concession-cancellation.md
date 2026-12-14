@@ -96,12 +96,12 @@
 - Consumes: tarefas 1–2 concluídas.
 - Produces: entrega revisada e publicada em `master`.
 
-- [ ] **Step 1: solicitar revisão independente da branch**
+- [x] **Step 1: solicitar revisão independente da branch**
 
   Revisar envelope, O-only, seleção, controles, compatibilidade A/B/J/J52 e
   documentação do perfil legado.
 
-- [ ] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
@@ -122,3 +122,9 @@
 O usuário determinou execução contínua, com reaproveitamento, commits e push
 no repositório principal. A implementação será nativa, com revisão independente
 ao final.
+
+## Resultado da revisão
+
+Revisão independente concluída sem achados Critical, Important ou Minor. Foram
+verificados os offsets do O, o perfil `089/C/22/11/012`, limite, NSA, trailers,
+seleção de referência opcional, rejeição de W/Z e compatibilidade A/B/J/J52.
