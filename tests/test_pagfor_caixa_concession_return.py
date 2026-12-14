@@ -32,6 +32,14 @@ def w(sequence=2, lot=1, *, complement="COMPLEMENTO FGTS"):
     return record((1, f"104{lot:04d}3{sequence:05d}W19"), (17, complement))
 
 
+def w1(*fields, sequence=2, lot=1):
+    return record(
+        (1, f"104{lot:04d}3{sequence:05d}W19"), (177, "01"), (179, " " * 6),
+        (185, "1 "), (187, "12345678000195"), (201, "1234567890123456"),
+        (217, "123456789"), (226, "01"), (231, "00"), *fields,
+    )
+
+
 def batch(*details, lot=1, service="22", form="11", version="041", total=3627, codes="", commitment="010098"):
     return (
         record((1, f"104{lot:04d}1C{service}{form}{version}"), (18, ORIGIN + commitment + "07"), (53, ACCOUNT)),
@@ -67,6 +75,7 @@ def test_caixa_o_z_financial_return_preserves_offsets_and_settles(barcode, cents
     assert payment.payer_reference == REFERENCE and payment.our_number == ""
     assert (payment.sequence, payment.authentication.sequence, payment.authentication.protocol) == (1, 2, PROTOCOL)
     assert payment.raw_w_complements == ()
+    assert payment.fgts_w1_complements == ()
     assert payment.is_settled
     assert not pagfor.parse_caixa_concession_return(payload).batches[0].payments[0].is_settled
 
@@ -117,6 +126,43 @@ def test_caixa_fgts_o_w_z_preserves_repeated_w_complements_and_blocks_settlement
     assert payment.raw_w_complements == (first_w.decode("ascii"), second_w.decode("ascii"))
     assert payment.authentication.sequence == 4
     assert not payment.is_settled
+
+
+def test_caixa_o_exposes_fgts_w1_alongside_raw_return_evidence():
+    """Catches loss or normalization of Caixa-specific W1 return values."""
+    detail = w1()
+    payment, = pagfor.parse_caixa_concession_return(
+        content(batch(o(), detail, z(3))), production=True,
+    ).batches[0].payments
+
+    fgts, = payment.fgts_w1_complements
+    assert (fgts.sequence, fgts.tax_identifier, fgts.revenue_code) == (2, "01", "")
+    assert (fgts.contributor_type, fgts.contributor_id) == ("1 ", "12345678000195")
+    assert (fgts.fgts_identifier, fgts.seal_number, fgts.seal_digit, fgts.occurrences) == (
+        "1234567890123456", "123456789", "01", ("00",),
+    )
+    assert payment.raw_w_complements == (detail.decode("ascii"),)
+    assert not payment.is_settled
+
+
+def test_caixa_o_keeps_only_confirmed_fgts_w1s_structured_and_in_physical_order():
+    """Catches false FGTS decoding while retaining CEI and unknown W evidence."""
+    cei = w1((185, "4 "), (187, "123456789012  "), sequence=2)
+    unknown_tax = w1((177, "02"), sequence=3)
+    unknown_subtype = record((1, "1040001300004W11"), (177, "01"))
+    cnpj = w1(sequence=5)
+    payment, = pagfor.parse_caixa_concession_return(
+        content(batch(o(), cei, unknown_tax, unknown_subtype, cnpj, z(6))), production=True,
+    ).batches[0].payments
+
+    assert [(item.sequence, item.revenue_code, item.contributor_type, item.contributor_id)
+            for item in payment.fgts_w1_complements] == [
+        (2, "", "4 ", "123456789012"), (5, "", "1 ", "12345678000195"),
+    ]
+    assert payment.raw_w_complements == tuple(
+        row.decode("ascii") for row in (cei, unknown_tax, unknown_subtype, cnpj)
+    )
+    assert payment.authentication.sequence == 6 and not payment.is_settled
 
 
 @pytest.mark.parametrize("barcode,settled", [
