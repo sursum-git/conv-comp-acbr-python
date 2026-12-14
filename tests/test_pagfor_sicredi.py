@@ -16,8 +16,8 @@ def remittance():
     return PaymentRemittance(company, 78, datetime(2026, 12, 10, 9, 5, 3), (payment,))
 
 
-def generate(remittance):
-    return pagfor.SicrediPagForGenerator().generate(remittance)
+def generate(remittance, **options):
+    return pagfor.SicrediPagForGenerator().generate(remittance, **options)
 
 
 def pix_transfer(key="Contato@Example.com", document="01234567890"):
@@ -232,6 +232,105 @@ def test_sicredi_arrecadacao_writes_two_o_records_and_totals(remittance, concess
     assert trailer[17:29] == "000001000006"
 
 
+def test_sicredi_current_arrecadacao_writes_089_012_and_current_trailers(remittance, concession):
+    second = replace(concession, barcode="82600000000000500010000000000000000000000001",
+                     payer_reference="", payment_amount=Decimal("0.05"))
+    result = generate(
+        replace(remittance, payments=(concession, second)), concession_layout="current_089_012",
+    )
+
+    assert result.errors == ()
+    header, batch, first, other, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, first, other, subtotal, trailer))
+    assert header[32:52] == batch[32:52] == "0a42" + " " * 16
+    assert header[163:171] == "08901600"
+    assert batch[:17] == "74800011C2211012 "
+    assert batch[220:222] == " " * 2 and batch[222:224] == "01" and batch[224:] == " " * 16
+    assert first == (
+        "7480001300001O000" + concession.barcode + "AGUAS DO SUL".ljust(30) +
+        "1812202615122026000000000001807" + "guia-1".ljust(20) + " " * 98
+    )
+    assert other[8:17] == "00002O000"
+    assert other[107:] == "000000000000005" + " " * 118
+    assert subtotal == "74800015" + " " * 9 + "000004000000000000001812" + "0" * 18 + " " * 181
+    assert trailer == "74899999" + " " * 9 + "000001000006" + "0" * 6 + " " * 205
+
+
+def test_sicredi_legacy_arrecadacao_remains_default_and_explicit(remittance, concession):
+    scheduled = replace(remittance, payments=(concession,))
+
+    default = generate(scheduled)
+    explicit = generate(scheduled, concession_layout="legacy_082_042")
+
+    assert default.errors == explicit.errors == ()
+    assert default.content == explicit.content
+    header, batch, _, subtotal, trailer = default.content.decode("ascii").splitlines()
+    assert header[32:52] == batch[32:52] == "0a42".ljust(20)
+    assert header[163:171] == "08201600" and batch[:17] == "74800011C2211042 "
+    assert batch[220:] == " " * 20
+    assert subtotal[41:] == "0" * 24 + " " * 175
+    assert trailer == "74899999" + " " * 9 + "000001000005" + "0" * 6 + " " * 205
+
+
+def _non_concession_current_profile_payment(kind, remittance, boleto):
+    if kind == "account":
+        return remittance.payments[0]
+    if kind == "boleto":
+        return boleto
+    if kind == "pix":
+        return pix_transfer()
+    if kind == "gps":
+        return pagfor.GpsPayment(
+            "2100", "CNPJ", remittance.company.tax_id, "Empresa", "112026", Decimal("1"), Decimal("0"),
+            Decimal("0"), date(2026, 12, 15), "gps-1", "",
+        )
+    if kind == "darf":
+        return pagfor.DarfPayment(
+            "0561", remittance.company.tax_id, "Empresa", date(2026, 11, 30), "0", Decimal("1"), Decimal("0"),
+            Decimal("0"), date(2026, 12, 15), date(2026, 12, 15), "darf-1", "",
+        )
+    if kind == "simples":
+        return pagfor.DarfSimplesPayment(
+            remittance.company.tax_id, "Empresa", date(2026, 11, 30), Decimal("1"), Decimal("1"), Decimal("1"),
+            Decimal("0"), Decimal("0"), date(2026, 12, 15), "simples-1", "",
+        )
+    return pagfor.DarjPayment(
+        "59", remittance.company.tax_id, "Empresa", "12345678", "ABC123", Decimal("1"), Decimal("0"),
+        Decimal("0"), Decimal("0"), date(2026, 12, 15), "112026", date(2026, 12, 15), "darj-1", "",
+    )
+
+
+@pytest.mark.parametrize("kind", ["account", "boleto", "pix", "gps", "darf", "simples", "darj"])
+def test_sicredi_current_arrecadacao_rejects_every_non_o_mode(remittance, concession, boleto, kind):
+    other = _non_concession_current_profile_payment(kind, remittance, boleto)
+    for payments in ((concession, other), (other, concession), (other,)):
+        result = generate(replace(remittance, payments=payments), concession_layout="current_089_012")
+
+        assert result.content is None
+        assert result.errors[0].field == "payments"
+
+
+@pytest.mark.parametrize("layout", ["unknown", "", None, True])
+def test_sicredi_current_arrecadacao_rejects_unknown_layout(remittance, concession, layout):
+    result = generate(replace(remittance, payments=(concession,)), concession_layout=layout)
+
+    assert result.content is None
+    assert result.errors[0].field == "concession_layout"
+
+
+def test_sicredi_current_arrecadacao_rejects_historical_taxes_and_long_agreement(remittance, concession):
+    current = replace(remittance, payments=(concession,))
+    historical = generate(current, concession_layout="current_089_012", historical_taxes=True)
+    long_agreement = generate(
+        replace(current, company=replace(current.company, agreement_code="abcde")),
+        concession_layout="current_089_012",
+    )
+
+    assert historical.content is None and historical.errors[0].field == "historical_taxes"
+    assert long_agreement.content is None and long_agreement.errors[0].field == "agreement_code"
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"barcode": "1" * 44}, "barcode"), ({"barcode": "8" * 48}, "barcode"),
     ({"payer_reference": "a" * 21}, "payer_reference"),
@@ -270,11 +369,12 @@ def test_sicredi_arrecadacao_requires_separate_batch(remittance, concession, bol
             assert result.errors[0].field == "payments"
 
 
-def test_sicredi_arrecadacao_limit(remittance, concession):
-    allowed = generate(replace(remittance, payments=(concession,) * 10000))
+@pytest.mark.parametrize("options", [{}, {"concession_layout": "current_089_012"}])
+def test_sicredi_arrecadacao_limit(remittance, concession, options):
+    allowed = generate(replace(remittance, payments=(concession,) * 10000), **options)
     assert allowed.errors == ()
     assert allowed.content.split(b"\r\n")[-3][17:23] == b"010002"
-    result = generate(replace(remittance, payments=(concession,) * 10001))
+    result = generate(replace(remittance, payments=(concession,) * 10001), **options)
     assert result.content is None
     assert (result.errors[0].field, result.errors[0].reference) == ("payments", None)
 

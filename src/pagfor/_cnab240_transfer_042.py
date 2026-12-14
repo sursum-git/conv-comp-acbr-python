@@ -1,4 +1,4 @@
-"""Gerador compartilhado de lotes com leiaute 042."""
+"""Gerador compartilhado de lotes CNAB 240 com perfil legado 042."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -23,6 +23,9 @@ class _TransferBatch042:
     boleto_segments: Callable[[BoletoPayment, int], tuple[list[str], str, int]] | None = None
     boleto_service: str = "20"
     boleto_limit: int = 49999
+    batch_layout: str = "042"
+    batch_tail: str = " " * 20
+    batch_reserved: str = "0" * 24 + " " * 175
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
@@ -123,7 +126,7 @@ class _TransferBatch042:
         details, service, batch_form, total = self._batch_details(remittance)
 
         batch = _record(
-            self.bank_code, "00011C", service, batch_form, "042 ", company_fields,
-            " " * 70, "00000", " " * 35, "00000000", " " * 20,
+            self.bank_code, "00011C", service, batch_form, self.batch_layout + " ", company_fields,
+            " " * 70, "00000", " " * 35, "00000000", self.batch_tail,
         )
-        return _finish_transfer_file(self.bank_code, header, batch, details, total)
+        return _finish_transfer_file(self.bank_code, header, batch, details, total, batch_reserved=self.batch_reserved)

@@ -7,7 +7,7 @@ import pytest
 from pagfor import SicrediPagForGenerator
 from pagfor_bb_return_fixtures import record
 from test_pagfor_sicredi_account_return import ORIGIN
-from test_pagfor_sicredi import boleto, remittance
+from test_pagfor_sicredi import boleto, concession, remittance
 
 
 def changed(line, start, value):
@@ -94,6 +94,25 @@ def test_cancellation_accepts_one_current_concession_as_a_five_record_file():
     assert out[2][14:17] == "999"
     assert out[-2][17:41] == "000003000000000000001807"
     assert out[-1][23:29] == "000005"
+
+
+def test_cancellation_accepts_generated_current_concession(remittance, concession):
+    original = SicrediPagForGenerator().generate(
+        replace(remittance, payments=(concession,)), concession_layout="current_089_012",
+    )
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=(concession.payer_reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == () and result.errors == ()
+    output = result.content.decode("ascii").splitlines()
+    assert output[0][143:163] == "10122026090504000079"
+    assert output[1] == original.content.decode("ascii").splitlines()[1]
+    assert output[2][14:17] == "999"
+    assert output[-2][17:41] == "000003000000000000001807"
+    assert output[-1][23:29] == "000005"
 
 
 @pytest.mark.parametrize("mutate", [
