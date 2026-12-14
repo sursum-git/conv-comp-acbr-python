@@ -131,7 +131,7 @@ def _boleto_segments(
     occurrence: str = " " * 10, our_number_formatter=_identifier, additional_pix_j52: bool = False,
     optional_txid: bool = False, payer_reference_formatter=_text, j52_movement: str = "00",
     j52_sacador_avalista: IdentifiedParty | None = None, qr_blank_barcode: bool = False,
-    qr_optional_nominal: bool = False, movement: str = "000",
+    qr_blank_beneficiary: bool = False, qr_optional_nominal: bool = False, movement: str = "000",
 ) -> tuple[list[str], int]:
     if qr_blank_barcode:
         if payment.barcode not in ("", " " * 44, "0" * 44):
@@ -142,9 +142,16 @@ def _boleto_segments(
     if other_bank_only and barcode.startswith(bank):
         raise _InvalidField("barcode", "A forma 31 exige um boleto emitido por outro banco.")
     amounts, paid = _j_amounts(payment, qr=qr_optional_nominal, require_zero_nominal=False)
+    beneficiary_name = " " * 30 if qr_blank_beneficiary and payment.beneficiary_name == "" else _text(
+        payment.beneficiary_name, 30, "beneficiary_name",
+    )
+    beneficiary_field = " " * 56 if (
+        qr_blank_beneficiary and isinstance(payment.beneficiary, IdentifiedParty)
+        and payment.beneficiary.name == "" and payment.beneficiary.tax_id == ""
+    ) else None
     detail = _record(
         bank, "00013", f"{index:05d}", "J", movement, barcode,
-        _text(payment.beneficiary_name, 30, "beneficiary_name"),
+        beneficiary_name,
         amounts,
         payer_reference_formatter(payment.payer_reference, 20, "payer_reference"),
         our_number_formatter(payment.our_number, 20, "our_number"),
@@ -160,4 +167,6 @@ def _boleto_segments(
             txid = _pix_field(payment.pix_txid, 30, "pix_txid")
         pix = key + txid
         complements = [*complements, pix] if additional_pix_j52 else [pix]
-    return [detail, *_j52_segments(payment, index + 1, bank, complements, movement=j52_movement)], paid
+    return [detail, *_j52_segments(
+        payment, index + 1, bank, complements, movement=j52_movement, beneficiary_field=beneficiary_field,
+    )], paid

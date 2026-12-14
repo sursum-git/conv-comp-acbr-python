@@ -200,6 +200,78 @@ def test_boleto_j52_writes_sacador_avalista(remittance, boleto, document, expect
     assert j52[131:] == expected + b"EMISSAO GAUCHA".ljust(40) + b" " * 53
 
 
+def test_boleto_pix_qr_static_writes_only_j_and_pix_j52(remittance, boleto):
+    payment = replace(boleto, barcode="", pix_key="financeiro@exemplo.com", pix_txid="TXID-AB1")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    *lines, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in lines] == [240] * 6
+    _, batch, j, j52, subtotal, trailer = lines
+    assert batch[:17] == "04100011C2047107 "
+    assert j[8:17] == "00001J000" and j[17:61] == " " * 44
+    assert j52[8:13] == "00002" and j52[13:19] == "J 0152"
+    assert j52[131:210] == payment.pix_key.ljust(79)
+    assert j52[210:240] == payment.pix_txid.ljust(30)
+    assert subtotal[17:41] == "000004000000000000001998"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_boleto_pix_qr_dynamic_allows_empty_beneficiary_and_txid(remittance, boleto):
+    payment = replace(
+        boleto, barcode="0" * 44, beneficiary_name="", beneficiary=IdentifiedParty("", ""),
+        pix_key="pix.exemplo.com/cobrancas/123", pix_txid=None,
+    )
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, batch, j, j52, _, _ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "04100011C2047107 "
+    assert j[17:61] == "0" * 44 and j[61:91] == " " * 30
+    assert j52[75:131] == " " * 56
+    assert j52[131:210] == payment.pix_key.ljust(79)
+    assert j52[210:240] == " " * 30
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"pix_txid": None}, "pix_txid"),
+    ({"pix_key": None, "pix_txid": "TXID-AB1"}, "pix_txid"),
+    ({"pix_key": "chave-invalida"}, "pix_key"),
+    ({"barcode": "0419" + "1" * 40}, "barcode"),
+    ({"title_amount": Decimal("0")}, "title_amount"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"payer": IdentifiedParty("", "")}, "payer.tax_id"),
+    ({"payer": IdentifiedParty("", "01234567890")}, "payer.name"),
+    ({"beneficiary": IdentifiedParty("Ana", "")}, "beneficiary.tax_id"),
+    ({"beneficiary": IdentifiedParty("", "01234567890")}, "beneficiary.name"),
+    ({"sacador_avalista": IdentifiedParty("Emissor", "01234567890")}, "sacador_avalista"),
+])
+def test_boleto_pix_qr_rejects_invalid_data(remittance, boleto, changes, field):
+    payment = replace(boleto, **{
+        "barcode": "", "pix_key": "financeiro@exemplo.com", "pix_txid": "TXID-AB1", **changes,
+    })
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, payment.payer_reference)
+
+
+@pytest.mark.parametrize("qr_first", [False, True])
+def test_boleto_pix_qr_requires_its_own_batch(remittance, boleto, qr_first):
+    qr = replace(boleto, barcode="", pix_key="financeiro@exemplo.com", pix_txid="TXID-AB1", payer_reference="qr-1")
+    payments = (qr, boleto) if qr_first else (boleto, qr)
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("barcode", payments[1].payer_reference)
+
+
 @pytest.mark.parametrize("change,field", [
     ({"barcode": "0419" + "3" * 39}, "barcode"),
     ({"barcode": "0412" + "3" * 40}, "barcode"),
@@ -212,7 +284,7 @@ def test_boleto_j52_writes_sacador_avalista(remittance, boleto, document, expect
     ({"payer_reference": "x" * 21}, "payer_reference"),
     ({"our_number": "á"}, "our_number"),
     ({"our_number": "x\ny"}, "our_number"),
-    ({"pix_key": "conta@empresa.com", "pix_txid": "T-01"}, "pix_key"),
+    ({"pix_key": "conta@empresa.com", "pix_txid": "T-01"}, "barcode"),
     ({"pix_txid": "T-01"}, "pix_txid"),
 ])
 def test_invalid_second_boleto_reports_field_and_reference(remittance, boleto, change, field):

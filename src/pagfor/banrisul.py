@@ -7,8 +7,8 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
 )
-from ._cnab240_boleto import _account_or_boleto_details, _conventional_boleto
-from ._pix import _INTERNATIONAL_STATIC_KEY, _transfer_b_fields
+from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
+from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
@@ -99,10 +99,24 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
-    return _conventional_boleto(
+    if payment.pix_key is None and payment.pix_txid is None:
+        return _conventional_boleto(
+            payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
+            our_number_formatter=_zero_padded_reference, j52_movement="01",
+        )
+    if payment.pix_key is None:
+        raise _InvalidField("pix_txid", "Informe o TXID junto com a chave ou URL da cobrança Pix.")
+    address = _pix_address_kind(payment.pix_key, allow_https=True)
+    if address == "static" and payment.pix_txid in (None, ""):
+        raise _InvalidField("pix_txid", "Informe o TXID da cobrança Pix estática.")
+    if payment.sacador_avalista is not None:
+        raise _InvalidField("sacador_avalista", "O J52 Pix reserva a posição do sacador/avalista.")
+    records, cents = _boleto_segments(
         payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
-        our_number_formatter=_zero_padded_reference, j52_movement="01",
+        our_number_formatter=_zero_padded_reference, j52_movement="01", optional_txid=address == "dynamic",
+        qr_blank_barcode=True, qr_blank_beneficiary=True,
     )
+    return records, "47", cents
 
 
 def _build(remittance: PaymentRemittance | None) -> bytes:

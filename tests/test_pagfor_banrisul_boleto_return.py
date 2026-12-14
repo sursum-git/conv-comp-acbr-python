@@ -67,12 +67,25 @@ def test_requires_complete_identity_financials_and_receipt(details, options):
     assert not item.is_settled and item.sequence == 1 and item.barcode == details[0][17:61].decode("ascii")
 
 
+def test_qr_boleto_return_preserves_its_only_pix_j52_for_review():
+    pix_j52 = supplement((132, "pix.exemplo.com/cobranca/123"))
+
+    item = read(j(), pix_j52, z(3), form="47")
+
+    assert not item.is_settled
+    assert item.j52 is None
+    assert item.raw_j52 == (pix_j52[14:].decode("latin-1"),)
+
+
+def test_qr_boleto_return_rejects_a_second_j52():
+    with pytest.raises(ValueError, match="exatamente um J52 Pix"):
+        read(j(), supplement(), supplement(seq=3), z(4), form="47")
+
+
 def test_hybrid_pix_and_unknown_j53_preserved_for_review():
     qr = supplement((132, "pix.exemplo.com/cobranca"), seq=3)
     item = read(j(), supplement(), qr, z(4))
     assert not item.is_settled and item.j52 is not None and "pix.exemplo.com" in item.raw_j52[1]
-    pure = read(j(), supplement((132,"pix.exemplo.com/cobranca")), z(3), form="47")
-    assert not pure.is_settled and pure.j52 is None
     unknown = read(j(), supplement(), record((1,"0410001300003J 0153"), (20,"EXTRA")), z(4))
     assert not unknown.is_settled and "EXTRA" in unknown.raw_j53
 

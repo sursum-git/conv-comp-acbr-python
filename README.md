@@ -606,7 +606,7 @@ python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 
 ## PagFor Banrisul
 
-**Retorno de boletos.** Use `parse_banrisul_boleto_return(conteudo, production=True, payment_file=True)` para o arquivo de pagamentos efetuados do BanriPag. O leitor aceita boletos Banrisul e de outros bancos (formas 30 e 31), inclusive quando o pagador do boleto difere do titular do convênio. Para a baixa, confere as partes do J52, o código de barras, o valor integral e o comprovante Z. Pix por QR Code, boletos híbridos e arquivos de agendamento ficam para conferência. [Manual BanriPag, J/J52](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=20) · [Regras da baixa](docs/pagfor-cobertura.md#retorno-de-boletos-no-banrisul)
+**Retorno de boletos.** Use `parse_banrisul_boleto_return(conteudo, production=True, payment_file=True)` para o arquivo de pagamentos efetuados do BanriPag. O leitor aceita boletos Banrisul e de outros bancos (formas 30 e 31), inclusive quando o pagador do boleto difere do titular do convênio. Para a baixa, confere as partes do J52, o código de barras, o valor integral e o comprovante Z. Na forma `47`, aceita exatamente o J e um J52 Pix, preserva o complemento em bruto e nunca marca `is_settled=True`; boleto híbrido e arquivos de agendamento ficam para conferência. [Manual BanriPag, J/J52](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=20) · [Regras da baixa](docs/pagfor-cobertura.md#retorno-de-boletos-no-banrisul)
 
 Para a baixa automática, o cabeçalho deve identificar o banco como `BANRISUL` e ter densidade `01600` ou `06250`. Campos reservados divergentes no arquivo ou lote exigem conferência. Se dois pagamentos repetirem o mesmo índice de rastreabilidade e as duas partes da autenticação Z, ambos ficam para conciliação, mesmo quando os Nossos Números são diferentes. [BanriPag, campos de controle do arquivo](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=9) · [Composição de Z](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=27)
 
@@ -633,6 +633,8 @@ O leitor verifica a baixa de crédito em conta corrente Banrisul (01) pela ocorr
 | TED para outro banco | `03` | `018` | Use `transfer_method="TED"` e cinco dígitos em `transfer_code`. |
 | DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
 | Pix por chave | `45` | `009` ou `888` | Use `PixTransferPayment`. Informe `ispb` com oito dígitos para selecionar a câmara `888`. |
+| Boleto em reais | `30` ou `31` | — | Use `BoletoPayment` com barcode de 44 dígitos. |
+| Pix por QR Code | `47` | — | Use `BoletoPayment` com `pix_key` e barcode vazio, em espaços ou zerado. |
 
 Use uma modalidade por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf)
 
@@ -642,11 +644,13 @@ Para telefone, e-mail e chave aleatória, a inscrição do favorecido é opciona
 
 Para pagar boletos, passe um lote de `BoletoPayment` com código de barras de 44 dígitos em reais, pagador e beneficiário. O serviço é `20`. O prefixo `041` seleciona a forma `30` e os demais bancos usam a forma `31`. Separe as duas formas em arquivos distintos. Cada boleto gera um J e um J52 convencional com movimento `01`. O gerador completa `payer_reference` e `our_number` com zeros à esquerda até 20 posições, preservando letras e dígitos. Informe `our_number=""` para enviar o campo zerado.
 
-No Banrisul, o campo opcional `sacador_avalista` aceita um `IdentifiedParty` com nome e CPF ou CNPJ do emissor original. O J52 grava esses dados nas posições 132–187. Quando o campo é omitido, o documento fica zerado e o nome fica em branco. O escritor Banrisul do ACBr cobre o J52 convencional. O BanriPag documenta um leiaute separado para QR Code Pix. [Leiaute BanriPag, seções 4.1.1.4 a 4.1.1.4.2](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=20)
+No Banrisul, o campo opcional `sacador_avalista` aceita um `IdentifiedParty` com nome e CPF ou CNPJ do emissor original nos boletos convencionais. O J52 grava esses dados nas posições 132–187. Quando o campo é omitido, o documento fica zerado e o nome fica em branco.
+
+Para uma cobrança Pix por QR Code, use um lote exclusivo de `BoletoPayment` na forma `C/20/47/107`. Informe em `pix_key` uma chave estática ou URL dinâmica com domínio e caminho; ela ocupa o J52 `[131:210]`. A chave estática exige `pix_txid`; na URL dinâmica ele é opcional e, quando informado, ocupa `[210:240]`. O QR aceita somente `barcode=""`, 44 espaços ou 44 zeros. O pagador, vencimento, valor nominal e valor de pagamento continuam obrigatórios; `beneficiary_name=""` e `beneficiary=IdentifiedParty("", "")` são aceitos. Não informe `sacador_avalista`. Cada pagamento produz somente J e J52 Pix, com movimento `01` no J52 — não há J52 convencional nem fluxo híbrido nesta modalidade. A homologação do convênio BanriPag continua obrigatória antes de produção. [Leiaute BanriPag, páginas 19–21](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=19)
 
 Para incluir contas ou tributos com código de barras de arrecadação, passe um lote de `ConcessionPayment`. Informe o código de 44 dígitos iniciado por `8`, o nome da concessionária ou órgão público, as datas de vencimento e pagamento, o valor e a referência da empresa (`payer_reference`). Cada pagamento gera um segmento O com serviço `22` e forma `11`. As referências são alfanuméricas e o campo opcional `our_number` fica em branco quando omitido. Execute `python examples/generate_pagfor_banrisul.py --concessionaria arrecadacao.rem` com `PYTHONPATH=src` para gerar um exemplo. [Manual BanriPag, seções 4.1.1 e 4.1.1.8](https://pt.scribd.com/document/806738088/Banrisul-Contas-a-Pagar-Brr-Layout-Febraban-Cnab-240-Versao-14-06-24)
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta ou `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para gerar um exemplo de boleto.
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta, `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para um boleto convencional ou `python examples/generate_pagfor_banrisul.py --pix-qr pix.rem` para uma cobrança Pix por QR Code.
 
 ## PagFor CECRED (Ailos)
 

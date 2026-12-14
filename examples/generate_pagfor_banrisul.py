@@ -16,6 +16,7 @@ def main() -> None:
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_banrisul.rem"))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--boleto", action="store_true", help="Gerar um boleto de outro banco.")
+    modes.add_argument("--pix-qr", action="store_true", help="Gerar uma cobrança Pix por QR Code.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("041", "1234", "0", "5378", "6"), "0142")
@@ -25,6 +26,12 @@ def main() -> None:
         payment = BoletoPayment(
             "3419" + "0" * 40, beneficiary.name, day, Decimal("19.95"), Decimal("0"), Decimal("0"),
             day, Decimal("19.95"), "NF-100", "", IdentifiedParty(company.name, company.tax_id), beneficiary,
+        )
+    elif args.pix_qr:
+        payment = BoletoPayment(
+            "", "", day, Decimal("19.95"), Decimal("0"), Decimal("0"), day, Decimal("19.95"),
+            "PIX-100", "", IdentifiedParty(company.name, company.tax_id), IdentifiedParty("", ""),
+            pix_key="financeiro@exemplo.com", pix_txid="TXID-EXEMPLO",
         )
     elif args.concessionaria:
         payment = ConcessionPayment(

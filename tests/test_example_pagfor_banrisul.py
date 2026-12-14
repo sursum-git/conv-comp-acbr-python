@@ -10,6 +10,7 @@ import pytest
     ([], "pagamentos_banrisul.rem", b"01", (b"A", b"B")),
     (["exemplo.rem"], "exemplo.rem", b"01", (b"A", b"B")),
     (["--boleto", "boleto.rem"], "boleto.rem", b"31", (b"J", b"J")),
+    (["--pix-qr", "pix.rem"], "pix.rem", b"47", (b"J", b"J")),
     (["--concessionaria", "conta.rem"], "conta.rem", b"11", (b"O",)),
 ])
 def test_banrisul_example_writes_remittance(tmp_path, args, filename, form, segments):
