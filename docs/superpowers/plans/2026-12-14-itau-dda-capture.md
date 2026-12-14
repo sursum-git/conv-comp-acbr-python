@@ -43,7 +43,7 @@ Itaú, sem herdar regras financeiras do SISPAG. O título é sempre o par físic
 
 - [x] Solicitar revisão independente.
 - [x] Corrigir achados Critical/Important com teste RED e GREEN (nenhum achado).
-- [ ] Integrar em `master`, validar e publicar no repositório principal.
+- [x] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
 
@@ -54,3 +54,4 @@ Itaú, sem herdar regras financeiras do SISPAG. O título é sempre o par físic
 - Revisão independente: nenhum achado Critical ou Important.
 - Integração: fast-forward em `master` de `e8ba7f4` para `96d9bc4`.
 - Validação em `master`: `3865 passed` com `pytest -q -p no:cacheprovider`.
+- Publicação: `e8ba7f4` → `0a954e8` em `origin/master`.
