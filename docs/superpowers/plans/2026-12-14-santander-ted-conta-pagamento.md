@@ -157,7 +157,7 @@
 
   Expected: PASS.
 
-- [ ] **Step 3: criar commit, integrar por fast-forward no master e publicar**
+- [x] **Step 3: criar commit, integrar por fast-forward no master e publicar**
 
   Executar os testes novamente após o commit e no `master`; fazer push e
   confirmar `HEAD == origin/master`.
