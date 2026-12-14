@@ -328,9 +328,9 @@ class SantanderScheduleInstruction:
 
 @dataclass(frozen=True, slots=True)
 class SantanderTaxScheduleInstruction:
-    """Bloqueio ou desbloqueio de guia GPS ou DARF no Santander."""
+    """Bloqueio ou desbloqueio de guia tributária já agendada no Santander."""
 
-    original_payment: GpsPayment | DarfPayment
+    original_payment: GpsPayment | DarfPayment | IpvaPayment | DpvatPayment | LicensingPayment
     our_number: str
     action: Literal["block", "unblock"]
 

@@ -328,8 +328,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 raise _InvalidField("original_payment", "Informe um pagamento em conta Santander ou uma TED.")
             if isinstance(entry, SantanderTaxScheduleInstruction):
                 reference = getattr(payment, "payer_reference", None)
-                if not isinstance(payment, (GpsPayment, DarfPayment)):
-                    raise _InvalidField("original_payment", "Informe uma guia GPS ou DARF Santander.")
+                if not isinstance(payment, (GpsPayment, DarfPayment, IpvaPayment, DpvatPayment, LicensingPayment)):
+                    raise _InvalidField(
+                        "original_payment", "Informe uma guia GPS, DARF, IPVA, DPVAT ou licenciamento Santander.",
+                    )
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
                 payment_type = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
@@ -370,6 +372,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 if not ipva_batch:
                     raise _InvalidField("payments", "IPVA exige um lote exclusivo no Santander.")
                 segment, cents = _ipva_segment(payment, len(details) + 1)
+                if isinstance(entry, SantanderTaxScheduleInstruction):
+                    segment = _schedule_tax(entry, segment, seen_numbers)
                 records, form = (segment,), "25"
             elif isinstance(payment, DpvatPayment):
                 reference = payment.payer_reference
@@ -377,6 +381,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                     raise _InvalidField("payments", "DPVAT exige um lote exclusivo no Santander.")
                 _unique_vehicle_tax_key(_dpvat_duplicate_key(payment), seen_vehicle_tax_keys, "DPVAT")
                 segment, cents = _dpvat_segment(payment, len(details) + 1)
+                if isinstance(entry, SantanderTaxScheduleInstruction):
+                    segment = _schedule_tax(entry, segment, seen_numbers)
                 records, form = (segment,), "27"
             elif isinstance(payment, LicensingPayment):
                 reference = payment.payer_reference
@@ -384,6 +390,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                     raise _InvalidField("payments", "Licenciamento exige um lote exclusivo no Santander.")
                 _unique_vehicle_tax_key(_licensing_duplicate_key(payment), seen_vehicle_tax_keys, "licenciamento")
                 segment, cents = _licensing_segment(payment, len(details) + 1)
+                if isinstance(entry, SantanderTaxScheduleInstruction):
+                    segment = _schedule_tax(entry, segment, seen_numbers)
                 records, form = (segment,), "26"
             elif isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment)):
                 reference = payment.payer_reference

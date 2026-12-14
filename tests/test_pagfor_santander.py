@@ -150,17 +150,15 @@ def test_santander_ipva_rejects_invalid_second_guide_atomically(remittance, ipva
     assert [(error.field, error.reference) for error in result.errors] == [(field, "IPVA-INVALID")]
 
 
-def test_santander_ipva_rejects_other_vehicle_guides_and_maintenance(remittance, ipva):
+def test_santander_ipva_rejects_other_vehicle_guides(remittance, ipva):
     dpvat = DpvatPayment("", "52998224725", "Ana", "2026", "123456789", "SP", "12345", "ABC1234",
                           "", Decimal("1"), date(2026, 12, 15), "DPVAT-01", "")
     licensing = LicensingPayment("", "52998224725", "Ana", "2026", "123456789", "MG", "12345", "ABC1234",
                                  "", "", Decimal("1"), date(2026, 12, 15), "LIC-01", "")
-    maintenance = pagfor.SantanderTaxScheduleInstruction(ipva, "RET-IPVA", "block")
     for entries, field, reference in (
         ((ipva, dpvat), "payments", "DPVAT-01"),
         ((dpvat, ipva), "payments", "IPVA-01"),
         ((ipva, licensing), "payments", "LIC-01"),
-        ((maintenance,), "original_payment", "IPVA-01"),
     ):
         result = generate(replace(remittance, payments=entries))
         assert result.content is None
@@ -370,18 +368,60 @@ def test_santander_licensing_rejects_invalid_second_guide_atomically(remittance,
     assert [(error.field, error.reference) for error in result.errors] == [(field, "LIC-INVALID")]
 
 
-def test_santander_vehicle_guides_reject_mixed_lots_and_maintenance(remittance, ipva, dpvat, licensing):
+@pytest.mark.parametrize("fixture_name,action,movement,number,form", [
+    ("ipva", "block", "510", "RET-IPVA-B", "25"),
+    ("ipva", "unblock", "511", "RET-IPVA-U", "25"),
+    ("dpvat", "block", "510", "RET-DPVAT-B", "27"),
+    ("dpvat", "unblock", "511", "RET-DPVAT-U", "27"),
+    ("licensing", "block", "510", "RET-LIC-B", "26"),
+    ("licensing", "unblock", "511", "RET-LIC-U", "26"),
+])
+def test_santander_vehicle_tax_schedule_preserves_original_guide_and_financial_total(
+    remittance, request, fixture_name, action, movement, number, form,
+):
+    original_payment = replace(request.getfixturevalue(fixture_name), our_number="")
+    original = generate(replace(remittance, payments=(original_payment,))).content.decode("ascii").splitlines()
+    instruction = pagfor.SantanderTaxScheduleInstruction(original_payment, number, action)
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert len(rows) == 5 and all(len(row) == 240 for row in rows)
+    assert rows[:2] == original[:2]
+    assert rows[1][:17] == f"03300011C22{form}010 "
+    assert rows[2] == original[2][:14] + movement + original[2][17:37] + number.ljust(20) + original[2][57:]
+    assert rows[3:] == original[3:]
+
+
+def test_santander_vehicle_tax_schedule_rejects_mixed_guides_and_inclusions(remittance, ipva, dpvat, licensing):
+    ipva_maintenance = pagfor.SantanderTaxScheduleInstruction(ipva, "RET-IPVA", "block")
     dpvat_maintenance = pagfor.SantanderTaxScheduleInstruction(dpvat, "RET-DPVAT", "block")
     licensing_maintenance = pagfor.SantanderTaxScheduleInstruction(licensing, "RET-LIC", "block")
     for entries, field, reference in (
         ((dpvat, ipva), "payments", "IPVA-01"),
         ((licensing, dpvat), "payments", "DPVAT-01"),
-        ((dpvat_maintenance,), "original_payment", "DPVAT-01"),
-        ((licensing_maintenance,), "original_payment", "LIC-01"),
+        ((ipva_maintenance, dpvat_maintenance), "payments", "DPVAT-01"),
+        ((ipva_maintenance, licensing_maintenance), "payments", "LIC-01"),
+        ((ipva_maintenance, ipva), "payments", None),
     ):
         result = generate(replace(remittance, payments=entries))
         assert result.content is None
         assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
+
+
+def test_santander_vehicle_tax_schedule_requires_unique_returned_bank_number(remittance, ipva):
+    first = replace(ipva, our_number="")
+    second = replace(first, payer_reference="IPVA-02", renavam="987654321")
+    entries = (
+        pagfor.SantanderTaxScheduleInstruction(first, "RET-IPVA", "block"),
+        pagfor.SantanderTaxScheduleInstruction(second, "RET-IPVA", "unblock"),
+    )
+
+    result = generate(replace(remittance, payments=entries))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("our_number", "IPVA-02")]
 
 
 @pytest.mark.parametrize("payment,form,total,reference,number,tail", [
