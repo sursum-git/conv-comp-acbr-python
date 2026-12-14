@@ -91,5 +91,5 @@ suíte completa `3828 passed`.
 
 - Integrado por fast-forward no `master` a partir de `16347ab` até `5dae1cc`.
 - Validação no `master`: `3828 passed` com `-p no:cacheprovider`.
-- Push para o repositório principal pendente deste registro de publicação.
+- Push concluído para `origin/master` após o registro de publicação `7d41f19`.
 
