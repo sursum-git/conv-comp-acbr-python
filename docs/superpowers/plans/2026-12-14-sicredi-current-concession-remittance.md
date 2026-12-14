@@ -119,7 +119,7 @@
 
   Expected: PASS.
 
-- [ ] **Step 3: integrar por fast-forward no master e publicar**
+- [x] **Step 3: integrar por fast-forward no master e publicar**
 
   Executar a suíte no `master`, fazer push e confirmar que `HEAD` e
   `origin/master` apontam ao mesmo commit.
@@ -144,3 +144,8 @@ emitir origem não identificável pelo retorno/cancelamento, e detalhes O com
 nome ou referência inválidos podiam bloquear uma exclusão de outro item. Os
 dois foram corrigidos por testes RED→GREEN; a suíte completa passou com 3.811
 testes. Não houve achados Critical ou Minor.
+
+## Publicação
+
+Integrado por fast-forward no `master`; a suíte completa no resultado
+integrado passou com 3.811 testes antes do push.
