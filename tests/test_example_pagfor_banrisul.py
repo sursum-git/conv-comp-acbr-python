@@ -6,6 +6,17 @@ import sys
 import pytest
 
 
+def test_banrisul_example_help_mentions_pix_qr():
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"), "--help"],
+        capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    assert b"Pix QR" in run.stdout
+
+
 @pytest.mark.parametrize("args,filename,form,segments", [
     ([], "pagamentos_banrisul.rem", b"01", (b"A", b"B")),
     (["exemplo.rem"], "exemplo.rem", b"01", (b"A", b"B")),

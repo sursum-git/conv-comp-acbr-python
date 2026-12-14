@@ -1,4 +1,4 @@
-"""Gera uma remessa Banrisul de crédito em conta, boleto ou arrecadação com dados fictícios."""
+"""Gera uma remessa Banrisul de crédito em conta, boleto, Pix QR ou arrecadação com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
