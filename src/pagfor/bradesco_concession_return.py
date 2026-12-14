@@ -8,6 +8,7 @@ from operator import attrgetter
 
 from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, unique_account_identities
 from ._cnab240_return import _check_duplicate_keys
+from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_return
 from ._collection_barcode import _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
 from ._concession_return import read_concession_return_fields
 from ._bradesco_collection_return import MultipagCollectionAuthentication, ordinary_receipt, read_collection_batch, read_complements
@@ -37,6 +38,7 @@ class BradescoConcessionReturnPayment:
     debit_list: BradescoReturnDebitList | None
     authentication: BradescoConcessionReturnAuthentication | None
     is_settled: bool
+    fgts_w1_complements: tuple[FGTSW1ReturnComplement, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +56,9 @@ class BradescoConcessionReturn(AccountReturn):
 def _payment(group: list[str], confirmed: bool, generated: date | None, form: str) -> BradescoConcessionReturnPayment:
     row, *complements = group
     tax, b, debit, auth = read_complements(complements, BradescoConcessionReturnAuthentication)
+    fgts_w1_complements = tuple(
+        parsed for detail in tax if (parsed := _read_fgts_w1_return(detail)) is not None
+    )
     fields = read_concession_return_fields(row)
     settled = (confirmed and fields.movement == "000" and fields.occurrences == ("00",)
                and fields.raw_reserved == " " * 68 and aligned_identifier(fields.concessionaire_name)
@@ -68,7 +73,7 @@ def _payment(group: list[str], confirmed: bool, generated: date | None, form: st
     return BradescoConcessionReturnPayment(
         fields.sequence, fields.movement, fields.barcode, fields.concessionaire_name, fields.due_date,
         fields.payment_date, fields.payment_amount, fields.payer_reference, fields.our_number, fields.raw_reserved,
-        fields.occurrences, tax, b, debit, auth, settled,
+        fields.occurrences, tax, b, debit, auth, settled, fgts_w1_complements,
     )
 
 

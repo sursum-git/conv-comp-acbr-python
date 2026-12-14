@@ -75,26 +75,26 @@
 - Consumes: `_read_fgts_w1_return()` e W brutos entregues por `read_complements()`.
 - Produces: `BradescoConcessionReturnPayment.fgts_w1_complements` com padrão `()`.
 
-- [ ] **Step 1: escrever testes vermelhos de integração**
+- [x] **Step 1: escrever testes vermelhos de integração**
 
   Criar O/W1/Z e verificar a tupla tipada, a preservação simultânea de
   `raw_w_complements`, múltiplos W1, W desconhecido, baixa manual e a regressão
   O/Z convencional com baixa. Incluir W fora de sequência para verificar a
   rejeição física existente.
 
-- [ ] **Step 2: executar os testes para confirmar falha**
+- [x] **Step 2: executar os testes para confirmar falha**
 
   Run: `C:\anaconda3\python.exe -m pytest -q tests\test_pagfor_bradesco_concession_return.py -k "fgts_w1 or ordinary_collection" -p no:cacheprovider`
 
   Expected: FAIL porque o pagamento não expõe W1 tipado.
 
-- [ ] **Step 3: integrar o leitor sem alterar a baixa**
+- [x] **Step 3: integrar o leitor sem alterar a baixa**
 
   Adicionar o campo ao fim de `BradescoConcessionReturnPayment` e derivar a
   tupla a partir dos W já agrupados. Manter `ordinary_receipt()` e todos os W
   brutos sem mudança para que qualquer W continue bloqueando baixa.
 
-- [ ] **Step 4: executar os testes do retorno Bradesco**
+- [x] **Step 4: executar os testes do retorno Bradesco**
 
   Run: `C:\anaconda3\python.exe -m pytest -q tests\test_pagfor_bradesco_concession_return.py -p no:cacheprovider`
 

@@ -135,6 +135,27 @@ def test_preserves_w_subsequences_without_settlement(first, second):
     assert item.authentication.sequence == 4 and not item.is_settled
 
 
+def test_exposes_fgts_w1_alongside_raw_return_evidence():
+    """Catches dropping the structured W1 or the raw audit record during integration."""
+    detail = w1()
+    item = read(o(), detail, z(3))
+
+    fgts, = item.fgts_w1_complements
+    assert (fgts.sequence, fgts.revenue_code, fgts.fgts_identifier) == (2, "0418", "1234567890123456")
+    assert item.raw_w_complements == (detail.decode("latin-1"),)
+    assert not item.is_settled
+
+
+def test_keeps_only_confirmed_fgts_w1s_in_structured_return_data():
+    """Catches treating another W subtype as if it were a confirmed FGTS W1."""
+    known_first, unknown, known_second = w1(2), complement("W", 3, (15, "11")), w1(4)
+    item = read(o(), known_first, unknown, known_second, z(5))
+
+    assert tuple(item.sequence for item in item.fgts_w1_complements) == (2, 4)
+    assert item.raw_w_complements == tuple(row.decode("latin-1") for row in (known_first, unknown, known_second))
+    assert item.authentication.sequence == 5 and not item.is_settled
+
+
 @pytest.mark.parametrize("tag", ["barcode","bank","auth","protocol"])
 def test_detects_duplicate_settlements_across_lots(tag):
     first = batch(o((143, "BANCO".ljust(20))), complement("Z",2,(15,"RECIBO"),(79,"PROTOCOLO")))
