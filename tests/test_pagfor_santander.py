@@ -395,8 +395,14 @@ def test_santander_vehicle_guides_reject_mixed_lots_and_maintenance(remittance, 
         "0561  " "02" "00001234567890" "16" "01112026" "12345678901234567"
         "000000000010000" "000000000000250" "000000000000075" "15122026" + " " * 18,
     ),
+    (
+        "darf_simples", "18", "000000000000006000", "SIMPLES-01", "NOSSO-SIMPLES",
+        "6106  " "02" "00001234567890" "18" "01112026" "000000000100000" "0000600"
+        "000000000006000" "000000000000000" "000000000000000" + " " * 21,
+    ),
 ])
-def test_santander_federal_taxes_write_n1_or_n2_and_tax_batch(remittance, request, payment, form, total, reference, number, tail):
+def test_santander_federal_taxes_write_n1_n2_or_acbr_n3_and_tax_batch(
+        remittance, request, payment, form, total, reference, number, tail):
     result = generate(replace(remittance, payments=(request.getfixturevalue(payment),)))
 
     assert result.errors == ()
@@ -413,12 +419,17 @@ def test_santander_federal_taxes_write_n1_or_n2_and_tax_batch(remittance, reques
     assert trailer[17:29] == "000001000005"
 
 
-def test_santander_federal_taxes_reject_mixed_tax_forms_atomically(remittance, gps, darf):
-    result = generate(replace(remittance, payments=(gps, darf)))
+@pytest.mark.parametrize("payments,reference", [
+    (("gps", "darf"), "DARF-01"),
+    (("darf_simples", "gps"), "GPS-01"),
+    (("darf", "darf_simples"), "SIMPLES-01"),
+])
+def test_santander_federal_taxes_reject_mixed_tax_forms_atomically(remittance, request, payments, reference):
+    result = generate(replace(remittance, payments=tuple(request.getfixturevalue(name) for name in payments)))
 
     assert result.content is None
     error, = result.errors
-    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", "DARF-01")
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", reference)
 
 
 def test_santander_gps_accepts_valid_cpf(remittance, gps):
@@ -452,13 +463,44 @@ def test_santander_gps_rejects_invalid_or_unsupported_contributor(remittance, gp
     assert (error.code, error.field, error.reference) == ("invalid_field", field, "GPS-01")
 
 
-def test_santander_federal_taxes_reject_darf_simples_explicitly(remittance, darf_simples):
-    result = generate(replace(remittance, payments=(darf_simples,)))
+def test_santander_acbr_darf_simples_uses_cnpj_and_totalizes_multiple_n3(remittance, darf_simples):
+    second = replace(
+        darf_simples, taxpayer_tax_id="01234567000189", payer_reference="SIMPLES-02", our_number="RET-02",
+        gross_revenue=Decimal("0.01"), percentage=Decimal("0.01"), principal_amount=Decimal("1.23"),
+        penalty_amount=Decimal("0.45"), interest_amount=Decimal("0.67"),
+    )
+
+    result = generate(replace(remittance, payments=(darf_simples, second)))
+
+    assert result.errors == ()
+    _, batch, first, second_n, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and batch[:17] == "03300011C2218030 "
+    assert first[8:17] == "00001N000" and second_n[8:17] == "00002N000"
+    assert second_n[17:57] == "SIMPLES-02".ljust(20) + "RET-02".ljust(20)
+    assert second_n[110:230] == (
+        "6106  " "01" "01234567000189" "18" "01112026" "000000000000001" "0000001"
+        "000000000000123" "000000000000045" "000000000000067" + " " * 21
+    )
+    assert subtotal[17:41] == "000004000000000000006235"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"taxpayer_tax_id": "012.345.678-90"}, "taxpayer_tax_id"),
+    ({"gross_revenue": Decimal("-0.01")}, "gross_revenue"),
+    ({"percentage": Decimal("0.001")}, "percentage"),
+    ({"principal_amount": Decimal("0")}, "principal_amount"),
+    ({"due_date": date(2026, 12, 20)}, "due_date"),
+])
+def test_santander_acbr_darf_simples_rejects_invalid_second_guide_atomically(
+        remittance, darf_simples, changes, field):
+    invalid = replace(darf_simples, payer_reference="SIMPLES-INVALID", **changes)
+
+    result = generate(replace(remittance, payments=(darf_simples, invalid)))
 
     assert result.content is None
     error, = result.errors
-    assert error.field == "payments"
-    assert "DARF Simples" in error.message
+    assert (error.field, error.reference) == (field, "SIMPLES-INVALID")
 
 
 @pytest.mark.parametrize("payment,action,movement,number,total", [

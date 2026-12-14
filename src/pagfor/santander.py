@@ -187,15 +187,18 @@ def _santander_gps_contributor(payment: GpsPayment) -> None:
         raise _InvalidField("contributor_id", "Informe um CPF ou CNPJ válido para a GPS Santander.")
 
 
-def _federal_tax(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str, int, str]:
+def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int) -> tuple[str, int, str]:
     reference = _tax_identifier(payment.payer_reference, "payer_reference")
     our_number = _tax_identifier(payment.our_number, "our_number")
-    revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6)
     if isinstance(payment, GpsPayment):
         _santander_gps_contributor(payment)
-        form = "17"
+        revenue, form = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6), "17"
+    elif isinstance(payment, DarfPayment):
+        revenue, form = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6), "16"
     else:
-        form = "16"
+        if payment.due_date is not None:
+            raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
+        revenue, form = "6106  ", "18"
     detail, cents = _federal_tax_segment(payment, sequence, "033", revenue, reference, our_number, " " * 10)
     return detail, cents, form
 
@@ -262,7 +265,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     first = payments[0].original_payment if maintenance else payments[0]
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
-    federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment))
+    federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment, DarfSimplesPayment))
     ipva_batch = isinstance(first, IpvaPayment)
     dpvat_batch = isinstance(first, DpvatPayment)
     licensing_batch = isinstance(first, LicensingPayment)
@@ -349,17 +352,14 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 _unique_vehicle_tax_key(_licensing_duplicate_key(payment), seen_vehicle_tax_keys, "licenciamento")
                 segment, cents = _licensing_segment(payment, len(details) + 1)
                 records, form = (segment,), "26"
-            elif isinstance(payment, (GpsPayment, DarfPayment)):
+            elif isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment)):
                 reference = payment.payer_reference
                 if not federal_tax_batch or not isinstance(payment, type(first)):
-                    raise _InvalidField("payments", "GPS e DARF exigem lotes separados no Santander.")
+                    raise _InvalidField("payments", "GPS, DARF e DARF Simples exigem lotes separados no Santander.")
                 segment, cents, form = _federal_tax(payment, len(details) + 1)
                 if isinstance(entry, SantanderTaxScheduleInstruction):
                     segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
-            elif isinstance(payment, DarfSimplesPayment):
-                reference = payment.payer_reference
-                raise _InvalidField("payments", "DARF Simples ainda não possui leiaute Santander confirmado.")
             else:
                 raise _InvalidField("payments", "Informe um pagamento em conta, boleto, arrecadação, GPS ou DARF.")
         except _InvalidField as error:
@@ -368,8 +368,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         details.extend(records)
         total += cents
         batch_form = form
-    # N3/IPVA, N4/DPVAT e N5/licenciamento do Santander v11.7: serviço 22, versão 010.
-    version = "010" if fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS else "030" if batch_form in ("11", "16", "17", "30", "31") else "031"
+    # N3/IPVA, N4/DPVAT e N5/licenciamento do manual Santander: serviço 22, versão 010.
+    # O N3 DARF Simples do ACBr usa a forma 18 e a versão 030.
+    version = "010" if fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS else "030" if batch_form in ("11", "16", "17", "18", "30", "31") else "031"
     service = "22" if concession_batch or fgts_batch or tax_batch else "20"
     batch = _record(
         "03300011C", service, batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
