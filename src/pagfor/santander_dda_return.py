@@ -178,7 +178,7 @@ def _title(group: list[str]) -> SantanderDdaReturnTitle:
     currency = g[145:147]
     return SantanderDdaReturnTitle(
         int(g[8:13]), g[15:17], g[17:61], _party(g, 61, 30), due_raw, _dda_date(due_raw),
-        nominal_raw, _read_decimal(nominal_raw, 2) if currency == "09" else None,
+        nominal_raw, _read_decimal(nominal_raw, 2 if currency == "09" else 5),
         quantity_raw, _read_decimal(quantity_raw, 5), currency, g[147:162].rstrip(" "), g[162:167], g[167],
         g[168:178].rstrip(" "), g[178], g[179:181], issued_raw, _dda_date(issued_raw), interest_raw,
         _read_amount(interest_raw), g[204], discount_raw, _dda_date(discount_raw), discount_amount_raw,

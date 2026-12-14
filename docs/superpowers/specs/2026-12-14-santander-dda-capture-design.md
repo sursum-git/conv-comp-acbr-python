@@ -40,9 +40,9 @@ O resultado preservará:
 
 Datas especiais `11111111` (à vista) e `99999999` (contra-apresentação) ficam
 visíveis em seus campos brutos mesmo quando não houver uma data Python válida.
-Valores em Real são convertidos para `Decimal`; valores de moeda variável são
-preservados em bruto junto à quantidade de moeda, evitando assumir uma escala
-financeira indevida.
+Valores em Real são convertidos para `Decimal` com duas casas; os de moeda
+variável usam cinco casas, como define C005. Os campos brutos e a quantidade de
+moeda também permanecem disponíveis.
 
 O parser reutilizará a leitura física CNAB 240, contagens de arquivo/lote,
 sequência de detalhes e envelope Santander. Não reutilizará regras de

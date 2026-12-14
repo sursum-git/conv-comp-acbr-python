@@ -138,7 +138,7 @@ def test_accepts_the_dda_optional_segment_combinations(with_h, with_y53):
     assert (title.h is not None, title.y53 is not None) == (with_h, with_y53)
 
 
-def test_preserves_special_dates_and_variable_currency_without_inventing_a_real_amount():
+def test_preserves_special_dates_and_reads_variable_currency_with_five_decimal_places():
     title, = parse(batch(g(
         (108, "11111111"), (116, "000000001234500"), (131, "000000000010000"), (146, "02"),
         (182, "99999999"), (206, "11111111"), (232, "99999999"),
@@ -151,7 +151,7 @@ def test_preserves_special_dates_and_variable_currency_without_inventing_a_real_
         "11111111", None, "99999999", None,
     )
     assert title.nominal_amount_raw == "000000001234500"
-    assert title.nominal_amount is None
+    assert title.nominal_amount == Decimal("12.34500")
     assert title.currency_quantity == Decimal("0.10000")
 
 

@@ -73,7 +73,17 @@
 
 ### Task 4: Revisar e publicar
 
-- [ ] Solicitar revisão independente da branch.
-- [ ] Corrigir achados Critical ou Important com teste RED e GREEN.
+- [x] Solicitar revisão independente da branch.
+- [x] Corrigir achados Critical ou Important com teste RED e GREEN.
 - [ ] Integrar por fast-forward no `master`, executar a suíte no `master` e enviar ao repositório principal.
+
+## Revisão independente
+
+A revisão encontrou um achado Important: C005 usa cinco casas quando o código
+da moeda não é Real (`09`), mas o leitor devolvia `None`. O teste foi alterado
+para esperar `Decimal("12.34500")`, falhou RED e passou GREEN depois de o
+leitor selecionar escala `5` para moeda variável. Não houve achado Critical.
+A segunda revisão independente dos offsets e trailers não encontrou achado
+Critical ou Important. Após a correção: regressão Santander `442 passed` e
+suíte completa `3828 passed`.
 
