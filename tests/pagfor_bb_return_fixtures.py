@@ -12,6 +12,10 @@ def z(batch=1, sequence=2, codes=""):
                   (79, "P" * 25), (231, codes))
 
 
+def w(batch=1, sequence=2, text="COMPLEMENTO W", codes=""):
+    return record((1, f"001{batch:04d}3{sequence:05d}W"), (15, text), (231, codes))
+
+
 def contents(*batches, stage="PROCESSAMEJ", sep=b"\r\n"):
     rows = [record((1, "00100000"), (143, "2"), (181, stage))]
     for batch in batches:

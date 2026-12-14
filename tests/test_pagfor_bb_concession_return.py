@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from pagfor import parse_bb_concession_return
-from pagfor_bb_return_fixtures import contents, record, z
+from pagfor_bb_return_fixtures import contents, record, w, z
 
 
 def payment(batch=1, sequence=1, movement="000", codes="00", reference="00000000000000000001"):
@@ -47,10 +47,33 @@ def test_reads_two_batches_and_associates_optional_z_with_only_the_preceding_pay
     assert paid.due_date == paid.payment_date == date(2026, 12, 10)
     assert paid.payment_amount == Decimal("123.45")
     assert paid.is_settled and paid.movement == "000"
+    assert paid.raw_w_complements == ()
     assert (paid.authentication.legal_authentication, paid.authentication.bank_protocol) == ("A" * 64, "P" * 25)
     assert (deleted.movement, deleted.occurrences, deleted.is_settled) == ("999", ("BF",), False)
     assert deleted.authentication is None
     assert batch_two.number == 2 and batch_two.payments[0].sequence == 1
+
+
+def test_reads_repeated_w_complements_without_automatically_settling_the_group():
+    first, second = w(sequence=2, text="FGTS W1 PRIMEIRO"), w(sequence=3, text="FGTS W2 SEGUNDO")
+    item = parse_bb_concession_return(contents(lot(payment(), first, second, z(sequence=4)))).batches[0].payments[0]
+    assert item.raw_w_complements == (first.decode("latin-1"), second.decode("latin-1"))
+    assert item.authentication is not None
+    assert not item.is_settled
+
+
+def test_associates_w_complements_with_the_correct_o_in_a_multi_payment_batch():
+    first_w = w(sequence=2, text="FGTS PRIMEIRO")
+    second_w, third_w = w(sequence=5, text="FGTS SEGUNDO A"), w(sequence=6, text="FGTS SEGUNDO B")
+    result = parse_bb_concession_return(contents(lot(
+        payment(), first_w, z(sequence=3), payment(sequence=4, reference="00000000000000000002"),
+        second_w, third_w, z(sequence=7),
+    ))).batches[0]
+    first, second = result.payments
+    assert first.raw_w_complements == (first_w.decode("latin-1"),)
+    assert second.raw_w_complements == (second_w.decode("latin-1"), third_w.decode("latin-1"))
+    assert first.authentication is not None and second.authentication is not None
+    assert not first.is_settled and not second.is_settled
 
 
 @pytest.mark.parametrize("stage,codes,movement,expected", [
@@ -148,3 +171,13 @@ def test_preserves_header_occurrences_and_refuses_automatic_settlement_on_batch_
 def test_rejects_invalid_or_out_of_scope_file_without_partial_result(data):
     with pytest.raises(ValueError):
         parse_bb_concession_return(data)
+
+
+@pytest.mark.parametrize("details", [
+    (w(sequence=1),),
+    (payment(), z(), w(sequence=3)),
+    (payment(), w(), z(sequence=3), z(sequence=4)),
+], ids=["orphan-w", "w-after-z", "duplicate-z-after-w"])
+def test_rejects_w_groups_outside_the_physical_o_w_z_order(details):
+    with pytest.raises(ValueError):
+        parse_bb_concession_return(contents(lot(*details)))

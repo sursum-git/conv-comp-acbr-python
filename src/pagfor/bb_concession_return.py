@@ -1,11 +1,11 @@
-"""Leitura do retorno CNAB 240 do BB para arrecadação com O e Z opcional."""
+"""Leitura do retorno CNAB 240 do BB para arrecadação em grupos O/W*/Z."""
 
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
 from ._bb_return import _read_batches
-from ._cnab240_return import _occurrences, _read_amount, _read_date
+from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +29,7 @@ class BBConcessionReturnPayment:
     occurrences: tuple[str, ...]
     is_settled: bool
     authentication: BBReturnAuthentication | None = None
+    raw_w_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,18 +49,19 @@ class BBConcessionReturn:
 _CONFIRMED = {"00", "03"}
 
 
-def _payment(row: str, sequence: int, may_settle: bool, codes: tuple[str, ...]) -> BBConcessionReturnPayment:
+def _payment(row: str, sequence: int, may_settle: bool, codes: tuple[str, ...],
+             raw_w_complements: tuple[str, ...] = ()) -> BBConcessionReturnPayment:
     movement = row[14:17]
     amount = _read_amount(row[107:122])
     payment_date = _read_date(row[99:107])
-    settled = (may_settle and movement == "000" and bool(codes) and set(codes) <= _CONFIRMED
+    settled = (may_settle and not raw_w_complements and movement == "000" and bool(codes) and set(codes) <= _CONFIRMED
                and payment_date is not None and amount is not None and amount > 0)
     return BBConcessionReturnPayment(
         sequence=sequence, movement=movement, barcode=row[17:61].rstrip(" "),
         concessionaire_name=row[61:91].rstrip(" "), due_date=_read_date(row[91:99]),
         payment_date=payment_date, payment_amount=amount,
         payer_reference=row[122:142].rstrip(" "), our_number=row[142:162].rstrip(" "),
-        occurrences=codes, is_settled=settled,
+        occurrences=codes, is_settled=settled, raw_w_complements=raw_w_complements,
     )
 
 
@@ -72,26 +74,25 @@ def _parse_batch(number: int, records: list[str], processing: bool) -> BBConcess
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
     may_settle = processing and header[50:52] == "  " and set(header_codes + trailer_codes) <= _CONFIRMED
     payments = []
-    for sequence, row in enumerate(records[1:-1], 1):
-        if row[7:13] != f"3{sequence:05d}":
-            raise ValueError(f"Lote {number}: esperado detalhe com sequencial {sequence}.")
+    for group in _physical_groups(number, records[1:-1], "OWZ", repeatable=("W",)):
+        row, *complements = group
         codes = _occurrences(row)
-        if row[13] == "O":
-            payments.append(_payment(row, sequence, may_settle, codes))
-        elif row[13] == "Z" and payments and payments[-1].authentication is None:
-            previous = payments[-1]
-            authentication = BBReturnAuthentication(row[14:78].rstrip(" "), row[78:103].rstrip(" "), codes)
-            payments[-1] = replace(previous, authentication=authentication,
-                                   is_settled=previous.is_settled and set(codes) <= _CONFIRMED)
-        else:
-            raise ValueError(f"Lote {number}, detalhe {sequence}: esperado O ou um Z logo após O.")
+        w_complements = tuple(detail for detail in complements if detail[13] == "W")
+        item = _payment(row, int(row[8:13]), may_settle, codes, w_complements)
+        z = next((detail for detail in complements if detail[13] == "Z"), None)
+        if z is not None:
+            z_codes = _occurrences(z)
+            authentication = BBReturnAuthentication(z[14:78].rstrip(" "), z[78:103].rstrip(" "), z_codes)
+            item = replace(item, authentication=authentication,
+                           is_settled=item.is_settled and set(z_codes) <= _CONFIRMED)
+        payments.append(item)
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento no segmento O.")
     return BBConcessionReturnBatch(number, header_codes, trailer_codes, tuple(payments))
 
 
 def parse_bb_concession_return(content: bytes) -> BBConcessionReturn:
-    """Lê um arquivo completo de lotes O/Z. Levanta ValueError se a estrutura for inválida."""
+    """Lê um arquivo completo de lotes O/W*/Z. Levanta ValueError se a estrutura for inválida."""
     kind, batches = _read_batches(content, _parse_batch, allow_j_marker=True,
                                   empty_message="Esperado ao menos um lote de arrecadação.")
     return BBConcessionReturn(kind, batches)
