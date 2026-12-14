@@ -77,12 +77,12 @@
 - Consumes: API pública e critérios de baixa da Tarefa 1.
 - Produces: instrução de uso e matriz de cobertura atualizadas.
 
-- [ ] **Step 1: documentar perfil, campos e limite de homologação**
+- [x] **Step 1: documentar perfil, campos e limite de homologação**
 
   Registrar O/Z `089/012`, baixa conservadora, divergência da remessa legada
   e a necessidade de retorno real antes de produção.
 
-- [ ] **Step 2: executar a suíte completa**
+- [x] **Step 2: executar a suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
