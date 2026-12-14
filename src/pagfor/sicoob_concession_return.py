@@ -12,6 +12,7 @@ from ._account_return import (
     unique_account_identities,
 )
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount
+from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_return
 from ._collection_barcode import FIRST_BRL_DAY, _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
 from ._concession_return import read_concession_return_fields
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
@@ -40,6 +41,7 @@ class SicoobConcessionReturnPayment:
     tax_complements: tuple[SicoobConcessionReturnComplement, ...]
     authentication: SicoobReturnAuthentication | None
     is_settled: bool
+    fgts_w1_complements: tuple[FGTSW1ReturnComplement, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +60,7 @@ def _payment(group: list[str], production: bool, generated_on: date | None) -> S
     auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
     tax = tuple(SicoobConcessionReturnComplement(int(detail[8:13]), detail[14:], _occurrences(detail))
                 for detail in complements if detail[13] == "W")
+    fgts_w1 = tuple(item for detail in complements if (item := _read_fgts_w1_return(detail)) is not None)
     fields = read_concession_return_fields(row)
     settled = (production and fields.movement == "000" and fields.occurrences == ("00",) and not tax
                and aligned_identifier(fields.payer_reference) and aligned_identifier(fields.our_number)
@@ -74,7 +77,7 @@ def _payment(group: list[str], production: bool, generated_on: date | None) -> S
     return SicoobConcessionReturnPayment(
         fields.sequence, fields.movement, fields.barcode, fields.concessionaire_name, fields.due_date,
         fields.payment_date, fields.payment_amount, fields.payer_reference, fields.our_number, fields.raw_reserved,
-        fields.occurrences, tax, auth, settled,
+        fields.occurrences, tax, auth, settled, fgts_w1,
     )
 
 

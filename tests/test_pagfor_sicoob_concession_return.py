@@ -19,6 +19,14 @@ def o(*changes, seq=1, lot=1, barcode=BARCODE, cents=3627):
                  *changes, seq=seq, lot=lot)
 
 
+def w1(*changes, seq=2, lot=1):
+    return entry(
+        "W", (15, "19"), (177, "01"), (179, "0418  "), (185, "01"),
+        (187, "12345678000195"), (201, "1234567890123456"), (217, "123456789"),
+        (226, "01"), (231, "00"), *changes, seq=seq, lot=lot,
+    )
+
+
 def batch(*details, lot=1, version="012", service="22", form="11", total=3627, header=(), trailer=()):
     return [record((1, f"756{lot:04d}1C{service}{form}{version}"), (18, ORIGIN), (223, "01"), *header), *details,
             record((1, f"756{lot:04d}5"), (18, f"{len(details) + 2:06d}{total:018d}"), *trailer)]
@@ -78,6 +86,47 @@ def test_sicoob_o_preserves_multiple_w_complements_and_its_z():
     assert payment.tax_complements[0].raw_fields == w1[14:].decode()
     assert payment.tax_complements[1].occurrences == ("AJ",)
     assert payment.authentication.sequence == 4 and not payment.is_settled
+
+
+def test_sicoob_o_exposes_fgts_w1_alongside_raw_return_evidence():
+    """Catches dropping structured FGTS data or the legacy raw audit data."""
+    detail = w1()
+    payment, = pagfor.parse_sicoob_concession_return(
+        contents(batch(o(), detail, z(seq=3))), production=True,
+    ).batches[0].payments
+
+    fgts, = payment.fgts_w1_complements
+    assert (fgts.sequence, fgts.tax_identifier, fgts.revenue_code) == (2, "01", "0418")
+    assert (fgts.contributor_type, fgts.contributor_id) == ("01", "12345678000195")
+    assert (fgts.fgts_identifier, fgts.seal_number, fgts.seal_digit, fgts.occurrences) == (
+        "1234567890123456", "123456789", "01", ("00",),
+    )
+    assert [(item.sequence, item.raw_fields) for item in payment.tax_complements] == [
+        (2, detail[14:].decode()),
+    ]
+    assert not payment.is_settled
+
+
+def test_sicoob_o_keeps_only_confirmed_fgts_w1s_structured_and_in_physical_order():
+    """Catches false FGTS decoding or reordering while retaining reconcilable W data."""
+    first = w1(
+        (179, " " * 6), (185, "XX"), (187, " " * 14), (217, " " * 9), (226, "  "),
+        seq=2,
+    )
+    unknown = entry("W", (15, "11"), (17, "DESCONHECIDO"), seq=3)
+    second = w1(seq=4)
+    payment, = pagfor.parse_sicoob_concession_return(
+        contents(batch(o(), first, unknown, second, z(seq=5))), production=True,
+    ).batches[0].payments
+
+    assert [(item.sequence, item.revenue_code, item.contributor_type, item.contributor_id) for item in payment.fgts_w1_complements] == [
+        (2, "", "XX", ""), (4, "0418", "01", "12345678000195"),
+    ]
+    assert [item.sequence for item in payment.tax_complements] == [2, 3, 4]
+    assert [item.raw_fields for item in payment.tax_complements] == [
+        first[14:].decode(), unknown[14:].decode(), second[14:].decode(),
+    ]
+    assert payment.authentication.sequence == 5 and not payment.is_settled
 
 
 @pytest.mark.parametrize("position,field", [(92, "due_date"), (100, "payment_date")])
