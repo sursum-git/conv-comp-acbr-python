@@ -74,12 +74,12 @@
 - Consumes: `CaixaConcessionReturnPayment.fgts_w1_complements` da Tarefa 1.
 - Produces: documentação pública e registro de execução da entrega.
 
-- [ ] **Step 1: documentar dados estruturados e limite de baixa**
+- [x] **Step 1: documentar dados estruturados e limite de baixa**
 
   Atualizar a seção Caixa no README e na cobertura com os campos W1,
   preservação do bruto e exigência de conferência/homologação.
 
-- [ ] **Step 2: executar regressão e suíte completa**
+- [x] **Step 2: executar regressão e suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
