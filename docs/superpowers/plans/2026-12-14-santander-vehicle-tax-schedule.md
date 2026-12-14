@@ -94,7 +94,7 @@ Marcar tarefas concluídas, registrar RED/GREEN e commit:
 
 - [x] Solicitar revisão independente da branch.
 - [x] Corrigir achados Critical ou Important com RED, GREEN e suíte completa (nenhum achado).
-- [ ] Integrar em `master`, validar e publicar no repositório principal.
+- [x] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
 
@@ -105,3 +105,6 @@ Marcar tarefas concluídas, registrar RED/GREEN e commit:
 - Regressão Santander: `222 passed` em `tests/test_pagfor_santander.py`.
 - Suíte completa: `3872 passed` com `pytest -q -p no:cacheprovider`.
 - Revisão independente: nenhum achado Critical, Important ou Minor.
+- Integração: fast-forward em `master` de `a7a5745` para `5cd0c99`.
+- Validação em `master`: `3872 passed` com `pytest -q -p no:cacheprovider`.
+- Publicação: `a7a5745` → `5cd0c99` em `origin/master`.
