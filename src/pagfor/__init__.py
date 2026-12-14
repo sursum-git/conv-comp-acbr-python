@@ -13,6 +13,10 @@ from .banrisul_tax_return import (
     BanrisulTaxReturn, BanrisulTaxReturnBatch, BanrisulTaxReturnComplement, BanrisulTaxReturnGuide,
     BanrisulTaxReturnPayment, parse_banrisul_tax_return,
 )
+from .banrisul_concession_return import (
+    BanrisulConcessionReturn, BanrisulConcessionReturnBatch, BanrisulConcessionReturnComplement,
+    BanrisulConcessionReturnPayment, parse_banrisul_concession_return,
+)
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
 from .bb_boleto_tax_return import (
     BBBoletoReturnJ52, BBBoletoReturnPayment, BBPaymentReturn, BBPaymentReturnBatch, BBReturnParty,
@@ -185,6 +189,11 @@ __all__ = [
     "BanrisulTaxReturnGuide",
     "BanrisulTaxReturnPayment",
     "parse_banrisul_tax_return",
+    "BanrisulConcessionReturn",
+    "BanrisulConcessionReturnBatch",
+    "BanrisulConcessionReturnComplement",
+    "BanrisulConcessionReturnPayment",
+    "parse_banrisul_concession_return",
     "Beneficiary",
     "BoletoPayment",
     "BradescoPagForGenerator",

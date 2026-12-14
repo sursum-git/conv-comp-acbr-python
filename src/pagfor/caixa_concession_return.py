@@ -4,8 +4,9 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
-from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
+from ._cnab240_return import _occurrences, _physical_groups, _read_amount
 from ._collection_barcode import _ordinary_collection_profile, _payment_value_matches
+from ._concession_return import read_concession_return_fields
 from .caixa_account_return import (
     CaixaReturnAuthentication, _file_matches_payment_profile, _positive, _read_authentication, _read_caixa_return,
     _valid_authentication, _valid_batch_controls, _without_duplicate_receipts,
@@ -57,19 +58,20 @@ def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> Cai
     w_complements = tuple(complement for complement in complements if complement[13] == "W")
     z = next((complement for complement in complements if complement[13] == "Z"), None)
     auth = _read_authentication(z) if z is not None else None
-    barcode, name = row[17:61], row[61:91].rstrip(" ")
-    due, payment_date = _read_date(row[91:99]), _read_date(row[99:107])
-    amount = _read_amount(row[107:122])
-    reference, ours = row[122:142].rstrip(" "), row[142:162].rstrip(" ")
-    codes = _occurrences(row)
-    settled = (candidate and row[14:17] == "000" and codes == ("00",)
-               and _positive(reference) and not ours and row[162:230] == " " * 68 and bool(name.strip())
-               and due is not None and payment_date is not None and generated_on is not None and payment_date <= generated_on
-               and amount is not None and amount > 0 and _ordinary_collection_profile(barcode)
-               and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0)
+    fields = read_concession_return_fields(row)
+    settled = (candidate and fields.movement == "000" and fields.occurrences == ("00",)
+               and _positive(fields.payer_reference) and not fields.our_number and fields.raw_reserved == " " * 68
+               and bool(fields.concessionaire_name.strip()) and fields.due_date is not None
+               and fields.payment_date is not None and generated_on is not None and fields.payment_date <= generated_on
+               and fields.payment_amount is not None and fields.payment_amount > 0
+               and _ordinary_collection_profile(fields.barcode)
+               and _payment_value_matches(fields.barcode, fields.payment_amount, exceptional_mod11_digit=0)
                 and auth is not None and _valid_authentication(auth) and not w_complements)
-    return CaixaConcessionReturnPayment(int(row[8:13]), row[14:17], barcode, name, due, payment_date, amount,
-                                         reference, ours, row[162:230], codes, auth, settled, w_complements)
+    return CaixaConcessionReturnPayment(
+        fields.sequence, fields.movement, fields.barcode, fields.concessionaire_name, fields.due_date,
+        fields.payment_date, fields.payment_amount, fields.payer_reference, fields.our_number, fields.raw_reserved,
+        fields.occurrences, auth, settled, w_complements,
+    )
 
 
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None,

@@ -6,8 +6,9 @@ from decimal import Decimal
 from operator import attrgetter
 
 from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount
 from ._collection_barcode import _payment_value_matches
+from ._concession_return import read_concession_return_fields
 from ._santander_financial_return import batch_controls, check_total, read_financial_return, valid_receipt
 from .santander_account_return import SantanderReturnAuthentication
 
@@ -50,20 +51,23 @@ def _payment(group: list[str], confirmed: bool, generated: date | None) -> Santa
     z = next((detail for detail in complements if detail[13] == "Z"), None)
     auth = read_authentication(z, SantanderReturnAuthentication) if z else None
     supplements = tuple(detail for detail in complements if detail[13] == "W")
-    barcode, name = row[17:61], row[61:91].rstrip(" ")
-    due, paid = _read_date(row[91:99]), _read_date(row[99:107])
-    amount = _read_amount(row[107:122])
-    reference, ours = row[122:142].rstrip(" "), row[142:162].rstrip(" ")
-    codes = _occurrences(row)
-    settled = (confirmed and not supplements and row[14:17] == "000" and codes == ("00",)
-               and aligned_identifier(reference) and aligned_identifier(ours) and aligned_identifier(name)
-               and row[162:230] == " " * 68 and due is not None and due >= _REAL_INTRODUCTION_DATE
-               and generated is not None and paid is not None
-               and _REAL_INTRODUCTION_DATE <= paid <= generated and amount is not None and amount > 0
-               and barcode[1] in "234" and _positive_digits(barcode[15:19]) and _positive_digits(barcode[19:])
-               and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0) and valid_receipt(auth, z))
-    return SantanderConcessionReturnPayment(int(row[8:13]), row[14:17], barcode, name, due, paid, amount,
-                                           reference, ours, row[162:230], codes, supplements, auth, settled)
+    fields = read_concession_return_fields(row)
+    settled = (confirmed and not supplements and fields.movement == "000" and fields.occurrences == ("00",)
+               and aligned_identifier(fields.payer_reference) and aligned_identifier(fields.our_number)
+               and aligned_identifier(fields.concessionaire_name) and fields.raw_reserved == " " * 68
+               and fields.due_date is not None and fields.due_date >= _REAL_INTRODUCTION_DATE
+               and generated is not None and fields.payment_date is not None
+               and _REAL_INTRODUCTION_DATE <= fields.payment_date <= generated
+               and fields.payment_amount is not None and fields.payment_amount > 0
+               and fields.barcode[1] in "234" and _positive_digits(fields.barcode[15:19])
+               and _positive_digits(fields.barcode[19:])
+               and _payment_value_matches(fields.barcode, fields.payment_amount, exceptional_mod11_digit=0)
+               and valid_receipt(auth, z))
+    return SantanderConcessionReturnPayment(
+        fields.sequence, fields.movement, fields.barcode, fields.concessionaire_name, fields.due_date,
+        fields.payment_date, fields.payment_amount, fields.payer_reference, fields.our_number, fields.raw_reserved,
+        fields.occurrences, supplements, auth, settled,
+    )
 
 
 def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None):

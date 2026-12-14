@@ -7,8 +7,9 @@ from functools import partial
 from operator import attrgetter
 
 from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, unique_account_identities
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _read_amount, _read_date
+from ._cnab240_return import _check_duplicate_keys
 from ._collection_barcode import _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
+from ._concession_return import read_concession_return_fields
 from ._bradesco_collection_return import MultipagCollectionAuthentication, ordinary_receipt, read_collection_batch, read_complements
 from .bradesco_account_return import BradescoReturnDebitList, _read_multipag_return
 
@@ -53,21 +54,21 @@ class BradescoConcessionReturn(AccountReturn):
 def _payment(group: list[str], confirmed: bool, generated: date | None, form: str) -> BradescoConcessionReturnPayment:
     row, *complements = group
     tax, b, debit, auth = read_complements(complements, BradescoConcessionReturnAuthentication)
-    barcode, name = row[17:61], row[61:91].rstrip(" ")
-    due, day = _read_date(row[91:99]), _read_date(row[99:107])
-    amount = _read_amount(row[107:122])
-    payer, ours = row[122:142].rstrip(" "), row[142:162].rstrip(" ")
-    codes = _occurrences(row)
-    settled = (confirmed and row[14:17] == "000" and codes == ("00",) and row[162:230] == " " * 68
-               and aligned_identifier(name) and aligned_identifier(payer) and aligned_identifier(ours)
-               and due is not None and due.year >= 1000 and day is not None and day.year >= 1000
-               and generated is not None and day <= generated and amount is not None and amount > 0
-               and _ordinary_collection_profile(barcode) and _has_collection_identity(barcode)
-               and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0)
+    fields = read_concession_return_fields(row)
+    settled = (confirmed and fields.movement == "000" and fields.occurrences == ("00",)
+               and fields.raw_reserved == " " * 68 and aligned_identifier(fields.concessionaire_name)
+               and aligned_identifier(fields.payer_reference) and aligned_identifier(fields.our_number)
+               and fields.due_date is not None and fields.due_date.year >= 1000
+               and fields.payment_date is not None and fields.payment_date.year >= 1000
+               and generated is not None and fields.payment_date <= generated
+               and fields.payment_amount is not None and fields.payment_amount > 0
+               and _ordinary_collection_profile(fields.barcode) and _has_collection_identity(fields.barcode)
+               and _payment_value_matches(fields.barcode, fields.payment_amount, exceptional_mod11_digit=0)
                and ordinary_receipt(tax, b, debit, auth))
     return BradescoConcessionReturnPayment(
-        int(row[8:13]), row[14:17], barcode, name, due, day, amount, payer, ours, row[162:230], codes,
-        tax, b, debit, auth, settled,
+        fields.sequence, fields.movement, fields.barcode, fields.concessionaire_name, fields.due_date,
+        fields.payment_date, fields.payment_amount, fields.payer_reference, fields.our_number, fields.raw_reserved,
+        fields.occurrences, tax, b, debit, auth, settled,
     )
 
 

@@ -11,8 +11,9 @@ from ._account_return import (
     read_authentication,
     unique_account_identities,
 )
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount, _read_date
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount
 from ._collection_barcode import FIRST_BRL_DAY, _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
+from ._concession_return import read_concession_return_fields
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
 
 
@@ -57,22 +58,24 @@ def _payment(group: list[str], production: bool, generated_on: date | None) -> S
     auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
     tax = tuple(SicoobConcessionReturnComplement(int(detail[8:13]), detail[14:], _occurrences(detail))
                 for detail in complements if detail[13] == "W")
-    barcode, name = row[17:61], row[61:91].rstrip(" ")
-    due, day = _read_date(row[91:99]), _read_date(row[99:107])
-    amount = _read_amount(row[107:122])
-    payer, ours = row[122:142].rstrip(" "), row[142:162].rstrip(" ")
-    codes = _occurrences(row)
-    settled = (production and row[14:17] == "000" and codes == ("00",) and not tax
-               and aligned_identifier(payer) and aligned_identifier(ours) and row[162:230] == " " * 68
-               and bool(name) and not name.startswith(" ") and name.isprintable()
-               and due is not None and due >= FIRST_BRL_DAY and day is not None and generated_on is not None
-               and FIRST_BRL_DAY <= day <= generated_on
-               and amount is not None and amount > 0 and _ordinary_collection_profile(barcode)
-               and _has_collection_identity(barcode) and _payment_value_matches(barcode, amount, exceptional_mod11_digit=0)
+    fields = read_concession_return_fields(row)
+    settled = (production and fields.movement == "000" and fields.occurrences == ("00",) and not tax
+               and aligned_identifier(fields.payer_reference) and aligned_identifier(fields.our_number)
+               and fields.raw_reserved == " " * 68 and bool(fields.concessionaire_name)
+               and not fields.concessionaire_name.startswith(" ") and fields.concessionaire_name.isprintable()
+               and fields.due_date is not None and fields.due_date >= FIRST_BRL_DAY
+               and fields.payment_date is not None and generated_on is not None
+               and FIRST_BRL_DAY <= fields.payment_date <= generated_on
+               and fields.payment_amount is not None and fields.payment_amount > 0
+               and _ordinary_collection_profile(fields.barcode) and _has_collection_identity(fields.barcode)
+               and _payment_value_matches(fields.barcode, fields.payment_amount, exceptional_mod11_digit=0)
                and z is not None and auth is not None and aligned_identifier(auth.code) and aligned_identifier(auth.protocol)
                and auth.occurrences in ((), ("00",)) and z[103:230] == " " * 127)
-    return SicoobConcessionReturnPayment(int(row[8:13]), row[14:17], barcode, name, due, day, amount,
-                                         payer, ours, row[162:230], codes, tax, auth, settled)
+    return SicoobConcessionReturnPayment(
+        fields.sequence, fields.movement, fields.barcode, fields.concessionaire_name, fields.due_date,
+        fields.payment_date, fields.payment_amount, fields.payer_reference, fields.our_number, fields.raw_reserved,
+        fields.occurrences, tax, auth, settled,
+    )
 
 
 def _batch(number: int, rows: list[str], production: bool, *, origin: str,
