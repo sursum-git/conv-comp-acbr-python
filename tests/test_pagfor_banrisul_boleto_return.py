@@ -4,6 +4,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
+from pagfor.banrisul_boleto_return import _payment
 from pagfor_bb_return_fixtures import record
 from test_pagfor_banrisul_account_return import batch, content, z
 from test_pagfor_caixa_boleto_return import barcode
@@ -87,6 +88,16 @@ def test_qr_boleto_return_rejects_j53():
 
     with pytest.raises(ValueError, match="não aceita J53"):
         read(j(), supplement(), j53, z(4), form="47")
+
+
+def test_qr_boleto_return_rejects_duplicate_z():
+    with pytest.raises(ValueError):
+        _payment([line.decode("latin-1") for line in (j(), supplement(), z(3), z(4))], "47", False, None)
+
+
+def test_qr_boleto_return_rejects_z_before_j52():
+    with pytest.raises(ValueError):
+        _payment([line.decode("latin-1") for line in (j(), z(2), supplement(seq=3))], "47", False, None)
 
 
 def test_hybrid_pix_and_unknown_j53_preserved_for_review():

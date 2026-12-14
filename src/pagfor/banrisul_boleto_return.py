@@ -71,11 +71,12 @@ class BanrisulBoletoReturn:
 def _payment(group: list[str], form: str, confirmed: bool, generated: date | None):
     row, *extra = group
     j52 = [line for line in extra if _boleto_segment(line) == "J52"]
-    if form == "47" and len(j52) != 1:
-        raise ValueError("Esperado exatamente um J52 Pix na forma 47 do boleto BanriPag.")
-    if form == "47" and any(_boleto_segment(line) not in ("J52", "Z") for line in extra):
-        raise ValueError("A forma 47 do boleto BanriPag não aceita J53 ou complemento adicional.")
-    if form != "47" and not 1 <= len(j52) <= 2:
+    if form == "47":
+        if len(j52) != 1:
+            raise ValueError("Esperado exatamente um J52 Pix na forma 47 do boleto BanriPag.")
+        if tuple(_boleto_segment(line) for line in extra) not in (("J52",), ("J52", "Z")):
+            raise ValueError("A forma 47 do boleto BanriPag não aceita J53, Z duplicado ou complemento fora de ordem.")
+    elif not 1 <= len(j52) <= 2:
         raise ValueError("Esperado J52 obrigatório do boleto BanriPag, com até um segundo J52 de QR Code.")
     j53 = next((line for line in extra if _boleto_segment(line) == "J53"), None)
     z = next((line for line in extra if line[13] == "Z"), None)
