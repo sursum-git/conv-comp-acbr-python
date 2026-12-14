@@ -135,6 +135,20 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str,
     return detail, cents, form
 
 
+def _darf_simples_segment(payment: DarfSimplesPayment, sequence: int) -> tuple[str, int, str]:
+    if payment.our_number != "":
+        raise _InvalidField("our_number", "Deixe o Nosso Número em branco na inclusão de tributos Bradesco.")
+    if payment.due_date is not None:
+        raise _InvalidField("due_date", "Não informe vencimento na inclusão de DARF Simples Bradesco.")
+    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    cpf = len(payment.taxpayer_tax_id) == 11
+    if not valid_numeric_registration(document, cpf=cpf):
+        raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
+    reference = _identifier(payment.payer_reference, 20, "payer_reference")
+    detail, cents = _federal_tax_segment(payment, sequence, "237", "6106  ", reference, " " * 20, " " * 10)
+    return detail, cents, "18"
+
+
 def _gare_sp_segment(payment: GareSpPayment, sequence: int, tax_code: str) -> tuple[str, int]:
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe o Nosso Número em branco na inclusão de GARE-SP Bradesco.")
@@ -247,8 +261,9 @@ def _build(remittance: PaymentRemittance) -> bytes:
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
     gare_sp_batch = isinstance(first, GareSpPayment)
+    darf_simples_batch = isinstance(first, DarfSimplesPayment)
     tax_batch = isinstance(first, (GpsPayment, DarfPayment))
-    limit = 49999 if fgts_batch else 99999 if concession_batch or gare_sp_batch or tax_batch or maintenance else 49999
+    limit = 49999 if fgts_batch else 99999 if concession_batch or gare_sp_batch or darf_simples_batch or tax_batch or maintenance else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
@@ -330,7 +345,10 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 records, method = (detail,), tax_code
             elif isinstance(payment, DarfSimplesPayment):
                 reference = payment.payer_reference
-                raise _InvalidField("payments", "DARF Simples (N3) aguarda confirmação do leiaute de remessa Bradesco.")
+                if not darf_simples_batch:
+                    raise _InvalidField("payments", mixed_batch)
+                detail, cents, method = _darf_simples_segment(payment, sequence)
+                records = (detail,)
             elif isinstance(payment, (GpsPayment, DarfPayment)):
                 reference = payment.payer_reference
                 if not tax_batch or isinstance(payment, GpsPayment) != isinstance(first, GpsPayment):
@@ -349,7 +367,7 @@ def _build(remittance: PaymentRemittance) -> bytes:
         total += cents
     pix = batch_method in ("45", "47")
     account_batch = isinstance(first, (AccountPayment, PixTransferPayment))
-    collection_batch = concession_batch or fgts_batch or gare_sp_batch or tax_batch
+    collection_batch = concession_batch or fgts_batch or gare_sp_batch or darf_simples_batch or tax_batch
     if collection_batch:
         service, layout = "22", "012"
     else:

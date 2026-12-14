@@ -13,6 +13,7 @@ from pagfor import (
     BradescoPagForGenerator,
     Company,
     ConcessionPayment,
+    DarfSimplesPayment,
     FGTSPayment,
     GareSpPayment,
     IdentifiedParty,
@@ -28,6 +29,7 @@ def main() -> None:
     modalidade.add_argument("--concessionaria", action="store_true", help="gera uma conta de concessionária")
     modalidade.add_argument("--fgts", action="store_true", help="gera uma guia FGTS com O e W1")
     modalidade.add_argument("--gare-sp", action="store_true", help="gera uma GARE-SP ICMS no segmento N4")
+    modalidade.add_argument("--darf-simples", action="store_true", help="gera uma DARF Simples no segmento N3")
     parser.add_argument(
         "saida",
         nargs="?",
@@ -90,6 +92,13 @@ def main() -> None:
             reference="112026", installment_number="1", revenue_amount=Decimal("123.45"),
             penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 18),
             payer_reference="GARE-001", our_number="",
+        )
+    elif args.darf_simples:
+        payment = DarfSimplesPayment(
+            taxpayer_tax_id=company.tax_id, taxpayer_name=company.name, period=date(2026, 11, 30),
+            gross_revenue=Decimal("1234.56"), percentage=Decimal("6.00"), principal_amount=Decimal("74.07"),
+            penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 18),
+            payer_reference="SIMPLES-001", our_number="",
         )
     else:
         payment = AccountPayment(

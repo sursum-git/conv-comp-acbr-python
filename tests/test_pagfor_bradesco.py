@@ -720,13 +720,155 @@ def test_federal_tax_rejects_mixed_batches_in_both_orders(remittance, gps, darf,
             assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
 
 
-def test_darf_simples_is_explicitly_unsupported_in_bradesco_remittance(remittance, darf, darf_simples):
-    for payments in ((darf_simples,), (darf, darf_simples)):
-        result = generate(replace(remittance, payments=payments))
-        assert result.content is None
-        error, = result.errors
-        assert (error.field, error.reference) == ("payments", "SIMPLES-01")
-        assert "DARF Simples" in error.message and "N3" in error.message
+def test_darf_simples_n3_writes_bradesco_profile_and_every_contract_offset(remittance, darf_simples):
+    cnpj = replace(
+        darf_simples,
+        taxpayer_tax_id="12345678000195",
+        taxpayer_name="Comércio Ceará",
+        period=date(2026, 11, 30),
+        gross_revenue=Decimal("1234.56"),
+        percentage=Decimal("12.34"),
+        principal_amount=Decimal("99.01"),
+        penalty_amount=Decimal("2.03"),
+        interest_amount=Decimal("0.04"),
+    )
+    cpf = replace(
+        darf_simples,
+        period=date(2027, 1, 2),
+        gross_revenue=Decimal("0.00"),
+        percentage=Decimal("0.00"),
+        principal_amount=Decimal("0.01"),
+        penalty_amount=Decimal("0.00"),
+        interest_amount=Decimal("0.00"),
+        payer_reference="SIMPLES-02",
+    )
+
+    result = generate(replace(remittance, payments=(cnpj, cpf)))
+
+    assert result.errors == ()
+    header, batch, first, second, subtotal, trailer, terminator = result.content.decode("ascii").split("\r\n")
+    assert terminator == "" and all(len(record) == 240 for record in (header, batch, first, second, subtotal, trailer))
+    assert header[:8] == "23700000" and header[163:174] == "08901600   "
+    assert batch[:17] == "23700011C2218012 "
+    assert batch[17:102] == header[17:102] and batch[222:] == "01" + " " * 16
+    assert first[:17] == "2370001300001N000"
+    assert first[17:37] == "SIMPLES-01".ljust(20) and first[37:57] == " " * 20
+    assert first[57:87] == "COMERCIO CEARA".ljust(30)
+    assert first[87:110] == "18122026" + "000000000010108"
+    assert first[110:116] == "6106  "
+    assert first[116:134] == "011234567800019518"
+    assert first[134:142] == "30112026"
+    assert first[142:157] == "000000000123456"
+    assert first[157:164] == "0001234"
+    assert first[164:209] == "000000000009901000000000000203000000000000004"
+    assert first[209:240] == " " * 31
+    assert second[:17] == "2370001300002N000"
+    assert second[17:37] == "SIMPLES-02".ljust(20)
+    assert second[95:110] == "000000000000001"
+    assert second[110:134] == "6106  020005299822472518"
+    assert second[134:142] == "02012027"
+    assert second[142:164] == "0" * 22
+    assert second[164:179] == "000000000000001"
+    assert second[179:209] == "0" * 30 and second[209:240] == " " * 31
+    assert subtotal[:41] == "23700015" + " " * 9 + "000004000000000000010109"
+    assert trailer[:35] == "23799999" + " " * 9 + "000001000006000000"
+
+
+def test_darf_simples_n3_accepts_15_7_15_digit_limits(remittance, darf_simples):
+    payment = replace(
+        darf_simples,
+        gross_revenue=Decimal("9999999999999.99"),
+        percentage=Decimal("99999.99"),
+        principal_amount=Decimal("9999999999999.99"),
+        penalty_amount=Decimal("0.00"),
+        interest_amount=Decimal("0.00"),
+    )
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    detail = result.content.decode("ascii").splitlines()[2]
+    assert detail[95:110] == "9" * 15
+    assert detail[142:157] == "9" * 15
+    assert detail[157:164] == "9" * 7
+    assert detail[164:179] == "9" * 15
+    assert detail[179:209] == "0" * 30
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"taxpayer_tax_id": "123"}, "taxpayer_tax_id"),
+    ({"taxpayer_tax_id": "52998224726"}, "taxpayer_tax_id"),
+    ({"taxpayer_tax_id": "12345678000194"}, "taxpayer_tax_id"),
+    ({"taxpayer_name": ""}, "taxpayer_name"), ({"taxpayer_name": "X" * 31}, "taxpayer_name"),
+    ({"payer_reference": ""}, "payer_reference"), ({"payer_reference": "X" * 21}, "payer_reference"),
+    ({"period": None}, "period"), ({"payment_date": None}, "payment_date"),
+    ({"gross_revenue": Decimal("-0.01")}, "gross_revenue"),
+    ({"gross_revenue": Decimal("1.001")}, "gross_revenue"),
+    ({"gross_revenue": Decimal("10000000000000")}, "gross_revenue"),
+    ({"percentage": Decimal("-0.01")}, "percentage"),
+    ({"percentage": Decimal("1.001")}, "percentage"),
+    ({"percentage": Decimal("100000")}, "percentage"),
+    ({"principal_amount": Decimal("0")}, "principal_amount"),
+    ({"principal_amount": Decimal("1.001")}, "principal_amount"),
+    ({"penalty_amount": Decimal("-0.01")}, "penalty_amount"),
+    ({"penalty_amount": Decimal("0.001")}, "penalty_amount"),
+    ({"interest_amount": Decimal("-0.01")}, "interest_amount"),
+    ({"interest_amount": Decimal("0.001")}, "interest_amount"),
+    ({"our_number": "BANCO-001"}, "our_number"),
+    ({"due_date": date(2026, 12, 20)}, "due_date"),
+])
+def test_invalid_darf_simples_n3_aborts_the_whole_batch(remittance, darf_simples, changes, field):
+    invalid = replace(darf_simples, **{"payer_reference": "SIMPLES-INVALIDA", **changes})
+
+    result = generate(replace(remittance, payments=(darf_simples, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
+
+
+def test_darf_simples_n3_rejects_total_that_does_not_fit_the_detail(remittance, darf_simples):
+    invalid = replace(
+        darf_simples,
+        payer_reference="SIMPLES-TOTAL",
+        principal_amount=Decimal("9999999999999.99"),
+        penalty_amount=Decimal("0.01"),
+    )
+
+    result = generate(replace(remittance, payments=(darf_simples, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("total", invalid.payer_reference)]
+
+
+@pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "concession", "fgts", "gps", "darf", "gare_sp"])
+@pytest.mark.parametrize("simples_first", [False, True])
+def test_darf_simples_n3_requires_an_exclusive_batch_in_both_orders(
+    remittance, darf_simples, boleto, pix, concession, fgts, gps, darf, gare_sp, other_kind, simples_first,
+):
+    account, = remittance.payments
+    other = {
+        "account": account, "boleto": boleto, "pix": pix, "concession": concession,
+        "fgts": fgts, "gps": gps, "darf": darf, "gare_sp": gare_sp,
+    }[other_kind]
+    payments = (darf_simples, other) if simples_first else (other, darf_simples)
+    rejected = other if simples_first else darf_simples
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    reference = rejected.reference if isinstance(rejected, (AccountPayment, PixTransferPayment)) else rejected.payer_reference
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+def test_darf_simples_n3_allows_99999_guides_but_rejects_100000(remittance, darf_simples):
+    payments = (replace(darf_simples, taxpayer_tax_id=""),) + (darf_simples,) * 99998
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("taxpayer_tax_id", darf_simples.payer_reference)]
+    result = generate(replace(remittance, payments=payments + (darf_simples,)))
+    assert result.content is None and result.errors[0].field == "payments"
 
 
 def test_federal_tax_batch_limit_uses_one_physical_detail_per_guide(remittance, gps):
@@ -1019,13 +1161,9 @@ def test_gare_sp_requires_an_exclusive_batch_in_both_orders(
 
     assert result.content is None
     error, = result.errors
-    if other_kind == "darf_simples":
-        assert (error.field, error.reference) == ("payments", darf_simples.payer_reference)
-        assert error.message == "DARF Simples (N3) aguarda confirmação do leiaute de remessa Bradesco."
-    else:
-        rejected = other if gare_first else gare_sp
-        reference = rejected.reference if isinstance(rejected, (AccountPayment, PixTransferPayment)) else rejected.payer_reference
-        assert (error.field, error.reference) == ("payments", reference)
+    rejected = other if gare_first else gare_sp
+    reference = rejected.reference if isinstance(rejected, (AccountPayment, PixTransferPayment)) else rejected.payer_reference
+    assert (error.field, error.reference) == ("payments", reference)
 
 
 @pytest.mark.parametrize("other_tax_type", ["DR", "ITCMD"])
