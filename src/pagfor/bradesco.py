@@ -282,23 +282,17 @@ def _build(remittance: PaymentRemittance) -> bytes:
             if instruction and isinstance(payment, FGTSPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
-            if instruction and isinstance(payment, GareSpPayment):
-                reference = payment.payer_reference
-                raise _InvalidField("original_payment", "A manutenção de GARE-SP aguarda cobertura da remessa Bradesco.")
-            if instruction and isinstance(payment, DarfSimplesPayment):
-                reference = payment.payer_reference
-                raise _InvalidField("original_payment", "O cancelamento de DARF Simples (N3) aguarda cobertura da remessa Bradesco.")
-            if instruction and isinstance(payment, (GpsPayment, DarfPayment)):
+            if instruction and isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment)):
                 reference = payment.payer_reference
                 if entry.action != "cancel":
-                    raise _InvalidField("action", "GPS e DARF Bradesco aceitam somente cancelamento.")
+                    raise _InvalidField("action", "Os tributos Bradesco aceitam somente cancelamento.")
             if instruction and isinstance(payment, ConcessionPayment):
                 reference = payment.payer_reference
                 if entry.action != "cancel":
                     raise _InvalidField("action", "A arrecadação Bradesco aceita somente cancelamento.")
-            if instruction and not (isinstance(payment, (AccountPayment, ConcessionPayment, GpsPayment, DarfPayment)) or (
-                isinstance(payment, BoletoPayment) and payment.pix_key is None and payment.pix_txid is None
-            )):
+            if instruction and not (isinstance(
+                payment, (AccountPayment, ConcessionPayment, GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment),
+            ) or (isinstance(payment, BoletoPayment) and payment.pix_key is None and payment.pix_txid is None)):
                 raise _InvalidField("original_payment", "Informe um pagamento em conta, boleto convencional ou arrecadação O.")
             # A manutenção transmite só o registro principal. Seu sequencial é atribuído após a seleção.
             sequence = 1 if instruction else len(details) + 1

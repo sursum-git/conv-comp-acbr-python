@@ -94,11 +94,18 @@ def test_schedule_rejects_ambiguous_or_unsupported_operations(remittance, boleto
         assert result.content is None and result.errors[0].field == field
 
 
-@pytest.mark.parametrize("fixture,form", [("gps", "17"), ("darf", "16")])
-def test_schedule_cancellation_preserves_tax_guide_and_uses_returned_our_number(remittance, request, fixture, form):
+@pytest.mark.parametrize("fixture,tax_type,form", [
+    ("gps", None, "17"), ("darf", None, "16"), ("darf_simples", None, "18"),
+    ("gare_sp", "ICMS", "22"), ("gare_sp", "DR", "23"), ("gare_sp", "ITCMD", "24"),
+])
+def test_schedule_cancellation_preserves_n1_to_n4_tax_guide_and_uses_returned_our_number(
+    remittance, request, fixture, tax_type, form,
+):
     from pagfor import BradescoScheduleInstruction
 
     original = request.getfixturevalue(fixture)
+    if tax_type is not None:
+        original = replace(original, tax_type=tax_type)
     inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()
     instruction = BradescoScheduleInstruction(original, "RET-N-001", "cancel")
     result = generate(replace(remittance, payments=(instruction,)))
@@ -116,30 +123,33 @@ def test_schedule_cancellation_preserves_tax_guide_and_uses_returned_our_number(
     assert subtotal == inclusion[-2] and trailer == inclusion[-1]
 
 
-def test_schedule_rejects_tax_reschedule_n3_and_keeps_batch_atomic(remittance, gps):
+@pytest.mark.parametrize("fixture", ["gps", "darf_simples", "gare_sp"])
+def test_schedule_rejects_tax_reschedule_and_keeps_batch_atomic(remittance, request, fixture):
     from pagfor import BradescoScheduleInstruction
 
-    reschedule = BradescoScheduleInstruction(gps, "RET-N-001", "reschedule", date(2027, 1, 4))
+    original = request.getfixturevalue(fixture)
+    reschedule = BradescoScheduleInstruction(original, "RET-N-001", "reschedule", date(2027, 1, 4))
     result = generate(replace(remittance, payments=(reschedule,)))
     assert result.content is None
-    assert (result.errors[0].field, result.errors[0].reference) == ("action", "GPS-01")
+    assert (result.errors[0].field, result.errors[0].reference) == ("action", original.payer_reference)
 
-    simples = DarfSimplesPayment(
-        "52998224725", "João Receita", date(2026, 11, 30), Decimal("100"), Decimal("1"),
-        Decimal("1"), Decimal("0"), Decimal("0"), date(2026, 12, 18), "SIMPLES-01", "",
-    )
-    result = generate(replace(remittance, payments=(BradescoScheduleInstruction(simples, "RET-N-002", "cancel"),)))
+
+@pytest.mark.parametrize("fixture", ["darf_simples", "gare_sp"])
+def test_schedule_rejects_empty_or_duplicate_returned_number_for_n3_n4_atomically(remittance, request, fixture):
+    from pagfor import BradescoScheduleInstruction
+
+    original = request.getfixturevalue(fixture)
+    result = generate(replace(remittance, payments=(BradescoScheduleInstruction(original, "", "cancel"),)))
     assert result.content is None
-    assert (result.errors[0].field, result.errors[0].reference) == ("original_payment", "SIMPLES-01")
-    assert "N3" in result.errors[0].message
+    assert (result.errors[0].field, result.errors[0].reference) == ("our_number", original.payer_reference)
 
-    second = replace(gps, payer_reference="GPS-02")
+    second = replace(original, payer_reference=original.payer_reference + "-02")
     result = generate(replace(remittance, payments=(
-        BradescoScheduleInstruction(gps, "RET-N-003", "cancel"),
-        BradescoScheduleInstruction(second, "", "cancel"),
+        BradescoScheduleInstruction(original, "RET-N-003", "cancel"),
+        BradescoScheduleInstruction(second, "RET-N-003", "cancel"),
     )))
     assert result.content is None
-    assert (result.errors[0].field, result.errors[0].reference) == ("our_number", "GPS-02")
+    assert (result.errors[0].field, result.errors[0].reference) == ("our_number", second.payer_reference)
 
 
 def test_schedule_cancellation_preserves_concession_and_uses_returned_our_number(remittance, concession):
@@ -1138,12 +1148,13 @@ def test_gare_sp_rejects_total_that_does_not_fit_n4(remittance, gare_sp):
     assert [(error.field, error.reference) for error in result.errors] == [("total", "GARE-TOTAL")]
 
 
-def test_gare_sp_rejects_bradesco_maintenance(remittance, gare_sp):
-    instruction = BradescoScheduleInstruction(gare_sp, "RET-N4-01", "cancel")
-    result = generate(replace(remittance, payments=(instruction,)))
+def test_gare_sp_schedule_requires_an_exclusive_form(remittance, gare_sp):
+    original = BradescoScheduleInstruction(gare_sp, "RET-N4-01", "cancel")
+    other = BradescoScheduleInstruction(replace(gare_sp, tax_type="DR", payer_reference="GARE-02"), "RET-N4-02", "cancel")
+    result = generate(replace(remittance, payments=(original, other)))
 
     assert result.content is None
-    assert [(error.field, error.reference) for error in result.errors] == [("original_payment", gare_sp.payer_reference)]
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", "GARE-02")]
 
 
 @pytest.mark.parametrize("other_kind", ["account", "boleto", "pix", "concession", "fgts", "gps", "darf", "darf_simples"])
