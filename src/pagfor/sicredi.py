@@ -3,8 +3,9 @@
 from dataclasses import dataclass, replace
 from datetime import datetime
 
+from ._account_return import aligned_identifier
 from ._cnab240_transfer_042 import _TransferBatch042
-from ._cnab240 import _InvalidField, _account, _cents, _digits, _identifier, _record, _registration, _zero_padded_reference
+from ._cnab240 import _InvalidField, _account, _cents, _digits, _identifier, _record, _registration, _text, _zero_padded_reference
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
@@ -165,11 +166,32 @@ class _SicrediCurrentConcessionBatch(_SicrediBatch):
     def _company_fields(self, company: Company) -> str:
         fields = super()._company_fields(company)
         agreement = _identifier(company.agreement_code, 4, "agreement_code")
+        for field, value in (
+            ("tax_id", fields[1:15].strip("0")),
+            ("agreement_code", aligned_identifier(agreement)),
+            ("branch_number", fields[35:40].strip("0")),
+            ("account_number", fields[41:53].strip("0")),
+            ("account_digit", fields[53].isdigit()),
+            ("name", aligned_identifier(fields[55:85])),
+        ):
+            if not value:
+                raise _InvalidField(field, "Informe dados de origem identificáveis no perfil atual Sicredi.")
         return fields[:15] + agreement.ljust(20) + fields[35:]
 
     def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
-        if not all(isinstance(payment, ConcessionPayment) for payment in remittance.payments):
-            raise _InvalidField("payments", "O perfil Sicredi 089/012 aceita somente contas de arrecadação.")
+        for payment in remittance.payments:
+            if not isinstance(payment, ConcessionPayment):
+                raise _InvalidField("payments", "O perfil Sicredi 089/012 aceita somente contas de arrecadação.")
+            try:
+                if not aligned_identifier(_text(payment.concessionaire_name, 30, "concessionaire_name")):
+                    raise _InvalidField("concessionaire_name", "Informe uma concessionária identificável e alinhada.")
+                if payment.payer_reference != "" and not aligned_identifier(
+                    _identifier(payment.payer_reference, 20, "payer_reference"),
+                ):
+                    raise _InvalidField("payer_reference", "Informe um Seu Número identificável e alinhado.")
+            except _InvalidField as error:
+                error.reference = payment.payer_reference
+                raise
         return super()._batch_details(remittance)
 
 

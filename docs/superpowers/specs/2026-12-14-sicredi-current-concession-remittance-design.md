@@ -30,6 +30,13 @@ SicrediPagForGenerator().generate(
 `ConcessionPayment`, com no máximo 10.000 itens. Ele não poderá ser combinado
 com `historical_taxes=True`.
 
+Como a própria biblioteca já lê e cancela O atual, a inclusão também validará
+os campos que esses fluxos usam para identificar a origem: empresa, convênio,
+agência, conta e nome precisam ser reconhecíveis; concessionária e referência
+empresarial preenchida não podem começar por espaço ou ser somente zeros. A
+referência vazia continua válida, pois o guia a declara opcional; ela apenas
+não pode ser escolhida depois para exclusão.
+
 A base compartilhada ganhará parâmetros internos para versão de lote, cauda
 do header de lote e reservado do trailer, todos com os valores legados como
 padrão. O perfil atual Sicredi reutilizará a serialização do segmento O, mas
@@ -69,4 +76,6 @@ Fonte: [Guia CNAB 240 PagFor Sicredi](https://developers.sicredi.com.br/public/d
 - O modo padrão continua `082/042` com convênio/trailer legados.
 - Mais de 10.000 itens, lote misto, convênio maior que quatro, modo histórico
   e opção desconhecida falham sem conteúdo parcial.
+- Dados de origem ou detalhes O incompatíveis com o retorno/cancelamento atual
+  são recusados já na inclusão, sem afetar o perfil legado.
 - README e matriz de cobertura diferenciam os perfis e exigem homologação.

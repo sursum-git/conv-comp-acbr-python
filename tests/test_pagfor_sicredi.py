@@ -331,6 +331,54 @@ def test_sicredi_current_arrecadacao_rejects_historical_taxes_and_long_agreement
     assert long_agreement.content is None and long_agreement.errors[0].field == "agreement_code"
 
 
+def _incompatible_current_origin_company(remittance, kind):
+    company = remittance.company
+    account = company.bank_account
+    if kind == "tax_id":
+        return replace(company, tax_id="0" * 14)
+    if kind == "agreement_code":
+        return replace(company, agreement_code="0000")
+    if kind == "branch_number":
+        return replace(company, bank_account=replace(account, branch_number="0"))
+    if kind == "account_number":
+        return replace(company, bank_account=replace(account, account_number="0"))
+    if kind == "account_digit":
+        return replace(company, bank_account=replace(account, account_digit="X"))
+    return replace(company, name="0000")
+
+
+@pytest.mark.parametrize("kind", ["tax_id", "agreement_code", "branch_number", "account_number", "account_digit", "name"])
+def test_sicredi_current_arrecadacao_rejects_origin_fields_incompatible_with_return_and_cancellation(
+    remittance, concession, kind,
+):
+    current = replace(remittance, company=_incompatible_current_origin_company(remittance, kind), payments=(concession,))
+
+    result = generate(current, concession_layout="current_089_012")
+
+    assert result.content is None
+    assert result.errors[0].field == kind
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"concessionaire_name": " Águas"}, "concessionaire_name"),
+    ({"concessionaire_name": "0000"}, "concessionaire_name"),
+    ({"payer_reference": " guia-2"}, "payer_reference"),
+    ({"payer_reference": "0000"}, "payer_reference"),
+])
+def test_sicredi_current_arrecadacao_rejects_items_that_would_block_cancellation(
+    remittance, concession, changes, field,
+):
+    invalid = replace(concession, **({"payer_reference": "guia-2"} | changes))
+
+    result = generate(
+        replace(remittance, payments=(concession, invalid)), concession_layout="current_089_012",
+    )
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, invalid.payer_reference)
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"barcode": "1" * 44}, "barcode"), ({"barcode": "8" * 48}, "barcode"),
     ({"payer_reference": "a" * 21}, "payer_reference"),

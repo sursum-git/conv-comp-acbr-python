@@ -16,6 +16,7 @@
 - `concession_layout="current_089_012"` aceita somente `ConcessionPayment` homogêneo, com até 10.000 itens.
 - O perfil atual usa arquivo `089`, lote `C/22/11/012`, indicador `01`, convênio de até quatro posições e trailer com 18 zeros.
 - O perfil atual rejeita `historical_taxes=True`, convênio maior que quatro e opção inválida sem conteúdo parcial.
+- O perfil atual também rejeita dados de empresa ou O que o retorno/cancelamento Sicredi não identificam; referência vazia continua válida.
 - Não alterar parser O/Z, cancelamento O nem declarar homologação bancária.
 
 ## Review Focus
@@ -107,12 +108,12 @@
 - Consumes: tarefas 1–2 concluídas.
 - Produces: entrega revisada e publicada em `master`.
 
-- [ ] **Step 1: solicitar revisão independente da branch**
+- [x] **Step 1: solicitar revisão independente da branch**
 
   Revisar isolamento de perfil, offsets, trailer, compatibilidade legado,
   diagnósticos, limites e documentação de homologação.
 
-- [ ] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
@@ -135,3 +136,11 @@
 O usuário já determinou execução contínua, com reaproveitamento, commits e
 push no repositório principal. A implementação será nativa, com revisão
 independente ao final.
+
+## Resultado da revisão
+
+A revisão independente encontrou dois achados Important: o perfil atual podia
+emitir origem não identificável pelo retorno/cancelamento, e detalhes O com
+nome ou referência inválidos podiam bloquear uma exclusão de outro item. Os
+dois foram corrigidos por testes RED→GREEN; a suíte completa passou com 3.811
+testes. Não houve achados Critical ou Minor.
