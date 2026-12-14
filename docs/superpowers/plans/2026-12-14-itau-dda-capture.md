@@ -52,3 +52,5 @@ Itaú, sem herdar regras financeiras do SISPAG. O título é sempre o par físic
 - Regressão Itaú: `372 passed` em `tests/test_pagfor_itau*.py`.
 - Suíte completa: `3865 passed` com `pytest -q -p no:cacheprovider`.
 - Revisão independente: nenhum achado Critical ou Important.
+- Integração: fast-forward em `master` de `e8ba7f4` para `96d9bc4`.
+- Validação em `master`: `3865 passed` com `pytest -q -p no:cacheprovider`.
