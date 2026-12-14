@@ -71,16 +71,16 @@ Commit: `feat(pagfor): aceita chave Pix CPF CNPJ Bradesco`.
 - Consumes: comportamento B03 validado na Task 1.
 - Produces: limites e necessidade de homologação descritos ao integrador.
 
-- [ ] **Step 1: Atualizar a matriz e o guia Bradesco**
+- [x] **Step 1: Atualizar a matriz e o guia Bradesco**
 
 Indicar chave CPF/CNPJ como paridade ACBr e manter Pix sem conta como pendente.
 
-- [ ] **Step 2: Executar a suíte completa**
+- [x] **Step 2: Executar a suíte completa**
 
 Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 Expected: PASS.
 
-- [ ] **Step 3: Registrar evidências e commit**
+- [x] **Step 3: Registrar evidências e commit**
 
 Commit: `docs: documenta chave Pix CPF CNPJ Bradesco`.
 
@@ -97,3 +97,4 @@ Commit: `docs: documenta chave Pix CPF CNPJ Bradesco`.
 - RED: `2 failed, 1 passed` nos contratos B03, por guarda local de `pix_key`.
 - GREEN focado: `3 passed, 283 deselected` em `-k "document_key"`.
 - Regressão Bradesco: `286 passed` em `tests/test_pagfor_bradesco.py`.
+- Suíte completa: `3875 passed` em 101.11s.
