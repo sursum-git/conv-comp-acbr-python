@@ -123,6 +123,10 @@ from .sicredi_account_return import (
     SicrediAccountReturn, SicrediAccountReturnBatch, SicrediAccountReturnPayment,
     SicrediReturnAuthentication, parse_sicredi_account_return,
 )
+from .sicredi_concession_return import (
+    SicrediConcessionReturn, SicrediConcessionReturnBatch, SicrediConcessionReturnPayment,
+    parse_sicredi_concession_return,
+)
 from .sicredi_tax_return import (
     SicrediTaxReturn, SicrediTaxReturnBatch, SicrediTaxReturnGuide, SicrediTaxReturnPayment,
     parse_sicredi_tax_return,
@@ -347,6 +351,10 @@ __all__ = [
     "SicrediAccountReturnPayment",
     "SicrediReturnAuthentication",
     "parse_sicredi_account_return",
+    "SicrediConcessionReturn",
+    "SicrediConcessionReturnBatch",
+    "SicrediConcessionReturnPayment",
+    "parse_sicredi_concession_return",
     "SicrediTaxReturn",
     "SicrediTaxReturnBatch",
     "SicrediTaxReturnGuide",
