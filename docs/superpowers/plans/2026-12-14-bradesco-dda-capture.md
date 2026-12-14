@@ -44,7 +44,7 @@ boletos.
 
 - [x] Solicitar revisão independente.
 - [x] Corrigir achados Critical/Important com teste RED e GREEN (nenhum achado).
-- [ ] Integrar em `master`, validar e publicar no repositório principal.
+- [x] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
 
@@ -58,4 +58,4 @@ boletos.
 
 - Integrado por fast-forward no `master`: `0975f0f` → `4d9b2cd`.
 - Validação no `master`: `3848 passed` com `pytest -q -p no:cacheprovider`.
-- Próximo passo: envio para `origin/master`.
+- Push concluído para `origin/master`: `0975f0f` → `d7624a2`.
