@@ -1,7 +1,36 @@
 """Complemento W1 de FGTS para remessas CNAB 240."""
 
+from dataclasses import dataclass
+
 from ._cnab240 import _InvalidField, _digits, _identifier, _record
+from ._cnab240_return import _occurrences
 from .models import FGTSPayment
+
+
+@dataclass(frozen=True, slots=True)
+class FGTSW1ReturnComplement:
+    """Dados confirmados do complemento W1/FGTS de um retorno CNAB 240."""
+
+    sequence: int
+    tax_identifier: str
+    revenue_code: str
+    contributor_type: str
+    contributor_id: str
+    fgts_identifier: str
+    seal_number: str
+    seal_digit: str
+    occurrences: tuple[str, ...]
+
+
+def _read_fgts_w1_return(row: str) -> FGTSW1ReturnComplement | None:
+    """Lê W19/01 sem atribuir semântica a outros complementos W."""
+    if row[13] != "W" or row[14:16] != "19" or row[176:178] != "01":
+        return None
+    return FGTSW1ReturnComplement(
+        int(row[8:13]), row[176:178], row[178:184].rstrip(" "), row[184:186],
+        row[186:200].rstrip(" "), row[200:216].rstrip(" "), row[216:225].rstrip(" "),
+        row[225:227].rstrip(" "), _occurrences(row),
+    )
 
 
 def _fgts_w1_segment(

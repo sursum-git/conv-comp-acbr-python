@@ -4,6 +4,7 @@ from decimal import Decimal
 import pagfor
 import pytest
 
+from pagfor._cnab240_fgts import _read_fgts_w1_return
 from pagfor_bb_return_fixtures import record
 from test_pagfor_bradesco_account_return import ORIGIN, change, complement, z
 from test_pagfor_bradesco_boleto_return import contents
@@ -14,6 +15,43 @@ def o(*fields, sequence=1):
     return complement("O", sequence, (15, "000"), (18, BARCODE), (62, "COMPANHIA DE AGUAS"),
                       (92, "1812202615122026"), (108, f"{3627:015d}"), (123, "EMPRESA" * 2 + "000001"),
                       (143, "BRADESCO" * 2 + "0001"), (231, "00"), *fields)
+
+
+def w1(sequence=2, *fields):
+    return complement(
+        "W", sequence, (15, "19"), (177, "01"), (179, "0418  "), (185, "01"),
+        (187, "12345678000195"), (201, "1234567890123456"), (217, "123456789"),
+        (226, "01"), (231, "00"), *fields,
+    )
+
+
+def test_reads_fgts_w1_return_fields_from_official_offsets():
+    """Catches a shifted W1 slice or loss of a documented FGTS return field."""
+    item = _read_fgts_w1_return(w1().decode("latin-1"))
+
+    assert item is not None
+    assert (item.sequence, item.tax_identifier, item.revenue_code) == (2, "01", "0418")
+    assert (item.contributor_type, item.contributor_id) == ("01", "12345678000195")
+    assert (item.fgts_identifier, item.seal_number, item.seal_digit) == (
+        "1234567890123456", "123456789", "01",
+    )
+    assert item.occurrences == ("00",)
+
+
+@pytest.mark.parametrize("position,value", [
+    (15, "29"), (16, "1"), (177, "02"), (177, "  "),
+])
+def test_recognizes_only_w19_with_fgts_tax_identifier(position, value):
+    """Catches a decoder that assigns FGTS semantics to another W complement."""
+    assert _read_fgts_w1_return(change(w1(), position, value).decode("latin-1")) is None
+
+
+@pytest.mark.parametrize("position,value", [
+    (179, "      "), (185, "XX"), (187, " " * 14), (217, " " * 9), (226, "  "),
+])
+def test_preserves_w19_return_with_nonconclusive_business_fields(position, value):
+    """Catches rejection of a structurally valid W1 that must remain reconcilable."""
+    assert _read_fgts_w1_return(change(w1(), position, value).decode("latin-1")) is not None
 
 
 def batch(*details, number=1, total=3627, form="11", version="012", head=(), tail=()):
