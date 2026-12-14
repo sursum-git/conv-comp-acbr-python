@@ -99,7 +99,7 @@ Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
 Expected: PASS.
 
-- [ ] **Step 3: criar commits, integrar por fast-forward no master e publicar**
+- [x] **Step 3: criar commits, integrar por fast-forward no master e publicar**
 
 Executar os testes no `master`, fazer push e confirmar `HEAD == origin/master`.
 
