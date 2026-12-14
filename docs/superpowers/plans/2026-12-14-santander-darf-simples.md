@@ -18,5 +18,5 @@ Simples. A implementação não deve ser descrita como homologada.
 - [x] Atualizar README e matriz de cobertura, distinguindo compatibilidade ACBr
   de aceitação bancária.
 - [x] Executar testes focados e a suíte completa.
-- [ ] Fazer revisão independente, commit, merge em `master`, push e verificar
+- [x] Fazer revisão independente, commit, merge em `master`, push e verificar
   sincronização remota.
