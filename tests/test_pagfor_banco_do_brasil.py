@@ -10,10 +10,11 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
-    DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
     PagForGenerator, PaymentRemittance,
 )
 from pagfor import banco_do_brasil
+from pagfor._cnab240_fgts import _fgts_w1_segment
 
 
 @pytest.fixture
@@ -38,6 +39,17 @@ def concession():
     return ConcessionPayment(
         "816" + "0" * 41, "Água Municipal", date(2026, 12, 12), date(2026, 12, 8),
         Decimal("19.95"), "conta-01", "bb-001",
+    )
+
+
+@pytest.fixture
+def fgts_bb():
+    return FGTSPayment(
+        revenue_code="327", contributor_type="CNPJ", contributor_id="12345678000195",
+        contributor_name="Empresa Contribuinte", barcode="8560" + "0" * 11 + "0182" + "0" * 25,
+        fgts_identifier="FGTS-001", seal_number="LACRE-1", seal_digit="D1",
+        due_date=date(2026, 12, 20), payment_date=date(2026, 12, 18), payment_amount=Decimal("12.01"),
+        payer_reference="fgts-01",
     )
 
 
@@ -181,6 +193,83 @@ def test_concession_cancellation_example(tmp_path, monkeypatch):
     assert len(records) == 5
     assert records[1][:17] == b"00100011C9811003 "
     assert records[2][8:17] == b"00001O999"
+
+
+def test_bb_fgts_writes_o_w1_with_physical_sequence_and_manual_occurrences(remittance, fgts_bb):
+    cei = replace(
+        fgts_bb, revenue_code="345", contributor_type="CEI", contributor_id="123456789012",
+        payer_reference="fgts-02", payment_amount=Decimal("0.95"),
+    )
+
+    result = PagForGenerator().generate(replace(remittance, payments=(fgts_bb, cei)))
+
+    assert result.errors == ()
+    header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer, end = result.content.split(b"\r\n")
+    assert end == b""
+    assert all(len(line) == 240 for line in (header, batch, first_o, first_w1, second_o, second_w1, subtotal, trailer))
+    assert batch[:17] == b"00100011C9811003 "
+    assert (first_o[8:17], first_w1[8:16], second_o[8:17], second_w1[8:16]) == (
+        b"00001O000", b"00002W19", b"00003O000", b"00004W19",
+    )
+    assert first_o[17:61] == fgts_bb.barcode.encode()
+    assert first_o[61:91] == b"CAIXA ECONOMICA FEDERAL".ljust(30)
+    assert first_o[91:122] == b"2012202618122026000000000001201"
+    assert first_o[122:142] == b"fgts-01".ljust(20)
+    assert first_w1[16:176] == b" " * 160
+    assert first_w1[176:184] == b"01" + b"0327  "
+    assert first_w1[184:200] == b"01" + fgts_bb.contributor_id.encode()
+    assert first_w1[200:216] == fgts_bb.fgts_identifier.encode().ljust(16)
+    assert first_w1[216:225] == fgts_bb.seal_number.encode().ljust(9)
+    assert first_w1[225:230] == fgts_bb.seal_digit.encode() + b" " * 3
+    assert first_w1[230:] == b"0" * 10
+    assert second_w1[178:184] == b"0345  "
+    assert second_w1[184:200] == b"04" + b"00123456789012"
+    assert subtotal[17:41] == b"000006000000000000001296"
+    assert trailer[17:29] == b"000001000008"
+
+
+def test_fgts_w1_keeps_existing_blank_occurrences_by_default(fgts_bb):
+    assert _fgts_w1_segment(fgts_bb, 2, "237")[227:] == " " * 13
+
+
+@pytest.mark.parametrize("barcode,revenue,field", [
+    ("8560" + "0" * 11 + "0181" + "0" * 25, "327", "barcode"),
+    ("8560" + "0" * 11 + "0183" + "0" * 25, "327", "barcode"),
+    ("8560" + "0" * 11 + "0182" + "0" * 25, "418", "revenue_code"),
+])
+def test_bb_fgts_rejects_unconfirmed_agreement_or_revenue(remittance, fgts_bb, barcode, revenue, field):
+    payment = replace(fgts_bb, barcode=barcode, revenue_code=revenue)
+
+    result = PagForGenerator().generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == (field, payment.payer_reference)
+
+
+@pytest.mark.parametrize("options", [{"cancel_concessions": True}, {"cancel_scheduled": True}])
+def test_bb_fgts_rejects_maintenance(remittance, fgts_bb, options):
+    result = PagForGenerator().generate(replace(remittance, payments=(fgts_bb,)), **options)
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payments", fgts_bb.payer_reference)
+
+
+@pytest.mark.parametrize("fgts_first", [True, False])
+def test_bb_fgts_requires_an_exclusive_batch(remittance, concession, fgts_bb, fgts_first):
+    payments = (fgts_bb, concession) if fgts_first else (concession, fgts_bb)
+    rejected = concession if fgts_first else fgts_bb
+
+    result = PagForGenerator().generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payments", rejected.payer_reference)
+
+
+def test_bb_fgts_limits_the_batch_to_49999_guides(remittance, fgts_bb):
+    result = PagForGenerator().generate(replace(remittance, payments=(fgts_bb,) * 50_000))
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
 
 
 def test_public_ipva_payment_model_preserves_guide_data(remittance):

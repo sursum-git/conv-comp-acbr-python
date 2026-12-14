@@ -9,17 +9,19 @@ from ._cnab240 import (
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
-    DarjPayment, DpvatPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
+    DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
+_FGTS_REVENUE_CODES = {"0327", "0337", "0345"}
 _MAX_DETAIL_RECORDS = 99_999
 
 
@@ -126,6 +128,21 @@ def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayme
     )
 
 
+def _bb_fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
+    revenue = _digits(payment.revenue_code, 4, "revenue_code")
+    if revenue not in _FGTS_REVENUE_CODES:
+        raise _InvalidField("revenue_code", "Informe a receita 0327, 0337 ou 0345 para o FGTS Banco do Brasil.")
+    barcode = _digits(payment.barcode, 44, "barcode", exact=True)
+    if barcode[0] != "8" or barcode[1] != "5" or barcode[15:19] != "0182":
+        raise _InvalidField("barcode", "Informe o código FGTS de arrecadação 5 do convênio Caixa 0182.")
+    concession = ConcessionPayment(
+        barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
+        payment.payment_amount, payment.payer_reference, payment.our_number,
+    )
+    detail, cents = _concession_segment(concession, sequence, "001", occurrences="0" * 10)
+    return (detail, _fgts_w1_segment(payment, sequence + 1, "001", occurrences="0" * 10)), cents
+
+
 def _gare_sp_segment(payment: GareSpPayment, index: int, tax_code: str, movement: str) -> tuple[str, int]:
     if payment.receipt_messages != ():
         raise _InvalidField("receipt_messages", "O gerador do Banco do Brasil não oferece mensagens na GARE-SP.")
@@ -224,6 +241,10 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         if len(remittance.payments) * 2 > _MAX_DETAIL_RECORDS:
             raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
         batch_type, batch_service, batch_method = (PixTransferPayment, "20", "45") if pix else (BoletoPayment, "98", "31")
+    elif isinstance(first_payment, FGTSPayment):
+        if len(remittance.payments) > _MAX_DETAIL_RECORDS // 2:
+            raise _InvalidField("payments", "O lote FGTS excede 49999 guias.")
+        batch_type, batch_service, batch_method = FGTSPayment, "98", "11"
     elif isinstance(first_payment, ConcessionPayment):
         batch_type, batch_service, batch_method = ConcessionPayment, "98", "11"
     elif isinstance(first_payment, DarfPayment):
@@ -250,11 +271,14 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         if not isinstance(
             payment,
             (AccountPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
+             FGTSPayment,
              GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment),
         ):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
         reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
         try:
+            if isinstance(payment, FGTSPayment) and (cancel_concessions or cancel_scheduled):
+                raise _InvalidField("payments", "A manutenção de guias FGTS não é suportada pelo Banco do Brasil.")
             if cancel_concessions and not isinstance(payment, ConcessionPayment):
                 raise _InvalidField("payments", "A exclusão de arrecadações exige um lote exclusivo de concessionárias.")
             if cancel_scheduled and isinstance(payment, (AccountPayment, PixTransferPayment)):
@@ -262,6 +286,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
             if not isinstance(payment, batch_type):
                 if pix or isinstance(payment, PixTransferPayment):
                     raise _InvalidField("payments", "Transferências Pix por chave exigem lote exclusivo.")
+                if batch_type is FGTSPayment or isinstance(payment, FGTSPayment):
+                    raise _InvalidField("payments", "Guias FGTS exigem um lote exclusivo.")
                 if batch_type is ConcessionPayment or isinstance(payment, ConcessionPayment):
                     raise _InvalidField("payments", "Pagamentos de arrecadação exigem um lote exclusivo.")
                 if batch_type is LicensingPayment or isinstance(payment, LicensingPayment):
@@ -301,6 +327,9 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 records, cents = _pix_segments(payment, len(details) + 1)
                 if payment.reference[6:12] != first_payment.reference[6:12]:
                     raise _InvalidField("reference", "Use o mesmo documento do pagador nas posições 80–85 de cada A do lote.")
+                details.extend(records)
+            elif isinstance(payment, FGTSPayment):
+                records, cents = _bb_fgts_segments(payment, len(details) + 1)
                 details.extend(records)
             elif isinstance(payment, ConcessionPayment):
                 detail, cents = _concession_segment(
