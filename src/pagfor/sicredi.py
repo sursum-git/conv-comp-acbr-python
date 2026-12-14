@@ -175,7 +175,7 @@ class SicrediPagForGenerator:
 
     def generate_cancellation(self, original_content: bytes, *, payer_references: tuple[str, ...],
                               last_file_sequence: int, generated_at: datetime) -> GenerationResult:
-        """Reenvia os pares A/B ou J/J52 selecionados da inclusão aceita no perfil Sicredi 089."""
+        """Reenvia A/B, J/J52 ou O selecionados de uma inclusão aceita no perfil Sicredi 089."""
         try:
             return GenerationResult(content=cancellation(original_content, payer_references, last_file_sequence, generated_at))
         except _InvalidField as error:

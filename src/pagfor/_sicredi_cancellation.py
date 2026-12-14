@@ -37,6 +37,21 @@ def _payment_fields(row: str, complement: str, form: str) -> tuple[str, int]:
     return reference.rstrip(" "), int(amount)
 
 
+def _concession_fields(row: str) -> tuple[str, int]:
+    barcode = row[17:61]
+    reference = row[122:142]
+    amount = row[107:122]
+    if (row[14:17] != "000" or row[230:] != " " * 10 or not _positive_digits(barcode)
+            or barcode[0] != "8" or not aligned_identifier(row[61:91])
+            or _read_date(row[91:99]) is None or _read_date(row[99:107]) is None
+            or not _positive_digits(amount) or row[142:162] != " " * 20
+            or row[162:230] != " " * 68):
+        raise ValueError("Esperada arrecadação Sicredi original O sem complemento, com código, data e valor válidos.")
+    if reference.strip(" ") and not aligned_identifier(reference):
+        raise ValueError("O Seu Número de origem deve ser identificável e alinhado à esquerda.")
+    return reference.rstrip(" "), int(amount)
+
+
 def cancellation(original_content: bytes, payer_references: tuple[str, ...], last_file_sequence: int,
                  generated_at: datetime) -> bytes:
     if (not isinstance(payer_references, tuple) or not payer_references
@@ -48,24 +63,28 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
     if not isinstance(generated_at, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração do cancelamento.")
     rows = _read_rows(original_content, b"748", "Sicredi")
-    if not 6 <= len(rows) <= 20004 or any(not row.isascii() or not row.isprintable() for row in rows):
+    if not 5 <= len(rows) <= 20004 or any(not row.isascii() or not row.isprintable() for row in rows):
         raise ValueError("Informe a remessa de inclusão Sicredi aceita, com um lote completo.")
     header, head, *details, tail, trailer = rows
     form = head[11:13]
     account = head[9:16] in ("2001045", "2041045")
+    concession = head[9:16] == "2211012"
+    boleto = head[9:16] in ("0330040", "0331040")
     # A seção 5.2 reserva brancos em 223–230. A crítica AB também prevê 01 em 223–224.
     if (header[:17] != "74800000" + " " * 9 or header[102:143] != "SICREDI".ljust(40) + "1"
             or header[163:166] != "089" or not header[166:171].isdigit()
             or header[171:191] != " " * 20 or header[211:] != " " * 29
             or not _positive_digits(header[157:163]) or not _origin(header)
-            or head[:9] != "74800011C" or not (account or head[9:16] in ("0330040", "0331040"))
+            or head[:9] != "74800011C" or not (account or boleto or concession)
             or head[16] != " " or head[17:102] != header[17:102]
             or head[222:224] not in ("  ", "01") or head[224:] != " " * 16
             or any(row[3:8] != "00013" for row in details)
             or tail[:23] != "74800015" + " " * 9 + f"{len(details) + 2:06d}"
             or tail[41:] != "0" * 18 + " " * 181
             or trailer != "74899999" + " " * 9 + "000001" + f"{len(rows):06d}" + "000000" + " " * 205):
-        raise ValueError("Esperado lote único A/B 089/045 ou J/J52 089/040 com convênio e contagens correspondentes.")
+        raise ValueError("Esperado lote único A/B 089/045, J/J52 089/040 ou O 089/012 com convênio e contagens correspondentes.")
+    if (not concession and len(rows) < 6) or (concession and len(details) > 10000):
+        raise ValueError("A remessa de inclusão Sicredi excede ou não atende a quantidade de registros esperada.")
     try:
         created = datetime.strptime(header[143:157], "%d%m%Y%H%M%S")
     except ValueError:
@@ -79,11 +98,21 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
     selected = []
     original_total = selected_total = 0
     pair = ("A", "B") if account else ("J", "J52")
-    for group in _physical_groups(1, details, pair, identify=_boleto_segment):
-        if len(group) != 2:
-            raise ValueError("Cada pagamento deve conter seu complemento original.")
-        row, supplement = group
-        reference, cents = _payment_fields(row, supplement, form)
+    groups = _physical_groups(1, details, ("O",)) if concession else _physical_groups(
+        1, details, pair, identify=_boleto_segment,
+    )
+    for group in groups:
+        if concession:
+            if len(group) != 1:
+                raise ValueError("Cada arrecadação deve conter somente o segmento O original.")
+            row, = group
+            reference, cents = _concession_fields(row)
+            supplement = None
+        else:
+            if len(group) != 2:
+                raise ValueError("Cada pagamento deve conter seu complemento original.")
+            row, supplement = group
+            reference, cents = _payment_fields(row, supplement, form)
         original_total += cents
         if reference not in requested:
             continue
@@ -93,7 +122,8 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
         selected_total += cents
         sequence = len(selected) + 1
         selected.append(row[:8] + f"{sequence:05d}" + row[13] + "999" + row[17:])
-        selected.append(supplement[:8] + f"{sequence + 1:05d}" + supplement[13:])
+        if supplement is not None:
+            selected.append(supplement[:8] + f"{sequence + 1:05d}" + supplement[13:])
     if found != requested:
         raise _InvalidField("payer_references", "Há referência selecionada ausente da remessa original.")
     if tail[23:41] != f"{original_total:018d}":

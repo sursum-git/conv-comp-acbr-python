@@ -5,6 +5,8 @@ from decimal import Decimal
 import pytest
 
 from pagfor import SicrediPagForGenerator
+from pagfor_bb_return_fixtures import record
+from test_pagfor_sicredi_account_return import ORIGIN
 from test_pagfor_sicredi import boleto, remittance
 
 
@@ -14,6 +16,131 @@ def changed(line, start, value):
 
 def content(lines):
     return ("\r\n".join(lines) + "\r\n").encode("latin-1")
+
+
+_CONCESSION_BARCODE = "82680000000180700010000000000000000000000001"
+
+
+def concession_o(reference, cents=1807, sequence=1, **changes):
+    fields = {
+        "barcode": _CONCESSION_BARCODE,
+        "name": "Aguas do Sul",
+        "due_date": "18122026",
+        "payment_date": "15122026",
+        "amount": f"{cents:015d}",
+        "bank_reference": " " * 20,
+        "reserved": " " * 68,
+        "occurrences": " " * 10,
+    } | changes
+    return record(
+        (1, f"74800013{sequence:05d}O000"),
+        (18, fields["barcode"]),
+        (62, fields["name"].upper().ljust(30)),
+        (92, fields["due_date"]),
+        (100, fields["payment_date"]),
+        (108, fields["amount"]),
+        (123, reference.ljust(20)),
+        (143, fields["bank_reference"]),
+        (163, fields["reserved"]),
+        (231, fields["occurrences"]),
+    ).decode("latin-1")
+
+
+def current_concession(*details, file_version="089", batch_version="012", total=None):
+    if total is None:
+        total = sum(int(detail[107:122]) for detail in details if detail[13] == "O")
+    header = record(
+        (1, "74800000"), (18, ORIGIN), (103, "SICREDI".ljust(40) + "1"),
+        (144, f"11122026090503000078{file_version}01600"),
+    ).decode("latin-1")
+    head = record((1, f"74800011C2211{batch_version}"), (18, ORIGIN), (223, "01")).decode("latin-1")
+    tail = record((1, "74800015"), (18, f"{len(details) + 2:06d}{total:018d}" + "0" * 18)).decode("latin-1")
+    trailer = record((1, "74899999"), (18, f"000001{len(details) + 4:06d}000000")).decode("latin-1")
+    return [header, head, *details, tail, trailer]
+
+
+def cancel_concession(lines, **changes):
+    options = dict(payer_references=("GUIA-03", "GUIA-01"), last_file_sequence=80,
+                   generated_at=datetime(2026, 12, 11, 16, 30, 2))
+    return SicrediPagForGenerator().generate_cancellation(content(lines), **(options | changes))
+
+
+def test_reissues_selected_current_concessions_in_physical_order():
+    original = current_concession(
+        concession_o("GUIA-01", 1225), concession_o("GUIA-02", 1224, 2), concession_o("GUIA-03", 1223, 3),
+    )
+
+    result = cancel_concession(original)
+
+    assert result.errors == ()
+    out = result.content.decode("latin-1").splitlines()
+    assert len(out) == 6 and all(len(line) == 240 for line in out)
+    assert out[0] == changed(original[0], 143, "11122026163002000081")
+    assert out[1] == original[1]
+    assert out[2] == changed(original[2], 14, "999")
+    assert out[3] == changed(changed(original[4], 8, "00002"), 14, "999")
+    assert out[-2] == changed(original[-2], 17, "000004" + f"{2448:018d}")
+    assert out[-1] == changed(original[-1], 23, "000006")
+
+
+def test_cancellation_accepts_one_current_concession_as_a_five_record_file():
+    original = current_concession(concession_o("GUIA-01"))
+
+    result = cancel_concession(original, payer_references=("GUIA-01",))
+
+    assert result.errors == ()
+    out = result.content.decode("latin-1").splitlines()
+    assert len(out) == 5
+    assert out[2][14:17] == "999"
+    assert out[-2][17:41] == "000003000000000000001807"
+    assert out[-1][23:29] == "000005"
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda rows: [changed(rows[0], 163, "082"), *rows[1:]],
+    lambda rows: [rows[0], changed(rows[1], 13, "042"), *rows[2:]],
+    lambda rows: [*rows[:2], changed(rows[2], 14, "999"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 230, "BD"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 142, "BANCO"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 162, "RESERVADO"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 91, "32122026"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 107, "0" * 15), *rows[3:]],
+    lambda rows: [*rows[:-2], changed(rows[-2], 23, "000000000000000001806"), rows[-1]],
+])
+def test_cancellation_rejects_invalid_current_concession(mutate):
+    result = cancel_concession(mutate(current_concession(concession_o("GUIA-01"))), payer_references=("GUIA-01",))
+
+    assert result.content is None and result.errors
+
+
+def test_cancellation_rejects_concession_complements_and_missing_or_duplicate_selected_reference():
+    detail = concession_o("GUIA-01")
+    supplement = changed(record((1, "7480001300002W"), (15, " " * 226)).decode("latin-1"), 8, "00002")
+    with_w = current_concession(detail, supplement)
+    assert cancel_concession(with_w, payer_references=("GUIA-01",)).content is None
+
+    duplicated = current_concession(concession_o("GUIA-01"), concession_o("GUIA-01", 1808, 2))
+    assert cancel_concession(duplicated, payer_references=("GUIA-01",)).content is None
+    assert cancel_concession(current_concession(concession_o("GUIA-01")), payer_references=("AUSENTE",)).content is None
+
+
+def test_cancellation_allows_an_unselected_optional_concession_reference():
+    original = current_concession(concession_o("GUIA-01"), concession_o("", 1808, 2))
+
+    result = cancel_concession(original, payer_references=("GUIA-01",))
+
+    assert result.errors == ()
+    assert result.content.decode("latin-1").splitlines()[2][14:17] == "999"
+
+
+def test_cancellation_limits_current_concessions_to_ten_thousand_details():
+    details = [concession_o(f"REF-{index:05d}", sequence=index + 1) for index in range(10000)]
+    allowed = current_concession(*details)
+
+    assert cancel_concession(allowed, payer_references=("REF-09999",)).errors == ()
+
+    too_many = current_concession(*details, concession_o("REF-10000", sequence=10001))
+    assert cancel_concession(too_many, payer_references=("REF-10000",)).content is None
 
 
 @pytest.fixture(params=["A", "J"])
