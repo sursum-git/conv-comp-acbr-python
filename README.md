@@ -436,17 +436,20 @@ resultado = SantanderPagForGenerator().generate(replace(nova_remessa, payments=(
 
 O gerador mantém os dados e valores originais de A/B para crédito interno em conta corrente (01) e TED em conta corrente via CIP (03/018). Para TED, atende às finalidades ordinárias exemplificadas em G013 A: 00001–00003, 00005–00010 e 00101. Outras finalidades, DOC, Pix, poupança e pagamentos com ISPB exigem conferência manual. A exclusão depende da confirmação do código nas posições 16–17 do A para o tipo 9. A autorização pela instrução 14 depende da confirmação do tipo na posição 15. A homologação do convênio está pendente. [Manual Santander, movimentos G011/G012](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=43) · [Identificação G017](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=45)
 
-`SantanderPagForGenerator().generate(remittance)` gera uma remessa de fornecedores com um lote por modalidade. O arquivo usa a versão `060` do ACBr. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. Cada `AccountPayment` gera A e B no lote `031`. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
+`SantanderPagForGenerator().generate(remittance)` gera uma remessa de fornecedores com um lote por modalidade. O arquivo usa a versão `060` do ACBr. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. Cada `AccountPayment` convencional gera A e B no lote `031`. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
 | Crédito em conta Santander | `01` | Banco `033`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
 | TED CIP | `03` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
+| TED para conta de pagamento | `03` | Outro banco, câmara `018`, `transfer_method="TED"`, `account_type="02"` e `payment_account_number` numérico de 20 posições. |
 | DOC histórico | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
 
 Use `test_mode=False` e confirme o procedimento de homologação do seu convênio. Quando o convênio usa o sequencial para teste, o banco trata as sequências de 1 a 10 como teste e as seguintes como produção. A homologação Santander está pendente. [Manual de pagamento a fornecedores Santander, notas G009 e G010](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-de-arquivos-1/17-10-26_171722_258-37-pagamento%2Ba%2Bfornecedores%2Blayout%2Bcnab%2B240%2B-%2Bv10.pdf)
 
-**Retorno em conta.** `parse_santander_account_return(content, production=False)` lê os bytes de um retorno Santander `060`, com lotes de fornecedores `C/20`, versão `031` e formas `01`, `03`, `05` e `45`. O A expõe as referências da empresa e do banco, ambas com até 20 caracteres, além das datas e dos valores previstos e efetivos. Se presentes, B preserva os dados do favorecido e Z expõe a autenticação de 64 caracteres e o protocolo de 25. O leitor vincula os complementos ao A anterior na sequência física do lote. [Manual Santander v11.7, seções 3.1 e 3.2](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=8)
+**TED para conta de pagamento.** A conta tipo `"02"` gera o lote exclusivo `C/23/03/031`, com A/B/C. Não reutilize `account_number`: informe o número de 20 dígitos em `BankAccount.payment_account_number`. A.24–43 fica zerado/em branco e C.128–147 recebe a conta de pagamento. Cada A/B/C avança a sequência física; por isso o lote comporta até 33.333 TEDs. TED convencional `C/20`, DOC, Pix, ISPB e manutenção são rejeitados nessa rota. O leiaute é documentado pelo Santander, mas o convênio ainda precisa ser homologado antes de produção. [Manual Santander v11.7, conta de pagamento](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=11)
+
+**Retorno em conta.** `parse_santander_account_return(content, production=False)` lê os bytes de um retorno Santander `060`, com lotes `C/20` versão `031` (formas `01`, `03`, `05` e `45`) e `C/23/03/031` para conta de pagamento. O A expõe as referências da empresa e do banco, ambas com até 20 caracteres, além das datas e dos valores previstos e efetivos. Se presentes, B preserva os dados do favorecido e Z expõe a autenticação de 64 caracteres e o protocolo de 25. No serviço 23, B e C são obrigatórios; `credited_payment_account` expõe C.128–147 e `raw_c_complement` preserva o C. O leitor vincula os complementos ao A anterior na sequência física do lote. [Manual Santander v11.7, seções 3.1 e 3.2](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=8)
 
 ```python
 from pathlib import Path
@@ -458,7 +461,7 @@ for lote in retorno.batches:
         print(pagamento.our_number, pagamento.effective_amount, pagamento.is_settled)
 ```
 
-Informe `production=True` somente quando a origem confirmar um retorno de produção. A baixa das formas `01/03/05` exige inclusão liberada, ocorrência `00`, convênio identificado, referências preenchidas, Nosso Número único no arquivo, DV da conta de crédito, datas e valores compatíveis e total do lote conferido. Se houver B, o documento deve ser compatível com o tipo de inscrição. A baixa de TED exige CPF/CNPJ no B, câmara `018` ou `810` e indicador `N` ou em branco, conforme o padrão do Santander. TED judicial, TED para instituição financeira, câmara `888`, Pix da forma `45`, estornos, exclusões e divergências ficam para conferência. O leitor rejeita lotes de outras famílias e complementos fora de ordem. [Manual Santander, notas G003/G014/G017/G023/G029](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=39)
+Informe `production=True` somente quando a origem confirmar um retorno de produção. A baixa das formas `01/03/05` de C/20 exige inclusão liberada, ocorrência `00`, convênio identificado, referências preenchidas, Nosso Número único no arquivo, DV da conta de crédito, datas e valores compatíveis e total do lote conferido. Se houver B, o documento deve ser compatível com o tipo de inscrição. A baixa de TED exige CPF/CNPJ no B, câmara `018` ou `810` e indicador `N` ou em branco, conforme o padrão do Santander. `C/23` nunca recebe baixa automática nesta versão, inclusive com ocorrência `00`: use-o para conferência até homologar retorno real. TED judicial, TED para instituição financeira, câmara `888`, Pix da forma `45`, estornos, exclusões e divergências ficam para conferência. O leitor rejeita lotes de outras famílias e complementos fora de ordem. [Manual Santander, notas G003/G014/G017/G023/G029](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=39)
 
 Para boletos, passe `BoletoPayment` com o código de barras em reais de 44 dígitos, `payer_reference` de até 20 caracteres e `our_number=""`. As formas `30` (Santander) e `31` (outros bancos) usam lote `030`, com J e J52 para cada boleto. O J52 aceita `sacador_avalista` opcional. As partes usam CPF ou CNPJ numérico.
 
@@ -835,6 +838,7 @@ python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
 python examples/generate_pagfor_santander.py
+python examples/generate_pagfor_santander.py --ted-conta-pagamento
 python examples/generate_pagfor_sicoob.py
 python examples/generate_pagfor_sicredi.py
 ```
@@ -858,6 +862,7 @@ python examples/generate_pagfor_bradesco.py
 python examples/generate_pagfor_caixa.py
 python examples/generate_pagfor_itau.py
 python examples/generate_pagfor_santander.py
+python examples/generate_pagfor_santander.py --ted-conta-pagamento
 python examples/generate_pagfor_sicoob.py
 python examples/generate_pagfor_sicredi.py
 ```

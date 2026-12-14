@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito em conta, boleto, QR Pix, concessionária ou FGTS fictício."""
+"""Gera uma remessa Santander de crédito, TED para conta de pagamento, boleto, QR Pix, concessionária ou FGTS fictício."""
 
 import argparse
 from datetime import date, datetime
@@ -16,6 +16,7 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--boleto", action="store_true", help="Gera boleto de outro banco.")
     group.add_argument("--pix", action="store_true", help="Gera cobrança por QR Pix dinâmico.")
+    group.add_argument("--ted-conta-pagamento", action="store_true", help="Gera TED para conta de pagamento.")
     group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
     group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
@@ -24,7 +25,15 @@ def main() -> None:
         "Comércio Modelo", "12345678000195", BankAccount("033", "1234", " ", "123456", "7"),
         agreement_code="00331234000000000007",
     )
-    if args.boleto or args.pix:
+    if args.ted_conta_pagamento:
+        beneficiary = Beneficiary(
+            "Conta de Pagamento", "01234567890",
+            BankAccount("001", "", "", "", "", account_type="02", payment_account_number="00000000000000004567"),
+        )
+        payment = AccountPayment(
+            beneficiary, date(2026, 12, 18), Decimal("123.45"), "TED-100", "018", "TED", "00010",
+        )
+    elif args.boleto or args.pix:
         payment = BoletoPayment(
             barcode="" if args.pix else "3419" + "0" * 40, beneficiary_name="Fornecedor Exemplo",
             due_date=date(2026, 12, 18), title_amount=Decimal("0" if args.pix else "123.45"),

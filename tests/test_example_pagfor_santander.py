@@ -10,6 +10,7 @@ import pytest
     ([], "pagamentos_santander.rem", b"2001031", b"AB"), (["exemplo.rem"], "exemplo.rem", b"2001031", b"AB"),
     (["--boleto", "titulos.rem"], "titulos.rem", b"2031030", b"JJ"),
     (["--pix", "qr.rem"], "qr.rem", b"2047031", b"JJ"),
+    (["--ted-conta-pagamento", "conta-pagamento.rem"], "conta-pagamento.rem", b"2303031", b"ABC"),
     (["--concessionaria", "contas.rem"], "contas.rem", b"2211030", b"O"),
     (["--fgts", "fgts.rem"], "fgts.rem", b"2211010", b"OW"),
 ])

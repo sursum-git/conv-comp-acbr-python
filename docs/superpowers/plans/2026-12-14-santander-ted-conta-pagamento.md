@@ -114,24 +114,24 @@
 - Consumes: rota `BankAccount(account_type="02", payment_account_number=...)` da Tarefa 1 e retorno da Tarefa 2.
 - Produces: opção de exemplo `--ted-conta-pagamento` e documentação de uso/homologação.
 
-- [ ] **Step 1: escrever o teste vermelho do exemplo**
+- [x] **Step 1: escrever o teste vermelho do exemplo**
 
   Adicionar `--ted-conta-pagamento` ao teste de exemplo e esperar lote
   `C/23/03/031` e segmentos `ABC` com sequências físicas crescentes.
 
-- [ ] **Step 2: executar o teste para confirmar falha**
+- [x] **Step 2: executar o teste para confirmar falha**
 
   Run: `C:\anaconda3\python.exe -m pytest -q tests\test_example_pagfor_santander.py -k "payment_account" -p no:cacheprovider`
 
   Expected: FAIL porque a opção ainda não existe.
 
-- [ ] **Step 3: implementar exemplo e documentação**
+- [x] **Step 3: implementar exemplo e documentação**
 
   Criar a opção com dados fictícios, documentar os campos, serviço 23,
   ausência de manutenção/baixa automática e homologação obrigatória. Atualizar
   a matriz como implementação confirmada pelo manual, com retorno manual.
 
-- [ ] **Step 4: executar regressões e a suíte completa**
+- [x] **Step 4: executar regressões e a suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
