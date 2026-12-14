@@ -74,12 +74,12 @@
 - Consumes: `SicoobConcessionReturnPayment.fgts_w1_complements` da Tarefa 1.
 - Produces: documentação pública e registro de execução da entrega.
 
-- [ ] **Step 1: documentar dados estruturados e limite de baixa**
+- [x] **Step 1: documentar dados estruturados e limite de baixa**
 
   Atualizar a seção Sicoob do README e da cobertura, expondo os campos W1,
   preservação de `tax_complements` e necessidade de conferência/homologação.
 
-- [ ] **Step 2: executar regressão e suíte completa**
+- [x] **Step 2: executar regressão e suíte completa**
 
   Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
