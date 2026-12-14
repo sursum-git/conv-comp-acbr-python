@@ -89,11 +89,11 @@ Expected: PASS.
 - Consumes: tarefas 1–2 concluídas.
 - Produces: entrega revisada e publicada em `master`.
 
-- [ ] **Step 1: solicitar revisão independente da branch**
+- [x] **Step 1: solicitar revisão independente da branch**
 
 Revisar formas, offsets N, preservação de campos fiscais, totais, regressão e limites explícitos.
 
-- [ ] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: corrigir achados Critical/Important por TDD e executar a suíte completa**
 
 Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 
@@ -114,3 +114,11 @@ Executar os testes no `master`, fazer push e confirmar `HEAD == origin/master`.
 O usuário já determinou execução contínua, com reaproveitamento, commits e
 push no repositório principal. A implementação será nativa, com revisão
 independente ao final.
+
+## Resultado da revisão
+
+Revisão independente sem achados Critical ou Important. Ela confirmou os
+offsets N, formas `18`/`22`/`23`/`24`, preservação fiscal, movimento `999`,
+Nosso Número, trailers, rejeição de reagendamento e controles de GARE-SP.
+O único apontamento menor — teste explícito de mistura N3/N4 — foi registrado
+como cobertura diferida, pois os guardas atuais já recusam a combinação.
