@@ -82,6 +82,13 @@ def test_qr_boleto_return_rejects_a_second_j52():
         read(j(), supplement(), supplement(seq=3), z(4), form="47")
 
 
+def test_qr_boleto_return_rejects_j53():
+    j53 = record((1, "0410001300003J 0153"), (20, "EXTRA"))
+
+    with pytest.raises(ValueError, match="não aceita J53"):
+        read(j(), supplement(), j53, z(4), form="47")
+
+
 def test_hybrid_pix_and_unknown_j53_preserved_for_review():
     qr = supplement((132, "pix.exemplo.com/cobranca"), seq=3)
     item = read(j(), supplement(), qr, z(4))
