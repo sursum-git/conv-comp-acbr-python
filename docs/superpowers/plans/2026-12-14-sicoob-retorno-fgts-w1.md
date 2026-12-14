@@ -94,7 +94,7 @@
 - Consumes: tarefas 1–2 concluídas.
 - Produces: feature revisada, integrada e publicada em `master`.
 
-- [ ] **Step 1: revisar a branch independentemente**
+- [x] **Step 1: revisar a branch independentemente**
 
   Solicitar revisão somente leitura da compatibilidade da dataclass,
   reconhecimento restrito, preservação bruta e proibição de baixa.
