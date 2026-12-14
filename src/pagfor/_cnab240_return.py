@@ -84,6 +84,13 @@ def _read_amount(cents: str) -> Decimal | None:
     return Decimal(f"{cents[:-2]}.{cents[-2:]}") if cents.isascii() and cents.isdigit() else None
 
 
+def _read_decimal(value: str, scale: int) -> Decimal | None:
+    """Lê um campo numérico fixo com a escala declarada pelo leiaute."""
+    if not value.isascii() or not value.isdigit():
+        return None
+    return Decimal(value).scaleb(-scale)
+
+
 def _physical_groups(number: int, details: list[str], segments: str | tuple[str, ...], *,
                      identify: Callable[[str], str] = lambda row: row[13], repeatable: tuple[str, ...] = ()):
     """Agrupa detalhes pelo principal e pela ordem dos complementos de cada banco."""
