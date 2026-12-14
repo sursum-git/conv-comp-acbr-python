@@ -969,6 +969,21 @@ def test_caixa_fgts_requires_consecutive_references_and_exclusive_batch(remittan
         assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
 
 
+def test_caixa_fgts_limit_accepts_49999_valid_guides_with_physical_trailers(remittance, fgts):
+    payments = tuple(replace(fgts, payer_reference=str(number)) for number in range(1, 50000))
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.errors == ()
+    records = result.content.decode("ascii").splitlines()
+    assert len(records[2:-2]) == 99998
+    assert records[2][122:142] == "1".ljust(20)
+    assert records[-4][122:142] == "49999".ljust(20)
+    assert records[-3][:16] == "1040001399998W19"
+    assert records[-2][17:23] == "100000"
+    assert records[-1][17:29] == "000001100002"
+
+
 def test_caixa_fgts_limit_is_49999_guides_and_cancellation_is_refused(remittance, fgts):
     within_limit = (replace(fgts, barcode="", payer_reference="1"),) + (fgts,) * 49998
     result = generate(replace(remittance, payments=within_limit))

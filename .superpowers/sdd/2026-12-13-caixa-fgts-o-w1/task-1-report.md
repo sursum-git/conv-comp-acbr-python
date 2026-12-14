@@ -67,3 +67,17 @@ C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider
 - Homologação Caixa do convênio 0181, campos de contribuinte e retorno real continua obrigatória antes de produção.
 - W do retorno é preservado apenas para conferência; seu conteúdo não é interpretado e não autoriza baixa automática.
 - Cancelamento/manutenção de FGTS permanece fora do escopo.
+
+## Correção final de revisão
+
+- Corrigida a documentação do retorno: Z é subsequente ao grupo O e seus complementos W, permitindo explicitamente o envelope `O/W*/Z`.
+- Adicionado teste positivo com exatamente 49.999 guias FGTS válidas, referências numéricas consecutivas e barcode 0181 válido. Ele confirma 99.998 detalhes, W final na sequência 99.998, trailer de lote `100000` e trailer de arquivo `100002`.
+- O teste existente de 50.000 guias rejeitadas foi mantido.
+
+```text
+C:\anaconda3\python.exe -m pytest -q tests\test_pagfor_caixa.py -k fgts_limit -p no:cacheprovider
+2 passed, 214 deselected
+
+C:\anaconda3\python.exe -m pytest -q tests\test_pagfor_caixa.py -p no:cacheprovider
+216 passed
+```
