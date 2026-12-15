@@ -10,7 +10,7 @@ from ._cnab240 import (
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
 from ._cnab240_federal_tax import _federal_tax_segment
-from ._cnab240_fgts import _fgts_w1_segment
+from ._cnab240_fgts import _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._santander_account import _destination
@@ -235,8 +235,9 @@ def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str]
         raise _InvalidField("revenue_code", "Informe a receita 0418 ou 0604 para o FGTS Santander.")
     if payment.our_number != "":
         raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
+    barcode = _fgts_collection_barcode(payment, "0181")
     concession = ConcessionPayment(
-        payment.barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
+        barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
         payment.payment_amount, payment.payer_reference, payment.our_number,
     )
     detail, cents = _concession_segment(concession, sequence, "033")

@@ -40,7 +40,7 @@ def main() -> None:
     elif args.fgts:
         payment = FGTSPayment(
             revenue_code="418", contributor_type="CNPJ", contributor_id=company.tax_id,
-            contributor_name=company.name, barcode="846" + "0" * 41,
+            contributor_name=company.name, barcode="85630000001234501810000000000000000000000001",
             fgts_identifier="FGTS-100", seal_number="LACRE-100", seal_digit="1",
             payment_date=date(2026, 12, 18), payment_amount=Decimal("123.45"),
             payer_reference="FGTS-100", due_date=date(2026, 12, 19),

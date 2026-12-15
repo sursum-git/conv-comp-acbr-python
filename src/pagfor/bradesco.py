@@ -8,7 +8,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
 from ._cnab240_federal_tax import _federal_tax_segment
-from ._cnab240_fgts import _fgts_w1_segment
+from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import (
     _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields, _transfer_txid_message_fields,
@@ -22,7 +22,6 @@ from .models import (
 )
 
 
-_FGTS_REVENUE_CODES = {"0418", "0604", "0327", "0337", "0345"}
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 
 
@@ -183,10 +182,12 @@ def _gare_sp_segment(payment: GareSpPayment, sequence: int, tax_code: str) -> tu
 
 def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
     revenue = _digits(payment.revenue_code, 4, "revenue_code")
-    if revenue not in _FGTS_REVENUE_CODES:
+    agreement = _FGTS_AGREEMENT_BY_REVENUE.get(revenue)
+    if agreement is None:
         raise _InvalidField("revenue_code", "Informe uma receita FGTS contratada para a remessa Bradesco.")
+    barcode = _fgts_collection_barcode(payment, agreement)
     concession = ConcessionPayment(
-        payment.barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
+        barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
         payment.payment_amount, payment.payer_reference, payment.our_number,
     )
     detail, cents = _concession_segment(concession, sequence, "237")

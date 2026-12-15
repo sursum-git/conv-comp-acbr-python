@@ -345,11 +345,25 @@ def test_sicoob_concession_detail_sequence_limit(remittance, concession):
     assert (overflow.errors[0].field, overflow.errors[0].reference) == ("payments", None)
 
 
+def _fgts_barcode(cents=1201, agreement="0181", indicator="6", *, segment="5", dac_offset=0):
+    prefix = f"8{segment}{indicator}"
+    payload = f"{cents:011d}{agreement}" + "0" * 25
+    digits = list(map(int, reversed(prefix + payload)))
+    if indicator == "8":
+        weights = (2, 3, 4, 5, 6, 7, 8, 9)
+        remainder = sum(digit * weights[index % 8] for index, digit in enumerate(digits)) % 11
+        dac = 11 - remainder if remainder > 1 else 0
+    else:
+        products = [digit * (2 if index % 2 == 0 else 1) for index, digit in enumerate(digits)]
+        dac = (10 - sum(product // 10 + product % 10 for product in products)) % 10
+    return f"{prefix}{(dac + dac_offset) % 10}{payload}"
+
+
 @pytest.fixture
 def fgts():
     return FGTSPayment(
         revenue_code="418", contributor_type="CNPJ", contributor_id="12345678000195",
-        contributor_name="Empresa Contribuinte", barcode="846" + "0" * 41,
+        contributor_name="Empresa Contribuinte", barcode=_fgts_barcode(),
         fgts_identifier="FGTS-001", seal_number="LACRE-1", seal_digit="D1",
         payment_date=date(2026, 12, 18), payment_amount=Decimal("12.01"),
         payer_reference="FGTS-01", due_date=date(2026, 12, 20),
@@ -361,6 +375,7 @@ def test_sicoob_fgts_writes_o_w1_sequences_offsets_and_totals(remittance, fgts):
     cei = replace(
         fgts, revenue_code="604", contributor_type="CEI", contributor_id="123456789012",
         payer_reference="FGTS-02", payment_amount=Decimal("0.99"),
+        barcode=_fgts_barcode(99),
     )
 
     result = generate(replace(remittance, payments=(cnpj, cei)))
@@ -399,17 +414,37 @@ def test_sicoob_fgts_ignores_concessionaire_name_in_o(remittance, fgts, concessi
     assert result.content.decode("ascii").splitlines()[2][61:91] == " " * 30
 
 
-@pytest.mark.parametrize("short,complete,serialized", [
-    ("418", "0418", "0418  "), ("604", "0604", "0604  "), ("327", "0327", "0327  "),
-    ("337", "0337", "0337  "), ("345", "0345", "0345  "),
+@pytest.mark.parametrize("indicator", ["6", "8"])
+@pytest.mark.parametrize("short,complete,agreement", [
+    ("418", "0418", "0181"), ("604", "0604", "0181"), ("327", "0327", "0182"),
+    ("337", "0337", "0182"), ("345", "0345", "0182"),
 ])
-def test_sicoob_fgts_normalizes_documented_revenue_codes(remittance, fgts, short, complete, serialized):
-    short_result = generate(replace(remittance, payments=(replace(fgts, revenue_code=short),)))
-    complete_result = generate(replace(remittance, payments=(replace(fgts, revenue_code=complete),)))
+def test_sicoob_fgts_normalizes_documented_revenue_codes(remittance, fgts, short, complete, agreement, indicator):
+    barcode = _fgts_barcode(agreement=agreement, indicator=indicator)
+    for revenue_code in (short, complete):
+        guide = replace(fgts, revenue_code=revenue_code, barcode=barcode)
+        result = generate(replace(remittance, payments=(guide,)))
+        assert result.errors == ()
+        _, _, segment_o, segment_w1, *_ = result.content.decode("ascii").splitlines()
+        assert segment_o[17:61] == barcode
+        assert segment_w1[178:184] == complete + "  "
 
-    assert short_result.errors == complete_result.errors == ()
-    assert short_result.content.decode("ascii").splitlines()[3][178:184] == serialized
-    assert complete_result.content.decode("ascii").splitlines()[3][178:184] == serialized
+
+@pytest.mark.parametrize("revenue_code,barcode", [
+    pytest.param("418", _fgts_barcode(segment="4"), id="segmento-telecom"),
+    pytest.param("418", _fgts_barcode(indicator="7"), id="indicador-7"),
+    pytest.param("418", _fgts_barcode(dac_offset=1), id="dac-alterado"),
+    pytest.param("418", _fgts_barcode(1202), id="valor-divergente"),
+    pytest.param("418", _fgts_barcode(agreement="0182"), id="convenio-0182"),
+    pytest.param("327", _fgts_barcode(agreement="0181"), id="convenio-0181"),
+])
+def test_sicoob_fgts_rejects_invalid_barcode_atomically(remittance, fgts, revenue_code, barcode):
+    invalid = replace(fgts, revenue_code=revenue_code, barcode=barcode, payer_reference="FGTS-barcode-inv")
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("barcode", invalid.payer_reference)]
 
 
 @pytest.mark.parametrize("revenue_code", ["0417", "4180", "0000", "0605", "0181", "418A"])
@@ -423,6 +458,7 @@ def test_sicoob_fgts_rejects_uncontracted_revenue_atomically(remittance, fgts, r
 
 
 @pytest.mark.parametrize("changes,field", [
+    ({"payment_amount": Decimal("0"), "barcode": ""}, "payment_amount"),
     ({"barcode": "8" * 43}, "barcode"), ({"barcode": "8" * 48}, "barcode"),
     ({"barcode": "1" + "0" * 43}, "barcode"), ({"due_date": None}, "due_date"),
     ({"payment_date": None}, "payment_date"), ({"payment_amount": Decimal("0")}, "payment_amount"),

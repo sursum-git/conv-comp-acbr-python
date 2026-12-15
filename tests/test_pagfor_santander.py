@@ -977,11 +977,25 @@ def test_santander_concessions(remittance, concession):
     assert trailer[17:] == "000001000006" + " " * 211
 
 
+def _fgts_barcode(cents=1201, agreement="0181", indicator="6", *, segment="5", dac_offset=0):
+    prefix = f"8{segment}{indicator}"
+    payload = f"{cents:011d}{agreement}" + "0" * 25
+    digits = list(map(int, reversed(prefix + payload)))
+    if indicator == "8":
+        weights = (2, 3, 4, 5, 6, 7, 8, 9)
+        remainder = sum(digit * weights[index % 8] for index, digit in enumerate(digits)) % 11
+        dac = 11 - remainder if remainder > 1 else 0
+    else:
+        products = [digit * (2 if index % 2 == 0 else 1) for index, digit in enumerate(digits)]
+        dac = (10 - sum(product // 10 + product % 10 for product in products)) % 10
+    return f"{prefix}{(dac + dac_offset) % 10}{payload}"
+
+
 @pytest.fixture
 def fgts():
     return FGTSPayment(
         revenue_code="418", contributor_type="CNPJ", contributor_id="12345678000195",
-        contributor_name="Empresa Contribuinte", barcode="846" + "0" * 41,
+        contributor_name="Empresa Contribuinte", barcode=_fgts_barcode(),
         fgts_identifier="FGTS-001", seal_number="LACRE-1", seal_digit="D1",
         payment_date=date(2026, 12, 18), payment_amount=Decimal("12.01"),
         payer_reference="FGTS-01", due_date=date(2026, 12, 20),
@@ -993,6 +1007,7 @@ def test_santander_fgts_writes_o_w1_sequences_totals_and_v010_profile(remittance
     cei = replace(
         fgts, revenue_code="604", contributor_type="CEI", contributor_id="123456789012",
         payer_reference="FGTS-02", payment_amount=Decimal("0.99"),
+        barcode=_fgts_barcode(99),
     )
 
     result = generate(replace(remittance, payments=(cnpj, cei)))
@@ -1015,6 +1030,20 @@ def test_santander_fgts_writes_o_w1_sequences_totals_and_v010_profile(remittance
     assert second_w1[200:227] == first_w1[200:227]
     assert subtotal[17:41] == "000006000000000000001300"
     assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("indicator", ["6", "8"])
+@pytest.mark.parametrize("revenue_code", ["418", "0418", "604", "0604"])
+def test_santander_fgts_accepts_documented_barcode_profiles(remittance, fgts, revenue_code, indicator):
+    barcode = _fgts_barcode(indicator=indicator)
+    guide = replace(fgts, revenue_code=revenue_code, barcode=barcode)
+
+    result = generate(replace(remittance, payments=(guide,)))
+
+    assert result.errors == ()
+    _, _, segment_o, segment_w1, *_ = result.content.decode("ascii").splitlines()
+    assert segment_o[17:61] == barcode
+    assert segment_w1[178:184] == "000000"
 
 
 def test_santander_fgts_helper_preserves_bradesco_default_and_accepts_santander_profile(fgts):
@@ -1041,6 +1070,22 @@ def test_santander_fgts_helper_validates_profile_fields(fgts, kwargs, field):
     assert error.value.field == field
 
 
+@pytest.mark.parametrize("revenue_code,barcode", [
+    pytest.param("418", _fgts_barcode(segment="4"), id="segmento-telecom"),
+    pytest.param("418", _fgts_barcode(indicator="7"), id="indicador-7"),
+    pytest.param("418", _fgts_barcode(dac_offset=1), id="dac-alterado"),
+    pytest.param("418", _fgts_barcode(1202), id="valor-divergente"),
+    pytest.param("418", _fgts_barcode(agreement="0182"), id="convenio-0182"),
+])
+def test_santander_fgts_rejects_invalid_barcode_atomically(remittance, fgts, revenue_code, barcode):
+    invalid = replace(fgts, revenue_code=revenue_code, barcode=barcode, payer_reference="FGTS-barcode-inv")
+
+    result = generate(replace(remittance, payments=(fgts, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("barcode", invalid.payer_reference)]
+
+
 @pytest.mark.parametrize("revenue_code", ["327", "337", "345", "0417", "4180"])
 def test_santander_fgts_rejects_uncontracted_revenue_atomically(remittance, fgts, revenue_code):
     invalid = replace(fgts, revenue_code=revenue_code, payer_reference="FGTS-receita-invalida")
@@ -1052,6 +1097,7 @@ def test_santander_fgts_rejects_uncontracted_revenue_atomically(remittance, fgts
 
 
 @pytest.mark.parametrize("changes,field", [
+    ({"payment_amount": Decimal("0"), "barcode": ""}, "payment_amount"),
     ({"our_number": "BANCO"}, "our_number"),
     ({"barcode": "8" * 43}, "barcode"),
     ({"barcode": "1" + "0" * 43}, "barcode"),

@@ -2,9 +2,26 @@
 
 from dataclasses import dataclass
 
-from ._cnab240 import _InvalidField, _digits, _identifier, _record
+from ._cnab240 import _InvalidField, _cents, _digits, _identifier, _record
 from ._cnab240_return import _occurrences
+from ._collection_barcode import _payment_value_matches
 from .models import FGTSPayment
+
+
+_FGTS_AGREEMENT_BY_REVENUE = {
+    "0418": "0181", "0604": "0181",
+    "0327": "0182", "0337": "0182", "0345": "0182",
+}
+
+
+def _fgts_collection_barcode(guide: FGTSPayment, agreement: str) -> str:
+    _cents(guide.payment_amount, "payment_amount")
+    barcode = _digits(guide.barcode, 44, "barcode", exact=True)
+    if not barcode.startswith("85") or barcode[15:19] != agreement:
+        raise _InvalidField("barcode", f"Informe o código FGTS de arrecadação 5 do convênio Caixa {agreement}.")
+    if not _payment_value_matches(barcode, guide.payment_amount, exceptional_mod11_digit=0):
+        raise _InvalidField("barcode", "Informe código de barras FGTS com DAC e valor compatíveis com a guia.")
+    return barcode
 
 
 @dataclass(frozen=True, slots=True)

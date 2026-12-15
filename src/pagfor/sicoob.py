@@ -12,7 +12,7 @@ from ._cnab240_boleto import (
     _preflight_dda,
 )
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
-from ._cnab240_fgts import _fgts_w1_segment
+from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import (
     _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields,
@@ -27,7 +27,6 @@ from .models import (
 
 
 _BANK = "756"
-_FGTS_REVENUE_CODES = {"0418", "0604", "0327", "0337", "0345"}
 
 
 def _account_fields(account: BankAccount, *, allow_blank_branch_digit: bool = False) -> str:
@@ -182,10 +181,12 @@ def _tax_batch_details(payments) -> tuple[list[str], str, int]:
 
 def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
     revenue = _digits(payment.revenue_code, 4, "revenue_code")
-    if revenue not in _FGTS_REVENUE_CODES:
+    agreement = _FGTS_AGREEMENT_BY_REVENUE.get(revenue)
+    if agreement is None:
         raise _InvalidField("revenue_code", "Informe uma receita FGTS contratada para a remessa Sicoob.")
+    barcode = _fgts_collection_barcode(payment, agreement)
     concession = ConcessionPayment(
-        payment.barcode, "FGTS", payment.due_date, payment.payment_date,
+        barcode, "FGTS", payment.due_date, payment.payment_date,
         payment.payment_amount, payment.payer_reference, payment.our_number,
     )
     detail, cents = _concession_segment(concession, sequence, _BANK)
