@@ -47,3 +47,18 @@ def test_itau_example_changes_a_scheduled_amount(tmp_path):
     assert records[2][:17] == b"3410001300001A517"
     assert records[2][119:134] == b"000000000012550"
     assert records[3][17:] == b"000003" + b"0" * 36 + b" " * 181
+
+
+def test_itau_example_faturas_generates_invoice_complement(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_itau.py"), "--faturas", "faturas.rem"],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    *records, end = (tmp_path / "faturas.rem").read_bytes().split(b"\r\n")
+    assert end == b"" and [len(line) for line in records] == [240] * 7
+    assert records[1][:17] == b"34100011C2001040 "
+    assert b"".join(line[13:14] for line in records[2:-2]) == b"ABC"
+    assert records[4][210:230] == b"FAT-42".ljust(20)

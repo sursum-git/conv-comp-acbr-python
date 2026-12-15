@@ -321,6 +321,38 @@ A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13/19` e N `16/
 
 `ItauPagForGenerator().generate(remittance)` gera um lote por arquivo, na versão ACBr `081`. Pagamentos a fornecedores usam o serviço `20` e tributos usam o serviço `22`. Transferências usam lote `040`. Boletos, QR Pix, contas de concessionárias e tributos usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
 
+### Faturas e retenções no segmento C
+
+Para anexar uma ou mais faturas a um crédito em conta Itaú, envolva o
+`AccountPayment` em `ItauInvoicePayment`. Cada `ItauInvoice` gera um C após
+o A/B do pagamento e repete o mesmo sequencial lógico. `reference`,
+`due_date` e `nominal_amount` são obrigatórios; CSLL, PIS, IR, ISS, COFINS,
+desconto, abatimento, outras deduções, juros, multa e outros acréscimos são
+`Decimal("0")` por padrão.
+
+```python
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+from pagfor import ItauInvoice, ItauInvoicePayment, ItauPagForGenerator
+
+fatura = ItauInvoice(
+    reference="FAT-42", due_date=date(2026, 12, 20), nominal_amount=Decimal("123.45"),
+    csll=Decimal("1.23"), pis=Decimal("0.80"),
+)
+pagamento = ItauInvoicePayment(remessa.payments[0], (fatura,))
+resultado = ItauPagForGenerator().generate(replace(remessa, payments=(pagamento,)))
+```
+
+O valor financeiro dos trailers continua sendo `AccountPayment.amount`: a
+biblioteca não presume que a soma dos documentos ou das retenções deva ser
+igual ao valor pago. O invólucro serve às formas de conta `01`, `03` e `41`,
+pode coexistir com `AccountPayment` simples da mesma forma, e não serve para
+Pix, boletos, tributos ou outros bancos. A referência tem até 20 posições; os
+valores são `Decimal` em centavos, com até 13 algarismos inteiros. O arquivo
+aceita no máximo 999.995 detalhes físicos. Homologue o segmento C com o
+convênio Itaú antes de produção. [Escritor Itaú ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas) · [Testes de remessa](tests/test_pagfor_itau.py)
+
 | Modalidade | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
 | Crédito em conta corrente Itaú | `01` | Banco `341`. Omita `transfer_method` e `transfer_code`. |

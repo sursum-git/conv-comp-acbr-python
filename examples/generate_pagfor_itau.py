@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, ItauScheduleInstruction,
-    PaymentRemittance,
+    ItauInvoice, ItauInvoicePayment, PaymentRemittance,
 )
 
 
@@ -22,6 +22,7 @@ def main() -> None:
     operation.add_argument("--gps", action="store_true", help="Gerar guia de Previdência Social em um segmento N")
     operation.add_argument("--ipva", action="store_true", help="Gerar guia de IPVA paulista com desconto")
     operation.add_argument("--fgts", action="store_true", help="Gerar remessa de FGTS com código de barras")
+    operation.add_argument("--faturas", action="store_true", help="Gerar pagamento com demonstrativo de faturas")
     operation.add_argument("--alterar-valor", action="store_true", help="Alterar o valor de um agendamento")
     args = parser.parse_args()
     company = Company(
@@ -69,6 +70,11 @@ def main() -> None:
             Decimal("123.45"), "nf-42", "", IdentifiedParty(company.name, company.tax_id),
             IdentifiedParty(beneficiary.name, beneficiary.tax_id),
             pix_key="pix.example.org/cob/A42" if args.pix else None,
+        )
+    elif args.faturas:
+        payment = ItauInvoicePayment(
+            AccountPayment(beneficiary, day, Decimal("123.45"), "NF-42", "000"),
+            (ItauInvoice("FAT-42", day, Decimal("123.45"), csll=Decimal("1.23"), pis=Decimal("0.80")),),
         )
     else:
         payment = AccountPayment(beneficiary, day, Decimal("123.45"), "NF-42", "000")
