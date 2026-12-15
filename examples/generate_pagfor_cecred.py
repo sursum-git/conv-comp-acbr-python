@@ -16,7 +16,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--boleto", action="store_true", help="Gera um boleto convencional.")
-    mode.add_argument("--dda", action="store_true", help="Gera um boleto com vínculo DDA e segmento J53.")
+    mode.add_argument("--dda", "--d", "--dd", action="store_true", help="Gera um boleto com vínculo DDA e segmento J53.")
     mode.add_argument("--dda-misto", action="store_true", help="Gera dois boletos, com DDA apenas no primeiro.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_cecred.rem"))
     args = parser.parse_args()

@@ -6,14 +6,7 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("args,filename,form,segments", [
-    ([], "pagamentos_cecred.rem", b"01", b"AB"),
-    (["exemplo.rem"], "exemplo.rem", b"01", b"AB"),
-    (["--boleto", "boleto.rem"], "boleto.rem", b"31", b"JJ"),
-    (["--dda", "dda.rem"], "dda.rem", b"31", b"JJJ"),
-    (["--dda-misto", "dda_misto.rem"], "dda_misto.rem", b"31", b"JJJJJ"),
-])
-def test_cecred_example_writes_remittance(tmp_path, args, filename, form, segments):
+def run_example(tmp_path, *args):
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_cecred.py"), *args],
@@ -22,6 +15,24 @@ def test_cecred_example_writes_remittance(tmp_path, args, filename, form, segmen
         env={**os.environ, "PYTHONPATH": str(root / "src")},
     )
     assert run.returncode == 0, run.stderr.decode(errors="replace")
+
+
+@pytest.mark.parametrize("alias", ["--d", "--dd"])
+def test_dda_alias_writes_identical_remittance(tmp_path, alias):
+    run_example(tmp_path, "--dda", "dda.rem")
+    run_example(tmp_path, alias, "alias.rem")
+    assert (tmp_path / "alias.rem").read_bytes() == (tmp_path / "dda.rem").read_bytes()
+
+
+@pytest.mark.parametrize("args,filename,form,segments", [
+    ([], "pagamentos_cecred.rem", b"01", b"AB"),
+    (["exemplo.rem"], "exemplo.rem", b"01", b"AB"),
+    (["--boleto", "boleto.rem"], "boleto.rem", b"31", b"JJ"),
+    (["--dda", "dda.rem"], "dda.rem", b"31", b"JJJ"),
+    (["--dda-misto", "dda_misto.rem"], "dda_misto.rem", b"31", b"JJJJJ"),
+])
+def test_cecred_example_writes_remittance(tmp_path, args, filename, form, segments):
+    run_example(tmp_path, *args)
     *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
     assert end == b""
     assert [len(record) for record in records] == [240] * (4 + len(segments))

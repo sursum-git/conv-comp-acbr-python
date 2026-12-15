@@ -181,6 +181,17 @@ def test_mixing_linked_boleto_and_account_preserves_diagnostic(
     assert (error.code, error.field, error.reference) == ("invalid_field", "payments", reference)
 
 
+@pytest.mark.parametrize("count", [0, 50000])
+@pytest.mark.parametrize("dda,limit", [(True, 33333), (False, 49999)])
+def test_invalid_lot_size_reports_limit_for_dda_mode(remittance, boleto, count, dda, limit):
+    batch = replace(remittance, payments=(boleto,) * count)
+    result = pagfor.CecredPagForGenerator().generate(batch, dda=dda)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", "payments")
+    assert error.message == f"Informe um lote com 1 a {limit} pagamentos."
+
+
 def test_dda_lot_limits_and_type(remittance, boleto):
     generator = pagfor.CecredPagForGenerator()
     for batch, options, field in (

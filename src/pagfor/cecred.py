@@ -111,8 +111,8 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     payments = remittance.payments
     if type(dda) is not bool:
         raise _InvalidField("dda", "Informe um booleano para o vínculo DDA.")
-    limit = _MAX_DETAILS // 2
-    if not isinstance(payments, tuple) or not 1 <= len(payments) <= limit:
+    if not isinstance(payments, tuple) or not 1 <= len(payments) <= _MAX_DETAILS // 2:
+        limit = _MAX_DETAILS // (3 if dda else 2)
         raise _InvalidField("payments", f"Informe um lote com 1 a {limit} pagamentos.")
     if dda and not isinstance(payments[0], BoletoPayment):
         raise _InvalidField("payments", "O vínculo DDA exige um lote de boletos.")
