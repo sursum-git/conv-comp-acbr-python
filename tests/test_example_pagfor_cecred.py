@@ -24,6 +24,20 @@ def test_dda_alias_writes_identical_remittance(tmp_path, alias):
     assert (tmp_path / "alias.rem").read_bytes() == (tmp_path / "dda.rem").read_bytes()
 
 
+@pytest.mark.parametrize("service,form", [("22", "11"), ("20", "13")])
+def test_cecred_example_writes_acbr_compatibility_concession(tmp_path, service, form):
+    filename = f"concessionaria_{service}_{form}.rem"
+    run_example(tmp_path, "--concessionaria", "--servico", service, "--forma", form, filename)
+
+    *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
+    assert end == b""
+    assert [len(record) for record in records] == [240] * 5
+    assert records[0][163:166] == b"088"
+    assert records[1][:17] == f"08500011C{service}{form}045 ".encode()
+    assert records[1][222:224] == b"  "
+    assert records[2][13:17] == b"O000"
+
+
 @pytest.mark.parametrize("args,filename,form,segments", [
     ([], "pagamentos_cecred.rem", b"01", b"AB"),
     (["exemplo.rem"], "exemplo.rem", b"01", b"AB"),

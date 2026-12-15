@@ -733,7 +733,18 @@ Marque `dda_linked=True` em cada `BoletoPayment` com vínculo DDA e chame `gener
 
 O limite por lote é de 99.999 detalhes físicos. Cada boleto ocupa duas linhas (J e J52) e cada vínculo acrescenta uma linha (J53). Cabem até 49.999 boletos com até um J53 no lote, ou até 33.333 boletos quando todos têm J53. O total financeiro conta o valor de cada boleto uma vez.
 
-Para contas de concessionárias com código de barras de arrecadação (`ConcessionPayment`), o segmento O está pendente no adaptador `085`. O escritor Delphi herda a geração do O e usa o serviço e a forma de lançamento informados pelo chamador. A documentação pública da Ailos descreve boletos e transferências, incluindo Pix e TED. Para implementar arrecadação, falta confirmar o serviço, a forma de lançamento e os campos do O em um manual da cooperativa ou em uma remessa aceita por ela. [Escritor CNAB 240 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932) · [Pagamentos e recebimentos da Ailos](https://www.ailos.coop.br/para-seu-negocio/pagamentos-e-recebimentos)
+**Arrecadação de compatibilidade ACBr.** Para reproduzir o O simples herdado pelo escritor Delphi, envie somente `ConcessionPayment` e habilite o perfil explicitamente:
+
+```python
+CecredPagForGenerator().generate(
+    remittance,
+    concession_profile="acbr_compatibility",
+    concession_service="22",
+    concession_form="11",
+)
+```
+
+O perfil aceita os códigos de serviço e forma enumerados pelo ACBr, gera um O `000` por conta e aceita até 99.999 itens. Mantém arquivo `088`, lote `C/<serviço>/<forma>/045` e P014 em branco; não aceita `concession_debit_indicator`, DDA nem emite W, 5 ou Z. A operação fica em `C`. É paridade posicional com o ACBr, não confirmação de aceite da Ailos: homologue serviço e forma com o convênio antes de produção. [Segmento O base do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932) · [Escritor CECRED](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)
 
 Com `PYTHONPATH=src`, use o exemplo para gerar remessas fictícias.
 
@@ -742,9 +753,10 @@ python examples/generate_pagfor_cecred.py
 python examples/generate_pagfor_cecred.py --boleto boleto.rem
 python examples/generate_pagfor_cecred.py --dda dda.rem
 python examples/generate_pagfor_cecred.py --dda-misto dda_misto.rem
+python examples/generate_pagfor_cecred.py --concessionaria conta.rem
 ```
 
-Os comandos geram, na ordem, crédito em conta, boleto convencional, boleto vinculado e dois boletos no mesmo lote com vínculo DDA apenas no primeiro.
+Os comandos geram, na ordem, crédito em conta, boleto convencional, boleto vinculado, dois boletos no mesmo lote com vínculo DDA apenas no primeiro e uma conta de arrecadação de compatibilidade ACBr.
 
 ## PagFor Cresol
 
