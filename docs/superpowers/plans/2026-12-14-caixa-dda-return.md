@@ -89,16 +89,16 @@ Commit: `feat(pagfor): le captura DDA Caixa`.
 - Consumes: parser validado.
 - Produces: limites de conferência e homologação claros ao integrador.
 
-- [ ] **Step 1: Documentar API, limites e matriz**
+- [x] **Step 1: Documentar API, limites e matriz**
 
 Explicar lote I/03/041, G/H/Y-03, header deslocado, ausência de baixa e homologação obrigatória.
 
-- [ ] **Step 2: Executar a suíte completa**
+- [x] **Step 2: Executar a suíte completa**
 
 Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider`
 Expected: PASS.
 
-- [ ] **Step 3: Registrar evidências e commit**
+- [x] **Step 3: Registrar evidências e commit**
 
 Commit: `docs: documenta captura DDA Caixa`.
 
@@ -117,3 +117,4 @@ Commit: `docs: documenta captura DDA Caixa`.
 - RED: `22 failed` porque `parse_caixa_dda_return` ainda não existe.
 - GREEN focado: `36 passed`.
 - Regressão DDA/Caixa: `301 passed`.
+- Suíte completa: `3932 passed in 71.24s`.
