@@ -23,7 +23,7 @@ _VEHICLE = _ScheduleLayout("N", 117, 95, 14, ((18, 19), (24, 51), (54, 58), (67,
 _LAYOUTS = {
     **dict.fromkeys(("01", "03", "41", "45"), _ACCOUNT),
     **dict.fromkeys(("30", "31", "47"), _BOLETO),
-    **dict.fromkeys(("13", "19"), _COLLECTION),
+    **dict.fromkeys(("13", "19", "91"), _COLLECTION),
     "17": _ScheduleLayout("N", 100, 86, 14, ((18, 107),)),  # GPS
     "16": _ScheduleLayout("N", 128, 106, 14, ((18, 24), (39, 135))),  # DARF
     "18": _ScheduleLayout("N", 128, 106, 14, ((18, 24), (39, 59), (64, 135))),  # DARF Simples
@@ -89,5 +89,5 @@ def _schedule_details(payments: tuple) -> tuple[list[str], str, str, str, str]:
             raise
     total_width = {"A": 36, "J": 36, "O": 33, "N": 56}[layout.segment]
     totals = ("0" * total_width).ljust(217)
-    service = "22" if layout.segment == "N" or form == "19" else "20"
+    service = "22" if layout.segment == "N" or form in ("19", "91") else "20"
     return details, service, form, "040" if layout.segment == "A" else "030", totals
