@@ -28,6 +28,14 @@ def j52(*fields, lot=1, seq=2):
     return detail("J 0052", seq, lot, (20, PAYER), (76, BENEFICIARY), (132, "0"*16), *fields)
 
 
+def pix_j(txid="52TXID", *fields, lot=1, seq=1):
+    return j((18, txid.ljust(44)), *fields, lot=lot, seq=seq)
+
+
+def pix_j52(pix_key="https://pix.example/qr/123", *, reserved="", lot=1, seq=2):
+    return detail("J 0052", seq, lot, (20, PAYER), (76, BENEFICIARY), (132, pix_key), (211, reserved))
+
+
 def b(*fields, lot=1, seq=3):
     return detail("B", seq, lot, (18, "100012345678901"), (128, "18122026"+f"{12345:015}"+"0"*60),
                   (211, "0000"), (226, "00000"), *fields)
@@ -62,6 +70,7 @@ def test_santander_boleto_receipt_with_j52_b_and_z(form, barcode):
     assert (item.j52.payer.registration_number, item.j52.beneficiary.name) == ("0AB345678000195", "LOJA DO SUL")
     assert item.raw_b_complement == b().decode("ascii")
     assert item.authentication.protocol == "PROTOCOLO" and item.authentication.sequence == 4
+    assert item.pix_txid is None and item.pix_j52 is None
     assert read(j(), j52((20," "*56),(92," "*40)), z()).is_settled
     assert not pagfor.parse_santander_boleto_return(content(batch(j(),j52(),z()))).batches[0].payments[0].is_settled
 
@@ -130,11 +139,90 @@ def test_collisions_between_lots(key):
     assert not any(group.payments[0].is_settled for group in result.batches)
 
 
+def test_santander_pix_qr_return_is_manual_even_when_confirmed():
+    item = read(pix_j(txid="52TXID"), pix_j52(), z(seq=3), form="47", version="031")
+    assert item.pix_txid == "52TXID"
+    assert isinstance(item.pix_j52, pagfor.SantanderBoletoReturnPixJ52)
+    assert item.barcode == ""
+    assert item.j52 is None and item.raw_b_complement is None
+    assert item.occurrences == ("00",) and item.payment_amount == Decimal("123.45")
+    assert item.authentication.protocol == "PROTOCOLO"
+    assert item.is_settled is False
+
+
+@pytest.mark.parametrize("version", ["030", "031"])
+@pytest.mark.parametrize("pix_key,txid", [
+    ("https://pix.example/qr/" + "A" * 56, "53TXID"),
+    (" chave@example.com", " 53TXID"),
+])
+def test_santander_pix_j52_fields_without_z(version, pix_key, txid):
+    reserved = "X" + " " * 26 + "9  "
+    data = content(batch(pix_j(txid), pix_j52(pix_key, reserved=reserved), form="47", version=version))
+    group, = pagfor.parse_santander_boleto_return(data, production=False).batches
+    item, = group.payments
+    assert group.total_amount == Decimal("123.45")
+    assert item.pix_txid == txid
+    assert item.pix_j52.sequence == 2
+    assert item.pix_j52.payer == pagfor.SantanderBoletoReturnParty("2", "0AB345678000195", "EMPRESA")
+    assert item.pix_j52.beneficiary == pagfor.SantanderBoletoReturnParty("1", "000012345678901", "LOJA DO SUL")
+    assert item.pix_j52.pix_key == pix_key
+    assert item.pix_j52.raw_reserved == reserved
+    assert item.authentication is None and item.is_settled is False
+
+
+@pytest.mark.parametrize("collision", [None, "our_number", "code", "protocol"])
+def test_santander_pix_in_mixed_file_preserves_shared_identity_checks(collision):
+    first = batch(j(), j52(), b(), z(seq=4))
+    our_number = "B" * 20 if collision == "our_number" else "PIX"
+    code = "RECIBO" if collision == "code" else "RECIBO PIX"
+    protocol = "PROTOCOLO" if collision == "protocol" else "PROTOCOLO PIX"
+    pix = batch(
+        pix_j("52TXID", (203, our_number.ljust(20)), lot=2), pix_j52(lot=2),
+        z((15, code.ljust(64)), (79, protocol.ljust(25)), lot=2), lot=2, form="47", version="031",
+    )
+    third = batch(
+        j((18, EXTERNAL), (183, "OUTRO".ljust(20)), (203, "OUTRO".ljust(20)), lot=3),
+        j52(lot=3), z((15, "OUTRO".ljust(64)), (79, "OUTRO".ljust(25)), lot=3), lot=3, form="31",
+    )
+    batches = pagfor.parse_santander_boleto_return(content(first, pix, third), production=True).batches
+    assert [group.form for group in batches] == ["30", "47", "31"]
+    assert [group.payments[0].is_settled for group in batches] == [collision is None, False, True]
+
+
+def test_santander_pix_keeps_duplicate_items_for_manual_review():
+    data = content(batch(
+        pix_j(), pix_j52(), pix_j(seq=3), pix_j52(seq=4), form="47", total=24690,
+    ))
+    group, = pagfor.parse_santander_boleto_return(data, production=True).batches
+    assert [(item.sequence, item.pix_txid, item.barcode, item.is_settled) for item in group.payments] == [
+        (1, "52TXID", "", False), (3, "52TXID", "", False),
+    ]
+
+
+@pytest.mark.parametrize("parts,options", [
+    ((pix_j(),), {}),
+    ((pix_j(), z(seq=2)), {}),
+    ((pix_j52(seq=1), pix_j(seq=2)), {}),
+    ((pix_j(), pix_j52(seq=3)), {}),
+    ((pix_j(), pix_j52(), pix_j52(seq=3)), {}),
+    ((pix_j(), pix_j52(), z(), z(seq=4)), {}),
+    ((pix_j(), pix_j52(), b()), {}),
+    ((pix_j(), pix_j52(), detail("J 0053", 3, 1)), {}),
+    ((pix_j(), pix_j52()), {"version": "032"}),
+    ((pix_j(), pix_j52()), {"head": ((10, "23"),)}),
+    ((pix_j(), pix_j52()), {"tail": ((18, "000005"),)}),
+])
+def test_santander_pix_rejects_unsupported_structure(parts, options):
+    with pytest.raises(ValueError):
+        read(*parts, form="47", **options)
+
+
 @pytest.mark.parametrize("data", [
     content(), content(batch()), content(batch(j())), content(batch(j(), z(seq=2))),
     content(batch(j(), j52(seq=3))), content(batch(j(),j52(),j52(seq=3))),
     content(batch(j(),j52(),detail("J 0053",3,1))), content(batch(j(),j52(),z(),b(seq=4))),
-    content(batch(j(),j52(),form="47")), content(batch(j(),j52(),version="031")),
+    content(batch(j(),j52(),version="031")), content(batch(j((18,EXTERNAL)),j52(),form="31",version="031")),
+    content(batch(pix_j(),pix_j52(),form="47"),head=((164,"061"),)),
     content(batch(j(),j52()),head=((143,"1"),)), content(batch(j(),j52()),tail=((24,"000002"),)),
 ])
 def test_rejects_unsupported_structure(data):

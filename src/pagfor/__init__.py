@@ -111,7 +111,8 @@ from .santander_dda_return import (
 )
 from .santander_boleto_return import (
     SantanderBoletoReturn, SantanderBoletoReturnBatch, SantanderBoletoReturnJ52,
-    SantanderBoletoReturnParty, SantanderBoletoReturnPayment, parse_santander_boleto_return,
+    SantanderBoletoReturnParty, SantanderBoletoReturnPayment, SantanderBoletoReturnPixJ52,
+    parse_santander_boleto_return,
 )
 from .santander_tax_return import (
     SantanderTaxReturn, SantanderTaxReturnBatch, SantanderTaxReturnPayment, SantanderTaxReturnVehicle,
@@ -367,6 +368,7 @@ __all__ = [
     "SantanderBoletoReturnJ52",
     "SantanderBoletoReturnParty",
     "SantanderBoletoReturnPayment",
+    "SantanderBoletoReturnPixJ52",
     "parse_santander_boleto_return",
     "SantanderTaxReturn",
     "SantanderTaxReturnBatch",

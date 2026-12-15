@@ -1,9 +1,8 @@
-"""Retorno Santander de boletos convencionais, segmentos J, J52, B e Z."""
+"""Retorno Santander de boletos convencionais e Pix QR."""
 
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from operator import attrgetter
 
 from ._account_return import aligned_identifier, read_authentication, unique_account_identities
 from ._boleto_return import FIRST_DUE_FACTOR_DAY, _barcode_matches, _boleto_segment, _matches_name
@@ -39,6 +38,15 @@ class SantanderBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderBoletoReturnPixJ52:
+    sequence: int
+    payer: SantanderBoletoReturnParty
+    beneficiary: SantanderBoletoReturnParty
+    pix_key: str
+    raw_reserved: str
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderBoletoReturnPayment:
     sequence: int
     movement: str
@@ -54,10 +62,12 @@ class SantanderBoletoReturnPayment:
     our_number: str
     currency_code: str
     occurrences: tuple[str, ...]
-    j52: SantanderBoletoReturnJ52
+    j52: SantanderBoletoReturnJ52 | None
     raw_b_complement: str | None
     authentication: SantanderReturnAuthentication | None
     is_settled: bool
+    pix_txid: str | None = None
+    pix_j52: SantanderBoletoReturnPixJ52 | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +103,12 @@ def _j52(row: str) -> SantanderBoletoReturnJ52:
                                     None if _absent_party(row[131:187]) else read(row[131:187]), row[187:])
 
 
+def _pix_j52(row: str) -> SantanderBoletoReturnPixJ52:
+    read = SantanderBoletoReturnParty._read
+    return SantanderBoletoReturnPixJ52(int(row[8:13]), read(row[19:75]), read(row[75:131]),
+                                       row[131:210].rstrip(" "), row[210:])
+
+
 def _parties_match(j52: SantanderBoletoReturnJ52, raw: str, origin: str, name: str) -> bool:
     payer, receiver, guarantor = j52.payer, j52.beneficiary, j52.guarantor
     # G027 usa o cadastro do convênio quando o sacado é omitido; G028 obtém o nome do beneficiário em J.
@@ -115,16 +131,18 @@ def _payment(group: list[str], form: str, confirmed: bool, origin: str, generate
     if len(group) < 2 or _boleto_segment(group[1]) != "J52":
         raise ValueError("Esperado J52 obrigatório após J de boleto Santander.")
     j, supplement, *rest = group
-    j52 = _j52(supplement)
+    pix = form == "47"
+    j52 = None if pix else _j52(supplement)
     b = next((row for row in rest if row[13] == "B"), None)
     z = next((row for row in rest if row[13] == "Z"), None)
     auth = read_authentication(z, SantanderReturnAuthentication) if z else None
-    barcode, name = j[17:61], j[61:91].rstrip(" ")
+    barcode = "" if pix else j[17:61]
+    name = j[61:91].rstrip(" ")
     due, payment_date = _read_date(j[91:99]), _read_date(j[144:152])
     nominal, discount, addition, paid = (_read_amount(j[pos:pos + 15]) for pos in (99, 114, 129, 152))
     payer, ours, currency = j[182:202].rstrip(" "), j[202:222].rstrip(" "), j[222:224]
     codes = _occurrences(j)
-    settled = (confirmed and j[14:17] == "000" and codes == ("00",) and due is not None
+    settled = (confirmed and j52 is not None and j[14:17] == "000" and codes == ("00",) and due is not None
                and generated is not None and payment_date is not None and FIRST_DUE_FACTOR_DAY <= payment_date <= generated
                and nominal is not None and nominal > 0 and paid == nominal and discount == addition == 0
                and j[167:182] == "0" * 15 and currency in ("09", "  ") and j[224:230] == " " * 6
@@ -134,35 +152,49 @@ def _payment(group: list[str], form: str, confirmed: bool, origin: str, generate
                and (b is None or _notice_matches(b, j52.beneficiary, due, nominal))
                and valid_receipt(auth, z))
     return SantanderBoletoReturnPayment(int(j[8:13]), j[14:17], barcode, name, due, nominal, discount, addition,
-                                       payment_date, paid, payer, ours, currency, codes, j52, b, auth, settled)
+                                       payment_date, paid, payer, ours, currency, codes, j52, b, auth, settled,
+                                       pix_txid=j[17:61].rstrip(" ") if pix else None,
+                                       pix_j52=_pix_j52(supplement) if pix else None)
 
 
 def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None):
     head, tail = rows[0], rows[-1]
     form = head[11:13]
-    if (len(rows) < 4 or head[7:11] != "1C20" or form not in ("30", "31") or head[13:16] != "030"
+    pix = form == "47"
+    # O cabeçalho Pix do manual informa 031, enquanto a nota G031 indica 030 para segmentos diferentes de A.
+    versions = ("030", "031") if pix else ("030",)
+    if (len(rows) < 4 or head[7:11] != "1C20" or form not in ("30", "31", "47") or head[13:16] not in versions
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Santander C/20 de boletos, versão 030 e contagem válida.")
+        expected_version = " ou ".join(versions)
+        raise ValueError(
+            f"Lote {number}: esperado retorno Santander C/20 de boletos, versão {expected_version} e contagem válida."
+        )
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
     confirmed = confirmed and batch_controls(head, tail, origin, head_codes, tail_codes)
+    segments = ("J", "J52", "Z") if pix else ("J", "J52", "B", "Z")
     items = tuple(_payment(group, form, confirmed, origin, generated) for group in
-                  _physical_groups(number, rows[1:-1], ("J", "J52", "B", "Z"), identify=_boleto_segment))
+                  _physical_groups(number, rows[1:-1], segments, identify=_boleto_segment))
     total = _read_amount(tail[23:41])
     return SantanderBoletoReturnBatch(number, form, head[18:32], head[32:52], head[52:72], tail[59:65],
                                       head_codes, tail_codes, total, check_total(items, total))
 
 
 def _commitment(item: SantanderBoletoReturnPayment):
+    if item.j52 is None:
+        return None
     party = item.j52.beneficiary
     return (item.payer_reference.lstrip(" "), party.registration_type, party.registration_number,
             item.payment_date, item.payment_amount)
 
 
 def parse_santander_boleto_return(content: bytes, *, production: bool = False) -> SantanderBoletoReturn:
-    """Lê boletos Santander 060/030. Informe produção somente para arquivo do canal de produção."""
+    """Lê boletos Santander 060 e mantém o Pix QR disponível para conferência manual.
+
+    Informe produção somente para arquivo do canal de produção.
+    """
     version, sequence, generated, codes, batches = read_financial_return(
         content, production, _batch, "Esperado ao menos um lote de boletos Santander.",
     )
     batches = unique_account_identities(batches, normalize=lambda field: field.lstrip(" "))
-    batches = _check_duplicate_keys(batches, attrgetter("barcode"))
+    batches = _check_duplicate_keys(batches, lambda item: item.barcode or None)
     return SantanderBoletoReturn(version, sequence, generated, codes, _check_duplicate_keys(batches, _commitment))
