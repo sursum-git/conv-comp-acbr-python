@@ -5,7 +5,10 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -52,6 +55,117 @@ def test_boleto_forms_and_totals(remittance, boleto, bank, form):
     assert j52_2[131:] == "2087654321000190" + "EMITENTE".ljust(40) + " " * 53
     assert subtotal[17:41] == "000006000000000000004860"
     assert trailer[17:29] == "000001000008"
+
+
+def test_acbr_compatibility_serializes_the_inherited_concession_o(remittance):
+    payment = ConcessionPayment(
+        "82680000000180700010000000000000000000000001", "Águas do Sul",
+        date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "guia-1", "nosso-1",
+    )
+    result = pagfor.CecredPagForGenerator().generate(
+        replace(remittance, payments=(payment,)),
+        concession_profile="acbr_compatibility", concession_service="22", concession_form="11",
+    )
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, detail, subtotal, trailer))
+    assert header[163:166] == "088"
+    assert batch[:17] == "08500011C2211045 "
+    assert batch[222:224] == "  "
+    assert detail == (
+        "0850001300001O000" + payment.barcode + "AGUAS DO SUL".ljust(30) +
+        "1812202615122026000000000001807" + "guia-1".ljust(20) + "nosso-1".ljust(20) + " " * 78
+    )
+    assert subtotal[17:41] == "000003000000000000001807"
+    assert trailer[17:29] == "000001000005"
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment(
+        "82680000000180700010000000000000000000000001", "Águas do Sul",
+        date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "guia-1", "nosso-1",
+    )
+
+
+def test_concession_without_profile_remains_rejected(remittance, concession):
+    result = generate(replace(remittance, payments=(concession,)))
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+def acbr_concession(remittance, **options):
+    settings = {
+        "concession_profile": "acbr_compatibility",
+        "concession_service": "22",
+        "concession_form": "11",
+    }
+    settings.update(options)
+    return pagfor.CecredPagForGenerator().generate(remittance, **settings)
+
+
+@pytest.mark.parametrize("service,form", [("20", "13"), ("98", "31")])
+def test_acbr_compatibility_preserves_acbr_service_and_form(remittance, concession, service, form):
+    result = acbr_concession(
+        replace(remittance, payments=(concession,)), concession_service=service, concession_form=form,
+    )
+    assert result.errors == ()
+    _, batch, *_ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == f"08500011C{service}{form}045 "
+    assert batch[222:224] == "  "
+
+
+@pytest.mark.parametrize("profile,service,form,indicator,field", [
+    (None, "22", "11", None, "concession_profile"),
+    ("outro", "22", "11", None, "concession_profile"),
+    ("acbr_compatibility", None, "11", None, "concession_service"),
+    ("acbr_compatibility", "99", "11", None, "concession_service"),
+    ("acbr_compatibility", [], "11", None, "concession_service"),
+    ("acbr_compatibility", "22", None, None, "concession_form"),
+    ("acbr_compatibility", "22", "99", None, "concession_form"),
+    ("acbr_compatibility", "22", {}, None, "concession_form"),
+    ("acbr_compatibility", "22", "11", "01", "concession_debit_indicator"),
+])
+def test_acbr_compatibility_validates_its_options(remittance, concession, profile, service, form, indicator, field):
+    result = pagfor.CecredPagForGenerator().generate(
+        replace(remittance, payments=(concession,)),
+        concession_profile=profile,
+        concession_service=service,
+        concession_form=form,
+        concession_debit_indicator=indicator,
+    )
+    assert result.content is None
+    assert result.errors[0].field == field
+
+
+def test_acbr_compatibility_requires_an_o_only_lot_and_rejects_dda(remittance, concession, boleto):
+    account, = remittance.payments
+    for payments, reference in [((account,), account.reference), ((concession, account), account.reference)]:
+        result = acbr_concession(replace(remittance, payments=payments))
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == ("payments", reference)
+    result = acbr_concession(replace(remittance, payments=(concession,)), dda=True)
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+def test_acbr_compatibility_rejects_an_invalid_second_o_atomically(remittance, concession):
+    invalid = replace(concession, barcode="7" * 44, payer_reference="guia-2")
+    result = acbr_concession(replace(remittance, payments=(concession, invalid)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("barcode", "guia-2")
+
+
+def test_acbr_compatibility_checks_the_o_limit_before_writing(remittance, concession, monkeypatch):
+    def unexpected_record(*fields):
+        pytest.fail("A remessa excedente iniciou a serialização")
+
+    monkeypatch.setattr("pagfor.cecred._record", unexpected_record)
+    result = acbr_concession(replace(remittance, payments=(concession,) * 100000))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
 
 
 def test_boleto_dda_writes_and_counts_each_j53(remittance, boleto):

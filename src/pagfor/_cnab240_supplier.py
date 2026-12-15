@@ -28,6 +28,13 @@ _ACBR_FORM_CODES = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _AcbrConcessionCompatibilityOptions:
+    service: str
+    form: str
+    debit_indicator: str
+
+
 def _account_fields(account: BankAccount) -> str:
     combined_digit = account.branch_account_digit
     return _account(account, None if combined_digit == " " else combined_digit, allow_blank_branch_digit=True)
@@ -238,47 +245,68 @@ class _SupplierBatch:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
 
+def _resolve_acbr_concession_compatibility(
+    *, concession_profile: str | None, concession_service: str | None, concession_form: str | None,
+    concession_debit_indicator: str | None, default_debit_indicator: str,
+    compatibility_debit_indicators: tuple[str, ...] = (),
+) -> _AcbrConcessionCompatibilityOptions | Diagnostic | None:
+    """Valida as opções do O herdado pelo ACBr ou mantém o perfil padrão."""
+    if concession_profile is None:
+        if any(value is not None for value in (concession_service, concession_form, concession_debit_indicator)):
+            return Diagnostic(
+                "invalid_field", "Informe concession_profile para usar as opções de arrecadação.", "concession_profile",
+            )
+        return None
+    if concession_profile != _ACBR_CONCESSION_COMPATIBILITY_PROFILE:
+        return Diagnostic(
+            "invalid_field", "Informe concession_profile como acbr_compatibility.", "concession_profile",
+        )
+    if not isinstance(concession_service, str) or concession_service not in _ACBR_SERVICE_CODES:
+        return Diagnostic(
+            "invalid_field", "Informe um código de serviço válido do ACBr.", "concession_service",
+        )
+    if not isinstance(concession_form, str) or concession_form not in _ACBR_FORM_CODES:
+        return Diagnostic(
+            "invalid_field", "Informe uma forma de lançamento válida do ACBr.", "concession_form",
+        )
+    if compatibility_debit_indicators:
+        if concession_debit_indicator is None:
+            debit_indicator = default_debit_indicator
+        elif (not isinstance(concession_debit_indicator, str)
+              or concession_debit_indicator not in compatibility_debit_indicators):
+            choices = ", ".join(compatibility_debit_indicators[:-1])
+            choices = f"{choices} ou {compatibility_debit_indicators[-1]}" if choices else compatibility_debit_indicators[0]
+            return Diagnostic(
+                "invalid_field", f"Informe concession_debit_indicator como {choices}.", "concession_debit_indicator",
+            )
+        else:
+            debit_indicator = concession_debit_indicator
+    elif concession_debit_indicator is not None:
+        return Diagnostic(
+            "invalid_field", "Este perfil não usa concession_debit_indicator.", "concession_debit_indicator",
+        )
+    else:
+        debit_indicator = default_debit_indicator
+    return _AcbrConcessionCompatibilityOptions(concession_service, concession_form, debit_indicator)
+
+
 def _generate_acbr_concession_compatibility(
     layout: _SupplierBatch, remittance: PaymentRemittance | None, *, dda: bool,
     concession_profile: str | None, concession_service: str | None, concession_form: str | None,
     concession_debit_indicator: str | None,
 ) -> GenerationResult:
     """Habilita o O herdado do ACBr sem afirmá-lo como perfil bancário homologado."""
-    if concession_profile is None:
-        if any(value is not None for value in (concession_service, concession_form, concession_debit_indicator)):
-            return GenerationResult(errors=(Diagnostic(
-                "invalid_field", "Informe concession_profile para usar as opções de arrecadação.", "concession_profile",
-            ),))
+    options = _resolve_acbr_concession_compatibility(
+        concession_profile=concession_profile, concession_service=concession_service,
+        concession_form=concession_form, concession_debit_indicator=concession_debit_indicator,
+        default_debit_indicator=layout.debit_indicator,
+        compatibility_debit_indicators=layout.compatibility_debit_indicators,
+    )
+    if isinstance(options, Diagnostic):
+        return GenerationResult(errors=(options,))
+    if options is None:
         return layout.generate(remittance, dda=dda)
-    if concession_profile != _ACBR_CONCESSION_COMPATIBILITY_PROFILE:
-        return GenerationResult(errors=(Diagnostic(
-            "invalid_field", "Informe concession_profile como acbr_compatibility.", "concession_profile",
-        ),))
-    if not isinstance(concession_service, str) or concession_service not in _ACBR_SERVICE_CODES:
-        return GenerationResult(errors=(Diagnostic(
-            "invalid_field", "Informe um código de serviço válido do ACBr.", "concession_service",
-        ),))
-    if not isinstance(concession_form, str) or concession_form not in _ACBR_FORM_CODES:
-        return GenerationResult(errors=(Diagnostic(
-            "invalid_field", "Informe uma forma de lançamento válida do ACBr.", "concession_form",
-        ),))
-    if layout.compatibility_debit_indicators:
-        if concession_debit_indicator is None:
-            debit_indicator = layout.debit_indicator
-        elif (not isinstance(concession_debit_indicator, str)
-              or concession_debit_indicator not in layout.compatibility_debit_indicators):
-            return GenerationResult(errors=(Diagnostic(
-                "invalid_field", "Informe concession_debit_indicator como 01, 02 ou 03.", "concession_debit_indicator",
-            ),))
-        else:
-            debit_indicator = concession_debit_indicator
-    elif concession_debit_indicator is not None:
-        return GenerationResult(errors=(Diagnostic(
-            "invalid_field", "Este perfil não usa concession_debit_indicator.", "concession_debit_indicator",
-        ),))
-    else:
-        debit_indicator = layout.debit_indicator
     return replace(
-        layout, allow_concession=True, concession_only=True, service=concession_service,
-        concession_form=concession_form, debit_indicator=debit_indicator,
+        layout, allow_concession=True, concession_only=True, service=options.service,
+        concession_form=options.form, debit_indicator=options.debit_indicator,
     ).generate(remittance, dda=dda)

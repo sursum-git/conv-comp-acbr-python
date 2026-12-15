@@ -11,9 +11,12 @@ from ._cnab240_boleto import (
     _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
     _validate_dda_flag,
 )
+from ._cnab240_supplier import (
+    _AcbrConcessionCompatibilityOptions, _concession_segment, _resolve_acbr_concession_compatibility,
+)
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
 )
 
 
@@ -107,13 +110,73 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
-class CecredPagForGenerator:
-    """Gera um lote CECRED de pagamentos em conta ou de boletos."""
+def _build_concession(
+    remittance: PaymentRemittance | None, dda: bool, options: _AcbrConcessionCompatibilityOptions,
+) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O leiaute CECRED não identifica o ambiente de teste.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not 1 <= len(payments) <= _MAX_DETAILS:
+        _validate_dda_flag(dda)
+        raise _InvalidField("payments", "O lote de concessionárias admite até 99999 pagamentos.")
+    _preflight_dda(payments, dda)
+    for payment in payments:
+        if not isinstance(payment, ConcessionPayment):
+            error = _InvalidField("payments", "O perfil CECRED aceita somente contas de arrecadação.")
+            error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            raise error
 
-    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
-        """Gera J53 por boleto com dda_linked=True ou para todos os boletos com dda=True."""
+    company = _company_fields(remittance.company)
+    header = _record(
+        _BANK, "00000", " " * 9, company, "COOP CENTRAL AILOS".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "088", "01600", " " * 69,
+    )
+    details = []
+    total = 0
+    for payment in payments:
         try:
-            return GenerationResult(content=_build(remittance, dda))
+            detail, cents = _concession_segment(payment, len(details) + 1, _BANK)
+        except _InvalidField as error:
+            error.reference = payment.payer_reference
+            raise
+        details.append(detail)
+        total += cents
+    batch = _record(
+        _BANK, "00011C" + options.service, options.form, "045 ", company,
+        " " * 110, "00000000", " " * 20,
+    )
+    return _finish_transfer_file(_BANK, header, batch, details, total)
+
+
+class CecredPagForGenerator:
+    """Gera A/B, J/J52 CECRED ou O de compatibilidade explícita do ACBr."""
+
+    def generate(
+        self, remittance: PaymentRemittance | None, *, dda: bool = False,
+        concession_profile: str | None = None, concession_service: str | None = None,
+        concession_form: str | None = None, concession_debit_indicator: str | None = None,
+    ) -> GenerationResult:
+        """Gera J53 por boleto com dda_linked=True ou para todos os boletos com dda=True."""
+        options = _resolve_acbr_concession_compatibility(
+            concession_profile=concession_profile, concession_service=concession_service,
+            concession_form=concession_form, concession_debit_indicator=concession_debit_indicator,
+            default_debit_indicator="",
+        )
+        if isinstance(options, Diagnostic):
+            return GenerationResult(errors=(options,))
+        try:
+            build = _build if options is None else _build_concession
+            if options is None:
+                return GenerationResult(content=build(remittance, dda))
+            return GenerationResult(content=build(remittance, dda, options))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
