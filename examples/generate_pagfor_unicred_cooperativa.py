@@ -1,4 +1,4 @@
-"""Gera remessa Unicred Cooperativa de crédito, boleto ou arrecadação contratual fictícia."""
+"""Gera remessa Unicred de crédito, boleto ou arrecadação fictícia."""
 
 import argparse
 from datetime import date, datetime
@@ -19,9 +19,21 @@ def main() -> None:
         "--concessionaria", action="store_true",
         help="Gera arrecadação do perfil contratual Unimed Lavras.",
     )
+    mode.add_argument(
+        "--concessionaria-acbr", action="store_true",
+        help="Gera arrecadação O simples de compatibilidade com o ACBr.",
+    )
     parser.add_argument(
         "--servico-concessionaria", choices=("20", "22"), default="22",
         help="Serviço Unimed Lavras para --concessionaria (padrão: 22).",
+    )
+    parser.add_argument(
+        "--servico-acbr", default="22",
+        help="Código de serviço ACBr para --concessionaria-acbr (padrão: 22).",
+    )
+    parser.add_argument(
+        "--forma-acbr", default="11",
+        help="Forma de lançamento ACBr para --concessionaria-acbr (padrão: 11).",
     )
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_unicred_cooperativa.rem"))
     args = parser.parse_args()
@@ -43,6 +55,16 @@ def main() -> None:
         options = {
             "concession_profile": "unimed_lavras_2023",
             "concession_service": args.servico_concessionaria,
+        }
+    elif args.concessionaria_acbr:
+        payment = ConcessionPayment(
+            "82680000000180700010000000000000000000000001", "Águas do Sul",
+            date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "guia-1", "nosso-1",
+        )
+        options = {
+            "concession_profile": "acbr_compatibility",
+            "concession_service": args.servico_acbr,
+            "concession_form": args.forma_acbr,
         }
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("136", "4321", "0", "321", "5"))

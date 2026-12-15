@@ -29,3 +29,27 @@ def test_unicred_cooperativa_example_writes_remittance(tmp_path, args, filename,
     assert records[1][222:224] == debit_indicator
     for sequence, segment in enumerate(segments, 1):
         assert records[sequence + 1][8:14] == f"{sequence:05d}".encode() + bytes((segment,))
+
+
+@pytest.mark.parametrize(("service", "form"), (("22", "11"), ("20", "13")))
+def test_unicred_cooperativa_example_writes_acbr_compatibility_concession(tmp_path, service, form):
+    root = Path(__file__).resolve().parents[1]
+    filename = f"acbr-{service}-{form}.rem"
+    run = subprocess.run(
+        [
+            sys.executable, str(root / "examples" / "generate_pagfor_unicred_cooperativa.py"),
+            "--concessionaria-acbr", "--servico-acbr", service, "--forma-acbr", form, filename,
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
+    assert end == b""
+    assert [len(record) for record in records] == [240] * 5
+    assert records[0][163:166] == b"103"
+    assert records[1][:17] == f"13600011C{service}{form}042 ".encode()
+    assert records[1][222:224] == b"  "
+    assert records[2][8:14] == b"00001O"
+    assert records[2][142:162] == b"nosso-1" + b" " * 13
