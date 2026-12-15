@@ -96,6 +96,8 @@ def test_acbr_darj_profile_writes_the_source_envelope_and_n8(
     )
     assert subtotal[17:41] == "000003000000000000001234"
     assert trailer[17:29] == "000001000005"
+    if bank == "756":
+        assert trailer[41:240] == " " * 199
 
 
 @pytest.mark.parametrize(("generator", "bank", "_file", "_layout", "_tail", "_supports_dda"), _GENERATORS)
