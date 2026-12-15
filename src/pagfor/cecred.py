@@ -15,6 +15,7 @@ from .models import (
 
 
 _BANK = "085"
+_MAX_DETAILS = 99999
 
 
 def _company_fields(company: Company) -> str:
@@ -65,10 +66,10 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
 
 
 def _boleto(
-    payment: BoletoPayment, sequence: int, *, final_payer: IdentifiedParty | None,
+    payment: BoletoPayment, sequence: int, *, final_payer: IdentifiedParty, dda: bool,
 ) -> tuple[list[str], str, int]:
     records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
-    if final_payer is not None:
+    if dda or payment.dda_linked:
         records.append(_record(
             _BANK, "00013", f"{sequence + 2:05d}", "J 0053",
             _identified_party(final_payer, "company"), _identified_party(payment.payer, "payer"), " " * 109,
@@ -89,11 +90,23 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     payments = remittance.payments
     if type(dda) is not bool:
         raise _InvalidField("dda", "Informe um booleano para o vínculo DDA.")
-    limit = 33333 if dda else 49999
+    limit = _MAX_DETAILS // 2
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= limit:
         raise _InvalidField("payments", f"Informe um lote com 1 a {limit} pagamentos.")
     if dda and not isinstance(payments[0], BoletoPayment):
         raise _InvalidField("payments", "O vínculo DDA exige um lote de boletos.")
+
+    j53_count = 0
+    for payment in payments:
+        if not isinstance(payment, BoletoPayment):
+            continue
+        if type(payment.dda_linked) is not bool:
+            error = _InvalidField("dda_linked", "Informe um booleano para o vínculo DDA.")
+            error.reference = payment.payer_reference
+            raise error
+        j53_count += dda or payment.dda_linked
+    if 2 * len(payments) + j53_count > _MAX_DETAILS:
+        raise _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
 
     company = _company_fields(remittance.company)
     header = _record(
@@ -101,8 +114,8 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "088", "01600", " " * 69,
     )
-    final_payer = IdentifiedParty(remittance.company.name, remittance.company.tax_id) if dda else None
-    serialize_boleto = partial(_boleto, final_payer=final_payer)
+    final_payer = IdentifiedParty(remittance.company.name, remittance.company.tax_id)
+    serialize_boleto = partial(_boleto, final_payer=final_payer, dda=dda)
     details, batch_form, total = _account_or_boleto_details(payments, _segments, serialize_boleto)
     batch = _record(
         _BANK, "00011C20", batch_form, "045 ", company, " " * 110, "00000000", " " * 20,
@@ -114,7 +127,7 @@ class CecredPagForGenerator:
     """Gera um lote CECRED de pagamentos em conta ou de boletos."""
 
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
-        """Use dda=True para um lote de boletos com vínculo DDA, incluindo um J53 por título."""
+        """Gera J53 por boleto com dda_linked=True ou para todos os boletos com dda=True."""
         try:
             return GenerationResult(content=_build(remittance, dda))
         except _InvalidField as error:

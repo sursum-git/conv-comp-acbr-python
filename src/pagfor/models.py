@@ -95,6 +95,7 @@ class BoletoPayment:
     pix_key: str | None = None
     pix_txid: str | None = None
     sacador_avalista: IdentifiedParty | None = None
+    dda_linked: bool = False
 
 
 @dataclass(frozen=True, slots=True)

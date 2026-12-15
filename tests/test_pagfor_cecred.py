@@ -68,6 +68,68 @@ def test_boleto_dda_writes_and_counts_each_j53(remittance, boleto):
     assert rows[-1][17:29] == "000001000010"
 
 
+def test_boleto_dda_writes_j53_only_after_linked_titles(remittance, boleto):
+    first = replace(boleto, dda_linked=True, payment_amount=Decimal("10.01"))
+    second = replace(boleto, payer_reference="Ref-2")
+    third = replace(
+        boleto, dda_linked=True, payer_reference="Ref-3", payment_amount=Decimal("3.50"),
+        payer=IdentifiedParty("Outro Agregador", "12345678000196"),
+    )
+    result = generate(replace(remittance, payments=(first, second, third)))
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[8:19] for row in rows[2:-2]] == [
+        "00001J00008", "00002J 0052", "00003J 0053", "00004J00008",
+        "00005J 0052", "00006J00008", "00007J 0052", "00008J 0053",
+    ]
+    assert [rows[i][182:202].strip() for i in (2, 5, 7)] == ["REF-1", "REF-2", "REF-3"]
+    final_payer = "2012345678000195" + "COMERCIO EXEMPLO".ljust(40)
+    assert rows[4][19:] == final_payer + "1000001234567890" + "JOSE".ljust(40) + " " * 109
+    assert rows[9][19:] == final_payer + "2012345678000196" + "OUTRO AGREGADOR".ljust(40) + " " * 109
+    assert rows[-2][17:41] == "000010000000000000003781"
+    assert rows[-1][17:29] == "000001000012"
+
+
+def test_global_dda_keeps_identical_bytes_with_an_individually_linked_title(remittance, boleto):
+    generator = pagfor.CecredPagForGenerator()
+    batch = replace(remittance, payments=(boleto, boleto))
+    legacy = generator.generate(batch, dda=True)
+    mixed_flags = replace(batch, payments=(boleto, replace(boleto, dda_linked=True)))
+    result = generator.generate(mixed_flags, dda=True)
+    assert legacy.errors == result.errors == ()
+    assert result.content == legacy.content
+
+
+@pytest.mark.parametrize("dda", [False, True])
+@pytest.mark.parametrize("invalid_flag", [0, 1, "false", None])
+def test_invalid_dda_linked_on_second_boleto_rejects_entire_lot(remittance, boleto, dda, invalid_flag):
+    invalid = replace(boleto, payer_reference="Ref-2", dda_linked=invalid_flag)
+    batch = replace(remittance, payments=(boleto, invalid))
+    result = pagfor.CecredPagForGenerator().generate(batch, dda=dda)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "dda_linked", "Ref-2")
+
+
+def test_selective_dda_accepts_99999_physical_details(remittance, boleto):
+    linked = replace(boleto, dda_linked=True)
+    result = generate(replace(remittance, payments=(boleto,) * 49998 + (linked,)))
+    assert result.errors == ()
+    rows = result.content.splitlines()
+    assert len(rows) == 100003
+    assert rows[-3][8:19] == b"99999J 0053"
+    assert rows[-2][17:23] == b"100001"
+    assert rows[-1][17:29] == b"000001100003"
+
+
+def test_selective_dda_rejects_100000_physical_details(remittance, boleto):
+    linked = replace(boleto, dda_linked=True)
+    result = generate(replace(remittance, payments=(boleto,) * 49997 + (linked, linked)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", "payments")
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"pix_key": "exemplo@ailos.coop.br"}, "pix_key"), ({"pix_txid": "tx"}, "pix_txid"),
     ({"barcode": "2379" + "0" * 40}, "barcode"), ({"barcode": "0850" + "0" * 40}, "barcode"),
