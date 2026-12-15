@@ -7,7 +7,9 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
-from ._cnab240_boleto import _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda
+from ._cnab240_boleto import (
+    _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda, _validate_dda_flag,
+)
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance,
@@ -85,6 +87,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= _MAX_DETAILS // 2:
+        _validate_dda_flag(dda)
         limit = _MAX_DETAILS // (3 if dda else 2)
         raise _InvalidField("payments", f"Informe um lote com 1 a {limit} pagamentos.")
     _preflight_dda(payments, dda)

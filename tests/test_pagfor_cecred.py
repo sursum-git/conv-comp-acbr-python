@@ -192,6 +192,16 @@ def test_invalid_lot_size_reports_limit_for_dda_mode(remittance, boleto, count, 
     assert error.message == f"Informe um lote com 1 a {limit} pagamentos."
 
 
+@pytest.mark.parametrize("count", [0, 50000])
+@pytest.mark.parametrize("invalid", [0, 1, "false", None])
+def test_invalid_dda_takes_precedence_over_lot_size(remittance, boleto, count, invalid):
+    batch = replace(remittance, payments=(boleto,) * count)
+    result = pagfor.CecredPagForGenerator().generate(batch, dda=invalid)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", "dda")
+
+
 def test_dda_lot_limits_and_type(remittance, boleto):
     generator = pagfor.CecredPagForGenerator()
     for batch, options, field in (

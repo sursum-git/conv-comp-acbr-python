@@ -13,10 +13,14 @@ def _identified_party(party: IdentifiedParty, field: str) -> str:
     return kind + document.zfill(15) + _text(party.name, 40, f"{field}.name")
 
 
-def _preflight_dda(payments: tuple[object, ...], dda: bool, *, pix_detail_count: int = 2) -> None:
-    """Valida o vínculo e o limite físico antes de montar um lote não vazio."""
+def _validate_dda_flag(dda: bool) -> None:
     if type(dda) is not bool:
         raise _InvalidField("dda", "Informe um booleano para o vínculo DDA.")
+
+
+def _preflight_dda(payments: tuple[object, ...], dda: bool, *, pix_detail_count: int = 2) -> None:
+    """Valida o vínculo e o limite físico antes de montar um lote não vazio."""
+    _validate_dda_flag(dda)
     if not isinstance(payments[0], BoletoPayment):
         if dda:
             raise _InvalidField("payments", "O vínculo DDA exige um lote de boletos.")
