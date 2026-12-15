@@ -443,7 +443,9 @@ A baixa automática cobre saneamento, energia/gás e telecom no lote de moviment
 
 Para boletos convencionais, informe `production=True` quando a origem de produção estiver confirmada. Para marcar `is_settled`, o leitor exige ocorrência `00` isolada, movimento de inclusão, aviso de débito, Z com autenticação e protocolo, identificação e valores coerentes. O Z é opcional no convênio. Pagamentos sem Z ou com ajustes ficam disponíveis para conferência.
 
-Na forma `47` (boleto com Pix QR), o mesmo leitor aceita lotes `030` e `031`. Cada pagamento exige J seguido de J52 Pix, com Z opcional. B e J53 são erros estruturais. O complemento `pix_j52` expõe as partes e a chave ou URL Pix. O TXID, quando preenchido, vem do J em `pix_txid`. A leitura é exclusiva para conferência manual. `is_settled` permanece `False` mesmo em produção com ocorrência `00`. A homologação com retorno real está pendente. [Critérios e fontes do retorno Santander](docs/pagfor-cobertura.md#retorno-de-boletos-no-santander)
+Na forma `47` (boleto com Pix QR), o mesmo leitor aceita lotes `030` e `031`. Cada pagamento exige J seguido de J52 Pix, com Z opcional. B e J53 são erros estruturais. O complemento `pix_j52` expõe as partes e a chave ou URL Pix. O TXID, quando preenchido, vem do J em `pix_txid`. A leitura é exclusiva para conferência manual. `is_settled` permanece `False` mesmo em produção com ocorrência `00`.
+
+A homologação com arquivos de retorno reais segue pendente nas formas `30`, `31` e `47`. [Critérios e fontes do retorno Santander](docs/pagfor-cobertura.md#retorno-de-boletos-no-santander)
 
 **Captura DDA.** Use `parse_santander_dda_return(conteudo_em_bytes)` para ler retornos de captura de títulos no lote de informação `I/03/020`. Cada título em `resultado.batches[i].titles` expõe o segmento G, o H quando presente e o Y53 quando presente, incluindo cedente, código de barras, evento, datas, valores e limites de pagamento. O leitor aceita `G`, `G/H`, `G/Y53` e `G/H/Y53`, pois o próprio manual diverge sobre a obrigatoriedade de H. As sentinelas de vencimento `11111111` e `99999999` permanecem nos campos `*_raw` e não são convertidas em datas fictícias.
 
