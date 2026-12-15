@@ -4,9 +4,11 @@ from decimal import Decimal, localcontext
 from unittest.mock import patch
 
 import pytest
+import pagfor.bradesco as bradesco
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoScheduleInstruction, Company,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoRetentionPayment, BradescoScheduleInstruction,
+    Cnab240Retention, Company,
     ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty,
     PaymentRemittance, PixTransferPayment,
 )
@@ -26,6 +28,127 @@ def generate(remittance, **options):
     from pagfor import BradescoPagForGenerator
 
     return BradescoPagForGenerator().generate(remittance, **options)
+
+
+@pytest.fixture
+def retention():
+    return Cnab240Retention(
+        income_tax=Decimal("1.23"),
+        service_tax=Decimal("4.56"),
+        financial_operations_tax=Decimal("7.89"),
+        other_deductions=Decimal("10.11"),
+        other_additions=Decimal("12.13"),
+        substitute_account=BankAccount("237", "321", "Z", "654", "Y", "X"),
+        social_security=Decimal("14.15"),
+        payment_account="CRED-001",
+    )
+
+
+def test_retention_payment_writes_bradesco_a_b_c_and_physical_trailers(remittance, retention):
+    """Catches missing C, a source-style duplicate sequence, or C in the financial total."""
+    payment, = remittance.payments
+    wrapped = BradescoRetentionPayment(payment, (retention,))
+
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.errors == ()
+    _, batch, a, b, c, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "23700011C2001045 "
+    assert [record[8:14] for record in (a, b, c)] == ["00001A", "00002B", "00003C"]
+    assert c == (
+        "2370001300003C" + " " * 3
+        + "000000000000123"
+        + "000000000000456"
+        + "000000000000789"
+        + "000000000001011"
+        + "000000000001213"
+        + "00321Z000000000654YX"
+        + "000000000001415"
+        + "CRED-001".ljust(20)
+        + " " * 93
+    )
+    assert subtotal[17:41] == "000005000000000000012345"
+    assert trailer[17:29] == "000001000007"
+
+
+def test_retention_payment_keeps_multiple_c_and_simple_account_in_one_physical_sequence(remittance, retention):
+    """Catches C records changing the order, sequence, or total of the following account."""
+    payment, = remittance.payments
+    wrapped = BradescoRetentionPayment(payment, (retention, replace(retention, payment_account="CRED-002")))
+    simple = replace(payment, reference="NF-a02", amount=Decimal("1.00"))
+
+    result = generate(replace(remittance, payments=(wrapped, simple)))
+
+    assert result.errors == ()
+    _, _, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [record[8:14] for record in details] == [
+        "00001A", "00002B", "00003C", "00004C", "00005A", "00006B",
+    ]
+    assert details[3][127:147] == "CRED-002".ljust(20)
+    assert details[4][73:93] == "NF-a02".ljust(20)
+    assert subtotal[17:41] == "000008000000000000012445"
+    assert trailer[17:29] == "000001000010"
+
+
+@pytest.mark.parametrize(("wrapped", "field", "reference"), [
+    (lambda payment, retention: BradescoRetentionPayment(payment, ()), "retentions", "NF-a01"),
+    (lambda _payment, retention: BradescoRetentionPayment(None, (retention,)), "payment", None),
+    (
+        lambda payment, retention: BradescoRetentionPayment(
+            payment, (replace(retention, income_tax=Decimal("0.001")),),
+        ),
+        "retention.income_tax",
+        "NF-a01",
+    ),
+    (lambda payment, _retention: BradescoRetentionPayment(payment, (object(),)), "retentions", "NF-a01"),
+])
+def test_retention_payment_rejects_invalid_wrapper_atomically(remittance, retention, wrapped, field, reference):
+    """Catches partial remittances from malformed wrappers or malformed C values."""
+    payment, = remittance.payments
+
+    result = generate(replace(remittance, payments=(wrapped(payment, retention),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
+
+
+def test_retention_payment_rejects_maintenance_wrapper_atomically(remittance, retention):
+    """Catches maintenance silently discarding the extra C record."""
+    payment, = remittance.payments
+    wrapped = BradescoRetentionPayment(payment, (retention,))
+    instruction = BradescoScheduleInstruction(wrapped, "RET-C-001", "cancel")
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.content is None
+    assert result.errors[0].field == "original_payment"
+
+
+def test_retention_payment_stays_separate_from_pix(remittance, retention, pix):
+    """Catches a C wrapper silently sharing an account lot with Pix."""
+    payment, = remittance.payments
+    wrapped = BradescoRetentionPayment(payment, (retention,))
+
+    result = generate(replace(remittance, payments=(wrapped, pix)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", pix.reference)]
+
+
+def test_retention_payment_checks_physical_detail_limit_before_formatting(remittance, retention, monkeypatch):
+    """Catches a limit failure after headers or company data have already been formatted."""
+    payment, = remittance.payments
+    wrapped = BradescoRetentionPayment(payment, (retention,))
+
+    def unexpected_company_fields(*args):
+        pytest.fail("O lote acima do limite iniciou a formatação")
+
+    monkeypatch.setattr(bradesco, "_MAX_ACCOUNT_DETAIL_RECORDS", 2, raising=False)
+    monkeypatch.setattr(bradesco, "_company_fields", unexpected_company_fields)
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", payment.reference)]
 
 
 @pytest.mark.parametrize("kind,form,date_start,number_start", [
