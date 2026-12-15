@@ -1,8 +1,8 @@
-"""Segmentos de cobrança J e J52 compartilhados por adaptadores CNAB 240."""
+"""Segmentos de cobrança J, J52 e J53 compartilhados por adaptadores CNAB 240."""
 
 from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _identifier, _record, _tax_id, _text
 from ._cnab240_supplier import _concession_segment
-from .models import AccountPayment, BoletoPayment, ConcessionPayment, IdentifiedParty, PixTransferPayment
+from .models import AccountPayment, BoletoPayment, Company, ConcessionPayment, IdentifiedParty, PixTransferPayment
 
 
 def _identified_party(party: IdentifiedParty, field: str) -> str:
@@ -11,6 +11,50 @@ def _identified_party(party: IdentifiedParty, field: str) -> str:
     document = _tax_id(party.tax_id, f"{field}.tax_id")
     kind = "1" if len(party.tax_id) == 11 else "2"
     return kind + document.zfill(15) + _text(party.name, 40, f"{field}.name")
+
+
+def _preflight_dda(payments: tuple[object, ...], dda: bool, *, pix_detail_count: int = 2) -> None:
+    """Valida o vínculo e o limite físico antes de montar um lote não vazio."""
+    if type(dda) is not bool:
+        raise _InvalidField("dda", "Informe um booleano para o vínculo DDA.")
+    if not isinstance(payments[0], BoletoPayment):
+        if dda:
+            raise _InvalidField("payments", "O vínculo DDA exige um lote de boletos.")
+        return
+
+    detail_count = 0
+    for payment in payments:
+        if not isinstance(payment, BoletoPayment):
+            if not dda and detail_count <= 99999:
+                # O próprio adaptador identifica a modalidade incompatível e a referência.
+                return
+            error = _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+            error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            raise error
+        if type(payment.dda_linked) is not bool:
+            error = _InvalidField("dda_linked", "Informe um booleano para o vínculo DDA.")
+            error.reference = payment.payer_reference
+            raise error
+        pix = payment.pix_key is not None or payment.pix_txid is not None
+        linked = dda or payment.dda_linked
+        if pix and linked:
+            error = _InvalidField("dda" if dda else "dda_linked", "O vínculo DDA exige um boleto convencional.")
+            error.reference = payment.payer_reference
+            raise error
+        detail_count += pix_detail_count if pix else 2 + linked
+    if detail_count > 99999:
+        raise _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
+
+
+def _append_j53(
+    records: list[str], payment: BoletoPayment, sequence: int, bank: str, company: Company, dda: bool,
+) -> None:
+    if dda or payment.dda_linked:
+        final_payer = IdentifiedParty(company.name, company.tax_id)
+        records.append(_record(
+            bank, "00013", f"{sequence + len(records):05d}", "J 0053",
+            _identified_party(final_payer, "company"), _identified_party(payment.payer, "payer"), " " * 109,
+        ))
 
 
 def _pix_field(value: str | None, width: int, field: str) -> str:

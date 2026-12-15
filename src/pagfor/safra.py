@@ -50,5 +50,5 @@ _LAYOUT = _SafraBatch(
 class SafraPagForGenerator:
     """Gera um lote Safra de pagamentos em conta, boletos ou cobranças Pix por QR Code."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
-        return _LAYOUT.generate(remittance)
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
+        return _LAYOUT.generate(remittance, dda=dda)

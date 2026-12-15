@@ -207,3 +207,25 @@ def test_example_writes_a_safra_remittance(tmp_path, args, form, count):
     lines = output.read_bytes().splitlines()
     assert [len(line) for line in lines] == [240] * count
     assert lines[1][:17] == ("42200011C20" + form + "000 ").encode("ascii")
+
+
+@pytest.mark.parametrize("dda", [False, True])
+def test_dda_adds_one_j53_per_selected_boleto(dda):
+    plain = boleto()
+    linked = replace(plain, dda_linked=True, payer=IdentifiedParty("Agregador", "01234567890"))
+    envelope = remittance(linked, plain)
+    result = pagfor.SafraPagForGenerator().generate(envelope, dda=dda)
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    details = rows[2:-2]
+    assert all(len(row) == 240 for row in rows)
+    codes = ["J000", "J 0052", "J 0053", "J000", "J 0052"] + (["J 0053"] if dda else [])
+    assert len(details) == len(codes)
+    for sequence, (row, code) in enumerate(zip(details, codes), 1):
+        assert row.startswith(f"42200013{sequence:05d}{code}")
+    company = "2012345678000195" + "INDUSTRIA".ljust(40)
+    assert details[2][19:] == company + "1000001234567890" + "AGREGADOR".ljust(40) + " " * 109
+    if dda:
+        assert details[5][19:] == company + details[4][19:75] + " " * 109
+    assert rows[-2][17:41] == f"{len(details) + 2:06d}000000000000002440"
+    assert rows[-1][17:29] == f"000001{len(rows):06d}"

@@ -26,5 +26,5 @@ _LAYOUT = _CresolBatch(
 class CresolPagForGenerator:
     """Gera um lote Cresol de pagamentos em conta (A/B) ou de boletos (J/J52)."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
-        return _LAYOUT.generate(remittance)
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
+        return _LAYOUT.generate(remittance, dda=dda)

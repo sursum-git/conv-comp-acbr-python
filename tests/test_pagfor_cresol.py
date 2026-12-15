@@ -198,3 +198,64 @@ def test_invalid_envelope(remittance):
         assert result.content is None
         error, = result.errors
         assert (error.code, error.field) == ("invalid_field", field)
+
+
+@pytest.mark.parametrize("dda", [False, True])
+def test_dda_adds_one_j53_per_selected_boleto(remittance, boleto, dda):
+    plain = boleto
+    linked = replace(plain, dda_linked=True, payer=IdentifiedParty("Agregador", "01234567890"))
+    envelope = replace(remittance, payments=(linked, plain))
+    result = pagfor.CresolPagForGenerator().generate(envelope, dda=dda)
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    details = rows[2:-2]
+    assert all(len(row) == 240 for row in rows)
+    codes = ["J000", "J 0052", "J 0053", "J000", "J 0052"] + (["J 0053"] if dda else [])
+    assert len(details) == len(codes)
+    for sequence, (row, code) in enumerate(zip(details, codes), 1):
+        assert row.startswith(f"13300013{sequence:05d}{code}")
+    company = "2012345678000195" + "COMERCIO EXEMPLO".ljust(40)
+    assert details[2][19:] == company + "1000001234567890" + "AGREGADOR".ljust(40) + " " * 109
+    if dda:
+        assert details[5][19:] == company + details[4][19:75] + " " * 109
+    assert rows[-2][17:41] == f"{len(details) + 2:06d}000000000000001710"
+    assert rows[-1][17:29] == f"000001{len(rows):06d}"
+
+
+@pytest.mark.parametrize("invalid", [0, 1, None, "false"])
+def test_invalid_dda_flag_rejects_remittance(remittance, boleto, invalid):
+    result = pagfor.CresolPagForGenerator().generate(replace(remittance, payments=(boleto,)), dda=invalid)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", "dda")
+
+
+@pytest.mark.parametrize("dda", [False, True])
+@pytest.mark.parametrize("invalid", [0, 1, None, "false"])
+def test_invalid_dda_linked_on_second_boleto_rejects_whole_file(remittance, boleto, dda, invalid):
+    second = replace(boleto, payer_reference="NF-2", dda_linked=invalid)
+    result = pagfor.CresolPagForGenerator().generate(replace(remittance, payments=(boleto, second)), dda=dda)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "dda_linked", "NF-2")
+
+
+def test_one_linked_boleto_fits_99999_physical_details(remittance, boleto):
+    linked = replace(boleto, dda_linked=True)
+    result = generate(replace(remittance, payments=(boleto,) * 49998 + (linked,)))
+    assert result.errors == ()
+    rows = result.content.splitlines()
+    assert rows[-3][8:19] == b"99999J 0053"
+    assert rows[-2][17:23] == b"100001" and rows[-1][17:29] == b"000001100003"
+
+
+def test_two_linked_boletos_exceed_capacity_before_header(remittance, boleto, monkeypatch):
+    def unexpected_record(*fields):
+        pytest.fail("A remessa excedente iniciou a serialização")
+
+    monkeypatch.setattr("pagfor._cnab240_supplier._record", unexpected_record)
+    linked = replace(boleto, dda_linked=True)
+    result = generate(replace(remittance, payments=(boleto,) * 49997 + (linked, linked)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", "payments")

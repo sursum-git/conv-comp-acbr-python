@@ -338,3 +338,47 @@ def test_example_creates_inter_concession_remittance(tmp_path):
     assert [len(line) for line in lines] == [240] * 5
     assert lines[1][:17] == b"07700011C2011000 "
     assert lines[2][8:17] == b"00001O000"
+
+
+@pytest.mark.parametrize("dda", [False, True])
+def test_dda_adds_one_j53_per_selected_boleto(dda):
+    plain = BOLETO
+    linked = replace(plain, dda_linked=True, payer=IdentifiedParty("Agregador", "01234567890"))
+    envelope = remittance(linked, plain)
+    result = pagfor.InterPagForGenerator().generate(envelope, dda=dda)
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    details = rows[2:-2]
+    assert all(len(row) == 240 for row in rows)
+    codes = ["J000", "J 0052", "J 0053", "J000", "J 0052"] + (["J 0053"] if dda else [])
+    assert len(details) == len(codes)
+    for sequence, (row, code) in enumerate(zip(details, codes), 1):
+        assert row.startswith(f"07700013{sequence:05d}{code}")
+    company = "2012345678000195" + "INDUSTRIA EXEMPLO".ljust(40)
+    assert details[2][19:] == company + "1000001234567890" + "AGREGADOR".ljust(40) + " " * 109
+    if dda:
+        assert details[5][19:] == company + details[4][19:75] + " " * 109
+    assert rows[-2][17:41] == f"{len(details) + 2:06d}000000000000003960"
+    assert rows[-1][17:29] == f"000001{len(rows):06d}"
+
+
+@pytest.mark.parametrize("fields", [{"pix_key": "pix@example.com"}, {"pix_txid": "Tx123"}])
+@pytest.mark.parametrize("dda", [True, False])
+def test_dda_rejects_pix_boleto_before_serializing(fields, dda, monkeypatch):
+    def unexpected_record(*parts):
+        pytest.fail("A remessa Pix com DDA iniciou a serialização")
+
+    monkeypatch.setattr("pagfor._cnab240_supplier._record", unexpected_record)
+    qr = replace(BOLETO, dda_linked=not dda, **fields)
+    result = pagfor.InterPagForGenerator().generate(remittance(qr), dda=dda)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "dda" if dda else "dda_linked", qr.payer_reference)
+
+
+@pytest.mark.parametrize("envelope", [remittance(ACCOUNT), pix_remittance(PIX), remittance(concession())])
+def test_global_dda_rejects_non_boleto_modes(envelope):
+    result = pagfor.InterPagForGenerator().generate(envelope, dda=True)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field) == ("invalid_field", "payments")

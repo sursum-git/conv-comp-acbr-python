@@ -324,3 +324,15 @@ def test_invalid_envelope(remittance):
         assert result.content is None
         error, = result.errors
         assert (error.code, error.field) == ("invalid_field", field)
+
+
+def test_selective_dda_rejects_qr_before_serializing(remittance, boleto, monkeypatch):
+    def unexpected_record(*parts):
+        pytest.fail("A remessa Pix com DDA iniciou a serialização")
+
+    monkeypatch.setattr("pagfor.cecred._record", unexpected_record)
+    qr = replace(boleto, pix_key="pix@example.com", dda_linked=True)
+    result = generate(replace(remittance, payments=(qr,)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "dda_linked", qr.payer_reference)

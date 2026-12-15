@@ -82,7 +82,7 @@ class _SupplierBatch:
     ted_form: str
     ted_chambers: tuple[str, ...] = ("018",)
     boleto_segments: Callable[[BoletoPayment, int], tuple[list[str], str, int]] | None = None
-    pix_detail_count: int = 0
+    pix_detail_count: int = 2
     allow_empty_agreement: bool = False
     allow_concession: bool = False
     pix_segments: Callable[[PixTransferPayment, int], tuple[tuple[str, str], str, int]] | None = None
@@ -119,7 +119,10 @@ class _SupplierBatch:
     def batch_fields(self, form: str) -> tuple[str, str]:
         return self.batch_version, self.debit_indicator
 
-    def _build(self, remittance: PaymentRemittance | None) -> bytes:
+    def _build(self, remittance: PaymentRemittance | None, dda: bool) -> bytes:
+        # O módulo de boletos reutiliza o segmento O deste módulo.
+        from ._cnab240_boleto import _append_j53, _preflight_dda
+
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa.")
         if remittance.test_mode is not False:
@@ -138,6 +141,7 @@ class _SupplierBatch:
             description = "pagamentos" if self.boleto_segments else "pagamentos em conta"
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
+        _preflight_dda(payments, dda, pix_detail_count=self.pix_detail_count)
         company = self.company_fields(remittance.company)
         header = _record(
             self.bank, "00000", " " * 9, company, self.name.upper().ljust(30), " " * 10, "1",
@@ -146,9 +150,6 @@ class _SupplierBatch:
         )
         details = []
         batch_form = None
-        if (self.pix_detail_count and isinstance(first_payment, BoletoPayment) and first_payment.pix_key is not None
-                and len(payments) * self.pix_detail_count > 99999):
-            raise _InvalidField("payments", f"O lote PIX admite até {99999 // self.pix_detail_count} cobranças.")
         total = 0
         for payment in payments:
             sequence = len(details) + 1
@@ -176,6 +177,7 @@ class _SupplierBatch:
                     if not isinstance(first_payment, BoletoPayment):
                         raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
                     records, form, cents = self.boleto_segments(payment, sequence)
+                    _append_j53(records, payment, sequence, self.bank, remittance.company, dda)
                     if batch_form is not None and form != batch_form:
                         raise _InvalidField("barcode", "Separe boletos próprios, de outros bancos e PIX em lotes distintos.")
                 elif self.allow_concession and isinstance(payment, ConcessionPayment):
@@ -202,9 +204,9 @@ class _SupplierBatch:
         )
         return self.finish_file(self.bank, header, batch, details, total)
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
-            return GenerationResult(content=self._build(remittance))
+            return GenerationResult(content=self._build(remittance, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

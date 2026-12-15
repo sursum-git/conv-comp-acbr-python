@@ -80,8 +80,8 @@ _PIX_LAYOUT = _InterPixBatch(bank="077", name="Banco Inter", file_version="107",
 class InterPagForGenerator:
     """Remessa Banco Inter CNAB 240 para pagamentos em conta, cobranças e concessionárias."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         if (isinstance(remittance, PaymentRemittance) and isinstance(remittance.payments, tuple)
                 and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment)):
-            return _PIX_LAYOUT.generate(remittance)
-        return _LAYOUT.generate(remittance)
+            return _PIX_LAYOUT.generate(remittance, dda=dda)
+        return _LAYOUT.generate(remittance, dda=dda)
