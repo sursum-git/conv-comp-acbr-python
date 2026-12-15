@@ -77,6 +77,27 @@ def _boleto(
     return records, form, cents
 
 
+def _validate_detail_limit(payments: tuple[object, ...], j53_count: int) -> None:
+    if 2 * len(payments) + j53_count <= _MAX_DETAILS:
+        return
+
+    # Preserve o diagnóstico de modalidade sem serializar um prefixo que também pode exceder o limite.
+    modality = BoletoPayment if isinstance(payments[0], BoletoPayment) else AccountPayment
+    for payment in payments:
+        if isinstance(payment, modality):
+            continue
+        if isinstance(payment, BoletoPayment):
+            error = _InvalidField("payments", "Separe os boletos em um lote próprio.")
+            error.reference = payment.payer_reference
+        elif isinstance(payment, AccountPayment):
+            error = _InvalidField("payments", "Separe os pagamentos em conta em um lote próprio.")
+            error.reference = payment.reference
+        else:
+            error = _InvalidField("payments", "Informe um tipo de pagamento aceito pelo lote.")
+        raise error
+    raise _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
+
+
 def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -105,8 +126,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
             error.reference = payment.payer_reference
             raise error
         j53_count += dda or payment.dda_linked
-    if 2 * len(payments) + j53_count > _MAX_DETAILS:
-        raise _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
+    _validate_detail_limit(payments, j53_count)
 
     company = _company_fields(remittance.company)
     header = _record(

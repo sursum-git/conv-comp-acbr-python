@@ -122,7 +122,11 @@ def test_selective_dda_accepts_99999_physical_details(remittance, boleto):
     assert rows[-1][17:29] == b"000001100003"
 
 
-def test_selective_dda_rejects_100000_physical_details(remittance, boleto):
+def test_selective_dda_rejects_100000_physical_details(remittance, boleto, monkeypatch):
+    def unexpected_record(*fields):
+        pytest.fail("A remessa excedente iniciou a serialização")
+
+    monkeypatch.setattr("pagfor.cecred._record", unexpected_record)
     linked = replace(boleto, dda_linked=True)
     result = generate(replace(remittance, payments=(boleto,) * 49997 + (linked, linked)))
     assert result.content is None
@@ -151,6 +155,30 @@ def test_mixing_boleto_and_account_is_atomic(remittance, boleto, account_first):
     assert result.content is None
     error, = result.errors
     assert (error.field, error.reference) == ("payments", boleto.payer_reference if account_first else account.reference)
+
+
+@pytest.mark.parametrize("filler_count", [0, 49996])
+@pytest.mark.parametrize("account_first,options,reference", [
+    (True, {}, "Ref-DDA-1"),
+    (False, {}, "Ref-Conta"),
+    (True, {"dda": True}, None),
+    (False, {"dda": True}, "Ref-Conta"),
+])
+def test_mixing_linked_boleto_and_account_preserves_diagnostic(
+    remittance, boleto, filler_count, account_first, options, reference,
+):
+    account = replace(remittance.payments[0], reference="Ref-Conta")
+    first_linked = replace(boleto, payer_reference="Ref-DDA-1", dda_linked=True)
+    second_linked = replace(boleto, payer_reference="Ref-DDA-2", dda_linked=True)
+    if account_first:
+        payments = (account, first_linked, second_linked) + (account,) * filler_count
+    else:
+        payments = (first_linked, second_linked) + (boleto,) * filler_count + (account,)
+    batch = replace(remittance, payments=payments)
+    result = pagfor.CecredPagForGenerator().generate(batch, **options)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", reference)
 
 
 def test_dda_lot_limits_and_type(remittance, boleto):
