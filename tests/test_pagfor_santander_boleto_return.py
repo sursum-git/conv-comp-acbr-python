@@ -153,6 +153,7 @@ def test_santander_pix_qr_return_is_manual_even_when_confirmed():
 @pytest.mark.parametrize("version", ["030", "031"])
 @pytest.mark.parametrize("pix_key,txid", [
     ("https://pix.example/qr/" + "A" * 56, "53TXID"),
+    pytest.param("pix.example/qr", "T" * 43 + "9", id="txid-44"),
     (" chave@example.com", " 53TXID"),
 ])
 def test_santander_pix_j52_fields_without_z(version, pix_key, txid):
