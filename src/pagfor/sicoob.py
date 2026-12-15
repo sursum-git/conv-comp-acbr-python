@@ -12,7 +12,10 @@ from ._cnab240_boleto import (
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
 from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
-from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields
+from ._pix import (
+    _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields,
+    _transfer_txid_message_fields,
+)
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -59,8 +62,17 @@ def _pix_b(payment: PixTransferPayment, account: BankAccount, sequence: int) -> 
         raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")
     if payment.message != "":
         raise _InvalidField("message", "O Sicoob reserva a área de mensagem em branco no Pix.")
-    fields = _transfer_b_fields(payment, registration, static_keys=_STATIC_KEY_WITH_ALPHANUMERIC_CNPJ,
-                                reserved_width=35, message_width=60, key_width=99, allow_txid=True)
+    if payment.pix_key is None:
+        if payment.ispb is not None:
+            raise _InvalidField("ispb", "O Pix por dados bancários Sicoob não aceita ISPB.")
+        fields = (
+            "B05 " + registration
+            + _transfer_txid_message_fields(payment, txid_width=35, message_width=60, allow_txid=True)
+            + account.account_type + " " * 97
+        )
+    else:
+        fields = _transfer_b_fields(payment, registration, static_keys=_STATIC_KEY_WITH_ALPHANUMERIC_CNPJ,
+                                    reserved_width=35, message_width=60, key_width=99, allow_txid=True)
     return _record(_BANK, "00013", f"{sequence:05d}", fields, "000000", " " * 8)
 
 

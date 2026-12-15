@@ -165,6 +165,33 @@ def test_sicoob_pix_positions_and_totals(remittance, pix, key, code, kind):
     assert subtotal[17:41] == "000006000000000000002460" and trailer[17:29] == "000001000008"
 
 
+@pytest.mark.parametrize(("kind", "txid"), [
+    ("01", "B05-TXID"), ("02", None), ("03", "X" * 35),
+])
+def test_sicoob_pix_banking_data_positions_and_mixed_batch(remittance, pix, kind, txid):
+    receiver = replace(pix.beneficiary, bank_account=replace(pix.beneficiary.bank_account, account_type=kind))
+    banking = replace(pix, beneficiary=receiver, pix_key=None, pix_txid=txid)
+    keyed = replace(pix, pix_txid="CHAVE-TXID")
+
+    result = generate(replace(remittance, payments=(banking, keyed)))
+
+    assert result.errors == ()
+    header, batch, a, b, key_a, key_b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(row) == 240 for row in (header, batch, a, b, key_a, key_b, subtotal, trailer))
+    assert header[163:166] == "087" and batch[:17] == "75600011C2045045 " and batch[222:224] == "01"
+    assert a[:43] == "7560001300001A00000900101234 0000000034568 "
+    assert a[134:217] == " " * 20 + "0" * 23 + " " * 38 + kind
+    assert b[:17] == "7560001300002B05 " and b[17:32] == "1" + "01234567890".zfill(14)
+    assert b[32:67] == (txid or "").ljust(35)
+    assert b[67:127] == " " * 60
+    assert b[127:129] == kind and b[129:226] == " " * 97
+    assert b[226:] == "000000" + " " * 8
+    assert key_a[8:13] == "00003" and key_b[:17] == "7560001300004B02 "
+    assert key_b[32:127] == "CHAVE-TXID".ljust(35) + " " * 60
+    assert key_b[127:226] == "teste@exemplo.com".ljust(99)
+    assert subtotal[17:41] == "000006000000000000002460" and trailer[17:29] == "000001000008"
+
+
 @pytest.mark.parametrize("field,value", [
     ("bank_code", "000"), ("branch_number", "0"), ("account_number", "0"), ("account_digit", "X"),
     ("account_digit", ""), ("account_type", None), ("account_type", "04"),
@@ -172,6 +199,19 @@ def test_sicoob_pix_positions_and_totals(remittance, pix, key, code, kind):
 def test_sicoob_pix_rejects_incomplete_destination(remittance, pix, field, value):
     receiver = replace(pix.beneficiary, bank_account=replace(pix.beneficiary.bank_account, **{field: value}))
     result = generate(replace(remittance, payments=(replace(pix, beneficiary=receiver),)))
+    assert result.content is None and (result.errors[0].field, result.errors[0].reference) == (field, "Pix-001")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("bank_code", "000"), ("branch_number", "0"), ("account_number", "0"), ("account_digit", "X"),
+    ("account_digit", ""), ("account_type", None), ("account_type", "04"),
+])
+def test_sicoob_pix_banking_data_requires_complete_destination(remittance, pix, field, value):
+    receiver = replace(pix.beneficiary, bank_account=replace(pix.beneficiary.bank_account, **{field: value}))
+    payment = replace(pix, beneficiary=receiver, pix_key=None)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
     assert result.content is None and (result.errors[0].field, result.errors[0].reference) == (field, "Pix-001")
 
 
@@ -184,6 +224,20 @@ def test_sicoob_pix_rejects_incomplete_destination(remittance, pix, field, value
 def test_sicoob_pix_rejects_unsupported_fields(remittance, pix, field, value, expected):
     result = generate(replace(remittance, payments=(replace(pix, **{field: value}),)))
     assert result.content is None and (result.errors[0].field, result.errors[0].reference) == (expected, "Pix-001")
+
+
+@pytest.mark.parametrize("changes,expected", [
+    ({"beneficiary": IdentifiedParty("José", "01234567890")}, "bank_account"),
+    ({"message": "mensagem"}, "message"), ({"ispb": "00000000"}, "ispb"),
+    ({"pix_txid": "X" * 36}, "pix_txid"), ({"pix_key": ""}, "pix_key"),
+])
+def test_sicoob_pix_banking_data_rejects_invalid_fields_atomically(remittance, pix, changes, expected):
+    invalid = replace(pix, **{"pix_key": None, "reference": "B05-invalido", **changes})
+
+    result = generate(replace(remittance, payments=(pix, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(expected, "B05-invalido")]
 
 
 @pytest.mark.parametrize("tax_id", ["", "00000000000", "00000000000000"])
