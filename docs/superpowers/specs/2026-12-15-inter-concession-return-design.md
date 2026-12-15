@@ -24,7 +24,7 @@ O pacote exportará `parse_inter_concession_return(content, production=False)`, 
 
 O pagamento exporá sequência, movimento, código de barras, concessionária, vencimento, pagamento, valor, Seu Número, Nosso Número, reserva crua, ocorrências separadas, ocorrências cruas e `is_settled=False`. Zeros à esquerda em referências e Nosso Número serão preservados. O argumento `production` será aceito por simetria com os demais leitores, sem habilitar baixa automática.
 
-O leitor aceitará múltiplos lotes sequenciais somente quando todos forem `C/20/11/046`; O é o único detalhe admitido. Divergência de contagem, total, sequência, ocorrência `HA` de lote ou segmento inesperado interrompe a leitura com `ValueError`, sem retorno parcial. Outras ocorrências de lote permanecem disponíveis para o banco sem alterar a decisão manual dos detalhes.
+O leitor aceitará múltiplos lotes sequenciais somente quando todos forem `C/20/11/046`; O é o único detalhe admitido. Divergência de contagem, total monetário comparável, sequência, ocorrência `HA` de lote ou segmento inesperado interrompe a leitura com `ValueError`, sem retorno parcial. Se um detalhe de erro não trouxer valor monetário, ele permanece disponível para conferência manual; outras ocorrências de lote também permanecem disponíveis sem alterar a decisão manual dos detalhes.
 
 ## Reuso
 

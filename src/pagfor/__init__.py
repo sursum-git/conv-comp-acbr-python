@@ -79,6 +79,9 @@ from .inter import InterPagForGenerator
 from .inter_account_return import (
     InterAccountReturn, InterAccountReturnBatch, InterAccountReturnPayment, parse_inter_account_return,
 )
+from .inter_concession_return import (
+    InterConcessionReturn, InterConcessionReturnBatch, InterConcessionReturnPayment, parse_inter_concession_return,
+)
 from .itau import ItauPagForGenerator
 from .itau_concession_return import (
     ItauConcessionReturn, ItauConcessionReturnBatch, ItauConcessionReturnPayment, parse_itau_concession_return,
@@ -315,6 +318,10 @@ __all__ = [
     "InterAccountReturnBatch",
     "InterAccountReturnPayment",
     "parse_inter_account_return",
+    "InterConcessionReturn",
+    "InterConcessionReturnBatch",
+    "InterConcessionReturnPayment",
+    "parse_inter_concession_return",
     "IpvaPayment",
     "ItauScheduleInstruction",
     "SantanderScheduleInstruction",
