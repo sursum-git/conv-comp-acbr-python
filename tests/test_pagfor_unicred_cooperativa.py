@@ -5,7 +5,10 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -24,6 +27,71 @@ def generate(remittance, **options):
     generator = getattr(pagfor, "UnicredCooperativaPagForGenerator", None)
     assert generator is not None, "O adaptador público Unicred Cooperativa deve existir."
     return generator().generate(remittance, **options)
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment(
+        "82680000000180700010000000000000000000000001", "Águas do Sul",
+        date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "guia-1",
+    )
+
+
+@pytest.mark.parametrize("service", ["20", "22"])
+def test_unicred_unimed_lavras_arrecadacao_writes_o_and_totals(remittance, concession, service):
+    second = replace(
+        concession, barcode="82600000000000500010000000000000000000000001",
+        payer_reference="guia-2", payment_amount=Decimal("0.05"),
+    )
+    result = generate(
+        replace(remittance, payments=(concession, second)),
+        concession_profile="unimed_lavras_2023", concession_service=service,
+    )
+
+    assert result.errors == ()
+    header, batch, first, other, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, first, other, subtotal, trailer))
+    assert header[163:166] == "103"
+    assert batch[:17] == f"13600011C{service}11046 "
+    assert batch[220:222] == "  " and batch[222:224] == "01" and batch[224:] == " " * 16
+    assert first == (
+        "1360001300001O000" + concession.barcode + "AGUAS DO SUL".ljust(30) +
+        "1812202615122026000000000001807" + "guia-1".ljust(20) + " " * 98
+    )
+    assert other[8:17] == "00002O000"
+    assert other[107:] == "000000000000005" + "guia-2".ljust(20) + " " * 98
+    assert subtotal[17:41] == "000004000000000000001812"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_unicred_unimed_lavras_requires_explicit_profile_and_service(remittance, concession):
+    scheduled = replace(remittance, payments=(concession,))
+    default = generate(scheduled)
+    missing_service = generate(scheduled, concession_profile="unimed_lavras_2023")
+    service_without_profile = generate(scheduled, concession_service="22")
+
+    assert default.content is None and default.errors[0].field == "payments"
+    assert missing_service.content is None and missing_service.errors[0].field == "concession_service"
+    assert service_without_profile.content is None and service_without_profile.errors[0].field == "concession_profile"
+
+
+@pytest.mark.parametrize("profile,service,field", [
+    ("outro", "22", "concession_profile"),
+    ("", "22", "concession_profile"),
+    ("unimed_lavras_2023", "", "concession_service"),
+    ("unimed_lavras_2023", "21", "concession_service"),
+    ("unimed_lavras_2023", None, "concession_service"),
+    ("unimed_lavras_2023", [], "concession_service"),
+    ("unimed_lavras_2023", {}, "concession_service"),
+])
+def test_unicred_unimed_lavras_rejects_unknown_profile_or_service(remittance, concession, profile, service, field):
+    result = generate(
+        replace(remittance, payments=(concession,)), concession_profile=profile, concession_service=service,
+    )
+
+    assert result.content is None
+    assert result.errors[0].field == field
 
 
 def test_unicred_serializes_layout_and_physical_totals(remittance):
@@ -258,3 +326,58 @@ def test_unicred_rejects_invalid_origin_fields(remittance, agreement_code, accou
     assert result.content is None
     error, = result.errors
     assert (error.code, error.field) == ("invalid_field", field)
+
+
+@pytest.mark.parametrize("kind", ["account", "boleto"])
+def test_unicred_unimed_lavras_accepts_only_o_records(remittance, boleto, concession, kind):
+    other = remittance.payments[0] if kind == "account" else boleto
+    options = {"concession_profile": "unimed_lavras_2023", "concession_service": "22"}
+
+    for payments in ((other,), (concession, other), (other, concession)):
+        result = generate(replace(remittance, payments=payments), **options)
+
+        assert result.content is None
+        assert result.errors[0].field == "payments"
+
+
+def test_unicred_unimed_lavras_rejects_dda(remittance, concession):
+    result = generate(
+        replace(remittance, payments=(concession,)), dda=True,
+        concession_profile="unimed_lavras_2023", concession_service="22",
+    )
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "1" * 44}, "barcode"),
+    ({"barcode": "8" * 43}, "barcode"),
+    ({"concessionaire_name": ""}, "concessionaire_name"),
+    ({"payer_reference": "a" * 21}, "payer_reference"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"payment_amount": Decimal("1.001")}, "payment_amount"),
+    ({"our_number": "123"}, "our_number"),
+])
+def test_unicred_unimed_lavras_invalid_o_is_atomic(remittance, concession, changes, field):
+    invalid = replace(concession, **{"payer_reference": "guia-2", **changes})
+    result = generate(
+        replace(remittance, payments=(concession, invalid)),
+        concession_profile="unimed_lavras_2023", concession_service="20",
+    )
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.payer_reference)
+
+
+def test_unicred_unimed_lavras_concession_limit(remittance, concession):
+    options = {"concession_profile": "unimed_lavras_2023", "concession_service": "22"}
+    allowed = generate(replace(remittance, payments=(concession,) * 99999), **options)
+
+    assert allowed.errors == ()
+    assert allowed.content.split(b"\r\n")[-2][17:29] == b"000001100003"
+
+    excess = generate(replace(remittance, payments=(concession,) * 100000), **options)
+    assert excess.content is None
+    assert (excess.errors[0].field, excess.errors[0].reference) == ("payments", None)

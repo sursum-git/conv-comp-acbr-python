@@ -23,6 +23,7 @@ class _TransferBatch042:
     boleto_segments: Callable[[BoletoPayment, int], tuple[list[str], str, int]] | None = None
     boleto_service: str = "20"
     boleto_limit: int = 49999
+    payment_limit: int = 49999
     batch_layout: str = "042"
     batch_tail: str = " " * 20
     batch_reserved: str = "0" * 24 + " " * 175
@@ -123,8 +124,8 @@ class _TransferBatch042:
         if not isinstance(generated, datetime):
             raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
         payments = remittance.payments
-        if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
-            raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
+        if not isinstance(payments, tuple) or not 1 <= len(payments) <= self.payment_limit:
+            raise _InvalidField("payments", f"Informe um lote com 1 a {self.payment_limit} pagamentos.")
 
         _preflight_dda(payments, dda)
         company_fields = self._company_fields(remittance.company)
