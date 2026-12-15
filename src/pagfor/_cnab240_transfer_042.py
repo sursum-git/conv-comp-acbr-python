@@ -21,6 +21,7 @@ class _TransferBatch042:
     file_layout: str
     reject_same_holder_ted: bool = False
     boleto_segments: Callable[[BoletoPayment, int], tuple[list[str], str, int]] | None = None
+    pix_segments: Callable[["_TransferBatch042", PixTransferPayment, int], tuple[str, str, str, int]] | None = None
     boleto_service: str = "20"
     boleto_limit: int = 49999
     payment_limit: int = 49999
@@ -108,8 +109,15 @@ class _TransferBatch042:
                 _append_j53(records, payment, sequence, self.bank_code, remittance.company, dda)
                 return records, form, cents
 
+        if self.pix_segments is None:
+            serialize_pix = None
+        else:
+            def serialize_pix(payment: PixTransferPayment, sequence: int) -> tuple[str, str, str, int]:
+                return self.pix_segments(self, payment, sequence)
+
         details, form, total = _account_or_boleto_details(
             payments, partial(self._segments, company_tax_id=remittance.company.tax_id), serialize_boleto,
+            pix_segments=serialize_pix,
         )
         return details, self.boleto_service if boleto_batch else "20", form, total
 

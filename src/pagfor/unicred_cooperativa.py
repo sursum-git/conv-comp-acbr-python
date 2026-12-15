@@ -1,9 +1,9 @@
-"""Remessa Unicred Cooperativa CNAB 240, incluindo perfil contratual Unimed Lavras."""
+"""Remessa Unicred Cooperativa CNAB 240 e perfis explícitos de compatibilidade."""
 
 from dataclasses import dataclass, replace
 from functools import partial
 
-from ._cnab240 import _InvalidField
+from ._cnab240 import _InvalidField, _account, _cents, _digits, _record, _registration
 from ._cnab240_boleto import _conventional_boleto
 from ._cnab240_supplier import (
     _ACBR_CONCESSION_COMPATIBILITY_PROFILE, _AcbrConcessionCompatibilityOptions, _concession_segment,
@@ -11,7 +11,10 @@ from ._cnab240_supplier import (
 )
 from ._cnab240_transfer_042 import _TransferBatch042
 from .diagnostics import Diagnostic, GenerationResult
-from .models import ConcessionPayment, PaymentRemittance
+from ._pix import _SISPAG_STATIC_KEY, _transfer_b_fields, _transfer_txid_message_fields
+from .models import (
+    BankAccount, Beneficiary, ConcessionPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
+)
 
 
 _GENERATOR = _TransferBatch042(
@@ -20,6 +23,7 @@ _GENERATOR = _TransferBatch042(
 )
 
 _UNIMED_LAVRAS_CONCESSION_PROFILE = "unimed_lavras_2023"
+_ACBR_PIX_COMPATIBILITY_PROFILE = "acbr_compatibility"
 
 
 def _concession_details(
@@ -44,6 +48,51 @@ def _concession_details(
         details.append(detail)
         total += cents
     return details, service, form, total
+
+
+def _pix_destination(account: BankAccount) -> str:
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+    combined = None if account.branch_account_digit == " " else account.branch_account_digit
+    return _digits(account.bank_code, 3, "bank_code", exact=True) + _account(
+        account, combined, allow_blank_branch_digit=True,
+    )
+
+
+def _pix_ispb(value: str | None) -> str:
+    if value is None:
+        return " " * 8
+    ispb = _digits(value, 8, "ispb", exact=True)
+    return " " * 8 if ispb == "00000000" else ispb
+
+
+def _acbr_pix_segments(
+    batch: _TransferBatch042, payment: PixTransferPayment, sequence: int,
+) -> tuple[str, str, str, int]:
+    beneficiary = payment.beneficiary
+    if payment.pix_key is None:
+        if not isinstance(beneficiary, Beneficiary):
+            raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")
+        registration = _registration(beneficiary.tax_id)
+        destination = _pix_destination(beneficiary.bank_account)
+        fields = "B05 " + registration + _transfer_txid_message_fields(
+            payment, txid_width=30, message_width=65, allow_txid=True,
+        ) + " " * 99
+    else:
+        if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
+            raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
+        registration = _registration(beneficiary.tax_id)
+        destination = "0" * 8 + " " + "0" * 13 + " "
+        if isinstance(beneficiary, Beneficiary):
+            destination = _pix_destination(beneficiary.bank_account)
+        fields = _transfer_b_fields(
+            payment, registration, static_keys=_SISPAG_STATIC_KEY, reserved_width=30,
+            message_width=65, key_width=99, allow_txid=True, allow_ispb=True,
+        )
+    cents = _cents(payment.amount)
+    a = batch._segment_a(payment, sequence, cents, "009", destination, " " * 7)
+    b = _record(batch.bank_code, "00013", f"{sequence + 1:05d}", fields, " " * 6, _pix_ispb(payment.ispb))
+    return a, b, "45", cents
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +122,20 @@ class _AcbrConcessionBatch(_TransferBatch042):
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _AcbrPixBatch(_TransferBatch042):
+    """Envelope 042 da transferência Pix herdado pelo ACBr."""
+
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
+        for payment in remittance.payments:
+            reference = getattr(payment, "reference", None)
+            if not isinstance(payment, PixTransferPayment):
+                error = _InvalidField("payments", "O perfil Pix de compatibilidade ACBr aceita somente transferências Pix.")
+                error.reference = reference
+                raise error
+        return _TransferBatch042._batch_details(self, remittance, dda)
+
+
 _UNIMED_LAVRAS_CONCESSION_GENERATORS = {
     service: _UnimedLavrasConcessionBatch(
         bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
@@ -87,16 +150,34 @@ _ACBR_CONCESSION_GENERATOR = _AcbrConcessionBatch(
     payment_limit=99999, batch_layout="042", batch_tail=" " * 20,
 )
 
+_ACBR_PIX_GENERATOR = _AcbrPixBatch(
+    bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
+    pix_segments=_acbr_pix_segments,
+)
+
 
 class UnicredCooperativaPagForGenerator:
-    """Gera A/B, J/J52, O Unimed Lavras ou O de compatibilidade explícita do ACBr."""
+    """Gera A/B, J/J52, O e Pix de perfis explícitos de compatibilidade do ACBr."""
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
+        pix_profile: str | None = None,
     ) -> GenerationResult:
-        """Ative O somente com um perfil e parâmetros explícitos do respectivo convênio."""
+        """Ative O ou Pix somente com o perfil explícito do respectivo convênio."""
+        if pix_profile is not None:
+            if pix_profile != _ACBR_PIX_COMPATIBILITY_PROFILE:
+                return GenerationResult(errors=(Diagnostic(
+                    "invalid_field", "Informe pix_profile como acbr_compatibility.", "pix_profile",
+                ),))
+            if any(value is not None for value in (
+                concession_profile, concession_service, concession_form, concession_debit_indicator,
+            )):
+                return GenerationResult(errors=(Diagnostic(
+                    "invalid_field", "Não combine pix_profile com opções de arrecadação.", "concession_profile",
+                ),))
+            return _ACBR_PIX_GENERATOR.generate(remittance, dda=dda)
         if concession_profile == _ACBR_CONCESSION_COMPATIBILITY_PROFILE:
             options = _resolve_acbr_concession_compatibility(
                 concession_profile=concession_profile, concession_service=concession_service,

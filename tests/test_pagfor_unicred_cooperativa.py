@@ -7,7 +7,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
-    PaymentRemittance,
+    PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -45,6 +45,112 @@ def acbr_concession(remittance, **options):
     }
     settings.update(options)
     return generate(remittance, **settings)
+
+
+@pytest.fixture
+def pix():
+    return PixTransferPayment(
+        IdentifiedParty("João", "01234567890"), date(2026, 12, 15), Decimal("19.95"), "PIX-1",
+        "+5511987654321", "Pagamento imediato", "TX-1", "12345678",
+    )
+
+
+def acbr_pix(remittance, **options):
+    settings = {"pix_profile": "acbr_compatibility"}
+    settings.update(options)
+    return generate(remittance, **settings)
+
+
+def test_unicred_pix_acbr_serializes_phone_key_and_source_envelope(remittance, pix):
+    result = acbr_pix(replace(remittance, payments=(pix,)))
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, a, b, subtotal, trailer))
+    assert header[163:166] == "103"
+    assert batch[:17] == "13600011C2045042 "
+    assert batch[222:224] == "  "
+    assert a[:43] == "1360001300001A000009" + "0" * 8 + " " + "0" * 13 + " "
+    assert a[43:93] == "JOAO".ljust(30) + "PIX-1".ljust(16) + " " * 4
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000000001995"
+    assert b[:17] == "1360001300002B01 "
+    assert b[17:32] == "100001234567890"
+    assert b[32:62] == "TX-1".ljust(30)
+    assert b[62:127] == "Pagamento imediato".ljust(65)
+    assert b[127:226] == pix.pix_key.ljust(99)
+    assert b[226:232] == " " * 6 and b[232:240] == "12345678"
+    assert subtotal[17:41] == "000004000000000000001995"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("key,tax_id,code,serialized_key", [
+    ("contato@EXAMPLE.com", "01234567890", "02", "contato@example.com"),
+    ("01234567890", "01234567890", "03", "01234567890"),
+    ("550E8400-E29B-41D4-A716-446655440000", "01234567890", "04", "550e8400-e29b-41d4-a716-446655440000"),
+])
+def test_unicred_pix_acbr_serializes_remaining_static_key_types(remittance, pix, key, tax_id, code, serialized_key):
+    payment = replace(pix, beneficiary=IdentifiedParty("João", tax_id), pix_key=key, ispb=None)
+    result = acbr_pix(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, batch, _, b, *_ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "13600011C2045042 "
+    assert b[13:17] == f"B{code} "
+    assert b[127:226] == serialized_key.ljust(99)
+    assert b[226:] == " " * 14
+
+
+def test_unicred_pix_acbr_serializes_banking_data_without_account_type(remittance, pix):
+    beneficiary = Beneficiary(
+        "José", "01234567000189", BankAccount("341", "4321", "1", "123", "8", "X"),
+    )
+    payment = replace(pix, beneficiary=beneficiary, pix_key=None, message="Dados bancarios", pix_txid="TX-05")
+    result = acbr_pix(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, batch, a, b, *_ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "13600011C2045042 "
+    assert a[17:43] == "0093410432110000000001238X"
+    assert b[:32] == "1360001300002B05 201234567000189"
+    assert b[32:62] == "TX-05".ljust(30)
+    assert b[62:127] == "Dados bancarios".ljust(65)
+    assert b[127:232] == " " * 105
+    assert b[232:240] == "12345678"
+
+
+@pytest.mark.parametrize("profile,field", [
+    ("outro", "pix_profile"),
+    (None, "payments"),
+])
+def test_unicred_pix_acbr_requires_its_explicit_profile(remittance, pix, profile, field):
+    options = {} if profile is None else {"pix_profile": profile}
+    result = generate(replace(remittance, payments=(pix,)), **options)
+
+    assert result.content is None
+    assert result.errors[0].field == field
+
+
+def test_unicred_pix_acbr_rejects_mixed_dda_and_second_invalid_item_atomically(remittance, pix):
+    account, = remittance.payments
+    mixed = acbr_pix(replace(remittance, payments=(pix, account)))
+    dda = acbr_pix(replace(remittance, payments=(pix,)), dda=True)
+    invalid = replace(pix, reference="PIX-2", pix_key="invalida")
+    atomic = acbr_pix(replace(remittance, payments=(pix, invalid)))
+
+    assert (mixed.errors[0].field, mixed.errors[0].reference) == ("payments", account.reference)
+    assert dda.content is None and dda.errors[0].field == "payments"
+    assert (atomic.errors[0].field, atomic.errors[0].reference) == ("pix_key", "PIX-2")
+
+
+def test_unicred_pix_acbr_checks_physical_limit_before_serializing(remittance, pix, monkeypatch):
+    def unexpected_company_fields(*args):
+        pytest.fail("A remessa Pix excedente iniciou a serialização")
+
+    monkeypatch.setattr("pagfor._cnab240_transfer_042._TransferBatch042._company_fields", unexpected_company_fields)
+    result = acbr_pix(replace(remittance, payments=(pix,) * 50000))
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
 
 
 def test_unicred_acbr_compatibility_serializes_inherited_o(remittance, concession):
