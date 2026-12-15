@@ -134,6 +134,32 @@ def test_pix_b05_requires_valid_bank_details(remittance, pix, pix_by_account, fi
     assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05")
 
 
+@pytest.mark.parametrize("bank,branch,number,wire", [
+    ("041", "4321", "123456789", "04321 000123456789X "),
+    ("041", "04321", "000123456789", "04321 000123456789X "),
+    ("341", "14321", "123456789012", "14321 123456789012X "),
+])
+def test_pix_b05_bank_specific_account_format(remittance, pix_by_account, bank, branch, number, wire):
+    account = replace(pix_by_account.beneficiary.bank_account, bank_code=bank,
+                      branch_number=branch, account_number=number)
+    payment = replace(pix_by_account, beneficiary=replace(pix_by_account.beneficiary, bank_account=account))
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    detail = result.content.decode("ascii").split("\r\n")[2]
+    assert detail[17:43] == "009" + bank + wire
+
+
+@pytest.mark.parametrize("field,value", [("branch_number", "14321"), ("account_number", "1234567890")])
+def test_pix_b05_rejects_invalid_banrisul_account_prefix(remittance, pix, pix_by_account, field, value):
+    account = replace(pix_by_account.beneficiary.bank_account, bank_code="041", **{field: value})
+    beneficiary = replace(pix_by_account.beneficiary, bank_account=account)
+    invalid = replace(pix_by_account, beneficiary=beneficiary, reference="B05")
+    result = generate(replace(remittance, payments=(pix, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05")
+
+
 def test_pix_ispb_selects_chamber_888(remittance, pix):
     payment = replace(pix, ispb="01234567")
     result = generate(replace(remittance, payments=(payment,)))

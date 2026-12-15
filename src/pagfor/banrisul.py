@@ -69,6 +69,12 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int) -> tuple[s
     for field in ("bank_code", "branch_number", "account_number"):
         if not getattr(account, field).strip("0"):
             raise _InvalidField(field, "Informe os dados bancários do favorecido diferentes de zero.")
+    if account.bank_code == _BANK:
+        # A.24–28 e A.30–41 já estão preenchidos com zeros à esquerda.
+        if not destination[3:8].startswith("0"):
+            raise _InvalidField("branch_number", "Informe a agência Banrisul com até quatro dígitos significativos.")
+        if not destination[9:21].startswith("000"):
+            raise _InvalidField("account_number", "Informe a conta Banrisul com até nove dígitos significativos.")
     registration = _registration(beneficiary.tax_id)
     if not beneficiary.tax_id.strip("0"):
         raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")

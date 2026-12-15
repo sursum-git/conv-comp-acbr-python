@@ -4,7 +4,7 @@
 
 **Goal:** Gerar Pix Banrisul por dados bancários B05/COMPE sem mudar o Pix por chave existente.
 
-**Architecture:** Um ramo privado de `_pix_segments()` seleciona B05 quando `pix_key is None`. Ele monta A e B com os helpers CNAB existentes, enquanto o caminho atual B01--B04 fica isolado. A documentação expõe explicitamente as variantes dependentes de homologação.
+**Architecture:** Um ramo privado de `_pix_segments()` seleciona B05 quando `pix_key is None`. Ele monta A e B com os helpers CNAB existentes, enquanto o caminho atual B01--B04 fica isolado. A documentação expõe explicitamente a variante B05/888 pendente de homologação.
 
 **Tech Stack:** Python 3, dataclasses, pytest, CNAB 240.
 
@@ -16,7 +16,7 @@
 - `pix_key=None` ativa B05 somente com câmara `009` e conta COMPE significativa.
 - Aceite `account_type` `01`, `02` e `03`, conforme o domínio B05 do BanriPag 10.10.
 - Recuse `ispb` no B05 até existir remessa homologada que resolva A.21--23 na câmara `888`.
-- B05 exige `Beneficiary`, nome, CPF/CNPJ significativo e dados bancários completos.
+- B05 exige `Beneficiary`, nome, CPF/CNPJ significativo e dados bancários completos. No banco `041`, valide a agência no formato `0AAAA` e o prefixo `000` da conta após o preenchimento à esquerda.
 - Mantenha `message=""`; TXID é opcional e tem no máximo 35 posições.
 - Execute a suíte integral antes da publicação e faça revisão independente antes de integrar em `master`.
 
@@ -86,7 +86,7 @@ git commit -m "feat(pagfor): adiciona Pix Banrisul por dados bancarios"
 
 Adicionar a forma 45 B05 na tabela Banrisul e explicar `pix_key=None`,
 `Beneficiary`, tipos 01/02/03, dados obrigatórios, TXID e campos reservados.
-Registrar que ISPB/888 aguarda orientação/remessa homologada.
+Registrar a indicação de `000` em A.21–23 no leiaute anterior para `888` e a regra geral de COMPE no BanriPag 10.10. A rota B05/888 aguarda confirmação do convênio ou remessa homologada.
 
 - [ ] **Step 2: Rodar documentação e suíte integral**
 
@@ -104,6 +104,6 @@ git commit -m "docs: documenta Pix Banrisul por dados bancarios"
 ## Self-review
 
 - A Task 1 cobre cada regra de serialização e validação da especificação.
-- A Task 2 cobre o contrato público e as duas variantes diferidas.
+- A Task 2 cobre o contrato público e a variante B05/888 pendente de homologação.
 - Os cinco itens de Review Focus aparecem nos testes da Task 1.
 - Não há novo modelo público: os tipos existentes já expressam o contrato.
