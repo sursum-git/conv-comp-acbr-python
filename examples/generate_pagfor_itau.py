@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, ItauScheduleInstruction,
+    FGTSPayment, GnrePayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, ItauScheduleInstruction,
     ItauInvoice, ItauInvoicePayment, PaymentRemittance,
 )
 
@@ -19,6 +19,7 @@ def main() -> None:
     operation.add_argument("--boleto", action="store_true", help="Pagar boleto Itaú")
     operation.add_argument("--pix", action="store_true", help="Pagar QR Pix")
     operation.add_argument("--concessionaria", action="store_true", help="Pagar conta de concessionária")
+    operation.add_argument("--gnre", action="store_true", help="Gerar GNRE paulista com nota fiscal")
     operation.add_argument("--gps", action="store_true", help="Gerar guia de Previdência Social em um segmento N")
     operation.add_argument("--ipva", action="store_true", help="Gerar guia de IPVA paulista com desconto")
     operation.add_argument("--fgts", action="store_true", help="Gerar remessa de FGTS com código de barras")
@@ -62,6 +63,11 @@ def main() -> None:
         payment = ConcessionPayment(
             "84610000000362700060002000102000000457986595", "Agua Exemplo", day, day,
             Decimal("36.27"), "fat-42",
+        )
+    elif args.gnre:
+        payment = GnrePayment(
+            "85620000000362700000000000000000000000000000", "Comercio Modelo", day, day,
+            Decimal("36.27"), "gnre-42", "SP", "10009.9", "42",
         )
     elif args.boleto or args.pix:
         payment = BoletoPayment(
