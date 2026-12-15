@@ -59,6 +59,81 @@ def test_pix_batch_fields_and_totals(remittance, pix, key, tax_id, code, address
     assert trailer[17:29] == "000001000008"
 
 
+@pytest.fixture
+def pix_by_account(pix):
+    beneficiary = Beneficiary("José", "01234567890", BankAccount("341", "4321", " ", "123", "x", None, "01"))
+    return replace(pix, pix_key=None, beneficiary=beneficiary)
+
+
+@pytest.mark.parametrize("kind,tax_id,registration,combined,dv,txid", [
+    ("01", "01234567890", "100001234567890", None, " ", None),
+    ("03", "12345678000195", "212345678000195", "0", "0", "Ab1" * 11 + "X9"),
+    ("02", "01234567890", "100001234567890", " ", " ", ""),
+])
+def test_pix_b05_and_key_share_batch(remittance, pix, pix_by_account, kind, tax_id, registration, combined, dv, txid):
+    account = replace(pix_by_account.beneficiary.bank_account, account_type=kind, branch_account_digit=combined)
+    beneficiary = replace(pix_by_account.beneficiary, bank_account=account, tax_id=tax_id)
+    payment = replace(pix_by_account, beneficiary=beneficiary, pix_txid=txid)
+    by_key = replace(pix, amount=Decimal("0.05"), ispb="01234567")
+
+    result = generate(replace(remittance, payments=(payment, by_key)))
+
+    assert result.errors == ()
+    _, batch, a, b, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert batch[:17] == "04100011C2045107 "
+    assert a[:73] == "0410001300001A00000934104321 000000000123X" + dv + "JOSE".ljust(30)
+    assert b == "0410001300002B05 " + registration + (txid or "").ljust(35) + kind + " " * 171
+    assert a2[8:43] == "00003A000888" + "0" * 8 + " " + "0" * 12 + "  "
+    assert b2[8:17] == "00004B02 " and b2[226:] == "      01234567"
+    assert subtotal[17:41] == "000006000000000000002000"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"beneficiary": IdentifiedParty("José", "01234567890")}, "beneficiary"),
+    ({"ispb": "01234567"}, "ispb"),
+    ({"message": "mensagem"}, "message"),
+    ({"pix_txid": "A" * 36}, "pix_txid"),
+    ({"payment_date": date(2026, 12, 9)}, "payment_date"),
+])
+def test_pix_b05_rejects_invalid_payment(remittance, pix, pix_by_account, changes, field):
+    invalid = replace(pix_by_account, reference="B05", **changes)
+    result = generate(replace(remittance, payments=(pix, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("bank_account", None), ("name", ""), ("name", "  "), ("tax_id", ""),
+    ("tax_id", "0" * 11), ("tax_id", "0" * 14), ("tax_id", "123"),
+])
+def test_pix_b05_requires_identified_beneficiary(remittance, pix, pix_by_account, field, value):
+    beneficiary = replace(pix_by_account.beneficiary, **{field: value})
+    invalid = replace(pix_by_account, beneficiary=beneficiary, reference="B05")
+    result = generate(replace(remittance, payments=(pix, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("bank_code", "000"), ("bank_code", "41"), ("branch_number", "00"), ("branch_number", ""),
+    ("account_number", "000"), ("account_number", "1A"), ("account_digit", ""),
+    ("branch_digit", ""), ("branch_account_digit", "1"),
+    ("account_type", None), ("account_type", "05"),
+])
+def test_pix_b05_requires_valid_bank_details(remittance, pix, pix_by_account, field, value):
+    account = replace(pix_by_account.beneficiary.bank_account, **{field: value})
+    beneficiary = replace(pix_by_account.beneficiary, bank_account=account)
+    invalid = replace(pix_by_account, beneficiary=beneficiary, reference="B05")
+    result = generate(replace(remittance, payments=(pix, invalid)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05")
+
+
 def test_pix_ispb_selects_chamber_888(remittance, pix):
     payment = replace(pix, ispb="01234567")
     result = generate(replace(remittance, payments=(payment,)))

@@ -47,6 +47,42 @@ def _detail_a(payment: AccountPayment | PixTransferPayment, sequence: int, chamb
     )
 
 
+def _beneficiary_account(account: BankAccount) -> str:
+    if account.branch_account_digit not in (None, " ", "0"):
+        raise _InvalidField("branch_account_digit", "Informe zero ou branco para o DV combinado do favorecido.")
+    combined_digit = None if account.branch_account_digit == " " else account.branch_account_digit
+    return _account(account, combined_digit, allow_blank_branch_digit=True)
+
+
+def _pix_banking_segments(payment: PixTransferPayment, sequence: int) -> tuple[str, str, str, int]:
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o favorecido com conta bancária.")
+    account = beneficiary.bank_account
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "No Pix por dados bancários, informe o banco pelo código COMPE.")
+    if account.account_type not in ("01", "02", "03"):
+        raise _InvalidField("account_type", "Informe conta corrente (01), de pagamento (02) ou poupança (03).")
+    destination = _digits(account.bank_code, 3, "bank_code", exact=True) + _beneficiary_account(account)
+    for field in ("bank_code", "branch_number", "account_number"):
+        if not getattr(account, field).strip("0"):
+            raise _InvalidField(field, "Informe os dados bancários do favorecido diferentes de zero.")
+    registration = _registration(beneficiary.tax_id)
+    if not beneficiary.tax_id.strip("0"):
+        raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")
+    name = _text(beneficiary.name, 30, "name")
+    cents = _cents(payment.amount)
+    detail = _detail_a(payment, sequence, "009", destination, name, cents)
+    txid = " " * 35 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 35, "pix_txid")
+    identification = _record(
+        _BANK, "00013", f"{sequence + 1:05d}", "B05 ", registration, txid, account.account_type,
+        " " * 54, " " * 4, " " * 99, " " * 6, " " * 8,
+    )
+    return detail, identification, "45", cents
+
+
 def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date: date) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, (Beneficiary, IdentifiedParty)):
@@ -56,6 +92,8 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     payment_date = payment.payment_date.date() if isinstance(payment.payment_date, datetime) else payment.payment_date
     if not isinstance(payment_date, date) or payment_date < generated_date:
         raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
+    if payment.pix_key is None:
+        return _pix_banking_segments(payment, sequence)
     chamber, ispb = "009", " " * 8
     if payment.ispb is not None:
         chamber, ispb = "888", _digits(payment.ispb, 8, "ispb", exact=True)
@@ -86,10 +124,7 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
     cents = _cents(payment.amount)
     if payment.transfer_method == "DOC" and cents >= 500000:
         raise _InvalidField("amount", "O valor do DOC deve ser inferior a R$ 5.000,00.")
-    if account.branch_account_digit not in (None, " ", "0"):
-        raise _InvalidField("branch_account_digit", "Informe zero ou branco para o DV combinado do favorecido.")
-    combined_digit = None if account.branch_account_digit == " " else account.branch_account_digit
-    destination += _account(account, combined_digit, allow_blank_branch_digit=True)
+    destination += _beneficiary_account(account)
     detail = _detail_a(payment, sequence, payment.clearing_house_code, destination,
                        _text(beneficiary.name, 30, "name"), cents, doc, ted)
     identification = _record(
