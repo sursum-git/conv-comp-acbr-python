@@ -277,16 +277,19 @@ O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite re
 
 ## PagFor Itaú
 
-**Excluir ou reagendar um pagamento.** Informe a forma original e o Nosso Número atribuído pelo Itaú no retorno em `ItauScheduleInstruction`. Use `action="cancel"` para exclusão (999) ou `action="reschedule"` com `new_payment_date` para alteração da data (519). Envie um lote de instruções da mesma forma, separado das inclusões. O banco confirma o resultado no arquivo de retorno. [Manual SISPAG, notas 10 e 12](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=50)
+**Manter um pagamento agendado.** Informe a forma original e o Nosso Número atribuído pelo Itaú no retorno em `ItauScheduleInstruction`. Use `action="cancel"` para exclusão (999), `action="reschedule"` com `new_payment_date` para alteração da data (519), ou `action="change_amount"` com `new_payment_amount=Decimal(...)` para alteração de valor (517). Cada ação aceita somente seu dado específico. Envie um lote de instruções da mesma forma, separado das inclusões; os detalhes contam nos trailers, mas os totais financeiros ficam zerados. O banco confirma o resultado no arquivo de retorno. [Manual SISPAG v086, notas 10 e 17](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=57)
 
 ```python
 from dataclasses import replace
+from decimal import Decimal
 from pagfor import ItauPagForGenerator, ItauScheduleInstruction, parse_itau_account_return
 
 retorno = parse_itau_account_return(arquivo_ret)
 lote = retorno.batches[0]
-agendamento = lote.payments[0]  # Selecione o pagamento que deseja excluir.
-comando = ItauScheduleInstruction(lote.form, agendamento.our_number, action="cancel")
+agendamento = lote.payments[0]  # Selecione o pagamento que deseja alterar.
+comando = ItauScheduleInstruction(
+    lote.form, agendamento.our_number, action="change_amount", new_payment_amount=Decimal("125.50"),
+)
 resultado = ItauPagForGenerator().generate(replace(remessa, payments=(comando,)))
 ```
 **Retorno em conta.** `parse_caixa_account_return(conteudo, production=True)` lê os bytes de um retorno Caixa `080` com lotes `C/20`, versão `041`, nas formas `01/03/05/41`. O resultado preserva o documento de seis posições (A.16), as datas e os valores previstos e efetivos, os dados de B e o protocolo de Z quando presente. Informe `production=True` somente para arquivo recebido em produção. [Manual Caixa MO37270, registros A/B](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=16) · [Registro Z](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=40)
@@ -306,7 +309,7 @@ A baixa das formas 30/31 requer produção, ocorrência `00`, J52 convencional c
 Captura DDA é somente conferência: ela não cria pagamento, não recebe `production`, não marca `is_settled`, não baixa, não agenda e não deduplica títulos ou eventos repetidos. G, H e Y-03 são preservados em `raw_segments`; combinações fora de `G`, `G/H`, `G/Y-03` e `G/H/Y-03` são recusadas. Homologue o convênio com retorno real anonimizado antes de produção, sobretudo o alcance do DDA contratado e os totais do lote. [MO37270, varredura DDA](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=10) · [Header DDA deslocado](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=14) · [G, H e Y-03](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=46)
 
 
-A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13/19` e N `16/17/18/22/25/27/35`. A instrução leva um único registro de detalhe. O Nosso Número ocupa 135–149 em A e 216–230 em J, N e O. A alteração de valor (517) e a manutenção das formas históricas `21` (DARJ) e `26` (licenciamento) permanecem pendentes. [Leiautes, totais e tributos do SISPAG](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=54)
+A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13/19` e N `16/17/18/22/25/27/35`. A instrução leva um único registro de detalhe. No `517`, o novo valor ocupa A.120–134, J.153–167, O.122–136 e, conforme a guia N, `86–99`, `106–119`, `125–138`, `95–108` ou `152–165`; o Nosso Número ocupa 135–149 em A e 216–230 em J, N e O. A manutenção das formas históricas `21` (DARJ) e `26` (licenciamento) permanece pendente. Homologue qualquer manutenção, especialmente as formas Pix `45` e `47`, no convênio Itaú antes da produção. [Leiautes, totais e tributos do SISPAG v086](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=63)
 
 `ItauPagForGenerator().generate(remittance)` gera um lote por arquivo, na versão ACBr `081`. Pagamentos a fornecedores usam o serviço `20` e tributos usam o serviço `22`. Transferências usam lote `040`. Boletos, QR Pix, contas de concessionárias e tributos usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
 
@@ -394,7 +397,7 @@ pagamento = PixTransferPayment(
 
 Para contas de concessionárias (forma `13`), use `ConcessionPayment` com os 44 dígitos da leitura óptica ou os 48 da representação digitável. No segmento O, a leitura óptica recebe quatro espaços à direita. A validação dos códigos é estrutural. Para J e O, informe `our_number=""`, pois o Itaú atribui o nosso número no retorno. Execute `python examples/generate_pagfor_itau.py --boleto boleto.rem`, `--pix pix.rem` ou `--concessionaria conta.rem` para gerar cada exemplo. [Manual SISPAG, segmentos J, J52 e O](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=25)
 
-Para IPTU, ISS e outros tributos municipais, use `MunicipalTaxPayment` em arquivo exclusivo. Ele gera o lote `C/22/19/030` e o segmento O no perfil ACBr de arquivo `081`. Informe um código municipal iniciado por `81`, com 44 dígitos ópticos ou 48 da linha digitável, identificador `6` ou `8` para valor em reais e valor compatível com `payment_amount`; `taxpayer_name`, vencimento, pagamento e `payer_reference` são obrigatórios. Para excluir (`999`) ou reagendar (`519`), use `ItauScheduleInstruction` com `payment_form="19"` e o Nosso Número devolvido pelo banco; reagendamento exige a nova data. Homologue o convênio antes da produção. [Manual SISPAG, O e movimentos](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=34)
+Para IPTU, ISS e outros tributos municipais, use `MunicipalTaxPayment` em arquivo exclusivo. Ele gera o lote `C/22/19/030` e o segmento O no perfil ACBr de arquivo `081`. Informe um código municipal iniciado por `81`, com 44 dígitos ópticos ou 48 da linha digitável, identificador `6` ou `8` para valor em reais e valor compatível com `payment_amount`; `taxpayer_name`, vencimento, pagamento e `payer_reference` são obrigatórios. Para excluir (`999`), reagendar (`519`) ou alterar valor (`517`), use `ItauScheduleInstruction` com `payment_form="19"` e o Nosso Número devolvido pelo banco; o `519` exige a nova data e o `517`, `new_payment_amount`. Homologue o convênio antes da produção. [Manual SISPAG, O e movimentos](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=34)
 
 ### Guias tributárias no segmento N do Itaú
 

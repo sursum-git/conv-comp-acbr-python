@@ -1,4 +1,4 @@
-"""Movimentos 519 e 999 do SISPAG. As posições seguem as tabelas do manual (base 1)."""
+"""Movimentos 517, 519 e 999 do SISPAG. As posições seguem as tabelas do manual (base 1)."""
 
 from dataclasses import dataclass
 

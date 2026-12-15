@@ -7,7 +7,8 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, PaymentRemittance,
+    FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, ItauScheduleInstruction,
+    PaymentRemittance,
 )
 
 
@@ -21,6 +22,7 @@ def main() -> None:
     operation.add_argument("--gps", action="store_true", help="Gerar guia de Previdência Social em um segmento N")
     operation.add_argument("--ipva", action="store_true", help="Gerar guia de IPVA paulista com desconto")
     operation.add_argument("--fgts", action="store_true", help="Gerar remessa de FGTS com código de barras")
+    operation.add_argument("--alterar-valor", action="store_true", help="Alterar o valor de um agendamento")
     args = parser.parse_args()
     company = Company(
         name="Comércio Modelo", tax_id="12345678000195",
@@ -30,7 +32,11 @@ def main() -> None:
         name="Fornecedor Exemplo", tax_id="01234567890", bank_account=BankAccount("341", "4321", " ", "54321", "7"),
     )
     day = date(2026, 12, 18)
-    if args.fgts:
+    if args.alterar_valor:
+        payment = ItauScheduleInstruction(
+            "01", "AGENDAMENTO-42", "change_amount", new_payment_amount=Decimal("125.50"),
+        )
+    elif args.fgts:
         payment = FGTSPayment(
             revenue_code="115", contributor_type="CNPJ", contributor_id=company.tax_id,
             contributor_name="Comercio Modelo", barcode="85800000001000000000000000000000000000000000",
