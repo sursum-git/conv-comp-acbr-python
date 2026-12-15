@@ -10,7 +10,7 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
-from ._cnab240_boleto import _account_or_boleto_details
+from ._cnab240_boleto import _account_or_boleto_details, _append_j53, _preflight_dda
 from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance, PixTransferPayment
 
 
@@ -27,9 +27,9 @@ class _TransferBatch042:
     batch_tail: str = " " * 20
     batch_reserved: str = "0" * 24 + " " * 175
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
-            return GenerationResult(content=self._build(remittance))
+            return GenerationResult(content=self._build(remittance, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -93,17 +93,26 @@ class _TransferBatch042:
             " " * 20, "0" * 23, " " * 40, purpose, " " * 5, "0", " " * 10,
         )
 
-    def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
         boleto_batch = self.boleto_segments is not None and isinstance(payments[0], BoletoPayment)
         if boleto_batch and len(payments) > self.boleto_limit:
             raise _InvalidField("payments", f"O lote de cobranças admite até {self.boleto_limit} pagamentos.")
+        boleto_segments = self.boleto_segments
+        if boleto_segments is None:
+            serialize_boleto = None
+        else:
+            def serialize_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+                records, form, cents = boleto_segments(payment, sequence)
+                _append_j53(records, payment, sequence, self.bank_code, remittance.company, dda)
+                return records, form, cents
+
         details, form, total = _account_or_boleto_details(
-            payments, partial(self._segments, company_tax_id=remittance.company.tax_id), self.boleto_segments,
+            payments, partial(self._segments, company_tax_id=remittance.company.tax_id), serialize_boleto,
         )
         return details, self.boleto_service if boleto_batch else "20", form, total
 
-    def _build(self, remittance: PaymentRemittance | None) -> bytes:
+    def _build(self, remittance: PaymentRemittance | None, dda: bool) -> bytes:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa.")
         if remittance.test_mode is not False:
@@ -117,13 +126,14 @@ class _TransferBatch042:
         if not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
             raise _InvalidField("payments", "Informe um lote com 1 a 49999 pagamentos.")
 
+        _preflight_dda(payments, dda)
         company_fields = self._company_fields(remittance.company)
         header = _record(
             self.bank_code, "00000", " " * 9, company_fields, self.bank_name.upper().ljust(30), " " * 10, "1",
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
             f"{remittance.sequence:06d}", self.file_layout, "01600", " " * 69,
         )
-        details, service, batch_form, total = self._batch_details(remittance)
+        details, service, batch_form, total = self._batch_details(remittance, dda)
 
         batch = _record(
             self.bank_code, "00011C", service, batch_form, self.batch_layout + " ", company_fields,

@@ -128,11 +128,11 @@ class _SicrediBatch(_TransferBatch042):
             b = _record("74800013", f"{sequence + 1:05d}", "B05 ", registration, txid, " " * 5, banking_block, " " * 149)
         return (a, b), cents
 
-    def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
         first_type = next((kind for kind in (PixTransferPayment, *_TAX_FORMS) if isinstance(payments[0], kind)), None)
         if first_type is None:
-            return super()._batch_details(remittance)
+            return super()._batch_details(remittance, dda)
         if first_type is DarjPayment and not self.historical_taxes:
             raise _InvalidField("payments", "DARJ Sicredi exige a opção historical_taxes=True para o leiaute histórico.")
         if len(payments) > 10000:
@@ -178,7 +178,7 @@ class _SicrediCurrentConcessionBatch(_SicrediBatch):
                 raise _InvalidField(field, "Informe dados de origem identificáveis no perfil atual Sicredi.")
         return fields[:15] + agreement.ljust(20) + fields[35:]
 
-    def _batch_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
         for payment in remittance.payments:
             if not isinstance(payment, ConcessionPayment):
                 raise _InvalidField("payments", "O perfil Sicredi 089/012 aceita somente contas de arrecadação.")
@@ -192,7 +192,7 @@ class _SicrediCurrentConcessionBatch(_SicrediBatch):
             except _InvalidField as error:
                 error.reference = payment.payer_reference
                 raise
-        return super()._batch_details(remittance)
+        return super()._batch_details(remittance, dda)
 
 
 _GENERATOR = _SicrediBatch(
@@ -212,7 +212,7 @@ _CURRENT_CONCESSION_LAYOUT = "current_089_012"
 class SicrediPagForGenerator:
     """Gera um lote Sicredi de pagamentos em conta, títulos, QR dinâmico ou tributos."""
 
-    def generate(self, remittance: PaymentRemittance | None, *, historical_taxes: bool = False,
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False, historical_taxes: bool = False,
                  concession_layout: str = _LEGACY_CONCESSION_LAYOUT) -> GenerationResult:
         """Ative o perfil atual O-only ou ``historical_taxes`` para os caminhos Sicredi específicos."""
         if concession_layout == _CURRENT_CONCESSION_LAYOUT:
@@ -220,13 +220,13 @@ class SicrediPagForGenerator:
                 return GenerationResult(errors=(Diagnostic(
                     "invalid_field", "O perfil atual de arrecadação não aceita historical_taxes=True.", "historical_taxes",
                 ),))
-            return _CURRENT_CONCESSION_GENERATOR.generate(remittance)
+            return _CURRENT_CONCESSION_GENERATOR.generate(remittance, dda=dda)
         if concession_layout != _LEGACY_CONCESSION_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Informe concession_layout como legacy_082_042 ou current_089_012.", "concession_layout",
             ),))
         generator = _HISTORICAL_GENERATOR if historical_taxes is True else _GENERATOR
-        return generator.generate(remittance)
+        return generator.generate(remittance, dda=dda)
 
     def generate_cancellation(self, original_content: bytes, *, payer_references: tuple[str, ...],
                               last_file_sequence: int, generated_at: datetime) -> GenerationResult:

@@ -20,10 +20,10 @@ def remittance():
     return PaymentRemittance(company, 78, datetime(2026, 12, 10, 9, 5, 3), (payment,))
 
 
-def generate(remittance):
+def generate(remittance, **options):
     generator = getattr(pagfor, "UnicredCooperativaPagForGenerator", None)
     assert generator is not None, "O adaptador público Unicred Cooperativa deve existir."
-    return generator().generate(remittance)
+    return generator().generate(remittance, **options)
 
 
 def test_unicred_serializes_layout_and_physical_totals(remittance):
@@ -115,6 +115,33 @@ def test_unicred_invalid_second_boleto_rejects_lot(remittance, boleto, changes, 
     assert result.content is None
     error, = result.errors
     assert (error.code, error.field, error.reference) == ("invalid_field", field, "Ref-2")
+
+
+@pytest.mark.parametrize("dda", [False, True])
+def test_unicred_dda_after_0152(remittance, boleto, dda):
+    linked = replace(boleto, dda_linked=True, payer=IdentifiedParty("Agregador", "01234567890"))
+    result = generate(replace(remittance, payments=(linked, boleto)), dda=dda)
+    assert result.errors == ()
+    _, batch, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "13600011C2030042 "
+    codes = ["J000", "J 0152", "J 0053", "J000", "J 0152"] + (["J 0053"] if dda else [])
+    assert len(details) == len(codes)
+    for seq, (detail, code) in enumerate(zip(details, codes), 1):
+        assert len(detail) == 240 and detail.startswith(f"13600013{seq:05d}{code}")
+    company = "2012345678000195" + "COMERCIO EXEMPLO".ljust(40)
+    aggregator = "1000001234567890" + "AGREGADOR".ljust(40)
+    assert details[2][19:] == company + aggregator + " " * 109
+    assert details[1][19:] == aggregator + "1000001234567890" + "JOAO".ljust(40) + "0" * 16 + " " * 93
+    if dda:
+        assert details[5][19:] == company + "2012345678000195" + "EMPRESA".ljust(40) + " " * 109
+    assert subtotal[17:41] == f"{len(codes) + 2:06d}000000000000009700"
+    assert trailer[17:29] == f"000001{len(codes) + 4:06d}"
+
+
+def test_unicred_dda_physical_limit(remittance, boleto):
+    result = generate(replace(remittance, payments=(boleto,) * 33334), dda=True)
+    assert result.content is None
+    assert result.errors[0].field == "payments"
 
 
 def test_unicred_rejects_mixed_types_in_either_order(remittance, boleto):

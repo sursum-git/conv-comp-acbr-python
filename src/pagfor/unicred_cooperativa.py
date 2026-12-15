@@ -15,7 +15,7 @@ _GENERATOR = _TransferBatch042(
 
 
 class UnicredCooperativaPagForGenerator:
-    """Gera um lote Unicred Cooperativa de pagamentos em conta (A/B) ou boletos (J/J52)."""
+    """Gera um lote Unicred Cooperativa de pagamentos em conta (A/B) ou boletos (J/J52 e J53 para DDA)."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
-        return _GENERATOR.generate(remittance)
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
+        return _GENERATOR.generate(remittance, dda=dda)

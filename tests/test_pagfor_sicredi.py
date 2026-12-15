@@ -510,8 +510,59 @@ def test_sicredi_titles_and_account_cannot_mix(remittance, boleto):
         assert (error.field, error.reference) == ("payments", reference)
 
 
-def test_sicredi_title_limit(remittance, boleto):
-    result = generate(replace(remittance, payments=(boleto,) * 10001))
+@pytest.mark.parametrize("dda", [False, True])
+def test_sicredi_dda_after_0152(remittance, boleto, dda):
+    linked = replace(boleto, dda_linked=True, payer=IdentifiedParty("Agregador", "01234567890"))
+    result = generate(replace(remittance, payments=(linked, boleto)), dda=dda)
+    assert result.errors == ()
+    _, batch, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "74800011C0330042 "
+    codes = ["J000", "J 0152", "J 0053", "J000", "J 0152"] + (["J 0053"] if dda else [])
+    assert len(details) == len(codes)
+    for seq, (detail, code) in enumerate(zip(details, codes), 1):
+        assert len(detail) == 240 and detail.startswith(f"74800013{seq:05d}{code}")
+    company = "2012345678000195" + "COMERCIO SUL".ljust(40)
+    aggregator = "1000001234567890" + "AGREGADOR".ljust(40)
+    assert details[2][19:] == company + aggregator + " " * 109
+    assert details[1][19:] == aggregator + "1000001234567890" + "JOSE".ljust(40) + "0" * 16 + " " * 93
+    if dda:
+        assert details[5][19:] == company + "2012345678000195" + "PAGADORA".ljust(40) + " " * 109
+    assert subtotal[17:41] == f"{len(codes) + 2:06d}000000000000002450"
+    assert trailer[17:29] == f"000001{len(codes) + 4:06d}"
+
+
+@pytest.mark.parametrize("dda,linked,field", [(False, True, "dda_linked"), (True, False, "dda")])
+def test_sicredi_qr_rejects_dda(remittance, boleto, dda, linked, field):
+    qr = replace(boleto, barcode="", pix_key="pix.exemplo.br/cob/1", dda_linked=linked)
+    result = generate(replace(remittance, payments=(qr,)), dda=dda)
+    assert result.content is None
+    assert [(e.field, e.reference) for e in result.errors] == [(field, qr.payer_reference)]
+
+
+@pytest.mark.parametrize("kind,options", [
+    ("pix", {}),
+    ("darj", {"historical_taxes": True}),
+    ("concession", {"concession_layout": "current_089_012"}),
+])
+def test_sicredi_non_boleto_routes_reject_dda(remittance, boleto, concession, kind, options):
+    item = concession if kind == "concession" else _non_concession_current_profile_payment(kind, remittance, boleto)
+    result = generate(replace(remittance, payments=(item,)), dda=True, **options)
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+def test_sicredi_dda_accepts_10000_titles(remittance, boleto):
+    result = generate(replace(remittance, payments=(boleto,) * 10000), dda=True)
+    assert result.errors == ()
+    rows = result.content.splitlines()
+    assert rows[-3][:19] == b"7480001330000J 0053"
+    assert rows[-2][17:41] == b"030002000000000012250000"
+    assert rows[-1][23:29] == b"030004"
+
+
+@pytest.mark.parametrize("dda", [False, True])
+def test_sicredi_title_limit(remittance, boleto, dda):
+    result = generate(replace(remittance, payments=(boleto,) * 10001), dda=dda)
     assert result.content is None
     assert result.errors[0].field == "payments"
 
