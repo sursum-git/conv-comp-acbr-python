@@ -670,18 +670,23 @@ O leitor verifica a baixa de crédito em conta corrente Banrisul (01) pela ocorr
 | Crédito em conta Banrisul | `01` | `000` | Omita `transfer_method` e `transfer_code`. |
 | TED para outro banco | `03` | `018` | Use `transfer_method="TED"` e cinco dígitos em `transfer_code`. |
 | DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
-| Pix por chave | `45` | `009` ou `888` | Use `PixTransferPayment`. Informe `ispb` com oito dígitos para selecionar a câmara `888`. |
+| Pix por chave (B01–B04) | `45` | `009` ou `888` | Informe a chave em `PixTransferPayment.pix_key`. Um `ispb` válido de oito dígitos seleciona a câmara `888`. |
+| Pix por dados bancários (B05) | `45` | `009` | Use `PixTransferPayment` com `pix_key=None`, `Beneficiary` com conta COMPE e `ispb` omitido. |
 | Boleto em reais | `30` ou `31` | — | Use `BoletoPayment` com barcode de 44 dígitos. |
 | Pix por QR Code | `47` | — | Use `BoletoPayment` com `pix_key` e barcode vazio, em espaços ou zerado. |
 | GPS sem código de barras | `17` | — | Use `GpsPayment` em lote exclusivo `C/22/17/012`. |
 | DARF normal sem código de barras | `16` | — | Use `DarfPayment` em lote exclusivo `C/22/16/012`. |
 | DARF Simples sem código de barras | `18` | — | Use `DarfSimplesPayment` em lote exclusivo `C/22/18/012`. |
 
-Use uma modalidade por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf)
+Use uma forma de lote por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf)
 
-Para Pix, passe um lote de `PixTransferPayment` com `IdentifiedParty`, data de pagamento igual ou posterior à geração, valor, referência e chave (telefone internacional, e-mail, CPF/CNPJ numérico ou aleatória). A chave determina o destino. O segmento A zera banco, agência e número da conta, inclusive quando o favorecido contém dados bancários. O CPF/CNPJ informado como chave deve coincidir com a inscrição do favorecido. Você pode informar um `pix_txid` de até 35 posições. Deixe `message=""`. Para um destino que exige identificação por ISPB, informe `ispb` para gravá-lo em B. [Manual BanriPag, segmentos A e B Pix](https://banrisul.com.br/BOB/data/Contas_a_Pagar_BRR_-_Layout_FEBRABAN_CNAB_240.pdf#page=13)
+**Pix por chave (B01–B04).** Use `PixTransferPayment` com `IdentifiedParty`, data de pagamento igual ou posterior à geração, valor, referência e chave (telefone internacional, e-mail, CPF/CNPJ numérico ou aleatória). A chave determina o destino. O segmento A zera banco, agência e número da conta, inclusive quando o favorecido contém dados bancários. O CPF/CNPJ informado como chave deve coincidir com a inscrição do favorecido. Você pode informar um `pix_txid` de até 35 posições. Deixe `message=""`. Para um destino que exige identificação por ISPB, informe `ispb` para gravá-lo em B. [Manual BanriPag, segmentos A e B Pix](https://banrisul.com.br/BOB/data/Contas_a_Pagar_BRR_-_Layout_FEBRABAN_CNAB_240.pdf#page=13)
 
 Para telefone, e-mail e chave aleatória, a inscrição do favorecido é opcional. Passe `IdentifiedParty(nome, "")` para zerar as posições 18–32 do segmento B. O banco confere o CPF/CNPJ quando preenchido. Para telefone, use o formato internacional E.164, por exemplo `+14155552671`. [Formato das chaves no DICT](https://www.bcb.gov.br/content/estabilidadefinanceira/pix/API-DICT.html)
+
+**Pix por dados bancários (B05).** Use `PixTransferPayment` com `pix_key=None` e um `Beneficiary` com nome, CPF ou CNPJ numérico diferente de zero e `BankAccount`. Informe o COMPE de três dígitos, a agência e a conta com números diferentes de zero, além dos respectivos DVs. O DV da agência pode ficar em branco e o DV combinado aceita `None`, espaço ou `"0"`. Informe `account_type="01"` para conta corrente, `"02"` para conta de pagamento ou `"03"` para poupança. Use uma data de pagamento igual ou posterior à geração. Deixe `message=""` e omita `ispb`. O `pix_txid` é opcional e admite até 35 posições.
+
+O B05 gera A/B em `C/20/45/107`, com câmara `009` no A. O B grava a inscrição em 18–32, o TXID em 33–67 e o tipo de conta em 68–69. Deixa 70–240 em branco. Pix por dados bancários e Pix por chave podem compartilhar o mesmo lote. A variante B05 com ISPB/câmara `888` aguarda orientação do Banrisul ou remessa homologada que esclareça o preenchimento de A.21–23. A homologação do convênio está pendente e o retorno Pix segue para conciliação manual. [Cobertura do Pix Banrisul](docs/pagfor-cobertura.md#transferência-pix-no-banrisul)
 
 Para pagar boletos, passe um lote de `BoletoPayment` com código de barras de 44 dígitos em reais, pagador e beneficiário. O serviço é `20`. O prefixo `041` seleciona a forma `30` e os demais bancos usam a forma `31`. Separe as duas formas em arquivos distintos. Cada boleto gera um J e um J52 convencional com movimento `01`. O gerador completa `payer_reference` e `our_number` com zeros à esquerda até 20 posições, preservando letras e dígitos. Informe `our_number=""` para enviar o campo zerado.
 
