@@ -49,6 +49,28 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class Cnab240Retention:
+    """Retenções e ajustes do segmento C genérico de fornecedores CNAB 240."""
+
+    income_tax: Decimal = Decimal("0")
+    service_tax: Decimal = Decimal("0")
+    financial_operations_tax: Decimal = Decimal("0")
+    other_deductions: Decimal = Decimal("0")
+    other_additions: Decimal = Decimal("0")
+    substitute_account: BankAccount | None = None
+    social_security: Decimal = Decimal("0")
+    payment_account: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class BradescoRetentionPayment:
+    """Pagamento em conta Bradesco acompanhado de um ou mais segmentos C."""
+
+    payment: AccountPayment
+    retentions: tuple[Cnab240Retention, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class IdentifiedParty:
     """Pessoa física ou jurídica identificada por nome e CPF ou CNPJ."""
 
@@ -388,6 +410,7 @@ class PaymentRemittance:
         | PixTransferPayment
         | BoletoPayment
         | BradescoScheduleInstruction
+        | BradescoRetentionPayment
         | ConcessionPayment
         | DarfPayment
         | DarfSimplesPayment
