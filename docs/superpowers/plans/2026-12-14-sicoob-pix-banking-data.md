@@ -86,8 +86,8 @@ Commit: `docs: documenta Pix Sicoob por dados bancarios`.
 
 ### Revisão e publicação
 
-- [ ] Solicitar revisão independente da branch.
-- [ ] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
+- [x] Solicitar revisão independente da branch.
+- [x] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
 - [ ] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
@@ -100,3 +100,6 @@ Commit: `docs: documenta Pix Sicoob por dados bancarios`.
   serializador de chaves; a montagem do teste foi corrigida antes do GREEN.
 - GREEN Sicoob: `147 passed`.
 - Suíte completa: `3952 passed in 93.25s`.
+- Revisão independente: nenhum achado Critical ou Important; um Minor na
+  descrição de P012 foi corrigido em `25c8b39` e a revisão posterior não
+  encontrou achados.
