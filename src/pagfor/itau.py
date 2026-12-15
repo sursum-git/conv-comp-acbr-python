@@ -16,7 +16,7 @@ from ._itau_tributos import _TAX_FORMS, _tax_details
 from ._itau_manutencao import _schedule_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction, MunicipalTaxPayment,
+    GnrePayment, IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction, MunicipalTaxPayment,
     PaymentRemittance, PixTransferPayment,
 )
 
@@ -253,31 +253,57 @@ def _concession(payment: ConcessionPayment, sequence: int) -> tuple[list[str], s
 
 def _municipal_tax(payment: MunicipalTaxPayment, sequence: int) -> tuple[list[str], str, int]:
     barcode = _collection_barcode48(payment.barcode)
-    optical = payment.barcode
-    if not optical.startswith("81"):
+    if not payment.barcode.startswith("81"):
         raise _InvalidField("barcode", "Informe um código de arrecadação municipal iniciado por 81.")
-    if len(optical) == 48 and optical[2] == "8":
-        # Na representação numérica FEBRABAN, restos 0 e 1 geram DV local 0.
-        blocks = [optical[start:start + 12] for start in range(0, 48, 12)]
-        for block in blocks:
-            remainder = sum(int(digit) * (2 + index % 8) for index, digit in enumerate(reversed(block[:11]))) % 11
-            if int(block[11]) != (0 if remainder < 2 else 11 - remainder):
-                raise _InvalidField("barcode", "Dígito verificador da linha digitável inválido.")
-        optical = "".join(block[:11] for block in blocks)
     cents = _cents(payment.payment_amount, "payment_amount")
-    if _confirmed_barcode(optical, payment.payment_amount, exceptional_mod11_digit=1) is None:
+    if _confirmed_barcode(payment.barcode, payment.payment_amount, exceptional_mod11_digit=1) is None:
         raise _InvalidField("barcode", "Informe um código em reais com dígitos verificadores e valor compatíveis.")
     name = _identifier(payment.taxpayer_name, 30, "taxpayer_name")
     detail = _collection_detail(payment, sequence, barcode, name, cents)
     return [detail], "19", cents
 
 
+def _gnre_state(value: str) -> str:
+    if not isinstance(value, str) or len(value) != 2 or not value.isascii() or not value.isalpha():
+        raise _InvalidField("state", "Informe a sigla da UF.")
+    return value.upper()
+
+
+def _gnre_revenue_code(value: str) -> str:
+    if isinstance(value, str) and len(value) == 7 and value[5] == ".":
+        value = value[:5] + value[6:]
+    return _digits(value, 6, "revenue_code", exact=True)
+
+
+def _gnre_invoice_number(value: str, *, required: bool) -> str:
+    if value == "" and not required:
+        return "0" * 9
+    invoice = _digits(value, 9, "invoice_number")
+    if not required and invoice != "0" * 9:
+        raise _InvalidField("invoice_number", "A nota fiscal só é informada para GNRE-SP de receita 10009.9.")
+    return invoice
+
+
+def _gnre(payment: GnrePayment, sequence: int) -> tuple[list[str], str, int]:
+    barcode = _collection_barcode48(payment.barcode)
+    cents = _cents(payment.payment_amount, "payment_amount")
+    if _confirmed_barcode(payment.barcode, payment.payment_amount, exceptional_mod11_digit=1) is None:
+        raise _InvalidField("barcode", "Informe um código em reais com dígitos verificadores e valor compatíveis.")
+    state = _gnre_state(payment.state)
+    revenue = _gnre_revenue_code(payment.revenue_code)
+    invoice = _gnre_invoice_number(payment.invoice_number, required=state == "SP" and revenue == "100099")
+    name = _identifier(payment.taxpayer_name, 30, "taxpayer_name")
+    detail = _collection_detail(payment, sequence, barcode, name, cents, invoice_number=invoice)
+    return [detail], "91", cents
+
+
 def _collection_detail(
-    payment: ConcessionPayment | MunicipalTaxPayment, sequence: int, barcode: str, name: str, cents: int,
+    payment: ConcessionPayment | MunicipalTaxPayment | GnrePayment, sequence: int, barcode: str, name: str, cents: int,
+    *, invoice_number: str = "0" * 9,
 ) -> str:
     due_date = _date_field(payment.due_date, "due_date")
     payment_date = _date_field(payment.payment_date, "payment_date")
-    if isinstance(payment, MunicipalTaxPayment):
+    if isinstance(payment, (MunicipalTaxPayment, GnrePayment)):
         reference = _identifier(payment.payer_reference, 20, "payer_reference")
         reserved = " " * 25
     else:
@@ -286,7 +312,7 @@ def _collection_detail(
     return _record(
         "34100013", f"{sequence:05d}", "O000", barcode, name,
         due_date, "REA", "0" * 15, f"{cents:015d}", payment_date,
-        "0" * 15, " " * 3, "0" * 9, " " * 3, reference, " " * 21, reserved,
+        "0" * 15, " " * 3, invoice_number, " " * 3, reference, " " * 21, reserved,
     )
 
 
@@ -329,7 +355,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     batch_form = None
     for index, payment in enumerate(payments, start=1):
         if not isinstance(payment, (
-            AccountPayment, ItauInvoicePayment, PixTransferPayment, BoletoPayment, ConcessionPayment, MunicipalTaxPayment,
+            AccountPayment, ItauInvoicePayment, PixTransferPayment, BoletoPayment, ConcessionPayment, GnrePayment,
+            MunicipalTaxPayment,
         )):
             error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
             error.reference = _payment_reference(payment)
@@ -349,6 +376,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 records, form, cents = _boleto(payment, index)
             elif isinstance(payment, MunicipalTaxPayment):
                 records, form, cents = _municipal_tax(payment, index)
+            elif isinstance(payment, GnrePayment):
+                records, form, cents = _gnre(payment, index)
             else:
                 records, form, cents = _concession(payment, index)
             if batch_form is not None and form != batch_form:
@@ -361,8 +390,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         total += cents
         batch_form = form
     version = "040" if _payment_group(payments[0]) in ("account", "pix") else "030"
-    batch = _batch_header(company, "22" if batch_form == "19" else "20", batch_form, version)
-    reserved = "0" * 15 + " " * 184 if batch_form in ("13", "19") else "0" * 18 + " " * 181
+    batch = _batch_header(company, "22" if batch_form in ("19", "91") else "20", batch_form, version)
+    reserved = "0" * 15 + " " * 184 if batch_form in ("13", "19", "91") else "0" * 18 + " " * 181
     return _finish_transfer_file(
         "341", header, batch, details, total, batch_reserved=reserved, file_reserved=" " * 211,
     )

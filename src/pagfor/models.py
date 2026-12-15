@@ -146,6 +146,21 @@ class MunicipalTaxPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class GnrePayment:
+    """Pagamento GNRE ou de tributo estadual com código de barras."""
+
+    barcode: str
+    taxpayer_name: str
+    due_date: date
+    payment_date: date
+    payment_amount: Decimal
+    payer_reference: str
+    state: str
+    revenue_code: str
+    invoice_number: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class DarfPayment:
     """Pagamento de DARF com os valores informados pelo chamador."""
 
@@ -419,6 +434,7 @@ class PaymentRemittance:
         | FGTSPayment
         | GareSpPayment
         | GpsPayment
+        | GnrePayment
         | IpvaPayment
         | ItauInvoicePayment
         | ItauScheduleInstruction

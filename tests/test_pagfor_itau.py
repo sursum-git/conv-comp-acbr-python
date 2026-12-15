@@ -3,6 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
+import pagfor
 import pagfor.itau as itau
 
 from pagfor import (
@@ -573,6 +574,86 @@ def test_municipal_rejects_invalid_second_payment_atomically(remittance, municip
 def test_municipal_requires_separate_batch_from_concession(remittance, municipal_tax, concession):
     for first, second in [(municipal_tax, concession), (concession, municipal_tax)]:
         result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        error, = result.errors
+        assert (error.field, error.reference) == ("payments", second.payer_reference)
+
+
+@pytest.fixture
+def gnre():
+    return pagfor.GnrePayment(
+        "85620000000362700000000000000000000000000000", "Empresa Sul",
+        date(2026, 12, 20), date(2026, 12, 19), Decimal("36.27"), "gnre-1", "SP", "10009.9", "12345",
+    )
+
+
+def test_gnre_writes_sp_invoice_and_tax_batch(remittance, gnre):
+    # Detecta regressão da forma 91, da NF especial e do trailer O de 15 posições.
+    result = generate(replace(remittance, payments=(gnre,)))
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert header[14:17] == "081"
+    assert batch == ("34100011C2291030 201234567000189" + " " * 20
+                     + "01234 000000078901 5COMERCIO CEARA".ljust(50)
+                     + " " * 70 + "00000" + " " * 35 + "0" * 8 + " " * 20)
+    assert detail == (
+        "3410001300001O000" + gnre.barcode + " " * 4 + "Empresa Sul".ljust(30)
+        + "20122026REA" + "0" * 15 + "00000000000362719122026" + "0" * 15
+        + "   000012345   " + "gnre-1".ljust(20) + " " * 46
+    )
+    assert subtotal == "34100015" + " " * 9 + "000003000000000000003627" + "0" * 15 + " " * 184
+    assert trailer[17:29] == "000001000005"
+
+
+def test_gnre_preserves_48_digit_line_and_zeroes_non_special_invoice(remittance, gnre):
+    # Detecta normalização indevida da linha digitável e vazamento de nota fora da exceção SP.
+    typed = "856200000003362700000007000000000000000000000000"
+    ordinary = replace(gnre, barcode=typed, payer_reference="gnre-2", state="CE", revenue_code="100099", invoice_number="")
+
+    result = generate(replace(remittance, payments=(ordinary,)))
+
+    assert result.errors == ()
+    _, batch, detail, subtotal, _ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C2291030 "
+    assert detail[:65] == "3410001300001O000" + typed
+    assert detail[162:171] == "0" * 9
+    assert subtotal[41:56] == "0" * 15
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"state": "S"}, "state"),
+    ({"state": "1P"}, "state"),
+    ({"revenue_code": "10009"}, "revenue_code"),
+    ({"revenue_code": "10009.1"}, "invoice_number"),
+    ({"invoice_number": ""}, "invoice_number"),
+    ({"invoice_number": "A"}, "invoice_number"),
+    ({"invoice_number": "1" * 10}, "invoice_number"),
+    ({"state": "CE", "revenue_code": "100099", "invoice_number": "1"}, "invoice_number"),
+    ({"barcode": "85620000000362700000000000000000000000000001"}, "barcode"),
+    ({"payment_amount": Decimal("36.28")}, "barcode"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"taxpayer_name": " "}, "taxpayer_name"),
+    ({"payer_reference": " "}, "payer_reference"),
+    ({"due_date": None}, "due_date"),
+    ({"payment_date": None}, "payment_date"),
+])
+def test_gnre_rejects_invalid_second_payment_atomically(remittance, gnre, changes, field):
+    # Detecta diagnóstico sem referência e geração parcial quando o segundo GNRE é inválido.
+    second = replace(gnre, **({"payer_reference": "gnre-2"} | changes))
+
+    result = generate(replace(remittance, payments=(gnre, second)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == (field, second.payer_reference)
+
+
+def test_gnre_requires_separate_batch_from_other_segment_o_payments(remittance, gnre, municipal_tax, concession):
+    # Detecta lote heterogêneo aceito entre as formas O 13, 19 e 91.
+    for first, second in [(gnre, municipal_tax), (municipal_tax, gnre), (gnre, concession), (concession, gnre)]:
+        result = generate(replace(remittance, payments=(first, second)))
+
         assert result.content is None
         error, = result.errors
         assert (error.field, error.reference) == ("payments", second.payer_reference)
