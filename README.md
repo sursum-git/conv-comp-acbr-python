@@ -233,6 +233,8 @@ python examples/generate_pagfor_bradesco.py --darf-simples darf_simples_bradesco
 
 Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no campo `test_mode`. Combine o procedimento de teste com o Bradesco para o convênio que será usado.
 
+**DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `BradescoPagForGenerator().generate(remittance, darj_profile="acbr_compatibility")`. O perfil reproduz o writer ACBr em `089/C/22/21/040`, com indicador de débito em branco — deliberadamente diferente do `012/01` de N1--N4. Ele rejeita `dda=True`; não inclui retorno, manutenção ou baixa automática. É necessário homologar a remessa aceita pelo convênio antes de produção. Gere o arquivo fictício com `python examples/generate_pagfor_bradesco.py --darj-acbr darj_bradesco.rem`.
+
 ## PagFor Caixa
 
 `CaixaPagForGenerator(config).generate(remittance)` gera um lote de pagamentos em conta (A/B), boletos (J/J52), Pix QR dinâmico com vencimento (J/J52 Pix), arrecadação com código de barras (O), FGTS (O/W1) ou GPS e DARF sem código de barras (N). O arquivo usa o leiaute `080` e o lote usa o leiaute `041`. Informe o parâmetro de transmissão de dois dígitos fornecido pela Caixa em `CaixaPagForConfig(transmission_parameter="07", environment="T")`. O exemplo usa um parâmetro fictício. Combine `T` com `test_mode=True` e `P` com `test_mode=False`.
@@ -527,6 +529,8 @@ O manual público Santander v11.7 não lista a forma `18` ou DARF Simples: nele,
 
 **Bloquear ou desbloquear guia veicular.** Use `SantanderTaxScheduleInstruction` com o `IpvaPayment`, `DpvatPayment` ou `LicensingPayment` original e o Nosso Número devolvido pelo banco. `action="block"` grava `510`; `action="unblock"` grava `511`. A instrução conserva a forma e o lote originais (`C/22/25|27|26/010`), todo o conteúdo fiscal, a referência, a data e o valor; troca somente N.06–07 (15–17) e o Nosso Número N.10 (38–57). O lote deve conter uma única modalidade e somente instruções, e o Nosso Número retornado precisa ser significativo e único. A confirmação do banco continua dependente do retorno e da homologação do convênio. [Manual Santander, N e G011/G012/G017](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=27)
 
+**DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `SantanderPagForGenerator().generate(remittance, darj_profile="acbr_compatibility")`. O perfil reproduz a fonte ACBr no envelope `060/C/22/21/030`, com indicador de débito em branco. Não há leitor de retorno, manutenção ou baixa automática para DARJ; a aceitação depende de homologação do convênio. Gere o arquivo fictício com `python examples/generate_pagfor_santander.py --darj-acbr darj_santander.rem`.
+
 ## PagFor Sicoob
 
 Para ler retornos de pagamentos em conta, use `parse_sicoob_account_return(conteudo_em_bytes)`. O resultado expõe lotes em `batches` e lançamentos em `batch.payments`, com Seu Número, Nosso Número, CPF/CNPJ, datas e valores previstos e efetivos. O leitor aceita arquivo `087`, serviço `C/20`, lote `045`, registros A/B obrigatórios e Z opcional. Em Z, `payment.authentication` contém o código e o protocolo.
@@ -568,6 +572,8 @@ Para contas de concessionárias e tributos com código de barras, passe um lote 
 **Remessa de tributos sem código de barras.** Passe um lote de `GpsPayment` (forma `17`), `DarfPayment` (`16`) ou `DarfSimplesPayment` (`18`). O arquivo `087` usa lote `C/22/012`, um segmento N por guia e trailer com brancos nas posições 42–230. Informe documentos numéricos da empresa e do contribuinte. Para GPS, informe `contributor_type="CPF"` ou `"CNPJ"`; o documento do contribuinte precisa de dígitos verificadores válidos nos três tipos de guia. O DARF Simples usa o código legado `6106` e requer `due_date=None`. Para omitir Seu Número ou Nosso Número, passe `""`. [Guia Sicoob 4.0, segmentos N e trailer](https://www.sicoob.com.br/documents/20128/1635942/Guia+de+importacao+de+arquivos+CNAB+240+Piloto.pdf#page=29) · [DAS do Simples Nacional](https://www.gov.br/pt-br/servicos/emitir-das-para-pagamento-de-tributos-do-simples-nacional)
 
 Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual do banco removeu o DOC em 2024. [Guia de importação CNAB 240 do Sicoob](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0)
+
+**DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `SicoobPagForGenerator().generate(remittance, darj_profile="acbr_compatibility")`. O perfil reproduz a fonte ACBr em `087/C/22/21/012`, com débito `01` e trailer tributário reservado em branco. `dda=True` é rejeitado; não há retorno, manutenção ou baixa automática. Homologue o convênio antes de produção. Gere o arquivo fictício com `python examples/generate_pagfor_sicoob.py --darj-acbr darj_sicoob.rem`.
 
 ## PagFor Sicredi
 

@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito, TED para conta de pagamento, boleto, QR Pix, concessionária ou FGTS fictício."""
+"""Gera uma remessa Santander de crédito, TED, boleto, Pix, concessionária, FGTS ou DARJ fictício."""
 
 import argparse
 from datetime import date, datetime
@@ -6,8 +6,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, FGTSPayment, IdentifiedParty,
-    PaymentRemittance, SantanderPagForGenerator,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, FGTSPayment,
+    IdentifiedParty, PaymentRemittance, SantanderPagForGenerator,
 )
 
 
@@ -19,6 +19,7 @@ def main() -> None:
     group.add_argument("--ted-conta-pagamento", action="store_true", help="Gera TED para conta de pagamento.")
     group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
     group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
+    group.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
     company = Company(
@@ -57,13 +58,22 @@ def main() -> None:
             payment_date=date(2026, 12, 17), payment_amount=Decimal("123.45"),
             payer_reference="FGTS-100", due_date=date(2026, 12, 18),
         )
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            revenue_code="59", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            state_registration="12345678", origin_document="ABC123", principal_amount=Decimal("125.00"),
+            monetary_update_amount=Decimal("0"), mora_amount=Decimal("0"), penalty_amount=Decimal("0"),
+            due_date=date(2026, 12, 18), period_or_installment="122026", payment_date=date(2026, 12, 17),
+            payer_reference="DARJ-100", our_number="",
+        )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("033", "9876", " ", "456", "4"))
         payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "NF-100", "000")
     remittance = PaymentRemittance(
         company, sequence=11, generated_at=datetime(2026, 12, 17, 9, 30), payments=(payment,), test_mode=False,
     )
-    result = SantanderPagForGenerator().generate(remittance)
+    options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
+    result = SantanderPagForGenerator().generate(remittance, **options)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

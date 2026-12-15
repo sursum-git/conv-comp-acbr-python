@@ -1,4 +1,4 @@
-"""Gera uma remessa Multipag Bradesco com dados fictícios."""
+"""Gera uma remessa Multipag Bradesco, inclusive DARJ compatível com ACBr, com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -13,6 +13,7 @@ from pagfor import (
     BradescoPagForGenerator,
     Company,
     ConcessionPayment,
+    DarjPayment,
     DarfSimplesPayment,
     FGTSPayment,
     GareSpPayment,
@@ -30,6 +31,7 @@ def main() -> None:
     modalidade.add_argument("--fgts", action="store_true", help="gera uma guia FGTS com O e W1")
     modalidade.add_argument("--gare-sp", action="store_true", help="gera uma GARE-SP ICMS no segmento N4")
     modalidade.add_argument("--darf-simples", action="store_true", help="gera uma DARF Simples no segmento N3")
+    modalidade.add_argument("--darj-acbr", action="store_true", help="gera DARJ N8 no perfil compatível com ACBr")
     parser.add_argument(
         "saida",
         nargs="?",
@@ -100,6 +102,14 @@ def main() -> None:
             penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 18),
             payer_reference="SIMPLES-001", our_number="",
         )
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            revenue_code="59", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            state_registration="12345678", origin_document="ABC123", principal_amount=Decimal("125.00"),
+            monetary_update_amount=Decimal("0"), mora_amount=Decimal("0"), penalty_amount=Decimal("0"),
+            due_date=date(2026, 12, 20), period_or_installment="122026", payment_date=date(2026, 12, 18),
+            payer_reference="DARJ-001", our_number="",
+        )
     else:
         payment = AccountPayment(
             beneficiary=beneficiary, payment_date=date(2026, 12, 18), amount=Decimal("123.45"),
@@ -113,7 +123,8 @@ def main() -> None:
         test_mode=False,
     )
 
-    result = BradescoPagForGenerator().generate(remittance)
+    options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
+    result = BradescoPagForGenerator().generate(remittance, **options)
     diagnostics = result.errors + result.warnings
     if diagnostics:
         details = "\n".join(f"{item.code}: {item.message}" for item in diagnostics)

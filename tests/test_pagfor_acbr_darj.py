@@ -1,6 +1,10 @@
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal as D
+import os
+from pathlib import Path
+import subprocess
+import sys
 
 import pagfor
 import pytest
@@ -154,3 +158,30 @@ def test_acbr_darj_profile_rejects_dda(generator, bank):
     result = _generate(generator, bank, DARJ, darj_profile="acbr_compatibility", dda=True)
 
     assert result.content is None and result.errors[0].field == "dda"
+
+
+@pytest.mark.parametrize(("script", "bank", "file_layout", "batch_layout", "batch_tail"), [
+    ("generate_pagfor_santander.py", "033", "060", "030", "0" * 8 + " " * 20),
+    ("generate_pagfor_bradesco.py", "237", "089", "040", "0" * 8 + " " * 20),
+    ("generate_pagfor_sicoob.py", "756", "087", "012", "0" * 8 + "  " + "01" + " " * 16),
+])
+def test_acbr_darj_examples_write_source_compatible_n8(
+    tmp_path, script, bank, file_layout, batch_layout, batch_tail,
+):
+    root = Path(__file__).resolve().parents[1]
+    output = tmp_path / f"{bank}.rem"
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / script), "--darj-acbr", str(output)],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    *records, end = output.read_bytes().split(b"\r\n")
+    assert end == b""
+    assert [len(record) for record in records] == [240] * 5
+    assert records[0][:3] == bank.encode("ascii")
+    assert records[0][163:166] == file_layout.encode("ascii")
+    assert records[1][:17] == f"{bank}00011C2221{batch_layout} ".encode("ascii")
+    assert records[1][212:240] == batch_tail.encode("ascii")
+    assert records[2][13:14] == b"N"
+    assert records[2][110:116] == b"0059  "
