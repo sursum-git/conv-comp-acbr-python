@@ -59,6 +59,10 @@ from .caixa_boleto_return import (
 from .caixa_concession_return import (
     CaixaConcessionReturn, CaixaConcessionReturnBatch, CaixaConcessionReturnPayment, parse_caixa_concession_return,
 )
+from .caixa_dda_return import (
+    CaixaDdaReturn, CaixaDdaReturnBatch, CaixaDdaReturnH, CaixaDdaReturnParty, CaixaDdaReturnPayer,
+    CaixaDdaReturnTitle, CaixaDdaReturnY03, parse_caixa_dda_return,
+)
 from .caixa_tax_return import (
     CaixaTaxReturn, CaixaTaxReturnBatch, CaixaTaxReturnGuide, CaixaTaxReturnPayment, parse_caixa_tax_return,
 )
@@ -259,6 +263,14 @@ __all__ = [
     "CaixaConcessionReturnBatch",
     "CaixaConcessionReturnPayment",
     "parse_caixa_concession_return",
+    "CaixaDdaReturn",
+    "CaixaDdaReturnBatch",
+    "CaixaDdaReturnH",
+    "CaixaDdaReturnParty",
+    "CaixaDdaReturnPayer",
+    "CaixaDdaReturnTitle",
+    "CaixaDdaReturnY03",
+    "parse_caixa_dda_return",
     "CaixaTaxReturn",
     "CaixaTaxReturnBatch",
     "CaixaTaxReturnGuide",
