@@ -128,13 +128,13 @@ class _TransferBatch042:
 
         _preflight_dda(payments, dda)
         company_fields = self._company_fields(remittance.company)
+        details, service, batch_form, total = self._batch_details(remittance, dda)
+
         header = _record(
             self.bank_code, "00000", " " * 9, company_fields, self.bank_name.upper().ljust(30), " " * 10, "1",
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
             f"{remittance.sequence:06d}", self.file_layout, "01600", " " * 69,
         )
-        details, service, batch_form, total = self._batch_details(remittance, dda)
-
         batch = _record(
             self.bank_code, "00011C", service, batch_form, self.batch_layout + " ", company_fields,
             " " * 70, "00000", " " * 35, "00000000", self.batch_tail,

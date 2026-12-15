@@ -157,6 +157,16 @@ def test_mixing_boleto_and_account_is_atomic(remittance, boleto, account_first):
     assert (error.field, error.reference) == ("payments", boleto.payer_reference if account_first else account.reference)
 
 
+def test_global_dda_reports_account_after_boleto(remittance, boleto):
+    account = replace(remittance.payments[0], reference="Ref-Conta")
+    batch = replace(remittance, payments=(boleto, account))
+    result = pagfor.CecredPagForGenerator().generate(batch, dda=True)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", "Ref-Conta")
+    assert error.message == "Separe os pagamentos em conta em um lote próprio."
+
+
 @pytest.mark.parametrize("filler_count", [0, 49996])
 @pytest.mark.parametrize("account_first,options,reference", [
     (True, {}, "Ref-DDA-1"),

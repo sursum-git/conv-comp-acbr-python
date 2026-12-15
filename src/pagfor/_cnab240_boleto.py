@@ -18,7 +18,12 @@ def _validate_dda_flag(dda: bool) -> None:
         raise _InvalidField("dda", "Informe um booleano para o vínculo DDA.")
 
 
-def _preflight_dda(payments: tuple[object, ...], dda: bool, *, pix_detail_count: int = 2) -> None:
+_SEPARATE_ACCOUNT_PAYMENTS = "Separe os pagamentos em conta em um lote próprio."
+
+
+def _preflight_dda(
+    payments: tuple[object, ...], dda: bool, *, pix_detail_count: int = 2, mixed_account_message: str | None = None,
+) -> None:
     """Valida o vínculo e o limite físico antes de montar um lote não vazio."""
     _validate_dda_flag(dda)
     if not isinstance(payments[0], BoletoPayment):
@@ -32,7 +37,10 @@ def _preflight_dda(payments: tuple[object, ...], dda: bool, *, pix_detail_count:
             if not dda and detail_count <= 99999:
                 # O próprio adaptador identifica a modalidade incompatível e a referência.
                 return
-            error = _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+            message = "Separe os tipos de pagamento em lotes distintos."
+            if mixed_account_message is not None and isinstance(payment, AccountPayment):
+                message = mixed_account_message
+            error = _InvalidField("payments", message)
             error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
             raise error
         if type(payment.dda_linked) is not bool:
@@ -158,7 +166,7 @@ def _account_or_boleto_details(payments, account_segments, boleto_segments, *, c
             elif isinstance(payment, AccountPayment):
                 reference = payment.reference
                 if not isinstance(first, AccountPayment):
-                    raise _InvalidField("payments", "Separe os pagamentos em conta em um lote próprio.")
+                    raise _InvalidField("payments", _SEPARATE_ACCOUNT_PAYMENTS)
                 a, b, form, cents = account_segments(payment, sequence)
                 records = (a, b)
                 if payment.transfer_method != first.transfer_method:

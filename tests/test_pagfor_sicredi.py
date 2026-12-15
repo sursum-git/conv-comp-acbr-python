@@ -561,10 +561,16 @@ def test_sicredi_dda_accepts_10000_titles(remittance, boleto):
 
 
 @pytest.mark.parametrize("dda", [False, True])
-def test_sicredi_title_limit(remittance, boleto, dda):
+def test_sicredi_title_limit_before_serialization(remittance, boleto, dda, monkeypatch):
+    def unexpected_record(*fields):
+        pytest.fail("O lote com 10001 boletos iniciou a serialização")
+
+    monkeypatch.setattr("pagfor._cnab240_transfer_042._record", unexpected_record)
     result = generate(replace(remittance, payments=(boleto,) * 10001), dda=dda)
     assert result.content is None
-    assert result.errors[0].field == "payments"
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", None)
+    assert error.message == "O lote de cobranças admite até 10000 pagamentos."
 
 
 def test_sicredi_cnab240_two_payments(remittance):

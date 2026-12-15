@@ -137,4 +137,3 @@ Run: C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider
 
     git add src/pagfor/bradesco.py src/pagfor/sicoob.py README.md docs/pagfor-cobertura.md tests/test_pagfor_bradesco.py tests/test_pagfor_sicoob.py
     git commit -m "feat(pagfor): cobre J53 DDA em Bradesco e Sicoob"
-

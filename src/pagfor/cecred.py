@@ -8,7 +8,8 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from ._cnab240_boleto import (
-    _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda, _validate_dda_flag,
+    _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
+    _validate_dda_flag,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -90,7 +91,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         _validate_dda_flag(dda)
         limit = _MAX_DETAILS // (3 if dda else 2)
         raise _InvalidField("payments", f"Informe um lote com 1 a {limit} pagamentos.")
-    _preflight_dda(payments, dda)
+    _preflight_dda(payments, dda, mixed_account_message=_SEPARATE_ACCOUNT_PAYMENTS)
 
     company = _company_fields(remittance.company)
     header = _record(

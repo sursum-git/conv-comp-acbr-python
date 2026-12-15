@@ -58,4 +58,3 @@ Quando dda=False e nenhum título tem dda_linked=True, a saída atual deve
 permanecer byte a byte igual. O formato foi conferido contra o escritor-base
 do ACBr na revisão 2784a56; aceitação em produção continua condicionada à
 habilitação do serviço e à homologação de cada convênio bancário.
-
