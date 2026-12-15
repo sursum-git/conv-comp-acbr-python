@@ -338,6 +338,34 @@ class SantanderTaxScheduleInstruction:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauInvoice:
+    """Fatura e retenções complementares do segmento C SISPAG."""
+
+    reference: str
+    due_date: date
+    nominal_amount: Decimal
+    csll: Decimal = Decimal("0")
+    pis: Decimal = Decimal("0")
+    income_tax: Decimal = Decimal("0")
+    iss: Decimal = Decimal("0")
+    cofins: Decimal = Decimal("0")
+    discount: Decimal = Decimal("0")
+    abatement: Decimal = Decimal("0")
+    other_deductions: Decimal = Decimal("0")
+    interest: Decimal = Decimal("0")
+    fine: Decimal = Decimal("0")
+    other_additions: Decimal = Decimal("0")
+
+
+@dataclass(frozen=True, slots=True)
+class ItauInvoicePayment:
+    """Pagamento em conta Itaú acompanhado por uma ou mais faturas C."""
+
+    payment: AccountPayment
+    invoices: tuple[ItauInvoice, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauScheduleInstruction:
     """Comando SISPAG para um pagamento já identificado pelo banco no retorno."""
 
@@ -369,6 +397,7 @@ class PaymentRemittance:
         | GareSpPayment
         | GpsPayment
         | IpvaPayment
+        | ItauInvoicePayment
         | ItauScheduleInstruction
         | MunicipalTaxPayment
         | SantanderScheduleInstruction

@@ -15,6 +15,8 @@ from pagfor import (
     Diagnostic,
     GenerationResult,
     IdentifiedParty,
+    ItauInvoice,
+    ItauInvoicePayment,
     PaymentRemittance,
 )
 
@@ -430,3 +432,23 @@ def test_public_licensing_payment_model_is_accepted_in_remittance(remittance):
 
 def test_account_payment_defaults_bb_conventional_b_to_false(remittance):
     assert remittance.payments[0].bb_conventional_b is False
+
+
+def test_itau_invoice_models_are_public_frozen_and_accepted_in_remittance(remittance):
+    invoice = ItauInvoice(
+        "FAT-2026-42", date(2026, 12, 20), Decimal("100.00"),
+        Decimal("1.00"), Decimal("0.65"), Decimal("1.50"), Decimal("2.00"), Decimal("3.00"),
+        Decimal("4.00"), Decimal("5.00"), Decimal("6.00"), Decimal("7.00"), Decimal("8.00"), Decimal("9.00"),
+    )
+    payment = ItauInvoicePayment(remittance.payments[0], (invoice,))
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert "ItauInvoice" in pagfor.__all__ and "ItauInvoicePayment" in pagfor.__all__
+    assert ItauInvoicePayment in get_args(payment_types)
+    assert payment.payment is remittance.payments[0] and payment.invoices == (invoice,)
+    assert invoice.other_additions == Decimal("9.00")
+    assert not hasattr(invoice, "__dict__") and not hasattr(payment, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        invoice.nominal_amount = Decimal("90.00")
+    with pytest.raises(FrozenInstanceError):
+        payment.invoices = ()
