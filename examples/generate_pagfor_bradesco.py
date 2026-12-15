@@ -10,7 +10,9 @@ from pagfor import (
     BankAccount,
     Beneficiary,
     BoletoPayment,
+    BradescoRetentionPayment,
     BradescoPagForGenerator,
+    Cnab240Retention,
     Company,
     ConcessionPayment,
     DarjPayment,
@@ -32,6 +34,7 @@ def main() -> None:
     modalidade.add_argument("--gare-sp", action="store_true", help="gera uma GARE-SP ICMS no segmento N4")
     modalidade.add_argument("--darf-simples", action="store_true", help="gera uma DARF Simples no segmento N3")
     modalidade.add_argument("--darj-acbr", action="store_true", help="gera DARJ N8 no perfil compatível com ACBr")
+    modalidade.add_argument("--retencoes", action="store_true", help="gera crédito em conta com retenções no segmento C")
     parser.add_argument(
         "saida",
         nargs="?",
@@ -115,6 +118,20 @@ def main() -> None:
             beneficiary=beneficiary, payment_date=date(2026, 12, 18), amount=Decimal("123.45"),
             reference="NF-001", clearing_house_code="000",
         )
+        if args.retencoes:
+            payment = BradescoRetentionPayment(
+                payment,
+                (
+                    Cnab240Retention(
+                        income_tax=Decimal("1.23"),
+                        service_tax=Decimal("0.50"),
+                        other_deductions=Decimal("2.00"),
+                        substitute_account=BankAccount("237", "4321", "0", "112233", "7"),
+                        social_security=Decimal("3.00"),
+                        payment_account="CRED-001",
+                    ),
+                ),
+            )
     remittance = PaymentRemittance(
         company=company,
         sequence=1,

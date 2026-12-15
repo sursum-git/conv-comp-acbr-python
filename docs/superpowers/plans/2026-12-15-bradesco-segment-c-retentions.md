@@ -128,7 +128,7 @@ git commit -m "feat(pagfor): gera segmento C no Bradesco"
 
 - [ ] **Step 1: Escrever o teste de exemplo**
 
-Adicionar `--retencoes` à matriz de execução do exemplo, esperando A/B/C, forma 01, seis registros totais e arquivo ASCII de linhas CNAB 240.
+Adicionar `--retencoes` à matriz de execução do exemplo, esperando A/B/C, forma 01, sete registros totais e arquivo ASCII de linhas CNAB 240.
 
 - [ ] **Step 2: Executar o teste para verificar RED**
 

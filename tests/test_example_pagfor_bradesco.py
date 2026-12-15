@@ -15,6 +15,7 @@ import pytest
     (["--fgts", "fgts.rem"], "fgts.rem", b"OW", b"11"),
     (["--gare-sp", "gare.rem"], "gare.rem", b"N", b"22"),
     (["--darf-simples", "simples.rem"], "simples.rem", b"N", b"18"),
+    (["--retencoes", "retencoes.rem"], "retencoes.rem", b"ABC", b"01"),
 ])
 def test_pagfor_bradesco_example_writes_cnab_240(tmp_path, arguments, filename, segments, form):
     root = Path(__file__).resolve().parents[1]
