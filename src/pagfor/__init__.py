@@ -9,6 +9,10 @@ from .banrisul_account_return import (
     BanrisulAccountReturn, BanrisulAccountReturnBatch, BanrisulAccountReturnPayment,
     BanrisulReturnAuthentication, BanrisulReturnReplacementAccount, parse_banrisul_account_return,
 )
+from .banrisul_dda_return import (
+    BanrisulDdaReturn, BanrisulDdaReturnBatch, BanrisulDdaReturnH, BanrisulDdaReturnParty,
+    BanrisulDdaReturnPayer, BanrisulDdaReturnTitle, BanrisulDdaReturnY03, parse_banrisul_dda_return,
+)
 from .banrisul_tax_return import (
     BanrisulTaxReturn, BanrisulTaxReturnBatch, BanrisulTaxReturnComplement, BanrisulTaxReturnGuide,
     BanrisulTaxReturnPayment, parse_banrisul_tax_return,
@@ -209,6 +213,14 @@ __all__ = [
     "BanrisulTaxReturnGuide",
     "BanrisulTaxReturnPayment",
     "parse_banrisul_tax_return",
+    "BanrisulDdaReturn",
+    "BanrisulDdaReturnBatch",
+    "BanrisulDdaReturnH",
+    "BanrisulDdaReturnParty",
+    "BanrisulDdaReturnPayer",
+    "BanrisulDdaReturnTitle",
+    "BanrisulDdaReturnY03",
+    "parse_banrisul_dda_return",
     "BanrisulConcessionReturn",
     "BanrisulConcessionReturnBatch",
     "BanrisulConcessionReturnComplement",
