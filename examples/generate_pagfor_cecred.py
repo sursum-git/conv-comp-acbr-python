@@ -10,6 +10,7 @@ from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CecredPagForGenerator,
     Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
 )
+from _pagfor_federal_tax import federal_tax_payment
 
 
 def main() -> None:
@@ -19,12 +20,18 @@ def main() -> None:
     mode.add_argument("--dda", "--d", "--dd", action="store_true", help="Gera um boleto com vínculo DDA e segmento J53.")
     mode.add_argument("--dda-misto", action="store_true", help="Gera dois boletos, com DDA apenas no primeiro.")
     mode.add_argument("--concessionaria", action="store_true", help="Gera uma conta de arrecadação no perfil ACBr.")
+    mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
     parser.add_argument("--servico", default="22", help="Código de serviço ACBr para --concessionaria (padrão: 22).")
     parser.add_argument("--forma", default="11", help="Forma de lançamento ACBr para --concessionaria (padrão: 11).")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_cecred.rem"))
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("085", "1234", "0", "5378", "6"), "1")
-    if args.concessionaria:
+    options = {}
+    if args.tributo:
+        payment = federal_tax_payment(args.tributo, company, date(2026, 12, 15))
+        payments = (payment,)
+        options = {"tax_profile": "acbr_compatibility"}
+    elif args.concessionaria:
         payment = ConcessionPayment(
             "82680000000180700010000000000000000000000001", "Águas Exemplo",
             date(2026, 12, 20), date(2026, 12, 15), Decimal("19.95"), "GUIA-100", "123",
@@ -61,7 +68,7 @@ def main() -> None:
             concession_form=args.forma,
         )
     else:
-        result = generator.generate(remittance)
+        result = generator.generate(remittance, **options)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

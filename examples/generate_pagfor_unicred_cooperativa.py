@@ -9,6 +9,7 @@ from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
     PaymentRemittance, PixTransferPayment, UnicredCooperativaPagForGenerator,
 )
+from _pagfor_federal_tax import federal_tax_payment
 
 
 def main() -> None:
@@ -27,6 +28,7 @@ def main() -> None:
         "--pix-acbr", action="store_true",
         help="Gera Pix por chave de compatibilidade com o ACBr.",
     )
+    mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
     parser.add_argument(
         "--servico-concessionaria", choices=("20", "22"), default="22",
         help="Serviço Unimed Lavras para --concessionaria (padrão: 22).",
@@ -43,7 +45,10 @@ def main() -> None:
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("136", "2143", "0", "5378", "6"), "1")
     options = {}
-    if args.boleto:
+    if args.tributo:
+        payment = federal_tax_payment(args.tributo, company, date(2026, 12, 15))
+        options = {"tax_profile": "acbr_compatibility"}
+    elif args.boleto:
         payment = BoletoPayment(
             barcode="0019" + "0" * 40, beneficiary_name="Fornecedor Exemplo", due_date=date(2026, 12, 15),
             title_amount=Decimal("19.95"), discount=Decimal("0"), addition=Decimal("0"),

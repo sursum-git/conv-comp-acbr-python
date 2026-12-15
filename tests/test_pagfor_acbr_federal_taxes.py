@@ -1,13 +1,20 @@
 """Regressões comuns dos perfis tributários herdados pelo ACBr."""
 
+import os
+import subprocess
+import sys
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 import pagfor
-from pagfor import BankAccount, Company, DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, Company, DarfPayment, DarfSimplesPayment, GpsPayment,
+    PaymentRemittance,
+)
 
 
 DAY = date(2026, 12, 15)
@@ -43,6 +50,20 @@ def _darf_simples() -> DarfSimplesPayment:
         "12345678000195", "Comércio Sul", date(2026, 11, 30), Decimal("10000.00"), Decimal("6.00"),
         Decimal("600.00"), Decimal("1.20"), Decimal("0.80"), DAY, "DAS-100", "BANCO-102",
     )
+
+
+def _account_payment(bank: str) -> AccountPayment:
+    beneficiary = Beneficiary("Fornecedor", "01234567890", BankAccount(bank, "4321", "1", "123", "8"))
+    return AccountPayment(beneficiary, DAY, Decimal("1.00"), "ACC-100", "000")
+
+
+_TAX_GENERATORS = [
+    (pagfor.CecredPagForGenerator, "085", True),
+    (pagfor.CresolPagForGenerator, "133", True),
+    (pagfor.SafraPagForGenerator, "422", True),
+    (pagfor.UnicredCooperativaPagForGenerator, "136", True),
+    (pagfor.HsbcPagForGenerator, "269", False),
+]
 
 
 def _assert_tax_records(result, bank: str, file_layout: str, batch_layout: str, form: str, payment, total: int,
@@ -83,6 +104,35 @@ def test_acbr_tax_profile_writes_gps_with_its_source_envelope(
 
 
 @pytest.mark.parametrize(("generator", "bank", "file_layout", "batch_layout"), [
+    (pagfor.CresolPagForGenerator, "133", "087", "012"),
+    (pagfor.SafraPagForGenerator, "422", "103", "000"),
+])
+@pytest.mark.parametrize(("payment_factory", "form", "total", "revenue", "registration", "complement"), [
+    (
+        _darf, "16", 2050, "0561  ", "01",
+        "12345678000195" + "16" + "30112026" + "00000000000012345" + "000000000002000"
+        + "000000000000030" + "000000000000020" + "12122026" + " " * 18,
+    ),
+    (
+        _darf_simples, "18", 60200, "6106  ", "01",
+        "12345678000195" + "18" + "30112026" + "000000001000000" + "0000600" + "000000000060000"
+        + "000000000000120" + "000000000000080" + " " * 21,
+    ),
+])
+def test_acbr_tax_profile_writes_darf_and_das_in_supplier_envelopes(
+    generator, bank, file_layout, batch_layout, payment_factory, form, total, revenue, registration, complement,
+):
+    payment = payment_factory()
+    result = generator().generate(
+        replace(_remittance(bank), payments=(payment,)), tax_profile="acbr_compatibility",
+    )
+
+    _assert_tax_records(
+        result, bank, file_layout, batch_layout, form, payment, total, revenue, registration, complement,
+    )
+
+
+@pytest.mark.parametrize(("generator", "bank", "file_layout", "batch_layout"), [
     (pagfor.CecredPagForGenerator, "085", "088", "045"),
     (pagfor.UnicredCooperativaPagForGenerator, "136", "103", "042"),
     (pagfor.HsbcPagForGenerator, "269", "020", "020"),
@@ -115,3 +165,83 @@ def test_acbr_tax_profile_writes_all_guides_in_the_source_envelopes(
     _assert_tax_records(
         result, bank, file_layout, batch_layout, form, payment, total, revenue, registration, complement,
     )
+
+
+@pytest.mark.parametrize(("generator", "bank", "_supports_dda"), _TAX_GENERATORS)
+def test_acbr_tax_profile_is_explicit_and_validated(generator, bank, _supports_dda):
+    remittance = _remittance(bank)
+    missing = generator().generate(remittance)
+    invalid = generator().generate(remittance, tax_profile="manual")
+
+    assert missing.content is None and missing.errors[0].field == "payments"
+    assert invalid.content is None and invalid.errors[0].field == "tax_profile"
+
+
+@pytest.mark.parametrize(("generator", "bank", "supports_dda"), _TAX_GENERATORS)
+def test_acbr_tax_profile_rejects_mixed_and_late_invalid_guides(generator, bank, supports_dda):
+    first = _gps()
+    invalid = replace(first, contributor_type="UNKNOWN", payer_reference="GPS-200")
+    mixed = generator().generate(
+        replace(_remittance(bank), payments=(first, _account_payment(bank))), tax_profile="acbr_compatibility",
+    )
+    atomic = generator().generate(
+        replace(_remittance(bank), payments=(first, invalid)), tax_profile="acbr_compatibility",
+    )
+    simple = generator().generate(
+        replace(_remittance(bank), payments=(replace(_darf_simples(), due_date=DAY),)),
+        tax_profile="acbr_compatibility",
+    )
+
+    assert (mixed.errors[0].field, mixed.errors[0].reference) == ("payments", "ACC-100")
+    assert (atomic.errors[0].field, atomic.errors[0].reference) == ("contributor_type", "GPS-200")
+    assert (simple.errors[0].field, simple.errors[0].reference) == ("due_date", "DAS-100")
+    if supports_dda:
+        dda = generator().generate(_remittance(bank), tax_profile="acbr_compatibility", dda=True)
+        assert dda.content is None and dda.errors[0].field == "dda"
+
+
+@pytest.mark.parametrize(("generator", "bank", "_supports_dda"), _TAX_GENERATORS)
+def test_acbr_tax_profile_rejects_more_than_99999_guides(generator, bank, _supports_dda):
+    result = generator().generate(
+        replace(_remittance(bank), payments=(_gps(),) * 100000), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None and result.errors[0].field == "payments"
+
+
+@pytest.mark.parametrize(("generator", "bank", "options"), [
+    (pagfor.CecredPagForGenerator, "085", {"concession_profile": "acbr_compatibility"}),
+    (pagfor.CresolPagForGenerator, "133", {"concession_profile": "acbr_compatibility"}),
+    (pagfor.SafraPagForGenerator, "422", {"concession_profile": "acbr_compatibility"}),
+    (pagfor.UnicredCooperativaPagForGenerator, "136", {"pix_profile": "acbr_compatibility"}),
+])
+def test_acbr_tax_profile_cannot_be_combined_with_another_compatibility_profile(generator, bank, options):
+    result = generator().generate(_remittance(bank), tax_profile="acbr_compatibility", **options)
+
+    assert result.content is None and result.errors[0].field == "tax_profile"
+
+
+@pytest.mark.parametrize(("script", "bank", "layout"), [
+    ("generate_pagfor_cecred.py", "085", "045"),
+    ("generate_pagfor_cresol.py", "133", "012"),
+    ("generate_pagfor_safra.py", "422", "000"),
+    ("generate_pagfor_unicred_cooperativa.py", "136", "042"),
+    ("generate_pagfor_hsbc.py", "269", "020"),
+])
+@pytest.mark.parametrize(("tax_kind", "form"), [
+    ("gps", "17"),
+    ("darf", "16"),
+    ("darf-simples", "18"),
+])
+def test_examples_write_an_acbr_federal_tax_remittance(tmp_path, script, bank, layout, tax_kind, form):
+    root = Path(__file__).resolve().parents[1]
+    output = tmp_path / "tributos.rem"
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / script), str(output), "--tributo", tax_kind],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True,
+    )
+
+    assert run.returncode == 0, run.stderr.decode()
+    lines = output.read_bytes().splitlines()
+    assert [len(line) for line in lines] == [240] * 5
+    assert lines[1][:17] == f"{bank}00011C22{form}{layout} ".encode("ascii")

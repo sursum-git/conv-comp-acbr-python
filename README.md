@@ -715,6 +715,36 @@ Para incluir contas ou tributos com código de barras de arrecadação, passe um
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta, `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para um boleto convencional, `python examples/generate_pagfor_banrisul.py --pix-qr pix.rem` para uma cobrança Pix por QR Code, ou `--gps`, `--darf` e `--darf-simples` para as respectivas guias fictícias.
 
+### Tributos federais ACBr: CECRED, Cresol, Safra, Unicred e HSBC
+
+Para gerar GPS, DARF ou DARF Simples sem código de barras nos cinco adaptadores, passe um lote homogêneo e ative o perfil explícito:
+
+```python
+resultado = gerador.generate(remessa, tax_profile="acbr_compatibility")
+```
+
+Use `GpsPayment` para N1/forma `17`, `DarfPayment` para N2/forma `16` e `DarfSimplesPayment` para N3/forma `18`. O serviço é `22`; N3 fixa a receita `6106` e exige `due_date=None`. Cada guia gera um N, o limite é 99.999 guias e DDA, Pix e opções de arrecadação não podem ser combinados ao perfil.
+
+| Banco | Arquivo/lote N1–N3 |
+| --- | --- |
+| CECRED/Ailos | `088/C/22/<forma>/045` |
+| Cresol | `087/C/22/<forma>/012` |
+| Safra | `103/C/22/<forma>/000` |
+| Unicred Cooperativa | `103/C/22/<forma>/042` |
+| HSBC legado | `020/C/22/<forma>/020` |
+
+Os exemplos aceitam `--tributo gps`, `--tributo darf` ou `--tributo darf-simples`:
+
+```shell
+python examples/generate_pagfor_cecred.py --tributo darf-simples cecred_das.rem
+python examples/generate_pagfor_cresol.py --tributo darf cresol_darf.rem
+python examples/generate_pagfor_safra.py --tributo gps safra_gps.rem
+python examples/generate_pagfor_unicred_cooperativa.py --tributo darf-simples unicred_das.rem
+python examples/generate_pagfor_hsbc.py --tributo darf hsbc_darf.rem
+```
+
+Esse perfil reproduz os N1/N2/N3 herdados pelo ACBr, mas não substitui o aceite do arquivo pelo banco. Retorno, manutenção e baixa automática permanecem fora desta rota. Consulte a [matriz de cobertura](docs/pagfor-cobertura.md#guias-tributárias-e-complemento-w) antes de produção.
+
 ## PagFor CECRED (Ailos)
 
 `CecredPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) para o banco `085`, com segmentos A/B por `AccountPayment` ou J/J52 por `BoletoPayment`. O adaptador segue o arquivo `088` e o lote `045` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`, com até 20 caracteres ASCII. A referência de cada pagamento também aceita até 20 posições. [Escritor CECRED do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)

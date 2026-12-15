@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pagfor import (AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
                     IdentifiedParty, PaymentRemittance, SafraPagForGenerator)
+from _pagfor_federal_tax import federal_tax_payment
 
 
 def main() -> None:
@@ -16,6 +17,7 @@ def main() -> None:
     mode.add_argument("--boleto", action="store_true", help="Gerar boleto emitido pelo Safra.")
     mode.add_argument("--pix", action="store_true", help="Gerar cobrança Pix por QR Code.")
     mode.add_argument("--concessionaria", action="store_true", help="Gerar O no perfil de compatibilidade ACBr.")
+    mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
     parser.add_argument("--servico", default="22", help="Código de serviço ACBr para --concessionaria.")
     parser.add_argument("--forma", default="11", help="Forma de lançamento ACBr para --concessionaria.")
     args = parser.parse_args()
@@ -23,7 +25,10 @@ def main() -> None:
     company = Company("Empresa Exemplo", "12345678000195", origin, "CONV-01")
     payment_date, amount = date(2026, 12, 15), Decimal("19.95")
     options = {}
-    if args.boleto or args.pix:
+    if args.tributo:
+        payment = federal_tax_payment(args.tributo, company, payment_date)
+        options = {"tax_profile": "acbr_compatibility"}
+    elif args.boleto or args.pix:
         supplier = IdentifiedParty("Fornecedor Exemplo", "01234567890")
         payment = BoletoPayment(
             barcode="" if args.pix else "4229" + "0" * 40, beneficiary_name=supplier.name,
