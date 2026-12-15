@@ -3,28 +3,39 @@
 from functools import partial
 
 from ._cnab240_boleto import _conventional_boleto
-from ._cnab240_supplier import _SupplierBatch
+from ._cnab240_supplier import _SupplierBatch, _generate_acbr_concession_compatibility
 from .diagnostics import GenerationResult
 from .models import PaymentRemittance
 
 
 class _CresolBatch(_SupplierBatch):
     def batch_fields(self, form: str) -> tuple[str, str]:
+        if form in ("11", "16", "17", "18", "19", "21", "22", "23", "24", "25", "26", "27", "91"):
+            return "012", self.debit_indicator
         if form == "31":
             return "040", "  "
-        if form == "30":
-            return "000", self.debit_indicator
-        return super().batch_fields(form)
+        if form in ("01", "02", "03", "10", "20", "40", "41", "43"):
+            return "045", self.debit_indicator
+        return "000", self.debit_indicator
 
 
 _LAYOUT = _CresolBatch(
     bank="133", name="Cresol", file_version="087", batch_version="045", debit_indicator="01", ted_form="41",
     boleto_segments=partial(_conventional_boleto, bank="133", j52_movement="00"),
+    compatibility_debit_indicators=("01", "02", "03"),
 )
 
 
 class CresolPagForGenerator:
-    """Gera um lote Cresol de pagamentos em conta (A/B) ou de boletos (J/J52)."""
+    """Gera A/B e J/J52 Cresol ou O de compatibilidade explícita do ACBr."""
 
-    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
-        return _LAYOUT.generate(remittance, dda=dda)
+    def generate(
+        self, remittance: PaymentRemittance | None, *, dda: bool = False,
+        concession_profile: str | None = None, concession_service: str | None = None,
+        concession_form: str | None = None, concession_debit_indicator: str | None = None,
+    ) -> GenerationResult:
+        return _generate_acbr_concession_compatibility(
+            _LAYOUT, remittance, dda=dda, concession_profile=concession_profile,
+            concession_service=concession_service, concession_form=concession_form,
+            concession_debit_indicator=concession_debit_indicator,
+        )

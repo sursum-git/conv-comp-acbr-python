@@ -767,9 +767,21 @@ Para boletos em reais, forneça um `BoletoPayment` por título, com o código de
 
 A forma `30` usa a versão padrão `000` do escritor Cresol no ACBr. Sua aceitação pela cooperativa precisa ser confirmada na homologação. [Escritor Cresol do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Cresol.GravarTxtRemessa.pas)
 
-O pagamento de contas de concessionárias por código de barras (segmento O) está pendente no gerador Python. O ACBr herda o escritor do segmento O e recebe o tipo de serviço do chamador. Na Cresol, a forma `11` (`flPagamentoContas`) gera lote `012` e a forma `13` (`flPagamentoConcessionarias`) gera lote `000`. A tabela da cooperativa confirma a importação de arquivos PagFor. Para definir o serviço e a forma aceitos para concessionárias, falta o leiaute da Cresol ou uma remessa aceita com os dados pessoais ocultados. [Conversão de formas no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/ACBrPagForConversao.pas#L777-L808) · [Segmento O no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932-L970) · [Tabela de tarifas Cresol, página 6](https://cresol.com.br/wp-content/uploads/2025/04/Tabelas-de-Tarifas-Cresol.pdf#page=6)
+**Arrecadação de compatibilidade ACBr.** Para reproduzir o O simples herdado pelo escritor Delphi, envie somente `ConcessionPayment` e habilite o perfil explicitamente:
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para gravar `pagamentos_cresol.rem` ou `python examples/generate_pagfor_cresol.py --boleto boletos_cresol.rem` para gerar um exemplo de boleto de outro banco.
+```python
+CresolPagForGenerator().generate(
+    remittance,
+    concession_profile="acbr_compatibility",
+    concession_service="22",
+    concession_form="11",
+    concession_debit_indicator="01",
+)
+```
+
+O perfil aceita os códigos de serviço e forma enumerados pelo ACBr, gera um O `000` por conta e aceita até 99.999 itens. Na Cresol, as formas `11`, `16`–`19`, `21`–`27` e `91` usam versão `012`; a `31`, `040`; as `01`, `02`, `03`, `10`, `20`, `40`, `41` e `43`, `045`; as demais, `000`. O indicador de débito padrão é `01` e pode ser `01`, `02` ou `03` (a forma `31` o deixa em branco). A operação fica em `C` e o O em `000`; não emite W, 5 ou Z. É paridade posicional com o ACBr, não confirmação de aceite da Cresol: homologue serviço, forma e indicador com o convênio antes de produção. [Conversão de formas no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/ACBrPagForConversao.pas#L777-L808) · [Segmento O no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932-L970)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cresol.py` para gravar `pagamentos_cresol.rem`, `python examples/generate_pagfor_cresol.py --boleto boletos_cresol.rem` para boleto de outro banco ou `python examples/generate_pagfor_cresol.py --concessionaria conta.rem` para o perfil ACBr.
 
 ## PagFor Unicred Cooperativa
 
@@ -855,7 +867,7 @@ Para cobranças Pix por QR Code (forma `47`), use `pix_key` para a chave do QR e
 
 O manual FEBRABAN publicado pelo Safra especifica o lote `040` para títulos na página 29. A conversão preserva o lote `000` gravado pelo ACBr. Confirme a versão aceita pelo convênio na homologação de boletos e QR Pix. [Padrão FEBRABAN publicado pelo Safra, páginas 14 e 29–32](https://www.safra.com.br/data/files/88/B0/1D/5B/F40F09108C3282097FFDF9C2/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf)
 
-O pagamento de contas e tributos com código de barras (`ConcessionPayment`, segmento O) está pendente no Safra. O padrão FEBRABAN publicado pelo banco prevê serviço `22`, forma `11` e lote `012`. O escritor Safra do ACBr herda o segmento O, recebe serviço e forma do chamador e grava `000` nas posições 14–16 do cabeçalho do lote. Para habilitar essa operação, falta confirmar a versão aceita pelo Safra em um manual específico do convênio ou em uma remessa aceita e anonimizada. [Padrão FEBRABAN publicado pelo Safra, páginas 35–36 e campos G025/G029](https://www.safra.com.br/data/files/88/B0/1D/5B/F40F09108C3282097FFDF9C2/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf#page=35) · [Cabeçalho Safra no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Safra.GravarTxtRemessa.pas#L104-L125)
+**Arrecadação de compatibilidade ACBr.** `SafraPagForGenerator().generate(remittance, concession_profile="acbr_compatibility", concession_service="22", concession_form="11")` gera lote exclusivo de `ConcessionPayment`, com um O `000` por conta e até 99.999 itens. O perfil aceita os códigos de serviço e forma enumerados pelo ACBr e mantém arquivo `103`, lote `000` e P014 em branco, como o escritor Delphi. A operação fica em `C`, o O em `000` e W, 5 e Z não são emitidos. O padrão FEBRABAN publicado pelo Safra prevê `C/22/11/012`, enquanto este perfil reproduz `C/22/11/000` do ACBr; portanto, ele não declara aceite bancário e exige homologação do convênio antes de produção. [Padrão FEBRABAN publicado pelo Safra, páginas 35–36 e campos G025/G029](https://www.safra.com.br/data/files/88/B0/1D/5B/F40F09108C3282097FFDF9C2/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf#page=35) · [Cabeçalho Safra no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Safra.GravarTxtRemessa.pas#L104-L125)
 
 No QR estático, informe até 25 letras ASCII ou dígitos em `pix_txid`. O gerador preserva maiúsculas e minúsculas. Se o BR Code trouxer o marcador `***`, ou se o TXID for omitido ou vazio, as 30 posições do J52 Pix ficam em branco. No QR dinâmico, o campo CNAB aceita até 30 posições. [Manual de Padrões para Iniciação do Pix, seção 2.6.2](https://www.bcb.gov.br/content/estabilidadefinanceira/pix/Regulamento_Pix/II_ManualdePadroesparaIniciacaodoPix.pdf)
 
@@ -863,6 +875,7 @@ No QR estático, informe até 25 letras ASCII ou dígitos em `pix_txid`. O gerad
 python examples/generate_pagfor_safra.py pagamentos_safra.rem
 python examples/generate_pagfor_safra.py boletos_safra.rem --boleto
 python examples/generate_pagfor_safra.py pix_safra.rem --pix
+python examples/generate_pagfor_safra.py contas_safra.rem --concessionaria
 ```
 
 ## PagFor HSBC (leiaute legado)

@@ -9,7 +9,10 @@ import sys
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    PaymentRemittance,
+)
 
 
 def remittance(*payments):
@@ -197,8 +200,12 @@ def test_dynamic_pix_keeps_thirty_position_txid():
     assert result.content.splitlines()[4][210:240] == txid.encode("ascii")
 
 
-@pytest.mark.parametrize("args,form,count", [([], "01", 6), (["--boleto"], "30", 6), (["--pix"], "47", 7)])
-def test_example_writes_a_safra_remittance(tmp_path, args, form, count):
+@pytest.mark.parametrize("args,service,form,count", [
+    ([], "20", "01", 6), (["--boleto"], "20", "30", 6), (["--pix"], "20", "47", 7),
+    (["--concessionaria"], "22", "11", 5),
+    (["--concessionaria", "--servico", "20", "--forma", "13"], "20", "13", 5),
+])
+def test_example_writes_a_safra_remittance(tmp_path, args, service, form, count):
     root = Path(__file__).resolve().parents[1]
     output = tmp_path / "safra.rem"
     run = subprocess.run([sys.executable, str(root / "examples/generate_pagfor_safra.py"), str(output), *args],
@@ -206,7 +213,7 @@ def test_example_writes_a_safra_remittance(tmp_path, args, form, count):
     assert run.returncode == 0, run.stderr
     lines = output.read_bytes().splitlines()
     assert [len(line) for line in lines] == [240] * count
-    assert lines[1][:17] == ("42200011C20" + form + "000 ").encode("ascii")
+    assert lines[1][:17] == ("42200011C" + service + form + "000 ").encode("ascii")
 
 
 @pytest.mark.parametrize("dda", [False, True])
@@ -229,3 +236,90 @@ def test_dda_adds_one_j53_per_selected_boleto(dda):
         assert details[5][19:] == company + details[4][19:75] + " " * 109
     assert rows[-2][17:41] == f"{len(details) + 2:06d}000000000000002440"
     assert rows[-1][17:29] == f"000001{len(rows):06d}"
+
+
+def concession(**changes):
+    return replace(
+        ConcessionPayment(
+            "82680000000180700010000000000000000000000001", "Águas do Sul",
+            date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "guia-1", "nosso-1",
+        ),
+        **changes,
+    )
+
+
+def acbr_concession(value, **options):
+    settings = {
+        "concession_profile": "acbr_compatibility",
+        "concession_service": "22",
+        "concession_form": "11",
+    }
+    settings.update(options)
+    return pagfor.SafraPagForGenerator().generate(value, **settings)
+
+
+@pytest.mark.parametrize("service,form", [("22", "11"), ("20", "13"), ("30", "16"), ("98", "31")])
+def test_acbr_compatibility_concession_serializes_generic_o(service, form):
+    first = concession()
+    second = concession(
+        barcode="82600000000000500010000000000000000000000001",
+        payer_reference="guia-2", payment_amount=Decimal("0.05"), our_number="",
+    )
+    result = acbr_concession(remittance(first, second), concession_service=service, concession_form=form)
+
+    assert result.errors == ()
+    header, batch, detail, other, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, detail, other, subtotal, trailer))
+    assert header[163:166] == "103"
+    assert batch[:17] == f"42200011C{service}{form}000 "
+    assert batch[222:224] == "  "
+    assert detail == (
+        "4220001300001O000" + first.barcode + "AGUAS DO SUL".ljust(30) +
+        "1812202615122026000000000001807" + "guia-1".ljust(20) + "nosso-1".ljust(20) + " " * 78
+    )
+    assert other[8:17] == "00002O000"
+    assert other[107:] == "000000000000005" + "guia-2".ljust(20) + " " * 98
+    assert subtotal[17:41] == "000004000000000000001812"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("profile,service,form,indicator,field", [
+    (None, "22", "11", None, "concession_profile"),
+    ("outro", "22", "11", None, "concession_profile"),
+    ("acbr_compatibility", None, "11", None, "concession_service"),
+    ("acbr_compatibility", "99", "11", None, "concession_service"),
+    ("acbr_compatibility", {}, "11", None, "concession_service"),
+    ("acbr_compatibility", "22", None, None, "concession_form"),
+    ("acbr_compatibility", "22", "99", None, "concession_form"),
+    ("acbr_compatibility", "22", [], None, "concession_form"),
+    ("acbr_compatibility", "22", "11", "01", "concession_debit_indicator"),
+])
+def test_acbr_compatibility_validates_its_options(profile, service, form, indicator, field):
+    result = pagfor.SafraPagForGenerator().generate(
+        remittance(concession()),
+        concession_profile=profile,
+        concession_service=service,
+        concession_form=form,
+        concession_debit_indicator=indicator,
+    )
+    assert result.content is None
+    assert result.errors[0].field == field
+
+
+def test_concession_without_the_opt_in_profile_remains_rejected():
+    result = pagfor.SafraPagForGenerator().generate(remittance(concession()))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+def test_acbr_compatibility_requires_an_o_only_lot_and_rejects_dda():
+    first = concession()
+    account = payment()
+    options = {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}
+    for payments, reference in [((account,), account.reference), ((first, account), account.reference)]:
+        result = pagfor.SafraPagForGenerator().generate(remittance(*payments), **options)
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == ("payments", reference)
+    result = pagfor.SafraPagForGenerator().generate(remittance(first), dda=True, **options)
+    assert result.content is None
+    assert result.errors[0].field == "payments"

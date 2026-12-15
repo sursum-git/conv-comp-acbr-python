@@ -1,7 +1,7 @@
 """Lote de fornecedores com pagamentos em conta, boletos e concessionárias."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from ._cnab240 import (
@@ -12,6 +12,19 @@ from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
     PixTransferPayment,
+)
+
+
+_ACBR_CONCESSION_COMPATIBILITY_PROFILE = "acbr_compatibility"
+_ACBR_SERVICE_CODES = (
+    "01", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "20", "22",
+    "23", "25", "26", "29", "30", "32", "33", "34", "40", "41", "50", "60", "70", "75", "77", "80",
+    "90", "98", "  ",
+)
+_ACBR_FORM_CODES = (
+    "01", "02", "03", "04", "05", "06", "07", "10", "11", "13", "16", "17", "18", "19", "20", "21",
+    "22", "23", "24", "25", "26", "27", "30", "31", "32", "33", "35", "40", "41", "43", "44", "50",
+    "60", "70", "71", "72", "73", "91", "45", "47", "  ",
 )
 
 
@@ -86,6 +99,10 @@ class _SupplierBatch:
     allow_empty_agreement: bool = False
     allow_concession: bool = False
     pix_segments: Callable[[PixTransferPayment, int], tuple[tuple[str, str], str, int]] | None = None
+    service: str = "20"
+    concession_form: str = "11"
+    concession_only: bool = False
+    compatibility_debit_indicators: tuple[str, ...] = ()
 
     finish_file = staticmethod(_finish_transfer_file)
 
@@ -134,7 +151,15 @@ class _SupplierBatch:
             raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
         payments = remittance.payments
         first_payment = payments[0] if isinstance(payments, tuple) and payments else None
-        if self.allow_concession and isinstance(first_payment, ConcessionPayment):
+        if self.concession_only:
+            if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
+                raise _InvalidField("payments", "O lote de concessionárias admite até 99999 pagamentos.")
+            for payment in payments:
+                if not isinstance(payment, ConcessionPayment):
+                    error = _InvalidField("payments", f"O perfil {self.name} aceita somente contas de arrecadação.")
+                    error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+                    raise error
+        elif self.allow_concession and isinstance(first_payment, ConcessionPayment):
             if len(payments) > 99999:
                 raise _InvalidField("payments", "O lote de concessionárias admite até 99999 pagamentos.")
         elif not isinstance(payments, tuple) or not 1 <= len(payments) <= 49999:
@@ -185,7 +210,7 @@ class _SupplierBatch:
                     if not isinstance(first_payment, ConcessionPayment):
                         raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
                     detail, cents = _concession_segment(payment, sequence, self.bank)
-                    records, form = (detail,), "11"
+                    records, form = (detail,), self.concession_form
                 else:
                     if self.allow_concession:
                         raise _InvalidField("payments", f"Tipo de pagamento não suportado pelo lote {self.name}.")
@@ -199,7 +224,7 @@ class _SupplierBatch:
             total += cents
         version, debit = self.batch_fields(batch_form)
         batch = _record(
-            self.bank, "00011C20", batch_form, version, " ", company,
+            self.bank, "00011C" + self.service, batch_form, version, " ", company,
             " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,
         )
         return self.finish_file(self.bank, header, batch, details, total)
@@ -211,3 +236,49 @@ class _SupplierBatch:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+
+def _generate_acbr_concession_compatibility(
+    layout: _SupplierBatch, remittance: PaymentRemittance | None, *, dda: bool,
+    concession_profile: str | None, concession_service: str | None, concession_form: str | None,
+    concession_debit_indicator: str | None,
+) -> GenerationResult:
+    """Habilita o O herdado do ACBr sem afirmá-lo como perfil bancário homologado."""
+    if concession_profile is None:
+        if any(value is not None for value in (concession_service, concession_form, concession_debit_indicator)):
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Informe concession_profile para usar as opções de arrecadação.", "concession_profile",
+            ),))
+        return layout.generate(remittance, dda=dda)
+    if concession_profile != _ACBR_CONCESSION_COMPATIBILITY_PROFILE:
+        return GenerationResult(errors=(Diagnostic(
+            "invalid_field", "Informe concession_profile como acbr_compatibility.", "concession_profile",
+        ),))
+    if not isinstance(concession_service, str) or concession_service not in _ACBR_SERVICE_CODES:
+        return GenerationResult(errors=(Diagnostic(
+            "invalid_field", "Informe um código de serviço válido do ACBr.", "concession_service",
+        ),))
+    if not isinstance(concession_form, str) or concession_form not in _ACBR_FORM_CODES:
+        return GenerationResult(errors=(Diagnostic(
+            "invalid_field", "Informe uma forma de lançamento válida do ACBr.", "concession_form",
+        ),))
+    if layout.compatibility_debit_indicators:
+        if concession_debit_indicator is None:
+            debit_indicator = layout.debit_indicator
+        elif (not isinstance(concession_debit_indicator, str)
+              or concession_debit_indicator not in layout.compatibility_debit_indicators):
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Informe concession_debit_indicator como 01, 02 ou 03.", "concession_debit_indicator",
+            ),))
+        else:
+            debit_indicator = concession_debit_indicator
+    elif concession_debit_indicator is not None:
+        return GenerationResult(errors=(Diagnostic(
+            "invalid_field", "Este perfil não usa concession_debit_indicator.", "concession_debit_indicator",
+        ),))
+    else:
+        debit_indicator = layout.debit_indicator
+    return replace(
+        layout, allow_concession=True, concession_only=True, service=concession_service,
+        concession_form=concession_form, debit_indicator=debit_indicator,
+    ).generate(remittance, dda=dda)

@@ -5,7 +5,10 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    PaymentRemittance,
+)
 
 
 @pytest.fixture
@@ -259,3 +262,112 @@ def test_two_linked_boletos_exceed_capacity_before_header(remittance, boleto, mo
     assert result.content is None
     error, = result.errors
     assert (error.code, error.field) == ("invalid_field", "payments")
+
+
+@pytest.fixture
+def concession():
+    return ConcessionPayment(
+        "82680000000180700010000000000000000000000001", "Águas do Sul",
+        date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "guia-1", "nosso-1",
+    )
+
+
+def acbr_concession(remittance, **options):
+    settings = {
+        "concession_profile": "acbr_compatibility",
+        "concession_service": "22",
+        "concession_form": "11",
+    }
+    settings.update(options)
+    return pagfor.CresolPagForGenerator().generate(remittance, **settings)
+
+
+@pytest.mark.parametrize("service,form,version,indicator,debit", [
+    ("22", "11", "012", None, "01"), ("20", "13", "000", "03", "03"),
+    ("30", "16", "012", "02", "02"), ("98", "31", "040", "02", "  "),
+])
+def test_acbr_compatibility_concession_serializes_generic_o(
+    remittance, concession, service, form, version, indicator, debit,
+):
+    second = replace(
+        concession, barcode="82600000000000500010000000000000000000000001",
+        payer_reference="guia-2", payment_amount=Decimal("0.05"), our_number="",
+    )
+    result = acbr_concession(
+        replace(remittance, payments=(concession, second)),
+        concession_service=service, concession_form=form, concession_debit_indicator=indicator,
+    )
+
+    assert result.errors == ()
+    header, batch, first, other, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, first, other, subtotal, trailer))
+    assert header[163:166] == "087"
+    assert batch[:17] == f"13300011C{service}{form}{version} "
+    assert batch[222:224] == ("  " if form == "31" else debit)
+    assert first == (
+        "1330001300001O000" + concession.barcode + "AGUAS DO SUL".ljust(30) +
+        "1812202615122026000000000001807" + "guia-1".ljust(20) + "nosso-1".ljust(20) + " " * 78
+    )
+    assert other[8:17] == "00002O000"
+    assert other[107:] == "000000000000005" + "guia-2".ljust(20) + " " * 98
+    assert subtotal[17:41] == "000004000000000000001812"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("profile,service,form,indicator,field", [
+    (None, "22", "11", None, "concession_profile"),
+    ("outro", "22", "11", None, "concession_profile"),
+    ("acbr_compatibility", None, "11", None, "concession_service"),
+    ("acbr_compatibility", "99", "11", None, "concession_service"),
+    ("acbr_compatibility", [], "11", None, "concession_service"),
+    ("acbr_compatibility", "22", None, None, "concession_form"),
+    ("acbr_compatibility", "22", "99", None, "concession_form"),
+    ("acbr_compatibility", "22", {}, None, "concession_form"),
+    ("acbr_compatibility", "22", "11", "04", "concession_debit_indicator"),
+])
+def test_acbr_compatibility_validates_its_options(remittance, concession, profile, service, form, indicator, field):
+    result = pagfor.CresolPagForGenerator().generate(
+        replace(remittance, payments=(concession,)),
+        concession_profile=profile,
+        concession_service=service,
+        concession_form=form,
+        concession_debit_indicator=indicator,
+    )
+
+    assert result.content is None
+    assert result.errors[0].field == field
+
+
+def test_concession_without_the_opt_in_profile_remains_rejected(remittance, concession):
+    result = pagfor.CresolPagForGenerator().generate(replace(remittance, payments=(concession,)))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+def test_acbr_compatibility_requires_an_o_only_lot_and_rejects_dda(remittance, concession, boleto):
+    account, = remittance.payments
+    options = {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}
+    for payments, reference in [((account,), account.reference), ((concession, account), account.reference)]:
+        result = pagfor.CresolPagForGenerator().generate(replace(remittance, payments=payments), **options)
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == ("payments", reference)
+    result = pagfor.CresolPagForGenerator().generate(replace(remittance, payments=(concession,)), dda=True, **options)
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+def test_acbr_compatibility_rejects_an_invalid_second_o_atomically(remittance, concession):
+    invalid = replace(concession, barcode="7" * 44, payer_reference="guia-2")
+    result = acbr_concession(replace(remittance, payments=(concession, invalid)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("barcode", "guia-2")
+
+
+def test_acbr_compatibility_checks_the_o_limit_before_writing(remittance, concession, monkeypatch):
+    def unexpected_record(*fields):
+        pytest.fail("A remessa excedente iniciou a serialização")
+
+    monkeypatch.setattr("pagfor._cnab240_supplier._record", unexpected_record)
+    result = acbr_concession(replace(remittance, payments=(concession,) * 100000))
+    assert result.content is None
+    assert result.errors[0].field == "payments"

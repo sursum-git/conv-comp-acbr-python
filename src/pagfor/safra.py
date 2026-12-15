@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from ._cnab240 import _digits
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
-from ._cnab240_supplier import _SupplierBatch, _account_fields
+from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_concession_compatibility
 from ._pix import _pix_address_kind, _static_txid
 from .diagnostics import GenerationResult
 from .models import AccountPayment, BankAccount, BoletoPayment, PaymentRemittance
@@ -48,7 +48,15 @@ _LAYOUT = _SafraBatch(
 
 
 class SafraPagForGenerator:
-    """Gera um lote Safra de pagamentos em conta, boletos ou cobranças Pix por QR Code."""
+    """Gera A/B, J/J52 Safra ou O de compatibilidade explícita do ACBr."""
 
-    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
-        return _LAYOUT.generate(remittance, dda=dda)
+    def generate(
+        self, remittance: PaymentRemittance | None, *, dda: bool = False,
+        concession_profile: str | None = None, concession_service: str | None = None,
+        concession_form: str | None = None, concession_debit_indicator: str | None = None,
+    ) -> GenerationResult:
+        return _generate_acbr_concession_compatibility(
+            _LAYOUT, remittance, dda=dda, concession_profile=concession_profile,
+            concession_service=concession_service, concession_form=concession_form,
+            concession_debit_indicator=concession_debit_indicator,
+        )

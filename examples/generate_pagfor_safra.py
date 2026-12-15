@@ -5,8 +5,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pagfor import (AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty,
-                    PaymentRemittance, SafraPagForGenerator)
+from pagfor import (AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+                    IdentifiedParty, PaymentRemittance, SafraPagForGenerator)
 
 
 def main() -> None:
@@ -15,10 +15,14 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--boleto", action="store_true", help="Gerar boleto emitido pelo Safra.")
     mode.add_argument("--pix", action="store_true", help="Gerar cobrança Pix por QR Code.")
+    mode.add_argument("--concessionaria", action="store_true", help="Gerar O no perfil de compatibilidade ACBr.")
+    parser.add_argument("--servico", default="22", help="Código de serviço ACBr para --concessionaria.")
+    parser.add_argument("--forma", default="11", help="Forma de lançamento ACBr para --concessionaria.")
     args = parser.parse_args()
     origin = BankAccount("422", "123", " ", "45678", "2", account_type="01")
     company = Company("Empresa Exemplo", "12345678000195", origin, "CONV-01")
     payment_date, amount = date(2026, 12, 15), Decimal("19.95")
+    options = {}
     if args.boleto or args.pix:
         supplier = IdentifiedParty("Fornecedor Exemplo", "01234567890")
         payment = BoletoPayment(
@@ -28,11 +32,21 @@ def main() -> None:
             payer_reference="NF-100", our_number="", payer=IdentifiedParty(company.name, company.tax_id),
             beneficiary=supplier, pix_key="exemplo@example.com" if args.pix else None,
         )
+    elif args.concessionaria:
+        payment = ConcessionPayment(
+            "82680000000180700010000000000000000000000001", "Água Exemplo",
+            payment_date, payment_date, amount, "Conta-100",
+        )
+        options = {
+            "concession_profile": "acbr_compatibility",
+            "concession_service": args.servico,
+            "concession_form": args.forma,
+        }
     else:
         supplier = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("422", "12", "9", "9876", "3"))
         payment = AccountPayment(supplier, payment_date, amount, "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = SafraPagForGenerator().generate(remittance)
+    result = SafraPagForGenerator().generate(remittance, **options)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)
