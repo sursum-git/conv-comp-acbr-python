@@ -202,7 +202,7 @@ def _parse_batch(number: int, rows: list[str], _: bool) -> CaixaDdaReturnBatch:
         raise ValueError(f"Lote {number}: esperado retorno Caixa DDA I/03/__/041 com contagem válida.")
     total_raw, quantity_raw = trailer[23:41], trailer[41:59]
     total, quantity = _read_amount(total_raw), _read_decimal(quantity_raw, 5)
-    if total is None or quantity is None or not trailer[59:65].isascii() or not trailer[59:65].isdigit():
+    if total is None or quantity is None or quantity_raw != "0" * 18 or trailer[59:65] != "0" * 6:
         raise ValueError(f"Lote {number}: total DDA Caixa inválido.")
     titles = tuple(_title(group) for group in _physical_groups(number, rows[1:-1], ("G", "H", "Y")))
     return CaixaDdaReturnBatch(

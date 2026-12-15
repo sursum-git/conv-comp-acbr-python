@@ -39,9 +39,10 @@ totais brutos/interpretados, aviso, ocorrências e títulos.
 - Manter `11111111` e `99999999` em campos `*_raw` e devolver `None` para a
   data interpretada. Valor nominal usa duas casas para moeda `09` e cinco nas
   demais; quantidade de moeda usa cinco.
-- Validar formato e contagens dos totais do trailer, mas não comparar seu
-  total com G antes de um retorno Caixa homologado: a regra publicada do
-  trailer enumera A/J/O/N/K, não G.
+- Validar formato e contagens dos totais do trailer; quantidade de moeda e
+  aviso de débito devem ser zero. Não comparar seu total com G antes de um
+  retorno Caixa homologado: a regra publicada do trailer enumera A/J/O/N/K,
+  não G.
 - Rejeitar o marcador de arquivo `PIX`; ele pertence ao perfil financeiro,
   não à captura DDA.
 

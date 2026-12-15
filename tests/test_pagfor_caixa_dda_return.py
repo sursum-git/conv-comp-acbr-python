@@ -202,6 +202,8 @@ def test_keeps_repeated_titles_and_events_without_comparing_detailed_values_to_t
     content(batch(g()), trailer_fields=((24, "A" * 18),)),
     content(batch(g()), trailer_fields=((42, "A" * 18),)),
     content(batch(g()), trailer_fields=((60, "ABCDEF"),)),
+    content(batch(g(), currency_quantity=1)),
+    content(batch(g(), debit_notice="000001")),
     content(batch(g(), total=0), header_fields=((172, "PIX"),)),
     content(batch(g()), header_fields=((143, "1"),)),
     content(batch(g()), header_fields=((164, "079"),)),

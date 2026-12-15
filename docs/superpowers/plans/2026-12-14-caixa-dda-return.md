@@ -104,8 +104,8 @@ Commit: `docs: documenta captura DDA Caixa`.
 
 ### Revisão e publicação
 
-- [ ] Solicitar revisão independente da branch.
-- [ ] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
+- [x] Solicitar revisão independente da branch.
+- [x] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
 - [ ] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
@@ -118,3 +118,5 @@ Commit: `docs: documenta captura DDA Caixa`.
 - GREEN focado: `36 passed`.
 - Regressão DDA/Caixa: `301 passed`.
 - Suíte completa: `3932 passed in 71.24s`.
+- Revisão independente: nenhum achado Critical; um Important corrigido (quantidade de moeda e aviso de débito do trailer precisam ser zero) e seu teste de regressão incluído.
+- Correção pós-revisão: RED `2 failed, 28 passed, 8 deselected`; GREEN focado `38 passed`; suíte completa `3934 passed in 56.75s`.
