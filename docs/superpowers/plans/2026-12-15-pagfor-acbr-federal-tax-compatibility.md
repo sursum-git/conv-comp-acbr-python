@@ -76,16 +76,16 @@
 - Consumes: public `tax_profile="acbr_compatibility"` on five generators.
 - Produces: documented CLI examples and regression coverage for errors and limits.
 
-- [ ] **Step 1: Write failing tests for profile mutual exclusion, late invalid data, N3 and limit behavior**
-- [ ] **Step 2: Run the tests and verify expected failures**
-- [ ] **Step 3: Complete validation, examples and coverage matrix**
-- [ ] **Step 4: Run focused tests and the complete suite**
+- [x] **Step 1: Write failing tests for profile mutual exclusion, late invalid data, N3 and limit behavior**
+- [x] **Step 2: Run the tests and verify expected failures**
+- [x] **Step 3: Complete validation, examples and coverage matrix**
+- [x] **Step 4: Run focused tests and the complete suite**
 
 ### Task 4: Review and integration
 
 **Files:**
 - Review: branch diff and full test suite
 
-- [ ] **Step 1: Run full suite from the feature branch**
-- [ ] **Step 2: Request independent whole-branch review and fix critical or important findings with RED→GREEN tests**
+- [x] **Step 1: Run full suite from the feature branch**
+- [x] **Step 2: Request independent whole-branch review and fix critical or important findings with RED→GREEN tests**
 - [ ] **Step 3: Commit, merge into `master`, push and verify remote synchronization**

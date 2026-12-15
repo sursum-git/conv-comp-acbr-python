@@ -168,6 +168,18 @@ def test_acbr_tax_profile_writes_all_guides_in_the_source_envelopes(
 
 
 @pytest.mark.parametrize(("generator", "bank", "_supports_dda"), _TAX_GENERATORS)
+def test_acbr_tax_profile_allows_blank_references(generator, bank, _supports_dda):
+    payment = replace(_darf(), payer_reference="", our_number="")
+    result = generator().generate(
+        replace(_remittance(bank), payments=(payment,)), tax_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    detail = result.content.decode("ascii").split("\r\n")[2]
+    assert detail[17:57] == " " * 40
+
+
+@pytest.mark.parametrize(("generator", "bank", "_supports_dda"), _TAX_GENERATORS)
 def test_acbr_tax_profile_is_explicit_and_validated(generator, bank, _supports_dda):
     remittance = _remittance(bank)
     missing = generator().generate(remittance)
