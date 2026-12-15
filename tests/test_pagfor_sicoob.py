@@ -24,8 +24,8 @@ def remittance():
     return PaymentRemittance(company, 12, datetime(2026, 12, 10, 9, 3, 2), (payment,))
 
 
-def generate(remittance):
-    return pagfor.SicoobPagForGenerator().generate(remittance)
+def generate(remittance, **options):
+    return pagfor.SicoobPagForGenerator().generate(remittance, **options)
 
 
 @pytest.fixture
@@ -472,6 +472,49 @@ def boleto():
         payer_reference="ref-ação", our_number="nF-001", payer=IdentifiedParty("Comércio CE", "01234567000189"),
         beneficiary=IdentifiedParty("João", "01234567890"),
     )
+
+
+@pytest.mark.parametrize("global_dda", [False, True])
+def test_dda_boleto_details_and_totals(remittance, boleto, global_dda):
+    linked = replace(boleto, dda_linked=True, payer=IdentifiedParty("Agregador", "12345678901"))
+    ordinary = replace(boleto, payer_reference="ref-2")
+    result = generate(replace(remittance, payments=(linked, ordinary)), dda=global_dda)
+    assert result.errors == ()
+    _, _, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(record) == 240 for record in details)
+    assert [record[8:13] for record in details] == [f"{i:05d}" for i in range(1, len(details) + 1)]
+    assert [record[13:17] for record in details] == ["J000", "J 00", "J 00", "J000", "J 00"] + ["J 00"] * global_dda
+    assert details[1][17:19] == details[4][17:19] == "52"
+    assert details[2] == (
+        "7560001300003J 0053" + "2001234567000189" + "COMERCIO CE".ljust(40)
+        + "1000012345678901" + "AGREGADOR".ljust(40) + " " * 109
+    )
+    if global_dda:
+        assert details[5][13:19] == "J 0053" and details[5][75:131] == details[4][19:75]
+    assert int(subtotal[17:23]) == len(details) + 2
+    assert int(subtotal[23:41]) == 5026
+    assert int(trailer[23:29]) == len(details) + 4
+
+
+@pytest.mark.parametrize("global_dda,field", [(False, "dda_linked"), (True, "dda")])
+def test_dda_rejects_qr(remittance, boleto, global_dda, field):
+    qr = replace(boleto, pix_key="chave@example.com", pix_txid="Tx1", dda_linked=not global_dda)
+    result = generate(replace(remittance, payments=(qr,)), dda=global_dda)
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, qr.payer_reference)
+
+
+def test_dda_rejects_non_boleto_and_non_boolean(remittance, boleto):
+    account = generate(remittance, dda=True)
+    assert account.content is None and account.errors[0].field == "payments"
+    batch = replace(remittance, payments=(boleto,))
+    invalid_global = generate(batch, dda=1)
+    assert invalid_global.content is None and invalid_global.errors[0].field == "dda"
+    invalid = replace(boleto, dda_linked=1, payer_reference="ref-2")
+    result = generate(replace(batch, payments=(boleto, invalid)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("dda_linked", "ref-2")
 
 
 @pytest.mark.parametrize("issuer,form,debit", [("756", "30", "01"), ("341", "31", "  ")])

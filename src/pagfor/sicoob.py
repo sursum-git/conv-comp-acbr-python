@@ -1,13 +1,15 @@
 """Remessa Sicoob CNAB 240 para pagamentos em conta, boletos, arrecadação, FGTS e tributos."""
 
 from datetime import datetime
+from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import (
-    _account_or_boleto_details, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
+    _account_or_boleto_details, _append_j53, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
+    _preflight_dda,
 )
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
 from ._cnab240_fgts import _fgts_w1_segment
@@ -111,9 +113,11 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
     return detail, identification, form, cents
 
 
-def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+def _boleto(payment: BoletoPayment, sequence: int, *, company: Company, dda: bool) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
-        return _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
+        records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
+        _append_j53(records, payment, sequence, _BANK, company, dda)
+        return records, form, cents
     _pix_address_kind(payment.pix_key, allow_https=True)
     txid = payment.pix_txid
     if txid is None or (isinstance(txid, str) and txid.strip() == "***"):
@@ -206,7 +210,7 @@ def _fgts_batch_details(payments) -> tuple[list[str], str, int]:
     return details, "11", total
 
 
-def _build(remittance: PaymentRemittance | None) -> bytes:
+def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -224,6 +228,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     limit = 49999 if fgts_batch else 99999 if tax_batch or isinstance(payments[0], ConcessionPayment) else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
+    _preflight_dda(payments, dda)
     company = _company_fields(remittance.company)
     header = _record(
         _BANK, "00000", " " * 9, company, "SICOOB".ljust(30), " " * 10, "1",
@@ -241,8 +246,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     if tax_batch:
         details, batch_form, total = _tax_batch_details(payments)
     elif not fgts_batch:
+        serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
         details, batch_form, total = _account_or_boleto_details(
-            payments, _segments, _boleto, concession_bank=_BANK, pix_segments=_segments,
+            payments, _segments, serialize_boleto, concession_bank=_BANK, pix_segments=_segments,
         )
     if fgts_batch or tax_batch or batch_form == "11":
         service, version = "22", "012"
@@ -261,9 +267,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
 class SicoobPagForGenerator:
     """Gera um lote Sicoob em conta, boletos, arrecadação, FGTS (O/W1) ou tributos."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
-            return GenerationResult(content=_build(remittance))
+            return GenerationResult(content=_build(remittance, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

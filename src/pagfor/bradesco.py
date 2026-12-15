@@ -6,7 +6,7 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
 )
-from ._cnab240_boleto import _boleto_segments, _conventional_boleto
+from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
@@ -250,7 +250,7 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
     return "".join(fields)
 
 
-def _build(remittance: PaymentRemittance) -> bytes:
+def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     if remittance.test_mode is not False:
         raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
@@ -270,6 +270,12 @@ def _build(remittance: PaymentRemittance) -> bytes:
     limit = 49999 if fgts_batch else 99999 if concession_batch or gare_sp_batch or darf_simples_batch or tax_batch or maintenance else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos desta modalidade.")
+    if maintenance:
+        _validate_dda_flag(dda)
+        if dda:
+            raise _InvalidField("dda", "O vínculo DDA é exclusivo da inclusão de boletos no Bradesco.")
+    else:
+        _preflight_dda(payments, dda)
     company = _company_fields(remittance.company)
     details = []
     batch_method = None
@@ -283,6 +289,9 @@ def _build(remittance: PaymentRemittance) -> bytes:
             if maintenance != instruction:
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment = entry.original_payment if instruction else entry
+            if instruction and isinstance(payment, BoletoPayment) and payment.dda_linked is not False:
+                reference = payment.payer_reference
+                raise _InvalidField("dda_linked", "Informe False para o vínculo DDA na manutenção Bradesco.")
             if instruction and isinstance(payment, FGTSPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
@@ -314,6 +323,8 @@ def _build(remittance: PaymentRemittance) -> bytes:
                 if not isinstance(first, BoletoPayment):
                     raise _InvalidField("payments", mixed_batch)
                 records, method, cents = _bradesco_boleto(payment, sequence)
+                if not instruction and method in ("30", "31"):
+                    _append_j53(records, payment, sequence, "237", remittance.company, dda)
                 if batch_method is not None and method != batch_method:
                     raise _InvalidField("barcode", "Separe os títulos próprios, de outros bancos e Pix em lotes distintos.")
             elif isinstance(payment, ConcessionPayment):
@@ -385,11 +396,11 @@ def _build(remittance: PaymentRemittance) -> bytes:
 class BradescoPagForGenerator:
     """Gera um lote Multipag de pagamentos ou instruções de manutenção."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
             if not isinstance(remittance, PaymentRemittance):
                 raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
-            return GenerationResult(content=_build(remittance))
+            return GenerationResult(content=_build(remittance, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

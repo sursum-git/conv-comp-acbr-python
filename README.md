@@ -12,6 +12,12 @@ O [Project de conversão](https://github.com/users/sursum-git/projects/3) e o [g
 
 Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identificar as operações disponíveis por banco, a revisão Delphi comparada e as pendências de conversão e homologação.
 
+## Vínculo DDA em remessas de boletos
+
+Os geradores de Bradesco, CECRED/Ailos, Cresol, Inter, Safra, Sicoob, Sicredi e Unicred Cooperativa emitem J53 na inclusão de boletos convencionais. Use `BoletoPayment.dda_linked=True` em cada título vinculado e chame `generate(remittance)`. Para vincular todos os títulos do lote, chame `generate(remittance, dda=True)`. As duas opções exigem booleanos e têm `False` como padrão.
+
+Cada título selecionado recebe um J53 logo após seu J52. O pagador final é a empresa da remessa e o agregador é `BoletoPayment.payer`. O J53 conta como um detalhe físico e o valor do boleto entra uma única vez no total. O gerador rejeita o pedido de vínculo em QR Pix, em outras modalidades e na manutenção de agendamentos Bradesco. Antes de produção, habilite o serviço e homologue a remessa com o banco para cada convênio.
+
 ## PagFor Banco do Brasil
 
 | Pagamento | Leiaute |
