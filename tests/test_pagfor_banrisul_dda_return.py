@@ -1,5 +1,5 @@
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pytest
 
@@ -166,3 +166,41 @@ def test_checks_nominal_total_even_in_mixed_currency_batch():
 def test_rejects_unknown_movement_even_when_all_segments_agree():
     with pytest.raises(ValueError):
         parse_banrisul_dda_return(encode(records(batch(*details(movement="03")))))
+
+
+def test_rejects_last_digit_mismatch_under_reduced_decimal_precision():
+    rows = details(currency="14", nominal=0, quantity=123456789012345)
+    lot = batch(*rows, total=0, quantity=123456789012346)
+    with localcontext() as context:
+        context.prec = 12
+        with pytest.raises(ValueError):
+            parse_banrisul_dda_return(encode(records(lot)))
+
+
+def test_keeps_exact_values_and_both_sums_under_reduced_decimal_precision():
+    lot = batch(*details(nominal=123456789012345),
+                *details(start=4, currency="14", nominal=0, quantity=123456789012345),
+                total=123456789012345, quantity=123456789012345)
+    with localcontext() as context:
+        context.prec = 12
+        result, = parse_banrisul_dda_return(encode(records(lot))).batches
+        assert context.prec == 12
+    assert result.total_amount == result.titles[0].nominal_amount == Decimal("1234567890123.45")
+    assert result.total_currency_quantity == result.titles[1].currency_quantity == Decimal("1234567890.12345")
+
+
+@pytest.mark.parametrize("movement", ["01", "02"])
+@pytest.mark.parametrize(("segment", "position"), [(0, 205), (1, 74), (1, 98)])
+def test_rejects_discount_cancellation_outside_change_event(movement, segment, position):
+    rows = details(movement=movement)
+    rows[segment] = change(rows[segment], position, b"7")
+    with pytest.raises(ValueError):
+        parse_banrisul_dda_return(encode(records(batch(*rows))))
+
+
+def test_change_event_preserves_discount_cancellations():
+    g, h, y = details(movement="31")
+    lot = batch(change(g, 205, b"7"), change(change(h, 74, b"7"), 98, b"7"), y)
+    title, = parse_banrisul_dda_return(encode(records(lot))).batches[0].titles
+    assert (title.movement, title.discount_one_code, title.h.discount_two_code,
+            title.h.discount_three_code) == ("31", "7", "7", "7")

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 
 from ._cnab240_return import (
     _physical_groups, _read_amount, _read_date, _read_dda_date, _read_decimal, _read_lots, _read_rows,
@@ -168,6 +168,8 @@ def _read_title(group: list[str]) -> BanrisulDdaReturnTitle:
     movement = g[15:17]
     if movement not in ("01", "02", "31") or h[15:17] != movement or y[15:17] != movement:
         raise ValueError("Movimento DDA Banrisul inválido ou divergente entre G, H e Y-03.")
+    if movement != "31" and "7" in (g[204], h[73], h[97]):
+        raise ValueError("O cancelamento de desconto DDA Banrisul exige o movimento 31.")
     if any(row[14] != " " for row in group) or g[167] != " " or g[239] != " ":
         raise ValueError("Preenchimento inválido nos detalhes DDA Banrisul.")
     nominal_raw, quantity_raw, currency = g[115:130], g[130:145], g[145:147]
@@ -235,5 +237,7 @@ def parse_banrisul_dda_return(content: bytes) -> BanrisulDdaReturn:
         raise ValueError("Esperado arquivo de retorno DDA Banrisul versão 084 ou superior com header válido.")
     if trailer[3:17] != "99999" + " " * 9 or trailer[29:] != "000000" + " " * 205:
         raise ValueError("Trailer de arquivo DDA Banrisul inválido.")
-    batches = _read_lots(rows, _parse_batch, False, "Esperado ao menos um lote de captura DDA Banrisul.")
+    # Cada parcela tem 15 dígitos e a sequência física do lote tem 5.
+    with localcontext(Context(prec=20)):
+        batches = _read_lots(rows, _parse_batch, False, "Esperado ao menos um lote de captura DDA Banrisul.")
     return BanrisulDdaReturn(version, int(sequence), header[143:151], _read_date(header[143:151]), batches)
