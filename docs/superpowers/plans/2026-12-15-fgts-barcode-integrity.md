@@ -39,6 +39,9 @@
 - Modify: `tests/test_pagfor_bradesco.py`
 - Modify: `tests/test_pagfor_santander.py`
 - Modify: `tests/test_pagfor_sicoob.py`
+- Modify: `examples/generate_pagfor_bradesco.py`
+- Modify: `examples/generate_pagfor_santander.py`
+- Modify: `examples/generate_pagfor_sicoob.py`
 - Modify: `README.md`
 - Modify: `docs/pagfor-cobertura.md`
 
@@ -88,5 +91,6 @@ Expected: PASS sem regressões.
 
 Documente nos blocos FGTS de Bradesco, Santander e Sicoob o segmento `5`,
 indicadores monetários, DAC, valor e pares receita/convênio. Preserve a
-necessidade de homologação. Faça um commit convencional limitado aos arquivos
-da tarefa.
+necessidade de homologação. Atualize os três exemplos CLI com códigos FGTS
+válidos para que continuem executáveis. Faça um commit convencional limitado
+aos arquivos da tarefa.
