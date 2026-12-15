@@ -45,7 +45,7 @@ from .bradesco_account_return import (
 )
 from .bradesco_boleto_return import (
     BradescoBoletoReturn, BradescoBoletoReturnBatch, BradescoBoletoReturnJ52, BradescoBoletoReturnParty,
-    BradescoBoletoReturnPayment, parse_bradesco_boleto_return,
+    BradescoBoletoReturnPayment, BradescoBoletoReturnPixJ52, parse_bradesco_boleto_return,
 )
 from .bradesco_dda_return import (
     BradescoDdaReturn, BradescoDdaReturnBatch, BradescoDdaReturnH, BradescoDdaReturnParty,
@@ -250,6 +250,7 @@ __all__ = [
     "BradescoBoletoReturnJ52",
     "BradescoBoletoReturnParty",
     "BradescoBoletoReturnPayment",
+    "BradescoBoletoReturnPixJ52",
     "parse_bradesco_boleto_return",
     "BradescoDdaReturn",
     "BradescoDdaReturnBatch",

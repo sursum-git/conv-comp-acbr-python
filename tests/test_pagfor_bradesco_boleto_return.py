@@ -30,6 +30,11 @@ def j52(sequence=2, payer=PAYER, beneficiary=BENEFICIARY, guarantor="0" * 16, tr
                       (132, guarantor), (188, trailer))
 
 
+def pix_j52(sequence=2, payer=PAYER, beneficiary=BENEFICIARY, pix_key="", pix_txid="", movement="01"):
+    return complement("J", sequence, (15, " " + movement + "52"), (20, payer), (76, beneficiary),
+                      (132, pix_key), (211, pix_txid))
+
+
 def batch(*details, form="30", number=1, total=12345, version="040", codes=""):
     return (
         record((1, f"237{number:04d}1C20{form}{version}"), (18, ORIGIN)),
@@ -117,6 +122,39 @@ def test_multipag_pix_batch_blocks_automatic_settlement_in_mixed_file():
     pix = batch(j(p18="0" * 44, p203="OUTRO NUMERO"), j52(trailer="TXID"), form="47", number=2)
     result = pagfor.parse_bradesco_boleto_return(contents(ordinary, pix), production=True)
     assert all(not group.payments[0].is_settled for group in result.batches)
+
+
+def test_multipag_pix_j52_exposes_dynamic_url_and_txid_without_settlement():
+    pix_url = "https://pix.exemplo/cobv/" + "A" * 54
+    pix_txid = "T" * 30
+    pix = pix_j52(pix_key=pix_url, pix_txid=pix_txid)
+    data = contents(batch(j(p18="0" * 44), pix, z(3), form="47"))
+
+    item, = pagfor.parse_bradesco_boleto_return(data, production=True).batches[0].payments
+
+    assert isinstance(item.pix_j52, pagfor.BradescoBoletoReturnPixJ52)
+    assert item.pix_j52.pix_key == pix_url
+    assert item.pix_j52.pix_txid == pix_txid
+    assert item.j52 is None and item.raw_j52 == pix[14:].decode() and not item.is_settled
+
+
+def test_multipag_pix_j52_keeps_static_key_without_txid():
+    item, = pagfor.parse_bradesco_boleto_return(contents(
+        batch(j(p18="0" * 44), pix_j52(pix_key="chave@example.com"), form="47"),
+    )).batches[0].payments
+
+    assert item.pix_j52.pix_key == "chave@example.com"
+    assert item.pix_j52.pix_txid == ""
+    assert item.j52 is None and not item.is_settled
+
+
+def test_multipag_pix_effectuation_accepts_j_and_z_without_j52():
+    item, = pagfor.parse_bradesco_boleto_return(contents(
+        batch(j(p18="0" * 44), z(2), form="47"),
+    ), production=True).batches[0].payments
+
+    assert item.pix_j52 is None
+    assert item.raw_j52 is None and item.authentication.sequence == 2 and not item.is_settled
 
 
 @pytest.mark.parametrize("field", ["our_number", "protocol", "code", "barcode"])

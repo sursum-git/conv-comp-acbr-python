@@ -31,6 +31,15 @@ class BradescoBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoBoletoReturnPixJ52:
+    sequence: int
+    payer: BradescoBoletoReturnParty
+    beneficiary: BradescoBoletoReturnParty
+    pix_key: str
+    pix_txid: str
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoBoletoReturnPayment:
     sequence: int
     movement: str
@@ -52,6 +61,7 @@ class BradescoBoletoReturnPayment:
     debit_list: BradescoReturnDebitList | None
     authentication: BradescoReturnAuthentication | None
     is_settled: bool
+    pix_j52: BradescoBoletoReturnPixJ52 | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,6 +103,12 @@ def _j52(row: str) -> BradescoBoletoReturnJ52:
                                   _party(guarantor) if guarantor.strip(" 0") else None, row[187:])
 
 
+def _pix_j52(row: str) -> BradescoBoletoReturnPixJ52:
+    return BradescoBoletoReturnPixJ52(
+        int(row[8:13]), _party(row[19:75]), _party(row[75:131]), row[131:210].rstrip(" "), row[210:240].rstrip(" "),
+    )
+
+
 def _parties_match(detail: BradescoBoletoReturnJ52, beneficiary_name: str, header: str) -> bool:
     payer, beneficiary, guarantor = detail.payer, detail.beneficiary, detail.guarantor
     return (detail.instruction == "01" and detail.raw_reserved == " " * 53
@@ -108,6 +124,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
     details = {_boleto_segment(detail): detail for detail in complements}
     raw_j52, raw_j53, five, z = (details.get(segment) for segment in ("J52", "J53", "5", "Z"))
     supplement = _j52(raw_j52) if raw_j52 and form != "47" else None
+    pix_supplement = _pix_j52(raw_j52) if raw_j52 and form == "47" else None
     debit = _read_debit_list(five) if five else None
     auth = _read_authentication(z) if z else None
     fields = BoletoFields.read(row)
@@ -118,7 +135,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
                and z[103:230] == " " * 127 and auth.occurrences in ((), ("00",)))
     return BradescoBoletoReturnPayment(
         *fields, supplement, raw_j52[14:] if raw_j52 else None, raw_j53[14:] if raw_j53 else None,
-        debit, auth, settled,
+        debit, auth, settled, pix_supplement,
     )
 
 
