@@ -1,6 +1,7 @@
 from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal, localcontext
+from unittest.mock import patch
 
 import pytest
 
@@ -686,6 +687,24 @@ def test_schedule_rejects_dda(remittance, boleto, global_dda, flag, field):
     assert "DDA" in error.message
     if not global_dda:
         assert error.reference == original.payer_reference
+
+
+@pytest.mark.parametrize("invalid_flag", [True, 0])
+def test_schedule_validates_second_dda_before_serializing_first(remittance, boleto, invalid_flag):
+    from pagfor import bradesco
+
+    valid = replace(boleto, our_number="")
+    invalid = replace(valid, payer_reference="REF-2", dda_linked=invalid_flag)
+    instructions = (
+        BradescoScheduleInstruction(valid, "RET1", "cancel"),
+        BradescoScheduleInstruction(invalid, "RET2", "cancel"),
+    )
+    with patch.object(bradesco, "_bradesco_boleto", wraps=bradesco._bradesco_boleto) as serialize:
+        result = generate(replace(remittance, payments=instructions))
+    serialize.assert_not_called()
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "dda_linked", "REF-2")
 
 
 @pytest.mark.parametrize("issuer,form", [("237", "30"), ("341", "31")])

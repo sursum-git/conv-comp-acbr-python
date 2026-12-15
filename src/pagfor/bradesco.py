@@ -274,6 +274,14 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
         _validate_dda_flag(dda)
         if dda:
             raise _InvalidField("dda", "O vínculo DDA é exclusivo da inclusão de boletos no Bradesco.")
+        for entry in payments:
+            if not isinstance(entry, BradescoScheduleInstruction):
+                continue
+            payment = entry.original_payment
+            if isinstance(payment, BoletoPayment) and payment.dda_linked is not False:
+                error = _InvalidField("dda_linked", "Informe False para o vínculo DDA na manutenção Bradesco.")
+                error.reference = payment.payer_reference
+                raise error
     else:
         _preflight_dda(payments, dda)
     company = _company_fields(remittance.company)
@@ -289,9 +297,6 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
             if maintenance != instruction:
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment = entry.original_payment if instruction else entry
-            if instruction and isinstance(payment, BoletoPayment) and payment.dda_linked is not False:
-                reference = payment.payer_reference
-                raise _InvalidField("dda_linked", "Informe False para o vínculo DDA na manutenção Bradesco.")
             if instruction and isinstance(payment, FGTSPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
