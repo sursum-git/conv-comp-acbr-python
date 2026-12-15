@@ -9,6 +9,9 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
+from ._cnab240_darj import (
+    _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
+)
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
@@ -422,12 +425,44 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
+def _build_acbr_darj(remittance: PaymentRemittance | None) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O processamento em teste depende do convênio Santander.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    payments = _require_acbr_darj_payments(
+        remittance.payments, mixed_message="DARJ exige um lote exclusivo no Santander.",
+    )
+    company = _company_fields(remittance.company)
+    header = _record(
+        "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "06001600", " " * 69,
+    )
+    details, batch_form, total = _acbr_darj_batch_details(
+        payments, "033", mixed_message="DARJ exige um lote exclusivo no Santander.",
+    )
+    batch = _record(
+        "03300011C", "22", batch_form, "030", " ", company,
+        " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+    )
+    return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
+
+
 class SantanderPagForGenerator:
     """Gera remessas Santander de pagamentos em conta, transferências Pix, boletos, QR ou arrecadação."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None) -> GenerationResult:
+        profile = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(profile, Diagnostic):
+            return GenerationResult(errors=(profile,))
         try:
-            return GenerationResult(content=_build(remittance))
+            return GenerationResult(content=_build_acbr_darj(remittance) if profile else _build(remittance))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

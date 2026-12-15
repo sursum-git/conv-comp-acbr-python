@@ -7,6 +7,9 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
 )
 from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
+from ._cnab240_darj import (
+    _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
+)
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import _concession_segment
@@ -399,14 +402,51 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     return _finish_transfer_file("237", header, batch, details, total)
 
 
+def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Data e hora da geração obrigatórias.")
+    _validate_dda_flag(dda)
+    if dda:
+        raise _InvalidField("dda", "O perfil DARJ ACBr não aceita vínculo DDA.")
+    payments = _require_acbr_darj_payments(
+        remittance.payments, mixed_message="DARJ exige um lote exclusivo no Bradesco.",
+    )
+    company = _company_fields(remittance.company)
+    header = _record(
+        "23700000", " " * 9, company, "BANCO BRADESCO S.A".ljust(30), " " * 10,
+        "1", _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "089", "01600", "   ", " " * 66,
+    )
+    details, batch_form, total = _acbr_darj_batch_details(
+        payments, "237", mixed_message="DARJ exige um lote exclusivo no Bradesco.",
+    )
+    batch = _record(
+        "23700011C", "22", batch_form, "040", " ", company, " " * 70, "00000", " " * 35,
+        "0" * 8, " " * 20,
+    )
+    return _finish_transfer_file("237", header, batch, details, total)
+
+
 class BradescoPagForGenerator:
     """Gera um lote Multipag de pagamentos ou instruções de manutenção."""
 
-    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
+    def generate(
+        self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
+    ) -> GenerationResult:
+        profile = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(profile, Diagnostic):
+            return GenerationResult(errors=(profile,))
         try:
             if not isinstance(remittance, PaymentRemittance):
                 raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
-            return GenerationResult(content=_build(remittance, dda))
+            return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

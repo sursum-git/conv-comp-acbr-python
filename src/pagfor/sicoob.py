@@ -9,7 +9,10 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import (
     _account_or_boleto_details, _append_j53, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
-    _preflight_dda,
+    _preflight_dda, _validate_dda_flag,
+)
+from ._cnab240_darj import (
+    _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
@@ -265,12 +268,49 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
+def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "Selecione o ambiente de teste no canal do Sicoob.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    _validate_dda_flag(dda)
+    if dda:
+        raise _InvalidField("dda", "O perfil DARJ ACBr não aceita vínculo DDA.")
+    payments = _require_acbr_darj_payments(
+        remittance.payments, mixed_message="DARJ exige um lote exclusivo no Sicoob.",
+    )
+    company = _company_fields(remittance.company)
+    header = _record(
+        _BANK, "00000", " " * 9, company, "SICOOB".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "08701600", " " * 69,
+    )
+    details, batch_form, total = _acbr_darj_batch_details(
+        payments, _BANK, mixed_message="DARJ exige um lote exclusivo no Sicoob.",
+    )
+    batch = _record(
+        _BANK, "00011C", "22", batch_form, "012", " ", company,
+        " " * 70, "00000", " " * 35, "00000000", "  ", "01", " " * 16,
+    )
+    return _finish_transfer_file(_BANK, header, batch, details, total, batch_reserved=" " * 199)
+
+
 class SicoobPagForGenerator:
     """Gera um lote Sicoob em conta, boletos, arrecadação, FGTS (O/W1) ou tributos."""
 
-    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
+    def generate(
+        self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
+    ) -> GenerationResult:
+        profile = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(profile, Diagnostic):
+            return GenerationResult(errors=(profile,))
         try:
-            return GenerationResult(content=_build(remittance, dda))
+            return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

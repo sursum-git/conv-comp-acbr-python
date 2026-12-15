@@ -1,18 +1,37 @@
-from datetime import date
+from dataclasses import replace
+from datetime import date, datetime
 from decimal import Decimal as D
 
+import pagfor
 import pytest
 
-from pagfor import DarfPayment, DarjPayment
+from pagfor import BankAccount, Company, DarfPayment, DarjPayment, PaymentRemittance
 from pagfor._cnab240 import _InvalidField
 from pagfor._cnab240_darj import _acbr_darj_batch_details, _require_acbr_darj_payments
 
 
 DAY = date(2026, 12, 10)
+CNPJ = "12345678000195"
 DARJ = DarjPayment(
     "59", "01234567890", "José", "12345678", "ABC123", D("10.75"), D("0.22"), D("1.03"), D("0.34"),
     date(2026, 12, 20), "3", DAY, "", "",
 )
+
+_GENERATORS = (
+    (pagfor.SantanderPagForGenerator, "033", "060", "030", "0" * 8 + " " * 20, False),
+    (pagfor.BradescoPagForGenerator, "237", "089", "040", "0" * 8 + " " * 20, True),
+    (pagfor.SicoobPagForGenerator, "756", "087", "012", "0" * 8 + "  " + "01" + " " * 16, True),
+)
+
+
+def _remittance(bank: str, *payments: DarjPayment | DarfPayment) -> PaymentRemittance:
+    agreement = "00331234000000000007" if bank == "033" else "CONVENIO123" if bank == "237" else "3984"
+    company = Company("Empresa", CNPJ, BankAccount(bank, "1234", "5" if bank != "033" else " ", "123456", "7"), agreement)
+    return PaymentRemittance(company, 11, datetime(2026, 12, 1, 9, 30), payments, test_mode=False)
+
+
+def _generate(generator, bank: str, *payments: DarjPayment | DarfPayment, **options):
+    return generator().generate(_remittance(bank, *payments), **options)
 
 
 def test_acbr_darj_shared_details_use_generic_n8_with_blank_references():
@@ -48,3 +67,90 @@ def test_acbr_darj_shared_guard_rejects_mixed_batch_with_late_reference():
 
     assert captured.value.field == "payments"
     assert captured.value.reference == "DARF-200"
+
+
+@pytest.mark.parametrize(("generator", "bank", "file_layout", "batch_layout", "batch_tail", "_supports_dda"), _GENERATORS)
+def test_acbr_darj_profile_writes_the_source_envelope_and_n8(
+    generator, bank, file_layout, batch_layout, batch_tail, _supports_dda,
+):
+    payment = replace(DARJ, payer_reference="DARJ-100", our_number="NOSSO-100")
+
+    result = _generate(generator, bank, payment, darj_profile="acbr_compatibility")
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(line) == 240 for line in (header, batch, detail, subtotal, trailer))
+    assert header[:3] == bank
+    assert header[163:166] == file_layout
+    assert batch[:17] == f"{bank}00011C2221{batch_layout} "
+    assert batch[212:240] == batch_tail
+    assert detail[:57] == f"{bank}0001300001N000" + "DARJ-100".ljust(20) + "NOSSO-100".ljust(20)
+    assert detail[110:240] == (
+        "0059  0200001234567890123456780000000000ABC123"
+        "00000000000107500000000000002200000000000010300000000000003420122026000003" + " " * 10
+    )
+    assert subtotal[17:41] == "000003000000000000001234"
+    assert trailer[17:29] == "000001000005"
+
+
+@pytest.mark.parametrize(("generator", "bank", "_file", "_layout", "_tail", "_supports_dda"), _GENERATORS)
+def test_acbr_darj_profile_sequences_two_guides_and_supports_cnpj(
+    generator, bank, _file, _layout, _tail, _supports_dda,
+):
+    second = replace(
+        DARJ, taxpayer_tax_id=CNPJ, principal_amount=D("1.00"), monetary_update_amount=D("0"), mora_amount=D("0"),
+        penalty_amount=D("0"), payer_reference="DARJ-200", our_number="",
+    )
+
+    result = _generate(generator, bank, DARJ, second, darj_profile="acbr_compatibility")
+
+    assert result.errors == ()
+    _, _, first, second_detail, subtotal, trailer, _ = result.content.decode("ascii").split("\r\n")
+    assert first[8:17] == "00001N000"
+    assert second_detail[8:17] == "00002N000"
+    assert second_detail[17:57] == "DARJ-200".ljust(20) + " " * 20
+    assert second_detail[116:132] == "01" + CNPJ
+    assert subtotal[17:41] == "000004000000000000001334"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize(("generator", "bank", "_file", "_layout", "_tail", "_supports_dda"), _GENERATORS)
+def test_acbr_darj_profile_is_explicit_and_validated(generator, bank, _file, _layout, _tail, _supports_dda):
+    missing = _generate(generator, bank, DARJ)
+    invalid = _generate(generator, bank, DARJ, darj_profile="manual")
+
+    assert missing.content is None and missing.errors[0].field == "payments"
+    assert invalid.content is None and invalid.errors[0].field == "darj_profile"
+
+
+@pytest.mark.parametrize(("generator", "bank", "_file", "_layout", "_tail", "_supports_dda"), _GENERATORS)
+def test_acbr_darj_profile_rejects_mixed_and_late_invalid_guides(generator, bank, _file, _layout, _tail, _supports_dda):
+    other = DarfPayment(
+        "561", "01234567890", "José", date(2026, 11, 30), "23", D("10"), D("0"), D("0"),
+        date(2026, 12, 18), DAY, "DARF-200", "",
+    )
+    invalid = replace(DARJ, origin_document="X" * 17, payer_reference="DARJ-200")
+
+    mixed = _generate(generator, bank, DARJ, other, darj_profile="acbr_compatibility")
+    atomic = _generate(generator, bank, DARJ, invalid, darj_profile="acbr_compatibility")
+
+    assert mixed.content is None and (mixed.errors[0].field, mixed.errors[0].reference) == ("payments", "DARF-200")
+    assert atomic.content is None and (atomic.errors[0].field, atomic.errors[0].reference) == ("origin_document", "DARJ-200")
+
+
+@pytest.mark.parametrize(("generator", "bank", "_file", "_layout", "_tail", "_supports_dda"), _GENERATORS)
+def test_acbr_darj_profile_rejects_more_than_99999_guides(generator, bank, _file, _layout, _tail, _supports_dda):
+    result = _generate(generator, bank, *((DARJ,) * 100000), darj_profile="acbr_compatibility")
+
+    assert result.content is None and result.errors[0].field == "payments"
+
+
+@pytest.mark.parametrize(("generator", "bank"), [
+    (pagfor.BradescoPagForGenerator, "237"),
+    (pagfor.SicoobPagForGenerator, "756"),
+])
+def test_acbr_darj_profile_rejects_dda(generator, bank):
+    result = _generate(generator, bank, DARJ, darj_profile="acbr_compatibility", dda=True)
+
+    assert result.content is None and result.errors[0].field == "dda"
