@@ -1,4 +1,4 @@
-"""Gera remessa Unicred de crédito, boleto ou arrecadação fictícia."""
+"""Gera remessa Unicred de crédito, boleto, arrecadação ou Pix fictícia."""
 
 import argparse
 from datetime import date, datetime
@@ -6,8 +6,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
-    UnicredCooperativaPagForGenerator,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
+    PaymentRemittance, PixTransferPayment, UnicredCooperativaPagForGenerator,
 )
 
 
@@ -22,6 +22,10 @@ def main() -> None:
     mode.add_argument(
         "--concessionaria-acbr", action="store_true",
         help="Gera arrecadação O simples de compatibilidade com o ACBr.",
+    )
+    mode.add_argument(
+        "--pix-acbr", action="store_true",
+        help="Gera Pix por chave de compatibilidade com o ACBr.",
     )
     parser.add_argument(
         "--servico-concessionaria", choices=("20", "22"), default="22",
@@ -66,6 +70,12 @@ def main() -> None:
             "concession_service": args.servico_acbr,
             "concession_form": args.forma_acbr,
         }
+    elif args.pix_acbr:
+        payment = PixTransferPayment(
+            IdentifiedParty("Fornecedor Exemplo", "01234567890"), date(2026, 12, 15), Decimal("19.95"),
+            "PIX-100", "+5511987654321", "Pagamento exemplo", "TXID-100", "12345678",
+        )
+        options = {"pix_profile": "acbr_compatibility"}
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("136", "4321", "0", "321", "5"))
         payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")

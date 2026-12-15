@@ -838,9 +838,18 @@ UnicredCooperativaPagForGenerator().generate(
 
 O perfil gera `136/103/C/<serviço>/<forma>/042`, deixa P014 em branco e emite um O `000` por conta. Aceita os códigos de serviço e forma enumerados pelo ACBr, Nosso Número de até 20 posições e até 99.999 itens. Não emite W, 5 ou Z, não aceita DDA e não substitui o envelope Unimed `046/01`. É paridade posicional com a fonte ACBr, não declaração de aceite da Unicred: homologue serviço, forma e convênio antes de produção. [Cabeçalho Unicred no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.UnicredCooperativa.GravarTxtRemessa.pas#L91-L122) · [Segmento O do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932-L970)
 
-O Pix por chave (`PixTransferPayment`) aguarda confirmação da versão do lote e dos campos do segmento B para as iniciações 01–04. [Divergências entre o escritor Delphi e as referências de integração](docs/pagfor-cobertura.md#transferência-pix-por-chave-na-unicred)
+**Pix de compatibilidade ACBr.** Para reproduzir o Pix por chave ou dados bancários que o escritor Delphi da Unicred serializa, envie um lote exclusivo de `PixTransferPayment` e habilite explicitamente o perfil:
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem`. Para o exemplo de boleto, execute `python examples/generate_pagfor_unicred_cooperativa.py --boleto boletos.rem`; para o perfil contratual Unimed, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria contas.rem`; para a paridade ACBr, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria-acbr contas-acbr.rem`.
+```python
+UnicredCooperativaPagForGenerator().generate(
+    remittance,
+    pix_profile="acbr_compatibility",
+)
+```
+
+O perfil gera `136/103/C/20/45/042`, deixa P014 em branco e produz A+B por pagamento. Aceita telefone, e-mail, CPF/CNPJ, chave aleatória e dados bancários (`01`–`05`). Para `05`, informe `pix_key=None` e um `Beneficiary` com `BankAccount`; `account_type` não é exigido. No B, TXID tem 30 posições, mensagem 65, chave 99, UG fica em branco e ISPB opcional ocupa oito posições. O adaptador usa a câmara `009` no A como convenção; confirme-a com o convênio. Com `IdentifiedParty`, o A usa destino zerado; com `Beneficiary`, usa banco, agência e conta informados. QR Code, DDA, retorno e baixa automática não pertencem a este perfil. A implementação é paridade posicional com a fonte ACBr, não confirmação de aceite da Unicred: homologue serviço, forma e convênio antes de produção. [Pix no segmento B Unicred do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.UnicredCooperativa.GravarTxtRemessa.pas#L237-L280)
+
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem`. Para o exemplo de boleto, execute `python examples/generate_pagfor_unicred_cooperativa.py --boleto boletos.rem`; para o perfil contratual Unimed, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria contas.rem`; para a arrecadação de paridade ACBr, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria-acbr contas-acbr.rem`; para Pix de paridade ACBr, execute `python examples/generate_pagfor_unicred_cooperativa.py --pix-acbr pix-acbr.rem`.
 
 ## PagFor Banco Inter
 

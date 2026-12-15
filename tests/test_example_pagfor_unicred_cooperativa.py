@@ -53,3 +53,27 @@ def test_unicred_cooperativa_example_writes_acbr_compatibility_concession(tmp_pa
     assert records[1][222:224] == b"  "
     assert records[2][8:14] == b"00001O"
     assert records[2][142:162] == b"nosso-1" + b" " * 13
+
+
+def test_unicred_cooperativa_example_writes_pix_acbr_compatibility(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    filename = "pix-acbr.rem"
+    run = subprocess.run(
+        [
+            sys.executable, str(root / "examples" / "generate_pagfor_unicred_cooperativa.py"),
+            "--pix-acbr", filename,
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
+    assert end == b""
+    assert [len(record) for record in records] == [240] * 6
+    assert records[0][163:166] == b"103"
+    assert records[1][:17] == b"13600011C2045042 "
+    assert records[1][222:224] == b"  "
+    assert records[2][8:14] == b"00001A"
+    assert records[3][8:17] == b"00002B01 "
+    assert records[3][127:226] == b"+5511987654321" + b" " * 85
