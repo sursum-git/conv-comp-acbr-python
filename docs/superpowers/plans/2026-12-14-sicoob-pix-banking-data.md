@@ -88,7 +88,7 @@ Commit: `docs: documenta Pix Sicoob por dados bancarios`.
 
 - [x] Solicitar revisão independente da branch.
 - [x] Corrigir achados Critical ou Important com RED, GREEN e suíte completa.
-- [ ] Integrar em `master`, validar e publicar no repositório principal.
+- [x] Integrar em `master`, validar e publicar no repositório principal.
 
 ## Evidências
 
@@ -103,3 +103,6 @@ Commit: `docs: documenta Pix Sicoob por dados bancarios`.
 - Revisão independente: nenhum achado Critical ou Important; um Minor na
   descrição de P012 foi corrigido em `25c8b39` e a revisão posterior não
   encontrou achados.
+- Integração: fast-forward em `master` até `4f5ef46`; validação no repositório
+  principal: `3952 passed in 97.67s`.
+- Publicação: `4f5ef46` enviado a `origin/master`.
