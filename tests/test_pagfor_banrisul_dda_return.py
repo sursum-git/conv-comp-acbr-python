@@ -1,5 +1,5 @@
 from datetime import date
-from decimal import Decimal, localcontext
+from decimal import Decimal, DefaultContext, Overflow, localcontext
 
 import pytest
 
@@ -132,7 +132,7 @@ def test_rejects_invalid_physical_file(transform):
     (0, 8, b"1"), (0, 143, b"1"), (0, 164, b"083"), (0, 164, b"0A4"), (0, 172, b"X"),
     (1, 9, b"C"), (1, 10, b"20"), (1, 13, b"0"), (1, 14, b"021"), (1, 14, b"1A0"),
     (1, 40, b"9"), (1, 54, b"1"), (1, 59, b"X"), (1, 72, b"1"), (1, 73, b" "), (1, 104, b"X"),
-    (2, 9, b"00002"), (2, 116, b"X"), (2, 131, b"X"), (2, 146, b"14"), (2, 240, b"X"),
+    (2, 9, b"00002"), (2, 116, b"X"), (2, 131, b"X"), (2, 146, b"14"), (2, 229, b"1"), (2, 240, b"X"),
     (3, 16, b"02"), (4, 16, b"31"), (4, 18, b"53"), (4, 156, b"X"), (4, 1, b"033"),
     (5, 18, b"000004"), (5, 41, b"6"), (5, 59, b"1"), (5, 60, b"0"),
     (6, 4, b"0000"), (6, 24, b"000006"), (6, 35, b"1"), (6, 36, b"0"),
@@ -204,3 +204,13 @@ def test_change_event_preserves_discount_cancellations():
     title, = parse_banrisul_dda_return(encode(records(lot))).batches[0].titles
     assert (title.movement, title.discount_one_code, title.h.discount_two_code,
             title.h.discount_three_code) == ("31", "7", "7", "7")
+
+
+def test_rejects_mismatched_quantities_when_default_context_overflows_silently(monkeypatch):
+    monkeypatch.setattr(DefaultContext, "Emax", 8)
+    monkeypatch.setitem(DefaultContext.traps, Overflow, False)
+    rows = details(currency="14", nominal=0, quantity=123456789012345)
+    with pytest.raises(ValueError):
+        parse_banrisul_dda_return(encode(records(batch(*rows, total=0, quantity=123456789012346))))
+    lot, = parse_banrisul_dda_return(encode(records(batch(*rows, total=0, quantity=123456789012345)))).batches
+    assert lot.total_currency_quantity == lot.titles[0].currency_quantity == Decimal("1234567890.12345")

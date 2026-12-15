@@ -74,4 +74,3 @@ Expected: all passing.
 
     git add src/pagfor/banrisul_dda_return.py src/pagfor/__init__.py README.md docs/pagfor-cobertura.md tests/test_pagfor_banrisul_dda_return.py
     git commit -m "feat(pagfor): lê captura DDA Banrisul"
-

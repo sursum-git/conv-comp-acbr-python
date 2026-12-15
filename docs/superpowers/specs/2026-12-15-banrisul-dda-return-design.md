@@ -55,4 +55,3 @@ arquivo próprios.
 O leiaute público é antigo; sua aceitação atual depende de convênio DDA
 habilitado e de homologação com retorno real anonimizado. A documentação deve
 deixar claro que DDA não é o J53 financeiro nem confirmação de quitação.
-
