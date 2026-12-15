@@ -9,6 +9,9 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
+from ._cnab240_federal_tax import (
+    _FEDERAL_TAX_PAYMENTS, _acbr_federal_tax_batch_details, _resolve_acbr_federal_tax_compatibility,
+)
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
     PixTransferPayment,
@@ -109,6 +112,7 @@ class _SupplierBatch:
     service: str = "20"
     concession_form: str = "11"
     concession_only: bool = False
+    federal_tax_only: bool = False
     compatibility_debit_indicators: tuple[str, ...] = ()
 
     finish_file = staticmethod(_finish_transfer_file)
@@ -158,7 +162,19 @@ class _SupplierBatch:
             raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
         payments = remittance.payments
         first_payment = payments[0] if isinstance(payments, tuple) and payments else None
-        if self.concession_only:
+        if self.federal_tax_only:
+            if dda:
+                raise _InvalidField("dda", "O perfil tributário de compatibilidade ACBr não usa DDA.")
+            if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
+                raise _InvalidField("payments", "O lote de tributos federais admite até 99999 guias.")
+            for payment in payments:
+                if not isinstance(payment, _FEDERAL_TAX_PAYMENTS):
+                    error = _InvalidField(
+                        "payments", f"O perfil {self.name} aceita somente GPS, DARF ou DARF Simples.",
+                    )
+                    error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+                    raise error
+        elif self.concession_only:
             if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
                 raise _InvalidField("payments", "O lote de concessionárias admite até 99999 pagamentos.")
             for payment in payments:
@@ -173,62 +189,68 @@ class _SupplierBatch:
             description = "pagamentos" if self.boleto_segments else "pagamentos em conta"
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
-        _preflight_dda(payments, dda, pix_detail_count=self.pix_detail_count)
+        if not self.federal_tax_only:
+            _preflight_dda(payments, dda, pix_detail_count=self.pix_detail_count)
         company = self.company_fields(remittance.company)
         header = _record(
             self.bank, "00000", " " * 9, company, self.name.upper().ljust(30), " " * 10, "1",
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
             f"{remittance.sequence:06d}", self.file_version, "01600", " " * 69,
         )
-        details = []
-        batch_form = None
-        total = 0
-        for payment in payments:
-            sequence = len(details) + 1
-            reference = None
-            try:
-                if isinstance(first_payment, PixTransferPayment) and not isinstance(payment, PixTransferPayment):
-                    reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
-                    raise _InvalidField("payments", "Separe as transferências Pix por chave em um lote próprio.")
-                if isinstance(payment, AccountPayment):
-                    reference = payment.reference
-                    if not isinstance(first_payment, AccountPayment):
-                        raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-                    first, second, form, cents = _account_segments(payment, sequence, self)
-                    records = (first, second)
-                    # DOC e TED podem compartilhar a forma 03, mas exigem lotes distintos.
-                    if payment.transfer_method != first_payment.transfer_method:
-                        raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
-                elif self.pix_segments is not None and isinstance(payment, PixTransferPayment):
-                    reference = payment.reference
-                    if not isinstance(first_payment, PixTransferPayment):
+        if self.federal_tax_only:
+            details, batch_form, total = _acbr_federal_tax_batch_details(
+                payments, self.bank, mixed_message="Informe um único tipo de tributo por lote.",
+            )
+        else:
+            details = []
+            batch_form = None
+            total = 0
+            for payment in payments:
+                sequence = len(details) + 1
+                reference = None
+                try:
+                    if isinstance(first_payment, PixTransferPayment) and not isinstance(payment, PixTransferPayment):
+                        reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
                         raise _InvalidField("payments", "Separe as transferências Pix por chave em um lote próprio.")
-                    records, form, cents = self.pix_segments(payment, sequence)
-                elif self.boleto_segments is not None and isinstance(payment, BoletoPayment):
-                    reference = payment.payer_reference
-                    if not isinstance(first_payment, BoletoPayment):
-                        raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-                    records, form, cents = self.boleto_segments(payment, sequence)
-                    _append_j53(records, payment, sequence, self.bank, remittance.company, dda)
-                    if batch_form is not None and form != batch_form:
-                        raise _InvalidField("barcode", "Separe boletos próprios, de outros bancos e PIX em lotes distintos.")
-                elif self.allow_concession and isinstance(payment, ConcessionPayment):
-                    reference = payment.payer_reference
-                    if not isinstance(first_payment, ConcessionPayment):
-                        raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-                    detail, cents = _concession_segment(payment, sequence, self.bank)
-                    records, form = (detail,), self.concession_form
-                else:
-                    if self.allow_concession:
-                        raise _InvalidField("payments", f"Tipo de pagamento não suportado pelo lote {self.name}.")
-                    accepted = "pagamentos em conta e boletos" if self.boleto_segments else "pagamentos em conta"
-                    raise _InvalidField("payments", f"O lote {self.name} aceita somente {accepted}.")
-            except _InvalidField as error:
-                error.reference = reference
-                raise
-            details.extend(records)
-            batch_form = form
-            total += cents
+                    if isinstance(payment, AccountPayment):
+                        reference = payment.reference
+                        if not isinstance(first_payment, AccountPayment):
+                            raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+                        first, second, form, cents = _account_segments(payment, sequence, self)
+                        records = (first, second)
+                        # DOC e TED podem compartilhar a forma 03, mas exigem lotes distintos.
+                        if payment.transfer_method != first_payment.transfer_method:
+                            raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+                    elif self.pix_segments is not None and isinstance(payment, PixTransferPayment):
+                        reference = payment.reference
+                        if not isinstance(first_payment, PixTransferPayment):
+                            raise _InvalidField("payments", "Separe as transferências Pix por chave em um lote próprio.")
+                        records, form, cents = self.pix_segments(payment, sequence)
+                    elif self.boleto_segments is not None and isinstance(payment, BoletoPayment):
+                        reference = payment.payer_reference
+                        if not isinstance(first_payment, BoletoPayment):
+                            raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+                        records, form, cents = self.boleto_segments(payment, sequence)
+                        _append_j53(records, payment, sequence, self.bank, remittance.company, dda)
+                        if batch_form is not None and form != batch_form:
+                            raise _InvalidField("barcode", "Separe boletos próprios, de outros bancos e PIX em lotes distintos.")
+                    elif self.allow_concession and isinstance(payment, ConcessionPayment):
+                        reference = payment.payer_reference
+                        if not isinstance(first_payment, ConcessionPayment):
+                            raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+                        detail, cents = _concession_segment(payment, sequence, self.bank)
+                        records, form = (detail,), self.concession_form
+                    else:
+                        if self.allow_concession:
+                            raise _InvalidField("payments", f"Tipo de pagamento não suportado pelo lote {self.name}.")
+                        accepted = "pagamentos em conta e boletos" if self.boleto_segments else "pagamentos em conta"
+                        raise _InvalidField("payments", f"O lote {self.name} aceita somente {accepted}.")
+                except _InvalidField as error:
+                    error.reference = reference
+                    raise
+                details.extend(records)
+                batch_form = form
+                total += cents
         version, debit = self.batch_fields(batch_form)
         batch = _record(
             self.bank, "00011C" + self.service, batch_form, version, " ", company,
@@ -310,3 +332,27 @@ def _generate_acbr_concession_compatibility(
         layout, allow_concession=True, concession_only=True, service=options.service,
         concession_form=options.form, debit_indicator=options.debit_indicator,
     ).generate(remittance, dda=dda)
+
+
+def _generate_acbr_supplier_compatibility(
+    layout: _SupplierBatch, remittance: PaymentRemittance | None, *, dda: bool,
+    concession_profile: str | None, concession_service: str | None, concession_form: str | None,
+    concession_debit_indicator: str | None, tax_profile: str | None,
+) -> GenerationResult:
+    """Seleciona O configurável ou N1/N2/N3 fixo sem misturar os perfis."""
+    tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+    if isinstance(tax, Diagnostic):
+        return GenerationResult(errors=(tax,))
+    if tax:
+        if any(value is not None for value in (
+            concession_profile, concession_service, concession_form, concession_debit_indicator,
+        )):
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Não combine tax_profile com opções de arrecadação.", "tax_profile",
+            ),))
+        return replace(layout, federal_tax_only=True, service="22").generate(remittance, dda=dda)
+    return _generate_acbr_concession_compatibility(
+        layout, remittance, dda=dda, concession_profile=concession_profile,
+        concession_service=concession_service, concession_form=concession_form,
+        concession_debit_indicator=concession_debit_indicator,
+    )

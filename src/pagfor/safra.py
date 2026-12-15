@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from ._cnab240 import _digits
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
-from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_concession_compatibility
+from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_supplier_compatibility
 from ._pix import _pix_address_kind, _static_txid
 from .diagnostics import GenerationResult
 from .models import AccountPayment, BankAccount, BoletoPayment, PaymentRemittance
@@ -54,9 +54,10 @@ class SafraPagForGenerator:
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
+        tax_profile: str | None = None,
     ) -> GenerationResult:
-        return _generate_acbr_concession_compatibility(
+        return _generate_acbr_supplier_compatibility(
             _LAYOUT, remittance, dda=dda, concession_profile=concession_profile,
             concession_service=concession_service, concession_form=concession_form,
-            concession_debit_indicator=concession_debit_indicator,
+            concession_debit_indicator=concession_debit_indicator, tax_profile=tax_profile,
         )

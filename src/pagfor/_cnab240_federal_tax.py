@@ -3,7 +3,10 @@
 from collections.abc import Callable
 from decimal import Decimal
 
-from ._cnab240 import _InvalidField, _cents, _darf_amounts, _date_field, _digits, _record, _tax_id, _text
+from ._cnab240 import (
+    _InvalidField, _cents, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
+)
+from .diagnostics import Diagnostic
 from .models import DarfPayment, DarfSimplesPayment, GpsPayment
 
 
@@ -19,6 +22,50 @@ _GPS_CONTRIBUTOR_CODES = {
 }
 
 _FEDERAL_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
+_ACBR_FEDERAL_TAX_COMPATIBILITY_PROFILE = "acbr_compatibility"
+
+
+def _resolve_acbr_federal_tax_compatibility(tax_profile: str | None) -> Diagnostic | bool:
+    """Valida o opt-in do lote N herdado pelo ACBr."""
+    if tax_profile is None:
+        return False
+    if tax_profile != _ACBR_FEDERAL_TAX_COMPATIBILITY_PROFILE:
+        return Diagnostic(
+            "invalid_field", "Informe tax_profile como acbr_compatibility.", "tax_profile",
+        )
+    return True
+
+
+def _tax_identifier(value: str, field: str) -> str:
+    return " " * 20 if value == "" else _identifier(value, 20, field)
+
+
+def _acbr_federal_tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment) -> tuple[str, str]:
+    if isinstance(payment, GpsPayment):
+        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+        if revenue == "0000":
+            raise _InvalidField("revenue_code", "Informe o código de receita da GPS.")
+        return "17", revenue
+    if isinstance(payment, DarfPayment):
+        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+        if revenue == "0000":
+            raise _InvalidField("revenue_code", "Informe o código de receita do DARF.")
+        if revenue == "6106":
+            raise _InvalidField("revenue_code", "A receita 6106 identifica o DARF Simples (N3).")
+        return "16", revenue
+    if payment.due_date is not None:
+        raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
+    return "18", "6106"
+
+
+def _acbr_federal_tax_batch_details(
+    payments, bank: str, *, mixed_message: str,
+) -> tuple[list[str], str, int]:
+    """Monta N1/N2/N3 usando as regras genéricas herdadas pelo ACBr."""
+    return _federal_tax_batch_details(
+        payments, bank, _acbr_federal_tax_profile, _tax_identifier, mixed_message=mixed_message,
+        allow_thirteenth_salary=True,
+    )
 
 def _percentage_hundredths(value: Decimal) -> int:
     if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 100_000:

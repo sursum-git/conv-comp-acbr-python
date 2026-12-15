@@ -3,7 +3,7 @@
 from functools import partial
 
 from ._cnab240_boleto import _conventional_boleto
-from ._cnab240_supplier import _SupplierBatch, _generate_acbr_concession_compatibility
+from ._cnab240_supplier import _SupplierBatch, _generate_acbr_supplier_compatibility
 from .diagnostics import GenerationResult
 from .models import PaymentRemittance
 
@@ -33,9 +33,10 @@ class CresolPagForGenerator:
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
+        tax_profile: str | None = None,
     ) -> GenerationResult:
-        return _generate_acbr_concession_compatibility(
+        return _generate_acbr_supplier_compatibility(
             _LAYOUT, remittance, dda=dda, concession_profile=concession_profile,
             concession_service=concession_service, concession_form=concession_form,
-            concession_debit_indicator=concession_debit_indicator,
+            concession_debit_indicator=concession_debit_indicator, tax_profile=tax_profile,
         )
