@@ -16,8 +16,12 @@ from ._itau_tributos import _TAX_FORMS, _tax_details
 from ._itau_manutencao import _schedule_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, ItauScheduleInstruction, MunicipalTaxPayment, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction, MunicipalTaxPayment,
+    PaymentRemittance, PixTransferPayment,
 )
+
+
+_MAX_DETAIL_RECORDS = 999_995
 
 
 def _account_fields(account: BankAccount, *, pix_dict: bool = False) -> str:
@@ -142,6 +146,71 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_
     return detail, identification, form, cents
 
 
+def _invoice_payment(payment: AccountPayment | ItauInvoicePayment) -> tuple[AccountPayment, tuple[ItauInvoice, ...]]:
+    if isinstance(payment, AccountPayment):
+        return payment, ()
+    if not isinstance(payment.payment, AccountPayment):
+        raise _InvalidField("payment", "Informe um pagamento em conta para as faturas Itaú.")
+    invoices = payment.invoices
+    if not isinstance(invoices, tuple) or not invoices or not all(isinstance(invoice, ItauInvoice) for invoice in invoices):
+        error = _InvalidField("invoices", "Informe uma tupla não vazia de faturas Itaú.")
+        error.reference = payment.payment.reference
+        raise error
+    return payment.payment, invoices
+
+
+def _invoice_segment(invoice: ItauInvoice, index: int) -> str:
+    if not isinstance(invoice, ItauInvoice):
+        raise _InvalidField("invoices", "Informe uma fatura Itaú válida.")
+    csll = _cents(invoice.csll, "invoice.csll", allow_zero=True, integer_digits=13)
+    nominal = _cents(invoice.nominal_amount, "invoice.nominal_amount", integer_digits=13)
+    values = (
+        _cents(invoice.pis, "invoice.pis", allow_zero=True, integer_digits=13),
+        _cents(invoice.income_tax, "invoice.income_tax", allow_zero=True, integer_digits=13),
+        _cents(invoice.iss, "invoice.iss", allow_zero=True, integer_digits=13),
+        _cents(invoice.cofins, "invoice.cofins", allow_zero=True, integer_digits=13),
+        _cents(invoice.discount, "invoice.discount", allow_zero=True, integer_digits=13),
+        _cents(invoice.abatement, "invoice.abatement", allow_zero=True, integer_digits=13),
+        _cents(invoice.other_deductions, "invoice.other_deductions", allow_zero=True, integer_digits=13),
+        _cents(invoice.interest, "invoice.interest", allow_zero=True, integer_digits=13),
+        _cents(invoice.fine, "invoice.fine", allow_zero=True, integer_digits=13),
+        _cents(invoice.other_additions, "invoice.other_additions", allow_zero=True, integer_digits=13),
+    )
+    return _record(
+        "34100013", f"{index:05d}", "C", f"{csll:015d}", " " * 8,
+        _date_field(invoice.due_date, "invoice.due_date"), f"{nominal:015d}",
+        *(f"{value:015d}" for value in values), _identifier(invoice.reference, 20, "invoice.reference"), " " * 10,
+    )
+
+
+def _payment_reference(payment: object) -> str | None:
+    if isinstance(payment, ItauInvoicePayment):
+        return payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
+    if isinstance(payment, (AccountPayment, PixTransferPayment)):
+        return payment.reference
+    return getattr(payment, "payer_reference", None)
+
+
+def _payment_group(payment: object) -> str | type[object]:
+    if isinstance(payment, (AccountPayment, ItauInvoicePayment)):
+        return "account"
+    if isinstance(payment, PixTransferPayment):
+        return "pix"
+    return type(payment)
+
+
+def _preflight_invoice_detail_limit(payments: tuple[object, ...]) -> None:
+    detail_count = 0
+    for payment in payments:
+        if isinstance(payment, (AccountPayment, ItauInvoicePayment)):
+            account_payment, invoices = _invoice_payment(payment)
+            detail_count += 2 + len(invoices)
+            if detail_count > _MAX_DETAIL_RECORDS:
+                error = _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+                error.reference = account_payment.reference
+                raise error
+
+
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     qr = payment.pix_key is not None or payment.pix_txid is not None
     if qr:
@@ -240,6 +309,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
         raise _InvalidField("payments", "Informe um lote com 1 a 99999 pagamentos.")
+    if any(isinstance(payment, ItauInvoicePayment) for payment in payments):
+        _preflight_invoice_detail_limit(payments)
     company = _company_fields(remittance.company)
     header = _record(
         "34100000", " " * 6, "081", company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
@@ -257,15 +328,21 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     total = 0
     batch_form = None
     for index, payment in enumerate(payments, start=1):
-        if not isinstance(payment, (AccountPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, MunicipalTaxPayment)):
+        if not isinstance(payment, (
+            AccountPayment, ItauInvoicePayment, PixTransferPayment, BoletoPayment, ConcessionPayment, MunicipalTaxPayment,
+        )):
             error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
-            error.reference = getattr(payment, "payer_reference", None)
+            error.reference = _payment_reference(payment)
             raise error
-        reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
+        reference = _payment_reference(payment)
         try:
-            if type(payment) is not type(payments[0]):
+            if _payment_group(payment) != _payment_group(payments[0]):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-            if isinstance(payment, (AccountPayment, PixTransferPayment)):
+            if isinstance(payment, (AccountPayment, ItauInvoicePayment)):
+                account_payment, invoices = _invoice_payment(payment)
+                a, b, form, cents = _segments(account_payment, index, remittance.company.tax_id)
+                records = (a, b, *(_invoice_segment(invoice, index) for invoice in invoices))
+            elif isinstance(payment, PixTransferPayment):
                 a, b, form, cents = _segments(payment, index, remittance.company.tax_id)
                 records = (a, b)
             elif isinstance(payment, BoletoPayment):
@@ -283,7 +360,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         details.extend(records)
         total += cents
         batch_form = form
-    version = "040" if isinstance(payments[0], (AccountPayment, PixTransferPayment)) else "030"
+    version = "040" if _payment_group(payments[0]) in ("account", "pix") else "030"
     batch = _batch_header(company, "22" if batch_form == "19" else "20", batch_form, version)
     reserved = "0" * 15 + " " * 184 if batch_form in ("13", "19") else "0" * 18 + " " * 181
     return _finish_transfer_file(

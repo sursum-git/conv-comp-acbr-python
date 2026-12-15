@@ -3,10 +3,12 @@ from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
+import pagfor.itau as itau
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, ItauPagForGenerator, MunicipalTaxPayment, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauPagForGenerator, MunicipalTaxPayment,
+    PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -20,6 +22,137 @@ def remittance():
 
 def generate(remittance):
     return ItauPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def invoice():
+    return ItauInvoice(
+        "FAT-2026-42", date(2026, 12, 20), Decimal("100.00"),
+        Decimal("1.00"), Decimal("0.65"), Decimal("1.50"), Decimal("2.00"), Decimal("3.00"),
+        Decimal("4.00"), Decimal("5.00"), Decimal("6.00"), Decimal("7.00"), Decimal("8.00"), Decimal("9.00"),
+    )
+
+
+def test_itau_segment_c_writes_the_acbr_invoice_layout(remittance, invoice):
+    payment, = remittance.payments
+    result = generate(replace(remittance, payments=(ItauInvoicePayment(payment, (invoice,)),)))
+
+    assert result.errors == ()
+    _, batch, a, b, c, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C2001040 "
+    assert a[:13] == b[:13] == c[:13] == "3410001300001"
+    assert (a[13], b[13], c[13]) == ("A", "B", "C")
+    assert c == (
+        "3410001300001C"
+        "000000000000100" + " " * 8 + "20122026"
+        + "000000000010000"
+        + "000000000000065"
+        + "000000000000150"
+        + "000000000000200"
+        + "000000000000300"
+        + "000000000000400"
+        + "000000000000500"
+        + "000000000000600"
+        + "000000000000700"
+        + "000000000000800"
+        + "000000000000900"
+        + "FAT-2026-42".ljust(20) + " " * 10
+    )
+    assert subtotal[17:41] == "000005000000000000015009"
+    assert trailer[17:29] == "000001000007"
+
+
+def test_itau_segment_c_repeats_logical_sequence_and_counts_physical_details(remittance, invoice):
+    first, = remittance.payments
+    second = replace(first, reference="nf-33", amount=Decimal("1.00"))
+    second_invoice = ItauInvoice("FAT-2026-43", date(2026, 12, 20), Decimal("50.00"))
+    result = generate(replace(remittance, payments=(ItauInvoicePayment(first, (invoice, second_invoice)), second)))
+
+    assert result.errors == ()
+    _, _, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [detail[8:14] for detail in details] == ["00001A", "00001B", "00001C", "00001C", "00002A", "00002B"]
+    assert details[3][14:29] == "0" * 15
+    assert details[3][45:210] == "000000000005000" + "0" * 150
+    assert details[3][210:230] == "FAT-2026-43".ljust(20)
+    assert subtotal[17:41] == "000008000000000000015109"
+    assert trailer[17:29] == "000001000010"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"reference": ""}, "invoice.reference"),
+    ({"due_date": None}, "invoice.due_date"),
+    ({"nominal_amount": Decimal("0")}, "invoice.nominal_amount"),
+    ({"pis": Decimal("0.001")}, "invoice.pis"),
+])
+def test_itau_segment_c_rejects_invalid_second_invoice_atomically(remittance, invoice, changes, field):
+    payment, = remittance.payments
+    bad = replace(invoice, **changes)
+    result = generate(replace(remittance, payments=(ItauInvoicePayment(payment, (invoice, bad)),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, payment.reference)]
+
+
+def test_itau_segment_c_rejects_non_account_payment(remittance, invoice):
+    wrapped = ItauInvoicePayment(None, (invoice,))
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.content is None
+    assert result.errors[0].field == "payment"
+
+
+def test_itau_segment_c_rejects_empty_invoice_tuple(remittance):
+    payment, = remittance.payments
+    result = generate(replace(remittance, payments=(ItauInvoicePayment(payment, ()),)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("invoices", payment.reference)
+
+
+def test_itau_segment_c_rejects_non_invoice_item(remittance):
+    payment, = remittance.payments
+    result = generate(replace(remittance, payments=(ItauInvoicePayment(payment, (object(),)),)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("invoices", payment.reference)
+
+
+def test_itau_segment_c_stays_separate_from_pix(remittance, invoice):
+    payment, = remittance.payments
+    wrapped = ItauInvoicePayment(payment, (invoice,))
+    pix = pix_transfer("a@b.com")
+    for first, second in ((wrapped, pix), (pix, wrapped)):
+        result = generate(replace(remittance, payments=(first, second)))
+        assert result.content is None
+        reference = second.reference if isinstance(second, PixTransferPayment) else second.payment.reference
+        assert (result.errors[0].field, result.errors[0].reference) == ("payments", reference)
+
+
+@pytest.mark.parametrize("method,form", [("DOC", "03"), ("TED", "41")])
+def test_itau_segment_c_preserves_external_account_form(remittance, invoice, method, form):
+    payment, = remittance.payments
+    wrapped = ItauInvoicePayment(external(payment, method), (invoice,))
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.errors == ()
+    _, batch, _, _, c, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "20" + form + "040"
+    assert c[:14] == "3410001300001C"
+
+
+def test_itau_segment_c_checks_physical_limit_before_formatting(remittance, invoice, monkeypatch):
+    payment, = remittance.payments
+    wrapped = ItauInvoicePayment(payment, (invoice,))
+
+    def unexpected_company_fields(*args):
+        pytest.fail("O lote acima do limite iniciou a formatação")
+
+    monkeypatch.setattr(itau, "_MAX_DETAIL_RECORDS", 2, raising=False)
+    monkeypatch.setattr(itau, "_company_fields", unexpected_company_fields)
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payments", payment.reference)
 
 
 def external(payment, method):
