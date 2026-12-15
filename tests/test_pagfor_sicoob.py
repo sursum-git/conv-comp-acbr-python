@@ -240,9 +240,11 @@ def test_sicoob_pix_banking_data_rejects_invalid_fields_atomically(remittance, p
     assert [(error.field, error.reference) for error in result.errors] == [(expected, "B05-invalido")]
 
 
+@pytest.mark.parametrize("pix_key", ["Teste@Exemplo.com", None])
 @pytest.mark.parametrize("tax_id", ["", "00000000000", "00000000000000"])
-def test_sicoob_pix_requires_document_for_every_key(remittance, pix, tax_id):
-    result = generate(replace(remittance, payments=(replace(pix, beneficiary=replace(pix.beneficiary, tax_id=tax_id)),)))
+def test_sicoob_pix_requires_document_for_every_key(remittance, pix, pix_key, tax_id):
+    payment = replace(pix, pix_key=pix_key, beneficiary=replace(pix.beneficiary, tax_id=tax_id))
+    result = generate(replace(remittance, payments=(payment,)))
     assert result.content is None and result.errors[0].field == "tax_id"
 
 
