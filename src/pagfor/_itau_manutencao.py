@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ._cnab240 import _InvalidField, _date_field, _identifier
+from ._cnab240 import _InvalidField, _cents, _date_field, _identifier
 from .models import ItauScheduleInstruction
 
 
@@ -10,24 +10,26 @@ from .models import ItauScheduleInstruction
 class _ScheduleLayout:
     segment: str
     date_start: int
+    amount_start: int
+    amount_width: int
     numeric_fields: tuple[tuple[int, int], ...]
 
 
 # Os campos numéricos não utilizados recebem zeros. Os alfanuméricos recebem espaços.
-_ACCOUNT = _ScheduleLayout("A", 94, ((18, 23), (94, 101), (115, 134), (155, 177), (198, 217)))
-_BOLETO = _ScheduleLayout("J", 145, ((18, 61), (92, 182)))
-_COLLECTION = _ScheduleLayout("O", 137, ((96, 103), (107, 159), (163, 171)))
-_VEHICLE = _ScheduleLayout("N", 117, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
+_ACCOUNT = _ScheduleLayout("A", 94, 120, 15, ((18, 23), (94, 101), (115, 134), (155, 177), (198, 217)))
+_BOLETO = _ScheduleLayout("J", 145, 153, 15, ((18, 61), (92, 182)))
+_COLLECTION = _ScheduleLayout("O", 137, 122, 15, ((96, 103), (107, 159), (163, 171)))
+_VEHICLE = _ScheduleLayout("N", 117, 95, 14, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
 _LAYOUTS = {
     **dict.fromkeys(("01", "03", "41", "45"), _ACCOUNT),
     **dict.fromkeys(("30", "31", "47"), _BOLETO),
     **dict.fromkeys(("13", "19"), _COLLECTION),
-    "17": _ScheduleLayout("N", 100, ((18, 107),)),  # GPS
-    "16": _ScheduleLayout("N", 128, ((18, 24), (39, 135))),  # DARF
-    "18": _ScheduleLayout("N", 128, ((18, 24), (39, 59), (64, 135))),  # DARF Simples
-    "22": _ScheduleLayout("N", 147, ((18, 154),)),  # GARE-SP ICMS
+    "17": _ScheduleLayout("N", 100, 86, 14, ((18, 107),)),  # GPS
+    "16": _ScheduleLayout("N", 128, 106, 14, ((18, 24), (39, 135))),  # DARF
+    "18": _ScheduleLayout("N", 128, 106, 14, ((18, 24), (39, 59), (64, 135))),  # DARF Simples
+    "22": _ScheduleLayout("N", 147, 125, 14, ((18, 154),)),  # GARE-SP ICMS
     "25": _VEHICLE, "27": _VEHICLE,  # IPVA e DPVAT
-    "35": _ScheduleLayout("N", 144, ((18, 38), (87, 113), (144, 165))),  # FGTS
+    "35": _ScheduleLayout("N", 144, 152, 14, ((18, 38), (87, 113), (144, 165))),  # FGTS
 }
 
 
@@ -38,15 +40,29 @@ def _detail(instruction: ItauScheduleInstruction, sequence: int, layout: _Schedu
     line = [" "] * 240
     for start, end in layout.numeric_fields:
         line[start - 1:end] = "0" * (end - start + 1)
-    if instruction.action == "reschedule":
+    if instruction.action == "change_amount":
+        movement = "517"
+        if instruction.new_payment_date is not None:
+            raise _InvalidField("new_payment_date", "Na alteração de valor, omita a nova data de pagamento.")
+        cents = _cents(
+            instruction.new_payment_amount,
+            "new_payment_amount",
+            integer_digits=layout.amount_width - 2,
+        )
+        line[layout.amount_start - 1:layout.amount_start - 1 + layout.amount_width] = f"{cents:0{layout.amount_width}d}"
+    elif instruction.action == "reschedule":
         movement = "519"
+        if instruction.new_payment_amount is not None:
+            raise _InvalidField("new_payment_amount", "No reagendamento, omita o novo valor de pagamento.")
         line[layout.date_start - 1:layout.date_start + 7] = _date_field(instruction.new_payment_date, "new_payment_date")
     elif instruction.action == "cancel":
         movement = "999"
         if instruction.new_payment_date is not None:
             raise _InvalidField("new_payment_date", "Na exclusão, omita a nova data de pagamento.")
+        if instruction.new_payment_amount is not None:
+            raise _InvalidField("new_payment_amount", "Na exclusão, omita o novo valor de pagamento.")
     else:
-        raise _InvalidField("action", "Informe cancel para excluir ou reschedule para alterar a data.")
+        raise _InvalidField("action", "Informe cancel para excluir, reschedule para alterar a data ou change_amount para alterar o valor.")
     line[:17] = f"34100013{sequence:05d}{layout.segment}{movement}"
     start = 134 if layout.segment == "A" else 215
     line[start:start + 15] = number

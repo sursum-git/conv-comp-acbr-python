@@ -343,8 +343,9 @@ class ItauScheduleInstruction:
 
     payment_form: str
     our_number: str
-    action: Literal["cancel", "reschedule"]
+    action: Literal["cancel", "reschedule", "change_amount"]
     new_payment_date: date | None = None
+    new_payment_amount: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
