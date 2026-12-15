@@ -73,7 +73,9 @@ def _schedule_details(payments: tuple) -> tuple[list[str], str, str, str, str]:
     form = payments[0].payment_form
     layout = _LAYOUTS.get(form) if isinstance(form, str) else None
     if layout is None:
-        raise _InvalidField("payment_form", "Informe a forma original de pagamento coberta pela manutenção SISPAG.")
+        error = _InvalidField("payment_form", "Informe a forma original de pagamento coberta pela manutenção SISPAG.")
+        error.reference = getattr(payments[0], "our_number", None)
+        raise error
     details = []
     for sequence, instruction in enumerate(payments, 1):
         try:

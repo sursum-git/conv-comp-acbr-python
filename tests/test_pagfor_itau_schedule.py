@@ -69,6 +69,16 @@ def test_invalid_schedule_instruction_returns_diagnostic(changes, field):
     assert result.content is None and [err.field for err in result.errors] == [field]
 
 
+@pytest.mark.parametrize("payment_form", ["99", "21", "26"])
+def test_unsupported_first_schedule_form_preserves_reference(payment_form):
+    command = pagfor.ItauScheduleInstruction(payment_form, "DoBanco", "change_amount", new_payment_amount=Decimal("1.00"))
+
+    result = generate(command)
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payment_form", "DoBanco")]
+
+
 def test_maintenance_requires_same_form_and_does_not_mix_inclusions():
     first = pagfor.ItauScheduleInstruction("01", "DoBanco", "cancel")
     different = replace(first, payment_form="41", our_number="outro")
