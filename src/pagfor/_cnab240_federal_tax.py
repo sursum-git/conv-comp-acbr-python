@@ -67,6 +67,18 @@ def _acbr_federal_tax_batch_details(
         allow_thirteenth_salary=True,
     )
 
+
+def _require_acbr_federal_tax_payments(payments, *, mixed_message: str, limit: int = 99999):
+    """Confere o lote exclusivo antes de cabeçalho ou detalhe ser serializado."""
+    if not isinstance(payments, tuple) or not 1 <= len(payments) <= limit:
+        raise _InvalidField("payments", f"O lote de tributos federais admite até {limit} guias.")
+    for payment in payments:
+        if not isinstance(payment, _FEDERAL_TAX_PAYMENTS):
+            error = _InvalidField("payments", mixed_message)
+            error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            raise error
+    return payments
+
 def _percentage_hundredths(value: Decimal) -> int:
     if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 100_000:
         raise _InvalidField("percentage", "Informe um percentual Decimal não negativo de até 5 posições inteiras.")

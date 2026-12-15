@@ -56,10 +56,10 @@
 - Consumes: shared tax profile and batch-details helper from Task 1.
 - Produces: public `tax_profile` support in the three listed generators.
 
-- [ ] **Step 1: Write failing tests for CECRED, Unicred and HSBC GPS/DARF/DARF Simples envelopes**
-- [ ] **Step 2: Run the selected tests and verify expected unsupported-profile failures**
-- [ ] **Step 3: Implement bank-specific envelope routing without duplicating N serialization**
-- [ ] **Step 4: Run the selected tests and verify they pass**
+- [x] **Step 1: Write failing tests for CECRED, Unicred and HSBC GPS/DARF/DARF Simples envelopes**
+- [x] **Step 2: Run the selected tests and verify expected unsupported-profile failures**
+- [x] **Step 3: Implement bank-specific envelope routing without duplicating N serialization**
+- [x] **Step 4: Run the selected tests and verify they pass**
 
 ### Task 3: Regressions, examples and coverage documentation
 

@@ -5,6 +5,9 @@ from functools import partial
 
 from ._cnab240 import _InvalidField, _account, _cents, _digits, _record, _registration
 from ._cnab240_boleto import _conventional_boleto
+from ._cnab240_federal_tax import (
+    _acbr_federal_tax_batch_details, _require_acbr_federal_tax_payments, _resolve_acbr_federal_tax_compatibility,
+)
 from ._cnab240_supplier import (
     _ACBR_CONCESSION_COMPATIBILITY_PROFILE, _AcbrConcessionCompatibilityOptions, _concession_segment,
     _resolve_acbr_concession_compatibility,
@@ -136,6 +139,26 @@ class _AcbrPixBatch(_TransferBatch042):
         return _TransferBatch042._batch_details(self, remittance, dda)
 
 
+@dataclass(frozen=True, slots=True)
+class _AcbrFederalTaxBatch(_TransferBatch042):
+    """Envelope 042 dos segmentos N1/N2/N3 herdados pelo ACBr."""
+
+    def _build(self, remittance: PaymentRemittance | None, dda: bool) -> bytes:
+        if dda:
+            raise _InvalidField("dda", "O perfil tributário de compatibilidade ACBr não usa DDA.")
+        return _TransferBatch042._build(self, remittance, dda)
+
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
+        payments = _require_acbr_federal_tax_payments(
+            remittance.payments, mixed_message="Separe os tributos federais em um lote próprio.",
+        )
+        details, form, total = _acbr_federal_tax_batch_details(
+            payments, self.bank_code,
+            mixed_message="Informe um único tipo de tributo por lote Unicred Cooperativa.",
+        )
+        return details, "22", form, total
+
+
 _UNIMED_LAVRAS_CONCESSION_GENERATORS = {
     service: _UnimedLavrasConcessionBatch(
         bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
@@ -155,6 +178,11 @@ _ACBR_PIX_GENERATOR = _AcbrPixBatch(
     pix_segments=_acbr_pix_segments,
 )
 
+_ACBR_FEDERAL_TAX_GENERATOR = _AcbrFederalTaxBatch(
+    bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
+    payment_limit=99999,
+)
+
 
 class UnicredCooperativaPagForGenerator:
     """Gera A/B, J/J52, O e Pix de perfis explícitos de compatibilidade do ACBr."""
@@ -163,9 +191,20 @@ class UnicredCooperativaPagForGenerator:
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
-        pix_profile: str | None = None,
+        pix_profile: str | None = None, tax_profile: str | None = None,
     ) -> GenerationResult:
         """Ative O ou Pix somente com o perfil explícito do respectivo convênio."""
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        if tax:
+            if pix_profile is not None or any(value is not None for value in (
+                concession_profile, concession_service, concession_form, concession_debit_indicator,
+            )):
+                return GenerationResult(errors=(Diagnostic(
+                    "invalid_field", "Não combine tax_profile com Pix ou opções de arrecadação.", "tax_profile",
+                ),))
+            return _ACBR_FEDERAL_TAX_GENERATOR.generate(remittance, dda=dda)
         if pix_profile is not None:
             if pix_profile != _ACBR_PIX_COMPATIBILITY_PROFILE:
                 return GenerationResult(errors=(Diagnostic(

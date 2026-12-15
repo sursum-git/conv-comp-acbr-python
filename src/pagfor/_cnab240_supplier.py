@@ -10,7 +10,7 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_federal_tax import (
-    _FEDERAL_TAX_PAYMENTS, _acbr_federal_tax_batch_details, _resolve_acbr_federal_tax_compatibility,
+    _acbr_federal_tax_batch_details, _require_acbr_federal_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
@@ -165,15 +165,9 @@ class _SupplierBatch:
         if self.federal_tax_only:
             if dda:
                 raise _InvalidField("dda", "O perfil tributário de compatibilidade ACBr não usa DDA.")
-            if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
-                raise _InvalidField("payments", "O lote de tributos federais admite até 99999 guias.")
-            for payment in payments:
-                if not isinstance(payment, _FEDERAL_TAX_PAYMENTS):
-                    error = _InvalidField(
-                        "payments", f"O perfil {self.name} aceita somente GPS, DARF ou DARF Simples.",
-                    )
-                    error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
-                    raise error
+            payments = _require_acbr_federal_tax_payments(
+                payments, mixed_message=f"O perfil {self.name} aceita somente GPS, DARF ou DARF Simples.",
+            )
         elif self.concession_only:
             if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
                 raise _InvalidField("payments", "O lote de concessionárias admite até 99999 pagamentos.")

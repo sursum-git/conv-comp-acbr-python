@@ -11,6 +11,9 @@ from ._cnab240_boleto import (
     _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
     _validate_dda_flag,
 )
+from ._cnab240_federal_tax import (
+    _acbr_federal_tax_batch_details, _require_acbr_federal_tax_payments, _resolve_acbr_federal_tax_compatibility,
+)
 from ._cnab240_supplier import (
     _AcbrConcessionCompatibilityOptions, _concession_segment, _resolve_acbr_concession_compatibility,
 )
@@ -156,6 +159,37 @@ def _build_concession(
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
+def _build_federal_tax(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if dda:
+        raise _InvalidField("dda", "O perfil tributário de compatibilidade ACBr não usa DDA.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O leiaute CECRED não identifica o ambiente de teste.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    payments = _require_acbr_federal_tax_payments(
+        remittance.payments, mixed_message="Separe os tributos federais em um lote próprio.", limit=_MAX_DETAILS,
+    )
+
+    company = _company_fields(remittance.company)
+    header = _record(
+        _BANK, "00000", " " * 9, company, "COOP CENTRAL AILOS".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "088", "01600", " " * 69,
+    )
+    details, batch_form, total = _acbr_federal_tax_batch_details(
+        payments, _BANK, mixed_message="Informe um único tipo de tributo por lote CECRED.",
+    )
+    batch = _record(
+        _BANK, "00011C22", batch_form, "045 ", company, " " * 110, "00000000", " " * 20,
+    )
+    return _finish_transfer_file(_BANK, header, batch, details, total)
+
+
 class CecredPagForGenerator:
     """Gera A/B, J/J52 CECRED ou O de compatibilidade explícita do ACBr."""
 
@@ -163,8 +197,25 @@ class CecredPagForGenerator:
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
+        tax_profile: str | None = None,
     ) -> GenerationResult:
         """Gera J53 por boleto com dda_linked=True ou para todos os boletos com dda=True."""
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        if tax:
+            if any(value is not None for value in (
+                concession_profile, concession_service, concession_form, concession_debit_indicator,
+            )):
+                return GenerationResult(errors=(Diagnostic(
+                    "invalid_field", "Não combine tax_profile com opções de arrecadação.", "tax_profile",
+                ),))
+            try:
+                return GenerationResult(content=_build_federal_tax(remittance, dda))
+            except _InvalidField as error:
+                return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+            except _InvalidRecordWidth as error:
+                return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
         options = _resolve_acbr_concession_compatibility(
             concession_profile=concession_profile, concession_service=concession_service,
             concession_form=concession_form, concession_debit_indicator=concession_debit_indicator,
