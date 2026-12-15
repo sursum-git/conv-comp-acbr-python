@@ -714,11 +714,22 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para
 
 Use uma modalidade por arquivo e `test_mode=False`. Os títulos são validados pelo formato do código de barras. QR Pix por arquivo depende de confirmação do leiaute com a cooperativa. Neste adaptador, preencher `pix_key` ou `pix_txid` gera um diagnóstico. A homologação bancária segue pendente. O DOC está disponível para reproduzir remessas históricas.
 
-Quando houver vínculo DDA entre a conta pagadora e o pagador original, separe esses boletos e use `generate(remittance, dda=True)`. Cada título recebe um J53 após o J52. O pagador final é a empresa titular da conta (`remittance.company`) e o agregador é o pagador original do boleto (`BoletoPayment.payer`). O campo de cinco dígitos da sequência física comporta 33.333 títulos com J53 ou 49.999 com J/J52. [Orientação da Ailos para pagamentos com vínculo DDA](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
+Marque `dda_linked=True` em cada `BoletoPayment` com vínculo DDA e chame `generate(remittance)`. Assim, boletos da mesma forma podem compartilhar o lote e apenas os vinculados recebem J53 após J52. No J53, o pagador final é a empresa titular da conta (`remittance.company`) e o agregador é o pagador original do boleto (`BoletoPayment.payer`). A chamada legada `generate(remittance, dda=True)` continua compatível e acrescenta um J53 a cada boleto. Homologue o lote misto com a Ailos antes de usar em produção. [Orientação da Ailos para pagamentos com vínculo DDA](https://www.ailos.coop.br/releases/mudanca-no-pagamento-por-arquivo)
+
+O limite por lote é de 99.999 detalhes físicos. Cada boleto ocupa duas linhas (J e J52) e cada vínculo acrescenta uma linha (J53). Cabem até 49.999 boletos com até um J53 no lote, ou até 33.333 boletos quando todos têm J53. O total financeiro conta o valor de cada boleto uma vez.
 
 Para contas de concessionárias com código de barras de arrecadação (`ConcessionPayment`), o segmento O está pendente no adaptador `085`. O escritor Delphi herda a geração do O e usa o serviço e a forma de lançamento informados pelo chamador. A documentação pública da Ailos descreve boletos e transferências, incluindo Pix e TED. Para implementar arrecadação, falta confirmar o serviço, a forma de lançamento e os campos do O em um manual da cooperativa ou em uma remessa aceita por ela. [Escritor CNAB 240 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932) · [Pagamentos e recebimentos da Ailos](https://www.ailos.coop.br/para-seu-negocio/pagamentos-e-recebimentos)
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_cecred.py` para crédito em conta, `python examples/generate_pagfor_cecred.py --boleto boleto.rem` para um boleto convencional ou `python examples/generate_pagfor_cecred.py --dda dda.rem` para um boleto com vínculo DDA.
+Com `PYTHONPATH=src`, use o exemplo para gerar remessas fictícias.
+
+```bash
+python examples/generate_pagfor_cecred.py
+python examples/generate_pagfor_cecred.py --boleto boleto.rem
+python examples/generate_pagfor_cecred.py --dda dda.rem
+python examples/generate_pagfor_cecred.py --dda-misto dda_misto.rem
+```
+
+Os comandos geram, na ordem, crédito em conta, boleto convencional, boleto vinculado e dois boletos no mesmo lote com vínculo DDA apenas no primeiro.
 
 ## PagFor Cresol
 

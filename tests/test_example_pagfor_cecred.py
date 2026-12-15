@@ -11,6 +11,7 @@ import pytest
     (["exemplo.rem"], "exemplo.rem", b"01", b"AB"),
     (["--boleto", "boleto.rem"], "boleto.rem", b"31", b"JJ"),
     (["--dda", "dda.rem"], "dda.rem", b"31", b"JJJ"),
+    (["--dda-misto", "dda_misto.rem"], "dda_misto.rem", b"31", b"JJJJJ"),
 ])
 def test_cecred_example_writes_remittance(tmp_path, args, filename, form, segments):
     root = Path(__file__).resolve().parents[1]
@@ -29,3 +30,8 @@ def test_cecred_example_writes_remittance(tmp_path, args, filename, form, segmen
     assert b"".join(r[13:14] for r in records[2:-2]) == segments
     if "--dda" in args:
         assert records[4][13:19] == b"J 0053"
+    if "--dda-misto" in args:
+        assert [r[8:19] for r in records[2:-2]] == [
+            b"00001J00023", b"00002J 0052", b"00003J 0053", b"00004J00023", b"00005J 0052",
+        ]
+        assert [records[i][182:202].strip() for i in (2, 5)] == [b"NF-100", b"NF-101"]
