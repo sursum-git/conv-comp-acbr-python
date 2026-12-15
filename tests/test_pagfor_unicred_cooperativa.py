@@ -37,6 +37,102 @@ def concession():
     )
 
 
+def acbr_concession(remittance, **options):
+    settings = {
+        "concession_profile": "acbr_compatibility",
+        "concession_service": "22",
+        "concession_form": "11",
+    }
+    settings.update(options)
+    return generate(remittance, **settings)
+
+
+def test_unicred_acbr_compatibility_serializes_inherited_o(remittance, concession):
+    payment = replace(concession, our_number="nosso-1")
+    result = acbr_concession(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, detail, subtotal, trailer))
+    assert header[163:166] == "103"
+    assert batch[:17] == "13600011C2211042 "
+    assert batch[222:224] == "  "
+    assert detail == (
+        "1360001300001O000" + payment.barcode + "AGUAS DO SUL".ljust(30) +
+        "1812202615122026000000000001807" + "guia-1".ljust(20) + "nosso-1".ljust(20) + " " * 78
+    )
+    assert subtotal[17:41] == "000003000000000000001807"
+    assert trailer[17:29] == "000001000005"
+
+
+@pytest.mark.parametrize("service,form", [("20", "13"), ("98", "31")])
+def test_unicred_acbr_compatibility_preserves_acbr_service_and_form(remittance, concession, service, form):
+    result = acbr_concession(
+        replace(remittance, payments=(concession,)), concession_service=service, concession_form=form,
+    )
+
+    assert result.errors == ()
+    _, batch, *_ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == f"13600011C{service}{form}042 "
+    assert batch[222:224] == "  "
+
+
+@pytest.mark.parametrize("profile,service,form,indicator,field", [
+    (None, "22", "11", None, "concession_profile"),
+    ("outro", "22", "11", None, "concession_profile"),
+    ("acbr_compatibility", None, "11", None, "concession_service"),
+    ("acbr_compatibility", "99", "11", None, "concession_service"),
+    ("acbr_compatibility", "22", None, None, "concession_form"),
+    ("acbr_compatibility", "22", "99", None, "concession_form"),
+    ("acbr_compatibility", "22", "11", "01", "concession_debit_indicator"),
+    ("unimed_lavras_2023", "22", "11", None, "concession_form"),
+    ("unimed_lavras_2023", "22", None, "01", "concession_debit_indicator"),
+])
+def test_unicred_concession_profiles_validate_their_options(
+    remittance, concession, profile, service, form, indicator, field,
+):
+    result = generate(
+        replace(remittance, payments=(concession,)),
+        concession_profile=profile,
+        concession_service=service,
+        concession_form=form,
+        concession_debit_indicator=indicator,
+    )
+
+    assert result.content is None
+    assert result.errors[0].field == field
+
+
+def test_unicred_acbr_compatibility_requires_o_only_and_rejects_dda(remittance, concession, boleto):
+    account, = remittance.payments
+    for payments, reference in [((account,), account.reference), ((concession, account), account.reference)]:
+        result = acbr_concession(replace(remittance, payments=payments))
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == ("payments", reference)
+    result = acbr_concession(replace(remittance, payments=(concession,)), dda=True)
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
+def test_unicred_acbr_compatibility_rejects_an_invalid_second_o_atomically(remittance, concession):
+    invalid = replace(concession, barcode="7" * 44, payer_reference="guia-2")
+    result = acbr_concession(replace(remittance, payments=(concession, invalid)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("barcode", "guia-2")
+
+
+def test_unicred_acbr_compatibility_checks_o_limit_before_writing(remittance, concession, monkeypatch):
+    def unexpected_company_fields(*args):
+        pytest.fail("A remessa excedente iniciou a serialização")
+
+    monkeypatch.setattr("pagfor._cnab240_transfer_042._TransferBatch042._company_fields", unexpected_company_fields)
+    result = acbr_concession(replace(remittance, payments=(concession,) * 100000))
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+
+
 @pytest.mark.parametrize("service", ["20", "22"])
 def test_unicred_unimed_lavras_arrecadacao_writes_o_and_totals(remittance, concession, service):
     second = replace(
