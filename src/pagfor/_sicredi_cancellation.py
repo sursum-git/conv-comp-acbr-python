@@ -32,9 +32,12 @@ def _payment_fields(row: str, complement: str, form: str) -> tuple[str, int]:
         reference, bank_ref, amount, day = row[182:202], row[202:222], row[152:167], row[144:152]
     if bank_ref != " " * 20 or not _positive_digits(amount) or _read_date(day) is None:
         raise ValueError("Confira Nosso Número em branco, data e valor da inclusão original.")
+    cents = int(amount)
+    if form == "10" and cents > 1_000_000:
+        raise ValueError("A Ordem de Pagamento Sicredi original não pode exceder R$ 10.000,00.")
     if reference.strip(" ") and not aligned_identifier(reference):
         raise ValueError("O Seu Número de origem deve ser identificável e alinhado à esquerda.")
-    return reference.rstrip(" "), int(amount)
+    return reference.rstrip(" "), cents
 
 
 def _concession_fields(row: str) -> tuple[str, int]:

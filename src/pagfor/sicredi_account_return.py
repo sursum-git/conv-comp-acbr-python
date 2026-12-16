@@ -91,6 +91,7 @@ def _payment(rows: list[str], form: str, production: bool, generated_on: date | 
                and _identifier(ours)
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
+               and (form != "10" or amount <= Decimal("10000"))
                and _destination(row, form) and b is not None and _beneficiary(b, amount)
                and z is not None and auth is not None and _identifier(auth.code) and _identifier(auth.protocol)
                and auth.occurrences in ((), ("00",)) and z[103:230] == " " * 127)

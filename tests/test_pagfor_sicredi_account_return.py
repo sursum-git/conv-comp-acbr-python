@@ -93,6 +93,19 @@ def test_sicredi_order_payment_return_preserves_invalid_chamber_without_settleme
     assert not payment.is_settled
 
 
+def test_sicredi_order_payment_return_above_limit_never_settles():
+    """Catches an OP above R$ 10 mil being automatically settled from a structurally valid return."""
+    cents = 1_000_001
+    content = return_file(batch(
+        a(p21="341", p120=f"{cents:015d}", p163=f"{cents:015d}"), b(), z(), form="10", total=cents,
+    ))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.scheduled_amount == Decimal("10000.01")
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize("details, options", [
     ((a(p231="BD"), b()), {}), ((a(p15="999", p231="BF"), b()), {}),
     ((a(p231="0001"), b(), z()), {}), ((a(p231="03"), b(), z()), {}),

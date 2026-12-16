@@ -140,6 +140,26 @@ def test_cancellation_reissues_selected_current_order_payment(remittance, order_
     assert output[-1] == changed(before[-1], 23, "000006")
 
 
+def test_cancellation_rejects_current_order_payment_above_limit(remittance, order_payment):
+    """Catches reissuing an OP source above the R$ 10 mil limit that inclusion enforces."""
+    original = SicrediPagForGenerator().generate(
+        replace(remittance, payments=(order_payment,)), account_layout="current_089_045",
+    )
+    rows = original.content.decode("ascii").splitlines()
+    cents = 1_000_001
+    rows[2] = changed(rows[2], 119, f"{cents:015d}")
+    rows[-2] = changed(rows[-2], 23, f"{cents:018d}")
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        content(rows), payer_references=(order_payment.reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == ()
+    assert result.content is None
+    assert result.errors[0].field == "original_content"
+
+
 @pytest.mark.parametrize("mutate", [
     lambda rows: [changed(rows[0], 163, "082"), *rows[1:]],
     lambda rows: [rows[0], changed(rows[1], 13, "042"), *rows[2:]],
