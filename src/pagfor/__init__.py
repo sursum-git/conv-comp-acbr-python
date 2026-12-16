@@ -215,6 +215,10 @@ from .models import (
     PixTransferPayment,
 )
 from .unicred_cooperativa import UnicredCooperativaPagForGenerator
+from .unicred_account_return import (
+    UnicredAccountReturn, UnicredAccountReturnBatch, UnicredAccountReturnPayment,
+    UnicredAccountReturnPixBeneficiary, UnicredAccountReturnRawComplement, parse_unicred_account_return,
+)
 
 __all__ = [
     "AcbrBoletoReturn",
@@ -512,8 +516,14 @@ __all__ = [
     "SicrediTaxReturnPayment",
     "parse_sicredi_tax_return",
     "UnicredCooperativaPagForGenerator",
+    "UnicredAccountReturn",
+    "UnicredAccountReturnBatch",
+    "UnicredAccountReturnPayment",
+    "UnicredAccountReturnPixBeneficiary",
+    "UnicredAccountReturnRawComplement",
     "parse_unicred_boleto_return",
     "parse_unicred_concession_return",
+    "parse_unicred_account_return",
     "parse_unicred_tax_return",
     "parse_bb_concession_return",
     "parse_bb_account_return",
