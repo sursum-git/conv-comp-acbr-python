@@ -27,6 +27,13 @@ from ._acbr_federal_tax_return import (
     parse_cresol_tax_return, parse_hsbc_tax_return, parse_inter_tax_return, parse_safra_tax_return,
     parse_unicred_tax_return,
 )
+from ._acbr_boleto_return import (
+    AcbrBoletoReturn, AcbrBoletoReturnAuthentication, AcbrBoletoReturnBatch,
+    AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnParty,
+    AcbrBoletoReturnPayment,
+    parse_cecred_boleto_return, parse_cresol_boleto_return, parse_hsbc_boleto_return,
+    parse_safra_boleto_return, parse_unicred_boleto_return,
+)
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
 from .bb_boleto_tax_return import (
     BBBoletoReturnJ52, BBBoletoReturnPayment, BBPaymentReturn, BBPaymentReturnBatch, BBReturnParty,
@@ -198,6 +205,14 @@ from .models import (
 from .unicred_cooperativa import UnicredCooperativaPagForGenerator
 
 __all__ = [
+    "AcbrBoletoReturn",
+    "AcbrBoletoReturnAuthentication",
+    "AcbrBoletoReturnBatch",
+    "AcbrBoletoReturnComplement",
+    "AcbrBoletoReturnJ52",
+    "AcbrBoletoReturnJ53",
+    "AcbrBoletoReturnParty",
+    "AcbrBoletoReturnPayment",
     "AcbrFederalTaxReturn",
     "AcbrFederalTaxReturnBatch",
     "AcbrFederalTaxReturnComplement",
@@ -322,6 +337,7 @@ __all__ = [
     "CaixaAccountReturnBatch",
     "CaixaAccountReturnPayment",
     "CecredPagForGenerator",
+    "parse_cecred_boleto_return",
     "parse_cecred_tax_return",
     "Company",
     "Cnab240Retention",
@@ -329,6 +345,7 @@ __all__ = [
     "parse_caixa_account_return",
     "ConcessionPayment",
     "CresolPagForGenerator",
+    "parse_cresol_boleto_return",
     "parse_cresol_tax_return",
     "DarfPayment",
     "DarfSimplesPayment",
@@ -341,6 +358,7 @@ __all__ = [
     "GnrePayment",
     "GpsPayment",
     "HsbcPagForGenerator",
+    "parse_hsbc_boleto_return",
     "parse_hsbc_tax_return",
     "IdentifiedParty",
     "InterPagForGenerator",
@@ -387,6 +405,7 @@ __all__ = [
     "PaymentRemittance",
     "PixTransferPayment",
     "SafraPagForGenerator",
+    "parse_safra_boleto_return",
     "parse_safra_tax_return",
     "SantanderAccountReturn",
     "SantanderAccountReturnBatch",
@@ -462,6 +481,7 @@ __all__ = [
     "SicrediTaxReturnPayment",
     "parse_sicredi_tax_return",
     "UnicredCooperativaPagForGenerator",
+    "parse_unicred_boleto_return",
     "parse_unicred_tax_return",
     "parse_bb_concession_return",
     "parse_bb_account_return",

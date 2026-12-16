@@ -824,6 +824,10 @@ Esse perfil reproduz os N1/N2/N3 herdados pelo ACBr, mas não substitui o aceite
 
 Para conferência de retorno, use `parse_cecred_tax_return`, `parse_cresol_tax_return`, `parse_hsbc_tax_return`, `parse_safra_tax_return`, `parse_unicred_tax_return` ou `parse_inter_tax_return`. Elas aceitam, respectivamente, apenas `085/088/045`, `133/087/012`, `269/020/020`, `422/103/000`, `136/103/042` e `077/103/000`, com lote `C/22` nas formas `17`, `16` ou `18`. O leitor valida o envelope, sequenciais e contagens, normaliza N1/N2/N3 e preserva B/W/Z físicos brutos; um Ctrl-Z terminal é aceito. Todos os pagamentos ficam com `is_settled=False`: não há parâmetro de produção, baixa, manutenção ou homologação. O Inter entra somente nesta leitura de retorno, não na geração tributária.
 
+#### Retorno de boletos de compatibilidade ACBr
+
+Para conferir boletos convencionais, use `parse_cecred_boleto_return`, `parse_cresol_boleto_return`, `parse_hsbc_boleto_return`, `parse_safra_boleto_return` ou `parse_unicred_boleto_return`. Elas aceitam somente retorno tipo `2`, lote `C/20`, formas `30` e `31`, e os perfis `085/088/045`, `133/087/000` (forma 30) ou `040` (forma 31), `269/020/020`, `422/103/000` e `136/103/042`. O leitor normaliza J, J52, J53 e Z, preserva J99/B/C/D/5 em bruto, valida envelope, sequenciais e contagens, e aceita um Ctrl-Z terminal. Mesmo com ocorrência `00` ou comprovante Z, `is_settled=False`: não há Pix 47, baixa, manutenção, parâmetro de produção ou homologação nessa rota.
+
 ## PagFor CECRED (Ailos)
 
 `CecredPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) para o banco `085`, com segmentos A/B por `AccountPayment` ou J/J52 por `BoletoPayment`. O adaptador segue o arquivo `088` e o lote `045` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`, com até 20 caracteres ASCII. A referência de cada pagamento também aceita até 20 posições. [Escritor CECRED do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)
