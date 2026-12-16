@@ -114,27 +114,27 @@ git commit -m "feat(pagfor): habilita multilote Santander"
 - Consumes: `_assemble_batches` e os builders Sicoob existentes.
 - Produces: `SicoobPagForGenerator.generate_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None) -> GenerationResult`.
 
-- [ ] **Step 1: Escrever testes falhos da API Sicoob**
+- [x] **Step 1: Escrever testes falhos da API Sicoob**
 
 Cobrir conta + GPS em lotes separados, equivalência de um lote, reserva de
 tributo/DARJ, contexto divergente e erro atômico do segundo lote.
 
-- [ ] **Step 2: Executar para confirmar a falha**
+- [x] **Step 2: Executar para confirmar a falha**
 
 Run: `C:\anaconda3\python.exe -m pytest -q tests/test_pagfor_cnab240_multilot.py -k sicoob`
 Expected: FAIL porque `generate_batches` não existe.
 
-- [ ] **Step 3: Implementar a API Sicoob e documentar limites**
+- [x] **Step 3: Implementar a API Sicoob e documentar limites**
 
 Reutilizar o builder de um lote, preservar a reserva escolhida pelo perfil e
 documentar que cada lote permanece sujeito à homologação do convênio.
 
-- [ ] **Step 4: Executar regressão relevante**
+- [x] **Step 4: Executar regressão relevante**
 
 Run: `C:\anaconda3\python.exe -m pytest -q tests/test_pagfor_cnab240_multilot.py tests/test_pagfor_santander.py tests/test_pagfor_sicoob.py`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add src/pagfor/sicoob.py tests/test_pagfor_cnab240_multilot.py README.md docs/pagfor-cobertura.md
