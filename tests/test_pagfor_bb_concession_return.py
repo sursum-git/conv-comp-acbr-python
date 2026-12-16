@@ -18,6 +18,15 @@ def lot(*details, batch=1, codes="", test_mode=False):
             *details, record((1, f"001{batch:04d}5"), (18, f"{len(details) + 2:06d}"), (231, codes))]
 
 
+def fgts_w1(batch=1, sequence=2, tax_identifier="01", revenue="0418  ", contributor_type="01", contributor_id="01234567890123",
+            fgts_identifier="FGTS-00000000001", seal_number="LACRE-001", seal_digit="07", codes=""):
+    return record(
+        (1, f"001{batch:04d}3{sequence:05d}W19"), (177, tax_identifier), (179, revenue),
+        (185, contributor_type), (187, contributor_id), (201, fgts_identifier),
+        (217, seal_number), (226, seal_digit), (231, codes),
+    )
+
+
 @pytest.mark.parametrize("data,error,message", [
     ("", TypeError, "Informe o conteúdo do arquivo de retorno em bytes."),
     (b"001", ValueError, "Linha 1: esperado registro BB de 240 bytes."),
@@ -48,6 +57,7 @@ def test_reads_two_batches_and_associates_optional_z_with_only_the_preceding_pay
     assert paid.payment_amount == Decimal("123.45")
     assert paid.is_settled and paid.movement == "000"
     assert paid.raw_w_complements == ()
+    assert paid.fgts_w1_complements == ()
     assert (paid.authentication.legal_authentication, paid.authentication.bank_protocol) == ("A" * 64, "P" * 25)
     assert (deleted.movement, deleted.occurrences, deleted.is_settled) == ("999", ("BF",), False)
     assert deleted.authentication is None
@@ -60,6 +70,40 @@ def test_reads_repeated_w_complements_without_automatically_settling_the_group()
     assert item.raw_w_complements == (first.decode("latin-1"), second.decode("latin-1"))
     assert item.authentication is not None
     assert not item.is_settled
+
+
+def test_exposes_w1_fgts_fields_without_settling_the_bb_group():
+    generic = w(sequence=2, text="COMPLEMENTO INFORMATIVO")
+    non_fgts = fgts_w1(sequence=3, tax_identifier="99")
+    first = fgts_w1(sequence=4)
+    second = fgts_w1(sequence=5, revenue="0604  ", contributor_id="98765432109876",
+                     fgts_identifier="FGTS-00000000002", seal_number="LACRE-002", seal_digit="08", codes="AA")
+    item = parse_bb_concession_return(contents(lot(payment(), generic, non_fgts, first, second, z(sequence=6)))).batches[0].payments[0]
+
+    assert item.raw_w_complements == (
+        generic.decode("latin-1"), non_fgts.decode("latin-1"), first.decode("latin-1"), second.decode("latin-1"),
+    )
+    assert [(entry.sequence, entry.tax_identifier, entry.revenue_code, entry.contributor_type, entry.contributor_id,
+             entry.fgts_identifier, entry.seal_number, entry.seal_digit, entry.occurrences)
+            for entry in item.fgts_w1_complements] == [
+                (4, "01", "0418", "01", "01234567890123", "FGTS-00000000001", "LACRE-001", "07", ()),
+                (5, "01", "0604", "01", "98765432109876", "FGTS-00000000002", "LACRE-002", "08", ("AA",)),
+            ]
+    assert item.authentication is not None
+    assert not item.is_settled
+
+
+def test_associates_structured_w1_with_its_preceding_o_only():
+    first_w = fgts_w1(sequence=2, fgts_identifier="FGTS-00000000001")
+    second_w = fgts_w1(sequence=5, fgts_identifier="FGTS-00000000002")
+    result = parse_bb_concession_return(contents(lot(
+        payment(), first_w, z(sequence=3), payment(sequence=4, reference="00000000000000000002"), second_w, z(sequence=6),
+    ))).batches[0]
+    first, second = result.payments
+
+    assert [entry.fgts_identifier for entry in first.fgts_w1_complements] == ["FGTS-00000000001"]
+    assert [entry.fgts_identifier for entry in second.fgts_w1_complements] == ["FGTS-00000000002"]
+    assert not first.is_settled and not second.is_settled
 
 
 def test_associates_w_complements_with_the_correct_o_in_a_multi_payment_batch():

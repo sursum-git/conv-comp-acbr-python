@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from ._bb_return import _read_batches
+from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_return
 from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
 
 
@@ -30,6 +31,7 @@ class BBConcessionReturnPayment:
     is_settled: bool
     authentication: BBReturnAuthentication | None = None
     raw_w_complements: tuple[str, ...] = ()
+    fgts_w1_complements: tuple[FGTSW1ReturnComplement, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,12 +58,16 @@ def _payment(row: str, sequence: int, may_settle: bool, codes: tuple[str, ...],
     payment_date = _read_date(row[99:107])
     settled = (may_settle and not raw_w_complements and movement == "000" and bool(codes) and set(codes) <= _CONFIRMED
                and payment_date is not None and amount is not None and amount > 0)
+    fgts_w1_complements = tuple(
+        item for complement in raw_w_complements if (item := _read_fgts_w1_return(complement)) is not None
+    )
     return BBConcessionReturnPayment(
         sequence=sequence, movement=movement, barcode=row[17:61].rstrip(" "),
         concessionaire_name=row[61:91].rstrip(" "), due_date=_read_date(row[91:99]),
         payment_date=payment_date, payment_amount=amount,
         payer_reference=row[122:142].rstrip(" "), our_number=row[142:162].rstrip(" "),
         occurrences=codes, is_settled=settled, raw_w_complements=raw_w_complements,
+        fgts_w1_complements=fgts_w1_complements,
     )
 
 
