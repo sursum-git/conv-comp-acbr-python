@@ -12,8 +12,9 @@ from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_deta
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
-    DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
+    AccountPayment, BankAccount, BanrisulOrderPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    IdentifiedParty, DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
+    PostalAddress,
 )
 
 
@@ -38,7 +39,8 @@ def _company_fields(company: Company) -> str:
     ))
 
 
-def _detail_a(payment: AccountPayment | PixTransferPayment, sequence: int, chamber: str, destination: str,
+def _detail_a(payment: AccountPayment | BanrisulOrderPayment | PixTransferPayment, sequence: int, chamber: str,
+              destination: str,
               name: str, cents: int, doc: str = "  ", ted: str = "     ") -> str:
     return _record(
         _BANK, "00013", f"{sequence:05d}", "A000", chamber, destination, name,
@@ -140,6 +142,92 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
     return detail, identification, form, cents
 
 
+def _optional_text(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _text(value, width, field)
+
+
+def _order_payment_date(value: date, field: str) -> date:
+    if isinstance(value, datetime):
+        return value.date()
+    if not isinstance(value, date):
+        raise _InvalidField(field, "Informe uma data válida.")
+    return value
+
+
+def _order_payment_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str]:
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe o endereço do favorecido.")
+    postal_code = _digits(address.postal_code, 8, "postal_code", exact=True)
+    if not postal_code.strip("0"):
+        raise _InvalidField("postal_code", "Informe o CEP do favorecido.")
+    state = _text(address.state, 2, "state").rstrip()
+    if len(state) != 2 or not state.isalpha():
+        raise _InvalidField("state", "Informe a UF com duas letras.")
+    return (
+        _text(address.street, 30, "street"),
+        _text(address.number, 5, "number"),
+        _optional_text(address.complement, 15, "complement"),
+        _optional_text(address.neighborhood, 15, "neighborhood"),
+        _text(address.city, 20, "city"),
+        postal_code,
+        state,
+    )
+
+
+def _order_payment_segments(
+    payment: BanrisulOrderPayment, sequence: int, *, generated_date: date,
+) -> tuple[str, str, int]:
+    if not isinstance(payment, BanrisulOrderPayment):
+        raise _InvalidField("payments", "Informe uma Ordem de Pagamento Banrisul.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, IdentifiedParty):
+        raise _InvalidField("beneficiary", "Informe o favorecido da Ordem de Pagamento.")
+    if not isinstance(beneficiary.tax_id, str) or not beneficiary.tax_id.strip("0"):
+        raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")
+    withdrawal_branch = _digits(payment.withdrawal_branch, 4, "withdrawal_branch")
+    if not withdrawal_branch.strip("0"):
+        raise _InvalidField("withdrawal_branch", "Informe a agência Banrisul de saque.")
+    payment_date = _order_payment_date(payment.payment_date, "payment_date")
+    if payment_date < generated_date:
+        raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
+    due_date = _order_payment_date(payment.due_date, "due_date")
+    street, number, complement, neighborhood, city, postal_code, state = _order_payment_address(payment.address)
+    name = _text(beneficiary.name, 30, "beneficiary.name")
+    registration = _registration(beneficiary.tax_id)
+    payment_cents = _cents(payment.payment_amount, "payment_amount")
+    nominal_cents = _cents(payment.nominal_amount, "nominal_amount")
+    destination = _BANK + "0" + withdrawal_branch + "0" + "0" * 12 + "00"
+    detail = _detail_a(
+        payment, sequence, "000", destination, name, payment_cents,
+    )
+    identification = _record(
+        _BANK, "00013", f"{sequence + 1:05d}", "B   ", registration,
+        street, number, complement, neighborhood, city, postal_code[:5], postal_code[5:], state,
+        _date_field(due_date, "due_date"), f"{nominal_cents:015d}", "0" * 60,
+        " " * 15, "0", " " * 14,
+    )
+    return detail, identification, payment_cents
+
+
+def _order_payment_batch_details(
+    payments: tuple[BanrisulOrderPayment, ...], *, generated_date: date,
+) -> tuple[list[str], str, int]:
+    details: list[str] = []
+    total = 0
+    for payment in payments:
+        reference = payment.reference if isinstance(payment, BanrisulOrderPayment) else None
+        try:
+            detail, identification, cents = _order_payment_segments(
+                payment, len(details) + 1, generated_date=generated_date,
+            )
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((detail, identification))
+        total += cents
+    return details, "10", total
+
+
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
@@ -204,6 +292,15 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
+    if order_payment is not None and not all(isinstance(payment, BanrisulOrderPayment) for payment in payments):
+        invalid = (
+            next(payment for payment in payments if not isinstance(payment, BanrisulOrderPayment))
+            if isinstance(payments[0], BanrisulOrderPayment) else order_payment
+        )
+        error = _InvalidField("payments", "Separe as Ordens de Pagamento Banrisul em um lote próprio.")
+        error.reference = getattr(invalid, "reference", getattr(invalid, "payer_reference", None))
+        raise error
     tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
     limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch else 49999
     if len(payments) > limit:
@@ -214,7 +311,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "10701600", " " * 69,
     )
-    if tax_batch:
+    if order_payment is not None:
+        details, batch_form, total = _order_payment_batch_details(payments, generated_date=generated.date())
+    elif tax_batch:
         details, batch_form, total = _tax_batch_details(payments)
     else:
         tax_payment = next((payment for payment in payments if isinstance(payment, _FEDERAL_TAX_PAYMENTS)), None)

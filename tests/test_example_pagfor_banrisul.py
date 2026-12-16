@@ -6,7 +6,7 @@ import sys
 import pytest
 
 
-def test_banrisul_example_help_mentions_pix_qr():
+def test_banrisul_example_help_mentions_pix_qr_and_order_payment():
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"), "--help"],
@@ -15,6 +15,7 @@ def test_banrisul_example_help_mentions_pix_qr():
 
     assert run.returncode == 0, run.stderr.decode(errors="replace")
     assert b"Pix QR" in run.stdout
+    assert b"Ordem de Pagamento" in run.stdout
 
 
 @pytest.mark.parametrize("args,filename,service,form,version,segments", [
@@ -22,6 +23,7 @@ def test_banrisul_example_help_mentions_pix_qr():
     (["exemplo.rem"], "exemplo.rem", b"20", b"01", b"107", (b"A", b"B")),
     (["--boleto", "boleto.rem"], "boleto.rem", b"20", b"31", b"107", (b"J", b"J")),
     (["--pix-qr", "pix.rem"], "pix.rem", b"20", b"47", b"107", (b"J", b"J")),
+    (["--op", "op.rem"], "op.rem", b"20", b"10", b"107", (b"A", b"B")),
     (["--concessionaria", "conta.rem"], "conta.rem", b"22", b"11", b"107", (b"O",)),
     (["--gps", "gps.rem"], "gps.rem", b"22", b"17", b"012", (b"N",)),
     (["--darf", "darf.rem"], "darf.rem", b"22", b"16", b"012", (b"N",)),

@@ -24,6 +24,120 @@ def generate(remittance):
 
 
 @pytest.fixture
+def order_payment():
+    return pagfor.BanrisulOrderPayment(
+        beneficiary=IdentifiedParty("José da Silva", "01234567890"),
+        withdrawal_branch="4321",
+        address=pagfor.PostalAddress(
+            street="Rua São José", number="123", complement="Apto 42", neighborhood="Centro",
+            city="Porto Alegre", postal_code="90000000", state="RS",
+        ),
+        due_date=date(2026, 12, 20),
+        nominal_amount=Decimal("25.50"),
+        payment_date=date(2026, 12, 15),
+        payment_amount=Decimal("19.95"),
+        reference="OP-123",
+    )
+
+
+def test_order_payment_writes_banripag_form_10_a_and_b(remittance, order_payment):
+    second = replace(order_payment, reference="OP-2", payment_amount=Decimal("0.05"))
+
+    result = generate(replace(remittance, payments=(order_payment, second)))
+
+    assert result.errors == ()
+    *records, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(line) for line in records] == [240] * 8
+    _, batch, a, b, a2, b2, subtotal, trailer = records
+    assert batch[:17] == "04100011C2010107 "
+    assert a[:43] == (
+        "0410001300001A000" + "000" + "041" + "04321" + "0" + "0" * 12 + "00"
+    )
+    assert a[43:104] == "JOSE DA SILVA".ljust(30) + "OP-123".ljust(20) + "15122026BRL"
+    assert a[104:134] == "0" * 15 + "000000000001995"
+    assert b[:32] == "0410001300002B   100001234567890"
+    assert b[32:127] == (
+        "RUA SAO JOSE".ljust(30) + "123".ljust(5) + "APTO 42".ljust(15) + "CENTRO".ljust(15)
+        + "PORTO ALEGRE".ljust(20) + "90000" + "000" + "RS"
+    )
+    assert b[127:] == (
+        "20122026" + "000000000002550" + "0" * 60 + " " * 15 + "0" + " " * 14
+    )
+    assert a2[8:43] == "00003" + a[13:43]
+    assert b2[8:32] == "00004B   100001234567890"
+    assert subtotal[17:41] == "000006000000000000002000"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"beneficiary": IdentifiedParty("", "01234567890")}, "beneficiary.name"),
+    ({"beneficiary": IdentifiedParty("José", "0" * 11)}, "tax_id"),
+    ({"withdrawal_branch": "0000"}, "withdrawal_branch"),
+    ({"address": None}, "address"),
+    ({"address": pagfor.PostalAddress("", "123", "Porto Alegre", "90000000", "RS")}, "street"),
+    ({"address": pagfor.PostalAddress("Rua Um", "123", "Porto Alegre", "00000000", "RS")}, "postal_code"),
+    ({"address": pagfor.PostalAddress("Rua Um", "123", "Porto Alegre", "90000000", "R1")}, "state"),
+    ({"due_date": None}, "due_date"),
+    ({"payment_date": date(2026, 12, 9)}, "payment_date"),
+    ({"nominal_amount": Decimal("0")}, "nominal_amount"),
+    ({"payment_amount": Decimal("0")}, "payment_amount"),
+    ({"reference": ""}, "reference"),
+])
+def test_order_payment_rejects_invalid_data_atomically(remittance, order_payment, changes, field):
+    invalid = replace(order_payment, **{"reference": "OP-2", **changes})
+
+    result = generate(replace(remittance, payments=(order_payment, invalid)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
+
+
+def test_order_payment_allows_blank_optional_address_fields(remittance, order_payment):
+    payment = replace(order_payment, address=replace(order_payment.address, complement="", neighborhood=""))
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    detail_b = result.content.decode("ascii").split("\r\n")[3]
+    assert detail_b[67:97] == " " * 30
+
+
+def test_order_payment_pads_a_banrisul_withdrawal_branch(remittance, order_payment):
+    payment = replace(order_payment, withdrawal_branch="321")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    detail_a = result.content.decode("ascii").split("\r\n")[2]
+    assert detail_a[23:29] == "003210"
+
+
+@pytest.mark.parametrize("order_first", [False, True])
+def test_order_payment_requires_its_own_batch(remittance, order_payment, order_first):
+    account, = remittance.payments
+    payments = (order_payment, account) if order_first else (account, order_payment)
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    error, = result.errors
+    expected_reference = account.reference if order_first else order_payment.reference
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payments", expected_reference)
+
+
+def test_account_payment_does_not_accept_banrisul_order_payment_method(remittance):
+    account, = remittance.payments
+    payment = replace(account, transfer_method="OP")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "transfer_method", payment.reference)
+
+
+@pytest.fixture
 def pix(remittance):
     account, = remittance.payments
     return pagfor.PixTransferPayment(IdentifiedParty("José", "01234567890"), account.payment_date,

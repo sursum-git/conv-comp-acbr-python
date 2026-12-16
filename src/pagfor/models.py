@@ -86,6 +86,33 @@ class IdentifiedParty:
 
 
 @dataclass(frozen=True, slots=True)
+class PostalAddress:
+    """Endereço postal reutilizável nos leiautes que exigem identificação física."""
+
+    street: str
+    number: str
+    city: str
+    postal_code: str
+    state: str
+    complement: str = ""
+    neighborhood: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class BanrisulOrderPayment:
+    """Ordem de Pagamento Banrisul à disposição do favorecido."""
+
+    beneficiary: IdentifiedParty
+    withdrawal_branch: str
+    address: PostalAddress
+    due_date: date
+    nominal_amount: Decimal
+    payment_date: date
+    payment_amount: Decimal
+    reference: str
+
+
+@dataclass(frozen=True, slots=True)
 class PixTransferPayment:
     """Transferência Pix por chave ou por dados bancários, conforme o banco.
 

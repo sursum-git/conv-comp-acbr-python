@@ -188,6 +188,7 @@ from .models import (
     AccountPayment,
     BBAccountScheduleCancellation,
     BankAccount,
+    BanrisulOrderPayment,
     Beneficiary,
     BoletoPayment,
     BradescoScheduleInstruction,
@@ -218,6 +219,7 @@ from .models import (
     MunicipalTaxPayment,
     PaymentRemittance,
     PixTransferPayment,
+    PostalAddress,
 )
 from .unicred_cooperativa import UnicredCooperativaPagForGenerator
 from .unicred_account_return import (
@@ -272,6 +274,7 @@ __all__ = [
     "BBReturnParty",
     "BBTaxReturnPayment",
     "BankAccount",
+    "BanrisulOrderPayment",
     "BanrisulPagForGenerator",
     "BanrisulBoletoReturn",
     "BanrisulBoletoReturnBatch",
@@ -449,6 +452,7 @@ __all__ = [
     "PagForGenerator",
     "PaymentRemittance",
     "PixTransferPayment",
+    "PostalAddress",
     "SafraPagForGenerator",
     "parse_safra_boleto_return",
     "parse_safra_account_return",

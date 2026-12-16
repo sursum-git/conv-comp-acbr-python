@@ -1,4 +1,4 @@
-"""Gera uma remessa Banrisul de pagamentos, Pix QR, arrecadação ou tributos com dados fictícios."""
+"""Gera uma remessa Banrisul de pagamentos, OP, Pix QR, arrecadação ou tributos fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -6,8 +6,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, BanrisulPagForGenerator, Beneficiary, BoletoPayment,
+    AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulPagForGenerator, Beneficiary, BoletoPayment,
     Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    PostalAddress,
 )
 
 
@@ -16,6 +17,7 @@ def main() -> None:
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_banrisul.rem"))
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--boleto", action="store_true", help="Gerar um boleto de outro banco.")
+    modes.add_argument("--op", action="store_true", help="Gerar uma Ordem de Pagamento à disposição.")
     modes.add_argument("--pix-qr", action="store_true", help="Gerar uma cobrança Pix por QR Code.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
     modes.add_argument("--gps", action="store_true", help="Gerar uma GPS sem código de barras.")
@@ -29,6 +31,20 @@ def main() -> None:
         payment = BoletoPayment(
             "3419" + "0" * 40, beneficiary.name, day, Decimal("19.95"), Decimal("0"), Decimal("0"),
             day, Decimal("19.95"), "NF-100", "", IdentifiedParty(company.name, company.tax_id), beneficiary,
+        )
+    elif args.op:
+        payment = BanrisulOrderPayment(
+            beneficiary=IdentifiedParty("Favorecido Exemplo", "01234567890"),
+            withdrawal_branch="4321",
+            address=PostalAddress(
+                street="Rua Exemplo", number="100", complement="Sala 1", neighborhood="Centro",
+                city="Porto Alegre", postal_code="90000000", state="RS",
+            ),
+            due_date=date(2026, 12, 20),
+            nominal_amount=Decimal("19.95"),
+            payment_date=day,
+            payment_amount=Decimal("19.95"),
+            reference="OP-100",
         )
     elif args.pix_qr:
         payment = BoletoPayment(
