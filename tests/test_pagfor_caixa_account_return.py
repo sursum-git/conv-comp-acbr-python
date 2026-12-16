@@ -144,7 +144,7 @@ def test_preview_test_environment_totals_and_duplicate_identity_require_review()
     content(batch(a(), b()), version="081"), content(batch(a(), b()), flow="1"), content(), content(batch()),
     content(batch(b(sequence=1), a(sequence=2))), content(batch(a(), b(sequence=3))),
     content(batch(a(), b(), z(), z(sequence=4))), content(batch(a(), change(b(), 14, "C"))),
-    content(batch(a(), b(), form="47")),
+    content(batch(a(), b(), form="47")), content(batch(a(), b(), form="10")),
 ])
 def test_bad_envelope_or_unsupported_segment_is_rejected(payload):
     with pytest.raises(ValueError):

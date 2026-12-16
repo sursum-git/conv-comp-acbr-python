@@ -479,6 +479,7 @@ class PaymentRemittance:
         | BradescoRetentionPayment
         | BradescoSegment5Payment
         | CaixaLinkedFundsPayment
+        | CaixaOrderPayment
         | ConcessionPayment
         | DarfPayment
         | DarfSimplesPayment

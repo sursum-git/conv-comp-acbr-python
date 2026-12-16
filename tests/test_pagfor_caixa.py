@@ -350,6 +350,8 @@ def test_caixa_order_payment_leaves_legacy_account_form_and_b23_unchanged(remitt
     ("ispb", "ispb"),
     ("beneficiary_document", "beneficiary_document"),
     ("beneficiary_document_leading_space", "beneficiary_document"),
+    ("beneficiary_document_non_ascii", "beneficiary_document"),
+    ("beneficiary_document_too_long", "beneficiary_document"),
     ("account_type", "destination_account_type"),
     ("reference", "reference"),
 ])
@@ -368,6 +370,10 @@ def test_caixa_order_payment_rejects_invalid_second_item_atomically(remittance, 
         kwargs["beneficiary_document"] = " "
     elif change == "beneficiary_document_leading_space":
         kwargs["beneficiary_document"] = " FAV-43"
+    elif change == "beneficiary_document_non_ascii":
+        kwargs["beneficiary_document"] = "FAVORECIDÓ"
+    elif change == "beneficiary_document_too_long":
+        kwargs["beneficiary_document"] = "FAVORECIDO-00001"
     elif change == "account_type":
         kwargs["destination_account_type"] = "3"
     else:
@@ -390,6 +396,22 @@ def test_caixa_order_payment_requires_an_exclusive_inclusion_batch_and_rejects_c
 
     assert mixed.content is None and mixed.errors[0].field == "payments"
     assert cancelled.content is None and cancelled.errors[0].field == "payments"
+
+
+@pytest.mark.parametrize("cancellation_method", [
+    "generate_account_cancellation",
+    "generate_boleto_cancellation",
+    "generate_concession_cancellation",
+    "generate_tax_cancellation",
+])
+def test_caixa_order_payment_is_rejected_by_every_cancellation(remittance, order_payment, cancellation_method):
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    result = getattr(generator, cancellation_method)(
+        replace(remittance, payments=(order_payment,)), original_agreement_code="001234010098", last_file_sequence=6,
+    )
+
+    assert result.content is None
+    assert [error.field for error in result.errors] == ["payments"]
 
 
 def test_caixa_order_payment_rejects_a_non_account_wrapper_without_partial_content(remittance, boleto):

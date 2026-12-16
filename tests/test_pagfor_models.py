@@ -333,6 +333,17 @@ def test_public_darf_simples_payment_model_is_accepted_in_remittance(remittance)
         payment.percentage = Decimal("10.00")
 
 
+def test_caixa_order_payment_is_accepted_in_remittance_type(remittance):
+    payment = pagfor.CaixaOrderPayment(
+        replace(remittance.payments[0], transfer_method="OP", clearing_house_code="700"),
+        "FAVORECIDO-0001", "0",
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert pagfor.CaixaOrderPayment in get_args(payment_types)
+    assert replace(remittance, payments=(payment,)).payments == (payment,)
+
+
 def test_public_gare_sp_payment_model_is_accepted_in_remittance(remittance):
     assert "GareSpPayment" in pagfor.__all__
     payment = pagfor.GareSpPayment(
