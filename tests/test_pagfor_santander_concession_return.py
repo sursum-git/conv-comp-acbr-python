@@ -109,6 +109,22 @@ def test_santander_o_keeps_only_confirmed_fgts_w1s_structured_and_in_physical_or
     assert item.authentication.sequence == 6 and not item.is_settled
 
 
+def test_malformed_fgts_w1_does_not_discard_following_santander_payment():
+    """Catches aborting a batch when one W1 occurrence is malformed."""
+    malformed = w1((231, "0 "), seq=2)
+    valid = w1(seq=5)
+    result = parse(batch(
+        o(), malformed, z(seq=3),
+        o((123, "SEGUNDO".ljust(20)), seq=4), valid, z(seq=6), amount=7254,
+    ))
+    first, second = result.batches[0].payments
+
+    assert first.raw_w_complements == (malformed.decode("ascii"),)
+    assert first.fgts_w1_complements == () and not first.is_settled
+    assert [item.sequence for item in second.fgts_w1_complements] == [5]
+    assert not second.is_settled
+
+
 @pytest.mark.parametrize("key", ["reference","number","barcode","code","protocol"])
 def test_duplicate_identity_across_batches_preserves_both(key):
     first = batch(o(), z(seq=2))

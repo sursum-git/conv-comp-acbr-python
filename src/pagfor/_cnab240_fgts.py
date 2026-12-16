@@ -1,5 +1,6 @@
 """Complemento W1 de FGTS para remessas CNAB 240."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ._cnab240 import _InvalidField, _cents, _digits, _identifier, _record
@@ -48,6 +49,19 @@ def _read_fgts_w1_return(row: str) -> FGTSW1ReturnComplement | None:
         row[186:200].rstrip(" "), row[200:216].rstrip(" "), row[216:225].rstrip(" "),
         row[225:227].rstrip(" "), _occurrences(row),
     )
+
+
+def _read_fgts_w1_complements(rows: Iterable[str]) -> tuple[FGTSW1ReturnComplement, ...]:
+    """Projeta W1/FGTS válidos sem remover a evidência bruta do retorno."""
+    complements = []
+    for row in rows:
+        try:
+            complement = _read_fgts_w1_return(row)
+        except ValueError:
+            continue
+        if complement is not None:
+            complements.append(complement)
+    return tuple(complements)
 
 
 def _fgts_w1_segment(

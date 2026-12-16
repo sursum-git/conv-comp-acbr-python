@@ -165,6 +165,24 @@ def test_caixa_o_keeps_only_confirmed_fgts_w1s_structured_and_in_physical_order(
     assert payment.authentication.sequence == 6 and not payment.is_settled
 
 
+def test_malformed_fgts_w1_does_not_discard_following_caixa_payment():
+    """Catches aborting a batch when one W1 occurrence is malformed."""
+    malformed = w1((231, "0 "), sequence=2)
+    valid = w1(sequence=5)
+    result = pagfor.parse_caixa_concession_return(
+        content(batch(
+            o(), malformed, z(3),
+            o(sequence=4, p123="SEGUNDO".ljust(20)), valid, z(6), total=7254,
+        )), production=True,
+    )
+    first, second = result.batches[0].payments
+
+    assert first.raw_w_complements == (malformed.decode("ascii"),)
+    assert first.fgts_w1_complements == () and not first.is_settled
+    assert [item.sequence for item in second.fgts_w1_complements] == [5]
+    assert not second.is_settled
+
+
 @pytest.mark.parametrize("barcode,settled", [
     ("89650000000362701040002000102000000457986596", False),
     ("85650000000362701810002000102000000457986596", False),

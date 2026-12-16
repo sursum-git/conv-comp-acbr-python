@@ -6,7 +6,7 @@ from decimal import Decimal
 from operator import attrgetter
 
 from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities
-from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_return
+from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_complements
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount
 from ._collection_barcode import _payment_value_matches
 from ._concession_return import read_concession_return_fields
@@ -53,7 +53,7 @@ def _payment(group: list[str], confirmed: bool, generated: date | None) -> Santa
     z = next((detail for detail in complements if detail[13] == "Z"), None)
     auth = read_authentication(z, SantanderReturnAuthentication) if z else None
     supplements = tuple(detail for detail in complements if detail[13] == "W")
-    fgts_w1 = tuple(item for supplement in supplements if (item := _read_fgts_w1_return(supplement)) is not None)
+    fgts_w1 = _read_fgts_w1_complements(supplements)
     fields = read_concession_return_fields(row)
     settled = (confirmed and not supplements and fields.movement == "000" and fields.occurrences == ("00",)
                and aligned_identifier(fields.payer_reference) and aligned_identifier(fields.our_number)

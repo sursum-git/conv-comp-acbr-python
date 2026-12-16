@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from ._cnab240_return import _occurrences, _physical_groups, _read_amount
-from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_return
+from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_complements
 from ._collection_barcode import _ordinary_collection_profile, _payment_value_matches
 from ._concession_return import read_concession_return_fields
 from .caixa_account_return import (
@@ -58,7 +58,7 @@ class CaixaConcessionReturn:
 def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> CaixaConcessionReturnPayment:
     row, *complements = rows
     w_complements = tuple(complement for complement in complements if complement[13] == "W")
-    fgts_w1 = tuple(item for complement in w_complements if (item := _read_fgts_w1_return(complement)) is not None)
+    fgts_w1 = _read_fgts_w1_complements(w_complements)
     z = next((complement for complement in complements if complement[13] == "Z"), None)
     auth = _read_authentication(z) if z is not None else None
     fields = read_concession_return_fields(row)

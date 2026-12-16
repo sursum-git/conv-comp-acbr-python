@@ -4,7 +4,7 @@ from decimal import Decimal
 import pagfor
 import pytest
 
-from pagfor._cnab240_fgts import _read_fgts_w1_return
+from pagfor._cnab240_fgts import _read_fgts_w1_complements, _read_fgts_w1_return
 from pagfor_bb_return_fixtures import record
 from test_pagfor_bradesco_account_return import ORIGIN, change, complement, z
 from test_pagfor_bradesco_boleto_return import contents
@@ -52,6 +52,14 @@ def test_recognizes_only_w19_with_fgts_tax_identifier(position, value):
 def test_preserves_w19_return_with_nonconclusive_business_fields(position, value):
     """Catches rejection of a structurally valid W1 that must remain reconcilable."""
     assert _read_fgts_w1_return(change(w1(), position, value).decode("latin-1")) is not None
+
+
+def test_w1_projection_skips_only_malformed_occurrences_in_physical_order():
+    """Catches a malformed W1 preventing a later valid W1 from being read."""
+    malformed = change(w1(2), 231, "0 ").decode("latin-1")
+    valid = w1(3).decode("latin-1")
+
+    assert [item.sequence for item in _read_fgts_w1_complements((malformed, valid))] == [3]
 
 
 def batch(*details, number=1, total=3627, form="11", version="012", head=(), tail=()):
@@ -154,6 +162,24 @@ def test_keeps_only_confirmed_fgts_w1s_in_structured_return_data():
     assert tuple(item.sequence for item in item.fgts_w1_complements) == (2, 4)
     assert item.raw_w_complements == tuple(row.decode("latin-1") for row in (known_first, unknown, known_second))
     assert item.authentication.sequence == 5 and not item.is_settled
+
+
+def test_malformed_fgts_w1_does_not_discard_following_bradesco_payment():
+    """Catches aborting a batch when one W1 occurrence is malformed."""
+    malformed = change(w1(2), 231, "0 ")
+    valid = w1(5)
+    result = pagfor.parse_bradesco_concession_return(
+        contents(batch(
+            o(), malformed, z(3),
+            o((123, "SEGUNDO".ljust(20)), sequence=4), valid, z(6), total=7254,
+        )), production=True,
+    )
+    first, second = result.batches[0].payments
+
+    assert first.raw_w_complements == (malformed.decode("latin-1"),)
+    assert first.fgts_w1_complements == () and not first.is_settled
+    assert [item.sequence for item in second.fgts_w1_complements] == [5]
+    assert not second.is_settled
 
 
 @pytest.mark.parametrize("tag", ["barcode","bank","auth","protocol"])
