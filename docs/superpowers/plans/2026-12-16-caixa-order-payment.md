@@ -123,12 +123,12 @@ Run: `git add examples/generate_pagfor_caixa.py tests/test_example_pagfor_caixa.
 - Consumes: tarefas 1--2 concluídas.
 - Produces: implementação revisada e publicada em `master`.
 
-- [ ] **Step 1: Solicitar revisão independente da branch**
+- [x] **Step 1: Solicitar revisão independente da branch**
 
 Revisar isolamento da forma `10`, B.23, tipo A.18 explícito, bytes legados,
 limites de documentos e fronteira de homologação.
 
-- [ ] **Step 2: Corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: Corrigir achados Critical/Important por TDD e executar a suíte completa**
 
 Run: `C:\Python313\python.exe -m pytest -q -p no:cacheprovider`
 
@@ -153,3 +153,17 @@ Executar a suíte no `master`, fazer push e confirmar que `HEAD` e
 O usuário já determinou execução contínua, testes, commits e push no
 repositório principal. A execução será nativa nesta worktree com revisão
 independente ao final.
+
+## Resultado da revisão independente
+
+- Não houve achados Critical ou Important.
+- A suíte completa da branch passou com `4725 passed`.
+- Menor, adiado: a anotação de `PaymentRemittance.payments` ainda não inclui
+  `CaixaOrderPayment`. A geração funciona em tempo de execução; a correção de
+  tipagem será tratada como manutenção isolada, sem ampliar esta entrega.
+- A homologação e o aceite real continuam fora do escopo: dependem de convênio
+  e arquivo/retorno reais da Caixa.
+- O valor de A.18 permanece decisão explícita do chamador (`"0"`, `"1"` ou
+  `"2"`), pois o manual não fixa uma escolha para OP.
+- Baixa automática e leitura de retorno OP permanecem deliberadamente fora do
+  escopo.
