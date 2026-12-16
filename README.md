@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa, com um único lote por arquivo.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Santander e Sicoob também oferecem arquivos multilote por `generate_batches(...)`.
 
 ## Rastreabilidade
 
@@ -547,6 +547,8 @@ O gerador mantém os dados e valores originais de A/B para crédito interno em c
 
 `SantanderPagForGenerator().generate(remittance)` gera uma remessa de fornecedores com um lote por modalidade. O arquivo usa a versão `060` do ACBr. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. Cada `AccountPayment` convencional gera A e B no lote `031`. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
 
+**Arquivo multilote.** Use `SantanderPagForGenerator().generate_batches((remessa_conta, remessa_boleto, remessa_guia))` para reunir até 9.998 lotes já válidos em um arquivo. Cada `PaymentRemittance` continua homogênea e usa suas próprias forma, serviço, detalhes e total; todas precisam compartilhar empresa, NSA (`sequence`), data/hora de geração e ambiente. A biblioteca valida todos os lotes antes de montar os bytes, renumera os lotes de `0001` a `9998` e recalcula o trailer de arquivo. `generate_batches((remessa,))` preserva exatamente os bytes de `generate(remessa)`. Não misture cabeçalhos contratuais diferentes; homologue a combinação de lotes no convênio Santander. [Estrutura e trailer CNAB Santander](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=3)
+
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
 | Crédito em conta Santander | `01` | Banco `033`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
@@ -625,6 +627,8 @@ Ao receber um arquivo pelo canal de produção, informe `production=True`. A bai
 **Retorno de tributos sem código de barras.** Use `parse_sicoob_tax_return(conteudo_em_bytes, production=True)` para o perfil Sicoob `087`, lote `C/22/012`: GPS/N1 (forma `17`), DARF/N2 (`16`) e DARF Simples legado/N3 (`18`). Cada lançamento preserva Seu Número, Nosso Número, contribuinte, complemento bruto N, ocorrências, guia normalizada, W e comprovante Z. A baixa exige produção, movimento `000`, ocorrência `00` isolada, CPF/CNPJ válido, datas e valores conciliados, total do lote e Z com autenticação e protocolo únicos. W, Z ausente, agendamento (`BD`/`PD`), duplicidade de referência/guia/identidade e dados fiscais fora do perfil ficam para conferência. A homologação com retorno real do banco permanece pendente. [Guia Sicoob 4.0, N e Z](https://www.sicoob.com.br/documents/20128/1635942/Guia+de+importacao+de+arquivos+CNAB+240+Piloto.pdf#page=29) · [Critérios de conciliação](docs/pagfor-cobertura.md#retorno-de-tributos-no-sicoob)
 
 `SicoobPagForGenerator().generate(remittance)` gera um lote de fornecedores com segmentos A e B por `AccountPayment`, usando o leiaute de arquivo `087` e de lote `045` do ACBr. Informe uma conta Sicoob (`756`) para a empresa e o convênio numérico em `Company.agreement_code`. O gerador completa o convênio com zeros à esquerda até 20 posições. Use uma modalidade por lote.
+
+**Arquivo multilote.** Use `SicoobPagForGenerator().generate_batches((remessa_conta, remessa_guia), dda=False)` para reunir até 9.998 lotes válidos no mesmo arquivo. O contexto de arquivo (empresa, NSA, data/hora e ambiente) deve ser igual; os lotes podem usar modalidades distintas, desde que cada um obedeça suas regras atuais. As reservas de trailer de tributos e DARJ são preservadas. Para DARJ, passe `darj_profile="acbr_compatibility"` e forneça somente lotes DARJ; `dda=True` continua incompatível. A montagem é atômica e a homologação da combinação de lotes com o convênio continua obrigatória. [Estrutura e trailers Sicoob](https://www.sicoob.com.br/documents/20128/1635942/Guia+de+importacao+de+arquivos+CNAB+240+Piloto.pdf#page=9)
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |

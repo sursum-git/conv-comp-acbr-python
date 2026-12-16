@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, GpsPayment, PaymentRemittance
+from pagfor import AccountPayment, BankAccount, Beneficiary, Company, DarjPayment, GpsPayment, PaymentRemittance
 
 from pagfor._cnab240 import _assemble_batches, _record
 
@@ -116,3 +116,83 @@ def test_santander_generate_batches_rejects_different_file_context():
 
     assert result.content is None
     assert [(error.field, error.reference) for error in result.errors] == [("sequence", None)]
+
+
+def _sicoob_remittance(payments: tuple[object, ...]) -> PaymentRemittance:
+    company = Company("Comércio CE", "01234567000189", BankAccount("756", "1234", "5", "318", "9"), "3984")
+    return PaymentRemittance(company, 12, datetime(2026, 12, 10, 9, 3, 2), payments)
+
+
+def _sicoob_account(reference: str = "NF-ML-01") -> AccountPayment:
+    beneficiary = Beneficiary("João", "01234567890", BankAccount("756", "123", "4", "4567", "8", "X"))
+    return AccountPayment(beneficiary, date(2026, 12, 15), Decimal("25.13"), reference, "000")
+
+
+def _sicoob_gps(reference: str = "GPS-ML-01") -> GpsPayment:
+    return GpsPayment(
+        "2100", "CNPJ", "11222333000181", "Comércio CE", "122026",
+        Decimal("100.25"), Decimal("0.75"), Decimal("1.00"), date(2026, 12, 15), reference, "",
+    )
+
+
+def test_sicoob_generate_batches_preserves_lots_and_tax_trailer_reserve():
+    account = _sicoob_remittance((_sicoob_account(),))
+    gps = _sicoob_remittance((_sicoob_gps(),))
+    generator = pagfor.SicoobPagForGenerator()
+
+    result = generator.generate_batches((account, gps))
+    account_rows = generator.generate(account).content.decode("ascii").splitlines()
+    gps_rows = generator.generate(gps).content.decode("ascii").splitlines()
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[0] == account_rows[0] == gps_rows[0]
+    assert rows[1:-1] == _renumber(account_rows[1:-1], 1) + _renumber(gps_rows[1:-1], 2)
+    assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"
+    assert rows[-2][3:8] == "00025" and rows[-2][41:] == " " * 199
+
+
+def test_sicoob_generate_batches_with_one_lot_is_the_existing_file():
+    remittance = _sicoob_remittance((_sicoob_account(),))
+    generator = pagfor.SicoobPagForGenerator()
+
+    result = generator.generate_batches((remittance,))
+
+    assert result.errors == ()
+    assert result.content == generator.generate(remittance).content
+
+
+def test_sicoob_generate_batches_rejects_a_later_invalid_lot_atomically():
+    account = _sicoob_remittance((_sicoob_account(),))
+    invalid = _sicoob_remittance((replace(_sicoob_gps("GPS-INVALID"), revenue_code="12A4"),))
+
+    result = pagfor.SicoobPagForGenerator().generate_batches((account, invalid))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", "GPS-INVALID")]
+
+
+def test_sicoob_generate_batches_rejects_different_file_context():
+    account = _sicoob_remittance((_sicoob_account(),))
+    other_time = replace(_sicoob_remittance((_sicoob_gps(),)), generated_at=datetime(2026, 12, 10, 9, 3, 3))
+
+    result = pagfor.SicoobPagForGenerator().generate_batches((account, other_time))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("generated_at", None)]
+
+
+def test_sicoob_generate_batches_preserves_the_acbr_darj_profile():
+    darj = DarjPayment(
+        "59", "01234567890", "José", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+        Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 10), "", "",
+    )
+    company = Company("Empresa", "12345678000195", BankAccount("756", "1234", "5", "123456", "7"), "3984")
+    remittance = PaymentRemittance(company, 12, datetime(2026, 12, 10, 9, 3, 2), (darj,), False)
+    generator = pagfor.SicoobPagForGenerator()
+
+    result = generator.generate_batches((remittance,), darj_profile="acbr_compatibility")
+
+    assert result.errors == ()
+    assert result.content == generator.generate(remittance, darj_profile="acbr_compatibility").content
+    assert result.content.decode("ascii").splitlines()[-2][41:] == " " * 199

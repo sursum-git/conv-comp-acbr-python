@@ -4,8 +4,9 @@ from datetime import datetime
 from functools import partial
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer,
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
+    _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances, _tax_id, _text,
+    _transfer,
 )
 from ._cnab240_boleto import (
     _account_or_boleto_details, _append_j53, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
@@ -300,6 +301,16 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file(_BANK, header, batch, details, total, batch_reserved=" " * 199)
 
 
+def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool) -> bytes:
+    remittances = _require_batch_remittances(remittances)
+    builder = partial(_build_acbr_darj, dda=dda) if darj_profile else partial(_build, dda=dda)
+    files = [builder(remittance).decode("ascii").splitlines() for remittance in remittances]
+    header = files[0][0]
+    if any(rows[0] != header for rows in files[1:]):
+        raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
+    return _assemble_batches(_BANK, header, [rows[1:-1] for rows in files], "000000" + " " * 205)
+
+
 class SicoobPagForGenerator:
     """Gera um lote Sicoob em conta, boletos, arrecadação, FGTS (O/W1) ou tributos."""
 
@@ -311,6 +322,20 @@ class SicoobPagForGenerator:
             return GenerationResult(errors=(profile,))
         try:
             return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
+    ) -> GenerationResult:
+        """Gera um arquivo Sicoob com lotes independentes de contexto comum."""
+        profile = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(profile, Diagnostic):
+            return GenerationResult(errors=(profile,))
+        try:
+            return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
