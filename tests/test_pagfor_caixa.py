@@ -425,6 +425,7 @@ def test_caixa_order_payment_leaves_legacy_account_form_and_b23_unchanged(remitt
     ("beneficiary_document_non_ascii", "beneficiary_document"),
     ("beneficiary_document_too_long", "beneficiary_document"),
     ("account_type", "destination_account_type"),
+    ("beneficiary_savings", "account_type"),
     ("reference", "reference"),
 ])
 def test_caixa_order_payment_rejects_invalid_second_item_atomically(remittance, order_payment, change, field):
@@ -448,6 +449,11 @@ def test_caixa_order_payment_rejects_invalid_second_item_atomically(remittance, 
         kwargs["beneficiary_document"] = "FAVORECIDO-00001"
     elif change == "account_type":
         kwargs["destination_account_type"] = "3"
+    elif change == "beneficiary_savings":
+        payment = replace(payment, beneficiary=replace(
+            payment.beneficiary,
+            bank_account=replace(payment.beneficiary.bank_account, account_type="03"),
+        ))
     else:
         payment = replace(payment, reference="000000")
     invalid = CaixaOrderPayment(replace(payment, reference="29") if change != "reference" else payment, **kwargs)

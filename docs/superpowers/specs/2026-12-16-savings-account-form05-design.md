@@ -21,7 +21,7 @@ convencionais sem marcar `PP`.
 
 - Lotes `01` e `05` não podem ser misturados.
 - TED, DOC, destino externo, agendamento, bloqueio, desbloqueio,
-  cancelamento e Segmento 5 Bradesco não são habilitados para forma `05`.
+  cancelamento, Segmento 5 e retenção Bradesco não são habilitados para forma `05`.
 - Não há promessa de aceite: a habilitação e a homologação do convênio são
   responsabilidade do integrador.
 

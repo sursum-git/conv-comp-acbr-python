@@ -497,6 +497,8 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 if not isinstance(first, payment_class):
                     raise _InvalidField("payments", mixed_batch)
                 a, b, cents, method = _segments(payment, sequence)
+                if method == "05" and retentions:
+                    raise _InvalidField("retentions", "As retenções Bradesco não aceitam crédito em poupança.")
                 records = (a, b, *(
                     _segment_c("237", 1, sequence + 2 + offset, retention)
                     for offset, retention in enumerate(retentions)

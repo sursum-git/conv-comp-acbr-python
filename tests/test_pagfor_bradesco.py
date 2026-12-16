@@ -965,6 +965,19 @@ def test_bradesco_savings_credit_rejects_mixed_form_and_maintenance_extensions(r
     assert [(error.field, error.reference) for error in with_segment_5.errors] == [("payment", savings.reference)]
 
 
+def test_bradesco_savings_credit_rejects_retention_complement(remittance, retention):
+    """Catches a Segment C being emitted with the unconfirmed form 05."""
+    current, = remittance.payments
+    savings = replace(current, beneficiary=replace(
+        current.beneficiary, bank_account=replace(current.beneficiary.bank_account, account_type="03"),
+    ))
+
+    result = generate(replace(remittance, payments=(BradescoRetentionPayment(savings, (retention,)),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("retentions", savings.reference)]
+
+
 @pytest.mark.parametrize("account_type", [None, "01"])
 def test_bradesco_current_account_bytes_are_unchanged_by_savings_support(remittance, account_type):
     """Catches form 05 selection affecting default or explicit current accounts."""

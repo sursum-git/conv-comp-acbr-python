@@ -15,7 +15,7 @@
 - Não criar modelo público novo nem alterar `_transfer()` compartilhado.
 - `None` e `"01"` preservam a forma `01`.
 - Forma `05` é interna, com câmara `000`, sem TED/DOC/finalidade/ISPB.
-- Não habilitar manutenção, cancelamento, Segmento 5 Bradesco ou retorno.
+- Não habilitar manutenção, cancelamento, Segmento 5 ou retenção Bradesco, ou retorno.
 - Lotes 01/05 devem falhar atomicamente.
 
 ## Review Focus
@@ -33,7 +33,7 @@
 **Files:** `src/pagfor/bradesco.py`, `tests/test_pagfor_bradesco.py`
 
 - [x] Escrever testes vermelhos para dois créditos internos, rota inválida,
-  lote misto, manutenção/Segmento 5 e invariância de conta corrente.
+  lote misto, manutenção/Segmento 5/retenção e invariância de conta corrente.
 - [x] Executar o recorte Bradesco e confirmar RED.
 - [x] Implementar a classificação local de forma 05 e as rejeições.
 - [x] Executar GREEN e regressão Bradesco; criar commit funcional.
@@ -63,7 +63,7 @@
 **Files:** `README.md`, `docs/pagfor-cobertura.md`, documentação desta tarefa
 
 - [x] Documentar a forma 05, limites e homologação para os três bancos.
-- [ ] Rodar a regressão cruzada e a suíte completa.
+- [x] Rodar a regressão cruzada e a suíte completa.
 - [ ] Solicitar revisão independente, corrigir somente achados Critical ou
   Important por TDD e repetir a suíte completa se houver correção.
 - [ ] Integrar por fast-forward em `master`, testar no `master` e publicar.
