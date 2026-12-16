@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
+    AccountPayment, BankAccount, BBAccountScheduleCancellation, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
     PagForGenerator, PaymentRemittance,
 )
@@ -167,6 +168,65 @@ def test_cancel_scheduled_bb_rejects_account_or_mixed_operations(remittance, bol
     for items in (remittance.payments, (boleto, gps), (gps, boleto)):
         result = PagForGenerator().generate(replace(remittance, payments=items), cancel_scheduled=True)
         assert result.content is None and result.errors[0].field == "payments"
+
+
+def test_bb_account_schedule_cancellation_marks_only_the_a_movement(remittance):
+    original = remittance.payments[0]
+    normal = PagForGenerator().generate(remittance)
+    result = PagForGenerator().generate(
+        replace(remittance, payments=(BBAccountScheduleCancellation(original),)),
+    )
+
+    assert result.errors == ()
+    normal_rows = normal.content.splitlines()
+    rows = result.content.splitlines()
+    assert rows[:2] == normal_rows[:2] and rows[-2:] == normal_rows[-2:]
+    assert rows[2] == normal_rows[2][:14] + b"999" + normal_rows[2][17:]
+    assert rows[2][134:154] == b" " * 20
+
+
+def test_bb_account_schedule_cancellation_preserves_conventional_b(remittance):
+    original = replace(remittance.payments[0], bb_conventional_b=True)
+    normal = PagForGenerator().generate(replace(remittance, payments=(original,)))
+    result = PagForGenerator().generate(
+        replace(remittance, payments=(BBAccountScheduleCancellation(original),)),
+    )
+
+    assert result.errors == ()
+    normal_rows = normal.content.splitlines()
+    rows = result.content.splitlines()
+    assert rows[2] == normal_rows[2][:14] + b"999" + normal_rows[2][17:]
+    assert rows[3] == normal_rows[3]
+    assert rows[3][8:17] == b"00002B   "
+    assert rows[-2:] == normal_rows[-2:]
+
+
+def test_bb_account_schedule_cancellation_preserves_ispb_b(remittance):
+    original = replace(
+        remittance.payments[0], clearing_house_code="988", transfer_method="TED", transfer_code="00010", ispb="12345678",
+    )
+    normal = PagForGenerator().generate(replace(remittance, payments=(original,)))
+    result = PagForGenerator().generate(
+        replace(remittance, payments=(BBAccountScheduleCancellation(original),)),
+    )
+
+    assert result.errors == ()
+    normal_rows = normal.content.splitlines()
+    rows = result.content.splitlines()
+    assert rows[2] == normal_rows[2][:14] + b"999" + normal_rows[2][17:]
+    assert rows[3] == normal_rows[3]
+    assert rows[3][232:240] == b"12345678"
+    assert rows[-2:] == normal_rows[-2:]
+
+
+def test_bb_account_schedule_cancellation_requires_an_exclusive_batch(remittance):
+    original = remittance.payments[0]
+    result = PagForGenerator().generate(
+        replace(remittance, payments=(BBAccountScheduleCancellation(original), original)),
+    )
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payments", original.reference)
 
 
 def test_cancel_scheduled_bb_keeps_concession_compatibility(remittance, concession, boleto):

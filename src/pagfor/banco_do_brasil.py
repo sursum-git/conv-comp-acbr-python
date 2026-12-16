@@ -14,7 +14,8 @@ from ._cnab240_supplier import _concession_segment
 from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
+    AccountPayment, BankAccount, BBAccountScheduleCancellation, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
@@ -50,7 +51,7 @@ def _account_b_segment(tax_id: str, index: int, ispb_field: str) -> str:
     )
 
 
-def _segment(payment: AccountPayment, index: int) -> tuple[tuple[str, ...], int, str]:
+def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> tuple[tuple[str, ...], int, str]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Favorecido obrigatório.")
@@ -81,7 +82,7 @@ def _segment(payment: AccountPayment, index: int) -> tuple[tuple[str, ...], int,
     cents = _cents(payment.amount)
     clearing_house = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)
     line = _record(
-        "00100013", f"{index:05d}", "A000", clearing_house,
+        "00100013", f"{index:05d}", "A" + movement, clearing_house,
         destination, _account(account, account.branch_account_digit),
         _text(beneficiary.name, 30, "name"), _text(payment.reference, 20, "reference"),
         _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
@@ -227,7 +228,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     if not isinstance(remittance.payments, tuple) or not remittance.payments:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
     first_payment = remittance.payments[0]
-    if not isinstance(first_payment, AccountPayment) and len(remittance.payments) > _MAX_DETAIL_RECORDS:
+    if not isinstance(first_payment, (AccountPayment, BBAccountScheduleCancellation)) and len(remittance.payments) > _MAX_DETAIL_RECORDS:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
     pix = isinstance(first_payment, PixTransferPayment)
     company_fields = _company_fields(remittance, pix=pix)
@@ -237,7 +238,9 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         " " * 10, "1", _date_field(remittance.generated_at, "generated_at"), remittance.generated_at.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "003", "0" * 5, " " * 54, "0" * 15,
     )
-    if isinstance(first_payment, (BoletoPayment, PixTransferPayment)):
+    if isinstance(first_payment, BBAccountScheduleCancellation):
+        batch_type, batch_service, batch_method = BBAccountScheduleCancellation, "20", ""
+    elif isinstance(first_payment, (BoletoPayment, PixTransferPayment)):
         if len(remittance.payments) * 2 > _MAX_DETAIL_RECORDS:
             raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
         batch_type, batch_service, batch_method = (PixTransferPayment, "20", "45") if pix else (BoletoPayment, "98", "31")
@@ -270,12 +273,16 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     for index, payment in enumerate(remittance.payments, start=1):
         if not isinstance(
             payment,
-            (AccountPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
+            (AccountPayment, BBAccountScheduleCancellation, PixTransferPayment, BoletoPayment, ConcessionPayment, DarfPayment,
+             DarfSimplesPayment, DarjPayment, DpvatPayment,
              FGTSPayment,
              GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment),
         ):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
-        reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
+        reference = (
+            payment.original_payment.reference if isinstance(payment, BBAccountScheduleCancellation)
+            else payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
+        )
         try:
             if isinstance(payment, FGTSPayment) and (cancel_concessions or cancel_scheduled):
                 raise _InvalidField("payments", "A manutenção de guias FGTS não é suportada pelo Banco do Brasil.")
@@ -315,7 +322,15 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 if isinstance(payment, DarfPayment) or batch_type is DarfPayment:
                     raise _InvalidField("payments", "DARFs exigem um lote exclusivo.")
                 raise _InvalidField("payments", "Boletos e pagamentos em conta exigem lotes distintos.")
-            if isinstance(payment, BoletoPayment):
+            if isinstance(payment, BBAccountScheduleCancellation):
+                if cancel_concessions or cancel_scheduled:
+                    raise _InvalidField("payments", "A exclusão em conta BB usa somente BBAccountScheduleCancellation.")
+                records, cents, method = _segment(payment.original_payment, len(details) + 1, movement="999")
+                if batch_method and method != batch_method:
+                    raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
+                batch_method = method
+                details.extend(records)
+            elif isinstance(payment, BoletoPayment):
                 records, cents = _boleto_segments(
                     payment, len(details) + 1, "001", other_bank_only=True,
                     occurrence="0" * 10, our_number_formatter=_identifier if cancel_scheduled else _text,

@@ -49,6 +49,13 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BBAccountScheduleCancellation:
+    """Exclusão BB de um agendamento em conta reproduzido do pagamento original."""
+
+    original_payment: AccountPayment
+
+
+@dataclass(frozen=True, slots=True)
 class Cnab240Retention:
     """Retenções e ajustes do segmento C genérico de fornecedores CNAB 240."""
 
@@ -448,6 +455,7 @@ class PaymentRemittance:
     generated_at: datetime
     payments: tuple[
         AccountPayment
+        | BBAccountScheduleCancellation
         | PixTransferPayment
         | BoletoPayment
         | BradescoScheduleInstruction

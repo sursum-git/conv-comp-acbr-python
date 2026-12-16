@@ -157,6 +157,7 @@ from .sicredi_tax_return import (
 )
 from .models import (
     AccountPayment,
+    BBAccountScheduleCancellation,
     BankAccount,
     Beneficiary,
     BoletoPayment,
@@ -191,6 +192,7 @@ from .unicred_cooperativa import UnicredCooperativaPagForGenerator
 
 __all__ = [
     "AccountPayment",
+    "BBAccountScheduleCancellation",
     "BBAccountReturn",
     "BBAccountReturnBatch",
     "BBAccountReturnPayment",
