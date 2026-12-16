@@ -145,7 +145,7 @@ DARF, GPS e GARE-SP podem receber baixa quando a guia, o comprovante e os totais
 
 Informe `production=True` ao receber o arquivo no canal de produção. A baixa automática exige inclusão com ocorrência `00` isolada, código de barras com valor efetivo em reais, identificadores, aviso de débito e comprovante compatíveis. FGTS dos convênios 0181/0182, inclusive W1 estruturado, os demais complementos W, B ou 5 e os comprovantes com informação OBB ficam para conferência; W nunca aciona baixa automática. A homologação com retorno real permanece pendente. [Campos e critérios da arrecadação Bradesco](docs/pagfor-cobertura.md#retorno-de-arrecadação-no-bradesco)
 
-O Bradesco Multipag gera um arquivo CNAB 240 no leiaute `089`. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e pagamentos de uma única modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`. Para pagamentos em conta, use `AccountPayment`. O lote usa a versão `045` e contém A/B, com C opcional para retenções.
+O Bradesco Multipag gera um arquivo CNAB 240 no leiaute `089`. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e pagamentos de uma única modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`. Para pagamentos em conta, use `AccountPayment`: o lote usa a versão `045` e contém A/B, com C opcional para retenções e 5 opcional. Boleto externo convencional usa J/J52 na versão `040` e também pode receber o 5.
 
 **Retenções no segmento C.** Envolva um `AccountPayment` em `BradescoRetentionPayment` e informe uma tupla não vazia de `Cnab240Retention`. Cada retenção gera um C após o B do pagamento. Os campos disponíveis são `income_tax`, `service_tax`, `financial_operations_tax`, `other_deductions`, `other_additions`, `social_security`, `substitute_account` e `payment_account`. Os valores são `Decimal` em reais; a classe não calcula líquido nem presume que retenções e acréscimos fechem com o valor de A.
 
@@ -160,6 +160,22 @@ pagamento_com_retencao = BradescoRetentionPayment(
 ```
 
 O C entra na quantidade física do lote, mas o total financeiro conta somente A. O limite é 99.999 detalhes físicos (A, B e C); a biblioteca não divide automaticamente a remessa. Retenções são exclusivas de inclusão em conta: Pix, boleto, tributos e manutenção são rejeitados. A conta substituta pode ser omitida; nesse caso os campos correspondentes ficam neutros. O ACBr genérico mantém o sequencial do B no C, mas esta implementação numera cada linha física de forma crescente para preservar a integridade CNAB. Homologue obrigatoriamente o arquivo e essa divergência com o convênio Bradesco antes de produção. [Writer C genérico do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_bradesco.py)
+
+**Complemento Segmento 5.** Envolva um pagamento elegível em `BradescoSegment5Payment(payment, BradescoSegment5(...))`. A remessa aceita crédito em conta nas formas `01` e `03`, inclusive um `BradescoRetentionPayment`, e boleto externo convencional na forma `31`. A linha 5 vem depois de A/B/C, ou depois de J/J52/J53 quando houver vínculo DDA. Ela conta no limite físico do lote, mas não altera o valor financeiro do trailer.
+
+```python
+from pagfor import BradescoSegment5, BradescoSegment5Payment
+
+pagamento_com_segmento_5 = BradescoSegment5Payment(
+    payment=pagamento_em_conta,
+    segment_5=BradescoSegment5(
+        document_type=1,
+        document_number="NF-123",
+    ),
+)
+```
+
+Preencha ao menos um campo do complemento: lista e horário de débito, códigos de entrada/extrato, uso da empresa ou dados do documento. Os campos judiciais são exclusivos de TED com `transfer_code="00100"`; `judicial_pis_pasep` deve ser numérico e é serializado em 15 posições. Pix, boleto próprio na forma `30`, arrecadação O, tributos N, manutenção de agendamento e o perfil DARJ são rejeitados. Homologue o convênio Bradesco antes de produção. [Segmento 5 Multipag](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=21) · [Testes posicionais](tests/test_pagfor_bradesco.py)
 
 **Excluir, reagendar, bloquear ou liberar.** Use o pagamento da remessa original e o Nosso Número que o Bradesco atribuiu no retorno. A manutenção cobre crédito em conta (01), TED ou DOC histórico (03) e boletos convencionais (30/31). Monte um lote exclusivo de comandos da mesma modalidade, com uma instrução por Nosso Número. O cancelamento conserva a data original. No reagendamento, informe a nova data.
 
