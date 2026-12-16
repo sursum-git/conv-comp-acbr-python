@@ -229,6 +229,16 @@ def test_bb_account_schedule_cancellation_requires_an_exclusive_batch(remittance
     assert (result.errors[0].field, result.errors[0].reference) == ("payments", original.reference)
 
 
+@pytest.mark.parametrize("original", [None, "pagamento inválido"])
+def test_bb_account_schedule_cancellation_requires_an_account_payment(remittance, original):
+    result = PagForGenerator().generate(
+        replace(remittance, payments=(BBAccountScheduleCancellation(original),)),
+    )
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("original_payment", None)
+
+
 def test_cancel_scheduled_bb_keeps_concession_compatibility(remittance, concession, boleto):
     batch = replace(remittance, payments=(concession,))
     original = PagForGenerator().generate(batch, cancel_concessions=True)

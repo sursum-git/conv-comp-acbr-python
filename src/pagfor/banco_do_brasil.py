@@ -279,11 +279,14 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
              GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment),
         ):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
-        reference = (
-            payment.original_payment.reference if isinstance(payment, BBAccountScheduleCancellation)
-            else payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
-        )
+        if isinstance(payment, BBAccountScheduleCancellation):
+            original_payment = payment.original_payment
+            reference = original_payment.reference if isinstance(original_payment, AccountPayment) else None
+        else:
+            reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
         try:
+            if isinstance(payment, BBAccountScheduleCancellation) and not isinstance(payment.original_payment, AccountPayment):
+                raise _InvalidField("original_payment", "Informe o AccountPayment original do agendamento BB.")
             if isinstance(payment, FGTSPayment) and (cancel_concessions or cancel_scheduled):
                 raise _InvalidField("payments", "A manutenção de guias FGTS não é suportada pelo Banco do Brasil.")
             if cancel_concessions and not isinstance(payment, ConcessionPayment):
