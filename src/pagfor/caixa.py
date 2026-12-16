@@ -15,7 +15,7 @@ from ._pix import _is_cobv_location
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaLinkedFundsPayment, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
@@ -282,6 +282,26 @@ def _caixa_fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str
     return (detail, _caixa_fgts_w1_segment(payment, sequence + 1)), cents
 
 
+def _linked_funds_beneficiary_tax_id(value: str) -> str:
+    document = _tax_id(value, "beneficiary_tax_id")
+    if not valid_numeric_registration(document, cpf=len(value) == 11):
+        raise _InvalidField("beneficiary_tax_id", "Informe um CPF ou CNPJ válido do favorecido.")
+    return document
+
+
+def _with_linked_funds_beneficiary(detail: str, beneficiary_tax_id: str) -> str:
+    """Grava somente O/N2.217--230, reservado pela Caixa para fundos vinculados."""
+    return detail[:216] + beneficiary_tax_id + detail[230:]
+
+
+def _diagnostic_reference(payment: object) -> str | None:
+    """Obtém a referência também quando o pagamento está envolvido pela extensão Caixa."""
+    original = payment.payment if isinstance(payment, CaixaLinkedFundsPayment) else payment
+    if isinstance(original, AccountPayment):
+        return original.reference
+    return getattr(original, "payer_reference", None)
+
+
 def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
            cancellation: _Cancellation | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
@@ -289,15 +309,19 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
+    linked_funds_batch = cancellation is None and isinstance(payments[0], CaixaLinkedFundsPayment)
+    linked_funds_payment_type = type(payments[0].payment) if linked_funds_batch else None
     if cancellation is not None:
         cancellation.validate(remittance)
         payment_types = (cancellation.payment_type if isinstance(cancellation.payment_type, tuple)
                          else (cancellation.payment_type,))
+    elif linked_funds_batch:
+        payment_types = (CaixaLinkedFundsPayment,)
     else:
         payment_types = (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, FGTSPayment, GpsPayment)
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
     fgts_batch = batch_type is FGTSPayment
-    single_detail = batch_type in (ConcessionPayment, DarfPayment, GpsPayment)
+    single_detail = linked_funds_batch or batch_type in (ConcessionPayment, DarfPayment, GpsPayment)
     limit = 49999 if fgts_batch else 99999 if single_detail else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos.")
@@ -319,15 +343,25 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 error = _InvalidField("payments", "A remessa Caixa não aceita DARF Simples (N3).")
                 error.reference = payment.payer_reference
                 raise error
-            raise _InvalidField("payments", "Informe um pagamento em conta, boleto, conta de arrecadação, FGTS, GPS ou DARF.")
-        reference, field = ((payment.reference, "reference") if isinstance(payment, AccountPayment)
-                            else (payment.payer_reference, "payer_reference"))
+            error = _InvalidField("payments", "Informe um pagamento em conta, boleto, conta de arrecadação, FGTS, GPS ou DARF.")
+            error.reference = _diagnostic_reference(payment)
+            raise error
+        linked_funds = payment if isinstance(payment, CaixaLinkedFundsPayment) else None
+        original = linked_funds.payment if linked_funds is not None else payment
+        reference = _diagnostic_reference(original)
+        field = "reference" if isinstance(original, AccountPayment) else "payer_reference"
         try:
             if not isinstance(payment, batch_type):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
+            if linked_funds is not None and not isinstance(original, (ConcessionPayment, DarfPayment)):
+                raise _InvalidField("payment", "Fundos vinculados Caixa aceitam somente arrecadação ou DARF.")
+            if linked_funds is not None and type(original) is not linked_funds_payment_type:
+                raise _InvalidField("payments", "Separe arrecadação e DARF em lotes distintos.")
+            beneficiary_tax_id = (_linked_funds_beneficiary_tax_id(linked_funds.beneficiary_tax_id)
+                                  if linked_funds is not None else None)
             document = _digits(reference, 20 if single_detail or fgts_batch else 6, field)
             number = int(document)
-            tax_cancellation = cancellation is not None and isinstance(payment, (GpsPayment, DarfPayment))
+            tax_cancellation = cancellation is not None and isinstance(original, (GpsPayment, DarfPayment))
             if cancellation is not None:
                 if not tax_cancellation:
                     key = (document, _date_field(payment.payment_date, "payment_date"))
@@ -339,22 +373,26 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
             elif number == 0 or (previous_document is not None and number != previous_document + 1):
                 raise _InvalidField(field, "Use números de documento positivos e consecutivos no arquivo.")
             sequence = len(details) + 1
-            if isinstance(payment, ConcessionPayment):
-                if payment.our_number != "":
+            if isinstance(original, ConcessionPayment):
+                if original.our_number != "":
                     raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
-                detail, cents = _concession_segment(payment, sequence, "104", movement="900" if cancellation else "000")
+                detail, cents = _concession_segment(original, sequence, "104", movement="900" if cancellation else "000")
+                if beneficiary_tax_id is not None:
+                    detail = _with_linked_funds_beneficiary(detail, beneficiary_tax_id)
                 records, form = (detail,), "11"
-            elif isinstance(payment, FGTSPayment):
-                records, cents = _caixa_fgts_segments(payment, sequence)
+            elif isinstance(original, FGTSPayment):
+                records, cents = _caixa_fgts_segments(original, sequence)
                 form = "11"
-            elif isinstance(payment, BoletoPayment):
-                records, form, cents = _boleto(payment, sequence, remittance.company, cancellation=cancellation is not None)
+            elif isinstance(original, BoletoPayment):
+                records, form, cents = _boleto(original, sequence, remittance.company, cancellation=cancellation is not None)
                 if batch_form is not None and batch_form != form:
                     if "47" in (batch_form, form):
                         raise _InvalidField("barcode", "Separe o Pix QR em um lote próprio.")
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
-            elif isinstance(payment, (GpsPayment, DarfPayment)):
-                detail, cents, form = _tax_segment(payment, sequence, movement="900" if cancellation else "000")
+            elif isinstance(original, (GpsPayment, DarfPayment)):
+                detail, cents, form = _tax_segment(original, sequence, movement="900" if cancellation else "000")
+                if beneficiary_tax_id is not None:
+                    detail = _with_linked_funds_beneficiary(detail, beneficiary_tax_id)
                 if tax_cancellation:
                     key = (document, _date_field(payment.payment_date, "payment_date"), f"{cents:015d}")
                     if number == 0 or key in cancellation_keys:
@@ -362,7 +400,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                     cancellation_keys.add(key)
                 records = (detail,)
             else:
-                a, b, form, cents = _segments(payment, sequence, document, movement="900" if cancellation else "000")
+                a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000")
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
                 records = (a, b)

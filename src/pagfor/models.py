@@ -212,6 +212,14 @@ class DarfPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaLinkedFundsPayment:
+    """Extensão Caixa para O/N2 de fundos vinculados com CPF/CNPJ do favorecido."""
+
+    payment: ConcessionPayment | DarfPayment
+    beneficiary_tax_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class DarfSimplesPayment:
     """Pagamento de DARF Simples com os valores informados pelo chamador."""
 
@@ -461,6 +469,7 @@ class PaymentRemittance:
         | BradescoScheduleInstruction
         | BradescoRetentionPayment
         | BradescoSegment5Payment
+        | CaixaLinkedFundsPayment
         | ConcessionPayment
         | DarfPayment
         | DarfSimplesPayment

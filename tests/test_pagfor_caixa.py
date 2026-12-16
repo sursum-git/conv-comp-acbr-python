@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
+    CaixaLinkedFundsPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
     PaymentRemittance,
 )
 
@@ -625,6 +625,86 @@ def test_darf_writes_period_reference_and_amounts_in_order(remittance, darf):
     assert detail[174:189] == "000000000000203"
     assert detail[189:204] == "000000000000004"
     assert detail[204:212] == "20122026" and detail[212:230] == " " * 18
+
+
+def test_caixa_linked_funds_writes_cnpj_in_concession_use_febraban(remittance, concession):
+    """Catches shifting the documented O.217--230 beneficiary registration."""
+    wrapped = CaixaLinkedFundsPayment(concession, "12345678000195")
+    ordinary = generate(replace(remittance, payments=(concession,))).content.decode("ascii").splitlines()[2]
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.errors == ()
+    detail = result.content.decode("ascii").splitlines()[2]
+    assert detail[:216] == ordinary[:216]
+    assert detail[216:230] == "12345678000195"
+    assert detail[230:] == ordinary[230:] == " " * 10
+
+
+def test_caixa_linked_funds_writes_zero_padded_cpf_in_darf_n2(remittance, darf):
+    """Catches leaving a CPF short of the 14 positions reserved by the Caixa."""
+    wrapped = CaixaLinkedFundsPayment(darf, "52998224725")
+    ordinary = generate(replace(remittance, payments=(darf,))).content.decode("ascii").splitlines()[2]
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.errors == ()
+    detail = result.content.decode("ascii").splitlines()[2]
+    assert detail[:216] == ordinary[:216]
+    assert detail[216:230] == "00052998224725"
+    assert detail[230:] == ordinary[230:] == " " * 10
+
+
+@pytest.mark.parametrize("payment,document,field", [
+    (AccountPayment(Beneficiary("João", "01234567890", BankAccount("104", "12", "3", "000100000456", "7")),
+                    date(2026, 12, 15), Decimal("123.45"), "28", "000"), "12345678000195", "payment"),
+    (ConcessionPayment("84610000000362700060002000102000000457986596", "Água e Esgoto",
+                       date(2026, 12, 18), date(2026, 12, 15), Decimal("36.27"), "00000000000001234567"), "123", "beneficiary_tax_id"),
+    (ConcessionPayment("84610000000362700060002000102000000457986596", "Água e Esgoto",
+                       date(2026, 12, 18), date(2026, 12, 15), Decimal("36.27"), "00000000000001234567"), "12345678000196", "beneficiary_tax_id"),
+])
+def test_caixa_linked_funds_rejects_unsupported_payment_or_document(remittance, payment, document, field):
+    result = generate(replace(remittance, payments=(CaixaLinkedFundsPayment(payment, document),)))
+
+    assert result.content is None
+    reference = payment.reference if isinstance(payment, AccountPayment) else payment.payer_reference
+    assert (result.errors[0].field, result.errors[0].reference) == (field, reference)
+
+
+def test_caixa_linked_funds_rejects_mixed_internal_forms_and_cancellation(remittance, concession, darf):
+    cnpj = "12345678000195"
+    mixed = (CaixaLinkedFundsPayment(concession, cnpj), CaixaLinkedFundsPayment(darf, cnpj))
+    result = generate(replace(remittance, payments=mixed))
+    cancellation = cancel_concession(
+        replace(remittance, payments=(CaixaLinkedFundsPayment(concession, cnpj),)),
+    )
+
+    assert result.content is None and result.errors[0].field == "payments"
+    assert cancellation.content is None and cancellation.errors[0].field == "payments"
+
+
+def test_caixa_linked_funds_requires_an_exclusive_batch_and_keeps_the_reference(remittance, concession):
+    second = replace(concession, payer_reference="1234568")
+    wrapped = CaixaLinkedFundsPayment(second, "12345678000195")
+    result = generate(replace(remittance, payments=(concession, wrapped)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", second.payer_reference)]
+
+
+def test_caixa_linked_funds_keeps_sequences_and_trailers_for_homogeneous_batch(remittance, concession):
+    second = replace(concession, payer_reference="1234568", payment_amount=Decimal("0.03"))
+    payments = (
+        CaixaLinkedFundsPayment(concession, "12345678000195"),
+        CaixaLinkedFundsPayment(second, "52998224725"),
+    )
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.errors == ()
+    header, batch, first_o, second_o, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert (header[163:166], batch[:17]) == ("080", "10400011C2211041 ")
+    assert (first_o[:17], second_o[:17]) == ("1040001300001O000", "1040001300002O000")
+    assert (first_o[216:230], second_o[216:230]) == ("12345678000195", "00052998224725")
+    assert subtotal[17:41] == "000004000000000000003630"
+    assert trailer[17:29] == "000001000006"
 
 
 @pytest.mark.parametrize("fixture,field,value", [
