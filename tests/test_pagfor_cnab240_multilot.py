@@ -6,7 +6,7 @@ import pytest
 
 import pagfor
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, DarjPayment, GpsPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, GpsPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
@@ -224,6 +224,15 @@ def _itau_pix(reference: str = "PIX-ML-01") -> PixTransferPayment:
     )
 
 
+def _itau_pix_qr(reference: str = "PIX-QR-ML-01") -> BoletoPayment:
+    return BoletoPayment(
+        "", "Loja Azul", date(2026, 12, 20), Decimal("25.13"), Decimal("0"), Decimal("0"),
+        date(2026, 12, 15), Decimal("25.13"), reference, "",
+        IdentifiedParty("Comércio CE", "01234567000189"), IdentifiedParty("Loja Azul", "98765432000101"),
+        "pix.example.br/cob/123",
+    )
+
+
 def test_itau_generate_batches_preserves_each_non_pix_validated_lot():
     account = _itau_remittance((_itau_account(),))
     concession = _itau_remittance((_itau_concession(),))
@@ -282,6 +291,16 @@ def test_itau_generate_batches_rejects_pix_with_other_payment_forms():
     assert [(error.field, error.reference) for error in result.errors] == [("remittances", None)]
 
 
+def test_itau_generate_batches_rejects_pix_qr_with_other_payment_forms():
+    account = _itau_remittance((_itau_account(),))
+    pix_qr = _itau_remittance((_itau_pix_qr(),))
+
+    result = pagfor.ItauPagForGenerator().generate_batches((account, pix_qr))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("remittances", None)]
+
+
 def test_itau_generate_batches_keeps_pix_in_a_dedicated_multilot_file():
     first = _itau_remittance((_itau_pix(),))
     second = _itau_remittance((_itau_pix("PIX-ML-02"),))
@@ -293,3 +312,15 @@ def test_itau_generate_batches_keeps_pix_in_a_dedicated_multilot_file():
     assert result.errors == ()
     assert [row[3:7] for row in rows[1:-1]] == ["0001"] * 4 + ["0002"] * 4
     assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"
+
+
+def test_itau_generate_batches_keeps_pix_transfer_and_qr_together():
+    transfer = _itau_remittance((_itau_pix(),))
+    qr = _itau_remittance((_itau_pix_qr(),))
+
+    result = pagfor.ItauPagForGenerator().generate_batches((transfer, qr))
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[1][11:13] == "45" and rows[5][11:13] == "47"
+    assert [row[3:7] for row in rows[1:-1]] == ["0001"] * 4 + ["0002"] * 4
