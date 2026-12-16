@@ -8,6 +8,7 @@ import pagfor.bradesco as bradesco
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoRetentionPayment, BradescoScheduleInstruction,
+    BradescoSegment5, BradescoSegment5Payment,
     Cnab240Retention, Company,
     ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty,
     PaymentRemittance, PixTransferPayment,
@@ -28,6 +29,93 @@ def generate(remittance, **options):
     from pagfor import BradescoPagForGenerator
 
     return BradescoPagForGenerator().generate(remittance, **options)
+
+
+@pytest.fixture
+def segment5():
+    return BradescoSegment5(
+        debit_list="123", debit_time="091530", entry_code=100, statement_second_line=200,
+        company_usage="uso empresa", document_type=1, document_number="NF-123", document_series="A",
+        document_issue_date=date(2026, 12, 1),
+    )
+
+
+def test_segment5_serializes_bradesco_common_fields_at_every_contract_offset(remittance, segment5):
+    """Catches a field shifted, numeric padding bug, or blank judicial account tail."""
+    payment, = remittance.payments
+    wrapped = BradescoSegment5Payment(payment, segment5)
+
+    line = bradesco._segment_5(wrapped.segment_5, 3, payment, "01")
+
+    assert len(line) == 240
+    assert line[:17] == "23700013000035   "
+    assert line[17:26] == "000000123"
+    assert line[26:32] == "091530"
+    assert line[32:42] == "0010000200"
+    assert line[42:92] == "uso empresa".ljust(50)
+    assert line[92:95] == "001"
+    assert line[95:110] == "NF-123".ljust(15)
+    assert line[110:112] == "A "
+    assert line[112:127] == " " * 15
+    assert line[127:135] == "01122026"
+    assert line[135:190] == " " * 55
+    assert line[190:205] == "0" * 15
+    assert line[205:] == " " * 35
+
+
+def test_segment5_serializes_ted_judicial_tail_only_for_00100(remittance, segment5):
+    """Catches judicial data in a normal transfer or a malformed TED judicial tail."""
+    payment, = remittance.payments
+    ted = replace(
+        payment,
+        beneficiary=replace(payment.beneficiary, bank_account=replace(payment.beneficiary.bank_account, bank_code="341")),
+        transfer_method="TED", clearing_house_code="018", transfer_code="00100",
+    )
+    judicial = replace(
+        segment5, judicial_claimant_name="Ana Judicial", judicial_process_number="PROC-2026-1",
+        judicial_pis_pasep="123",
+    )
+
+    line = bradesco._segment_5(judicial, 3, ted, "03")
+
+    assert line[135:165] == "ANA JUDICIAL".ljust(30)
+    assert line[165:190] == "PROC-2026-1".ljust(25)
+    assert line[190:205] == "000000000000123"
+    assert line[205:] == " " * 35
+
+
+@pytest.mark.parametrize(("changes", "field"), [
+    ({}, "segment_5"),
+    ({"debit_list": "A"}, "debit_list"),
+    ({"debit_time": "246000"}, "debit_time"),
+    ({"entry_code": 100000}, "entry_code"),
+    ({"statement_second_line": -1}, "statement_second_line"),
+    ({"document_type": 6}, "document_type"),
+    ({"document_number": "X" * 16}, "document_number"),
+    ({"document_series": "ABC"}, "document_series"),
+    ({"document_issue_date": "01122026"}, "document_issue_date"),
+    ({"judicial_pis_pasep": "ABC"}, "judicial_pis_pasep"),
+])
+def test_segment5_rejects_invalid_common_fields(remittance, segment5, changes, field):
+    """Catches acceptance of a value that cannot occupy its contract field."""
+    payment, = remittance.payments
+    detail = BradescoSegment5() if not changes else replace(segment5, **changes)
+
+    with pytest.raises(bradesco._InvalidField) as error:
+        bradesco._segment_5(detail, 3, payment, "01")
+
+    assert error.value.field == field
+
+
+def test_segment5_rejects_judicial_fields_outside_ted_judicial(remittance, segment5):
+    """Catches a judicial claimant leaking into an ordinary account payment."""
+    payment, = remittance.payments
+    detail = replace(segment5, judicial_claimant_name="Ana Judicial")
+
+    with pytest.raises(bradesco._InvalidField) as error:
+        bradesco._segment_5(detail, 3, payment, "01")
+
+    assert error.value.field == "judicial_claimant_name"
 
 
 @pytest.fixture

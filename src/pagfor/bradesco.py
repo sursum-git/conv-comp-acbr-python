@@ -21,6 +21,7 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoRetentionPayment, BradescoScheduleInstruction,
+    BradescoSegment5, BradescoSegment5Payment,
     Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment,
     GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
@@ -28,6 +29,89 @@ from .models import (
 
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _MAX_ACCOUNT_DETAIL_RECORDS = 99999
+
+
+def _optional_identifier(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _identifier(value, width, field)
+
+
+def _optional_text(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _text(value, width, field)
+
+
+def _segment_5_integer(value: int, field: str, *, document_type: bool = False) -> str:
+    if type(value) is not int or not 0 <= value <= 99999:
+        raise _InvalidField(field, "Informe um inteiro de até 5 posições.")
+    if document_type and value not in (0, 1, 2, 3, 4, 5):
+        raise _InvalidField(field, "Informe um tipo de documento de 1 a 5.")
+    return f"{value:05d}"
+
+
+def _segment_5_time(value: str) -> str:
+    if value == "":
+        return "000000"
+    raw = _digits(value, 6, "debit_time", exact=True)
+    if int(raw[:2]) > 23 or int(raw[2:4]) > 59 or int(raw[4:]) > 59:
+        raise _InvalidField("debit_time", "Informe um horário HHMMSS válido.")
+    return raw
+
+
+def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: AccountPayment | BoletoPayment, form: str) -> str:
+    if not isinstance(segment_5, BradescoSegment5):
+        raise _InvalidField("segment_5", "Informe o complemento Bradesco do segmento 5.")
+    if not isinstance(payment, (AccountPayment, BoletoPayment)):
+        raise _InvalidField("payment", "Informe um pagamento em conta ou boleto para o segmento 5.")
+    if form not in ("01", "03", "31"):
+        raise _InvalidField("payment", "O segmento 5 Bradesco aceita somente as formas 01, 03 ou 31.")
+    values = (
+        segment_5.debit_list, segment_5.debit_time, segment_5.entry_code, segment_5.statement_second_line,
+        segment_5.company_usage, segment_5.document_type, segment_5.document_number, segment_5.document_series,
+        segment_5.document_issue_date, segment_5.judicial_claimant_name, segment_5.judicial_process_number,
+        segment_5.judicial_pis_pasep,
+    )
+    if not any(values):
+        raise _InvalidField("segment_5", "Informe ao menos um dado para o segmento 5 Bradesco.")
+    debit_list = "0" * 9 if segment_5.debit_list == "" else _digits(segment_5.debit_list, 9, "debit_list")
+    debit_time = _segment_5_time(segment_5.debit_time)
+    entry_code = _segment_5_integer(segment_5.entry_code, "entry_code")
+    second_line = _segment_5_integer(segment_5.statement_second_line, "statement_second_line")
+    document_type = _segment_5_integer(segment_5.document_type, "document_type", document_type=True)[-3:]
+    issue_date = "0" * 8 if segment_5.document_issue_date is None else _date_field(
+        segment_5.document_issue_date, "document_issue_date",
+    )
+    judicial = (
+        segment_5.judicial_claimant_name, segment_5.judicial_process_number, segment_5.judicial_pis_pasep,
+    )
+    if form == "31":
+        if any(judicial):
+            raise _InvalidField("judicial_claimant_name", "Dados judiciais são exclusivos da TED de depósito judicial.")
+        tail = " " * 95
+    else:
+        if any(judicial) and not (
+            form == "03" and payment.transfer_method == "TED" and payment.transfer_code == "00100"
+        ):
+            field = next(
+                name for name, value in zip(
+                    ("judicial_claimant_name", "judicial_process_number", "judicial_pis_pasep"), judicial,
+                ) if value
+            )
+            raise _InvalidField(field, "Dados judiciais exigem TED com finalidade 00100.")
+        pis_pasep = "0" * 15 if segment_5.judicial_pis_pasep == "" else _digits(
+            segment_5.judicial_pis_pasep, 15, "judicial_pis_pasep",
+        )
+        tail = "".join((
+            _optional_text(segment_5.judicial_claimant_name, 30, "judicial_claimant_name"),
+            _optional_identifier(segment_5.judicial_process_number, 25, "judicial_process_number"),
+            pis_pasep, " " * 25,
+        ))
+    return _record(
+        "23700013", f"{sequence:05d}", "5", " " * 3,
+        debit_list, debit_time, entry_code, second_line,
+        _optional_identifier(segment_5.company_usage, 50, "company_usage"), document_type,
+        _optional_identifier(segment_5.document_number, 15, "document_number"),
+        _optional_identifier(segment_5.document_series, 2, "document_series"), " " * 15, issue_date,
+        tail, " " * 10,
+    )
 
 
 def _retention_payment(entry: BradescoRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...]]:

@@ -121,6 +121,32 @@ class BoletoPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoSegment5:
+    """Complemento opcional do pagamento Multipag Bradesco (segmento 5)."""
+
+    debit_list: str = ""
+    debit_time: str = ""
+    entry_code: int = 0
+    statement_second_line: int = 0
+    company_usage: str = ""
+    document_type: int = 0
+    document_number: str = ""
+    document_series: str = ""
+    document_issue_date: date | None = None
+    judicial_claimant_name: str = ""
+    judicial_process_number: str = ""
+    judicial_pis_pasep: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class BradescoSegment5Payment:
+    """Pagamento Bradesco acompanhado de um segmento 5 opcional."""
+
+    payment: AccountPayment | BoletoPayment | BradescoRetentionPayment
+    segment_5: BradescoSegment5
+
+
+@dataclass(frozen=True, slots=True)
 class ConcessionPayment:
     """Conta de concessionária ou tributo com código de barras de arrecadação."""
 
@@ -426,6 +452,7 @@ class PaymentRemittance:
         | BoletoPayment
         | BradescoScheduleInstruction
         | BradescoRetentionPayment
+        | BradescoSegment5Payment
         | ConcessionPayment
         | DarfPayment
         | DarfSimplesPayment
