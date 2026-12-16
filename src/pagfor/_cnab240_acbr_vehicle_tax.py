@@ -9,12 +9,37 @@ from .models import DpvatPayment, IpvaPayment, LicensingPayment
 _VEHICLE_TAX_PAYMENTS = (IpvaPayment, DpvatPayment, LicensingPayment)
 
 
+def _choice(value: str, field: str, allowed: str, message: str) -> str:
+    choice = _text(value, 1, field)
+    if choice not in allowed:
+        raise _InvalidField(field, message)
+    return choice
+
+
+def _state(value: str) -> str:
+    state = _text(value, 2, "state")
+    if not state.isalpha():
+        raise _InvalidField("state", "Informe a UF com duas letras.")
+    return state
+
+
+def _plate(value: str) -> str:
+    plate = _text(value, 7, "plate")
+    conventional = plate[:3].isalpha() and plate[3:].isdigit()
+    mercosur = plate[:3].isalpha() and plate[3].isdigit() and plate[4].isalpha() and plate[5:].isdigit()
+    if not conventional and not mercosur:
+        raise _InvalidField("plate", "Informe a placa no formato LLLNNNN ou LLLNLNN.")
+    return plate
+
+
 def _vehicle_tax_form(payment: IpvaPayment | DpvatPayment | LicensingPayment) -> tuple[str, str, str]:
     if isinstance(payment, IpvaPayment):
-        return "25", _text(payment.payment_option, 1, "payment_option"), ""
+        return "25", _choice(payment.payment_option, "payment_option", "12345678", "Informe a opção de IPVA de 1 a 8."), ""
     if isinstance(payment, DpvatPayment):
         return "27", "5", ""
-    return "26", "5", _text(payment.withdrawal_option, 1, "withdrawal_option")
+    return "26", "5", _choice(
+        payment.withdrawal_option, "withdrawal_option", "12", "Informe a retirada do CRLV como 1 ou 2.",
+    )
 
 
 def _vehicle_tax_segment(
@@ -27,9 +52,9 @@ def _vehicle_tax_segment(
     registration = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     exercise = _digits(payment.exercise, 4, "exercise", exact=True)
     renavam = _digits(payment.renavam, 9, "renavam")
-    state = _text(payment.state, 2, "state")
+    state = _state(payment.state)
     municipality = _digits(payment.municipality, 5, "municipality")
-    plate = _text(payment.plate, 7, "plate")
+    plate = _plate(payment.plate)
     new_renavam = _digits(payment.new_renavam, 12, "new_renavam")
     total = _cents(payment.amount, "amount")
     complement = (

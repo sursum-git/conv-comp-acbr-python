@@ -134,6 +134,37 @@ def test_acbr_vehicle_tax_profile_rejects_mixed_forms_without_a_partial_detail()
     assert raised.value.reference == "DPVAT-100"
 
 
+@pytest.mark.parametrize(("payment_factory", "changes", "field"), [
+    (_ipva, {"payment_option": "0"}, "payment_option"),
+    (_ipva, {"payment_option": "X"}, "payment_option"),
+    (_licensing, {"withdrawal_option": "3"}, "withdrawal_option"),
+    (_ipva, {"state": "C"}, "state"),
+    (_dpvat, {"plate": "ABC123"}, "plate"),
+    (_dpvat, {"plate": "AB12345"}, "plate"),
+])
+def test_acbr_vehicle_tax_profile_rejects_invalid_vehicle_codes(payment_factory, changes, field):
+    """Catches a 240-byte detail that violates the FEBRABAN vehicle field domain."""
+    payment = replace(payment_factory(), **changes)
+
+    with pytest.raises(_InvalidField) as raised:
+        _acbr_tax_batch_details((payment,), "133", mixed_message="Informe uma guia válida.")
+
+    assert raised.value.field == field
+    assert raised.value.reference == payment.payer_reference
+
+
+def test_acbr_vehicle_tax_profile_accepts_mercosur_plate():
+    """Catches an overly restrictive plate rule that rejects valid Mercosur plates."""
+    payment = replace(_ipva(), plate="ABC1D23")
+
+    details, form, _ = _acbr_tax_batch_details(
+        (payment,), "133", mixed_message="Informe uma guia válida.",
+    )
+
+    assert form == "25"
+    assert details[0][154:161] == "ABC1D23"
+
+
 @pytest.mark.parametrize(("generator", "bank", "file_layout", "batch_layout"), [
     (pagfor.CecredPagForGenerator, "085", "088", "045"),
     (pagfor.CresolPagForGenerator, "133", "087", "012"),
