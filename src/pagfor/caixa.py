@@ -15,7 +15,7 @@ from ._pix import _is_cobv_location
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaLinkedFundsPayment, Company, ConcessionPayment, DarfPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaLinkedFundsPayment, CaixaOrderPayment, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
@@ -114,16 +114,16 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
     return form, doc
 
 
-def _segments(payment: AccountPayment, sequence: int, document: str, *, movement: str = "000") -> tuple[str, str, str, int]:
+def _account_segments(payment: AccountPayment, sequence: int, document: str, *, purpose: str,
+                      account_type: str, beneficiary_document: str = " " * 15,
+                      movement: str = "000") -> tuple[str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
     account = _account_fields(beneficiary.bank_account)
     destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
-    form, purpose = _transfer_fields(payment, destination)
     payment_date = _date_field(payment.payment_date, "payment_date")
     cents = _cents(payment.amount)
-    account_type = "2" if purpose == "11" else "1"
     detail = _record(
         "10400013", f"{sequence:05d}", "A", movement, payment.clearing_house_code, destination, account,
         _text(beneficiary.name, 30, "name"), document, " " * 13, account_type, payment_date, "BRL",
@@ -132,9 +132,45 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
     )
     identification = _record(
         "10400013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
-        " " * 30, "00000", " " * 50, "0" * 8, "  ", payment_date, "0" * 75, " " * 30,
+        " " * 30, "00000", " " * 50, "0" * 8, "  ", payment_date, "0" * 75, beneficiary_document, " " * 15,
+    )
+    return detail, identification, cents
+
+
+def _segments(payment: AccountPayment, sequence: int, document: str, *, movement: str = "000") -> tuple[str, str, str, int]:
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o favorecido.")
+    destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
+    form, purpose = _transfer_fields(payment, destination)
+    detail, identification, cents = _account_segments(
+        payment, sequence, document, purpose=purpose,
+        account_type="2" if purpose == "11" else "1", movement=movement,
     )
     return detail, identification, form, cents
+
+
+def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: str) -> tuple[str, str, int]:
+    payment = order.payment
+    if not isinstance(payment, AccountPayment):
+        raise _InvalidField("payment", "Informe um AccountPayment para a Ordem de Pagamento Caixa.")
+    if payment.transfer_method != "OP":
+        raise _InvalidField("transfer_method", "Informe OP para a Ordem de Pagamento Caixa.")
+    if payment.clearing_house_code != "700":
+        raise _InvalidField("clearing_house_code", "Informe a câmara 700 para Ordem de Pagamento Caixa.")
+    if payment.transfer_code is not None:
+        raise _InvalidField("transfer_code", "A Ordem de Pagamento Caixa não aceita finalidade DOC.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A Ordem de Pagamento Caixa não aceita ISPB.")
+    beneficiary_document = _identifier(order.beneficiary_document, 15, "beneficiary_document")
+    if beneficiary_document.startswith(" "):
+        raise _InvalidField("beneficiary_document", "Informe o código do favorecido alinhado à esquerda.")
+    if order.destination_account_type not in ("0", "1", "2"):
+        raise _InvalidField("destination_account_type", "Informe 0, 1 ou 2 para o tipo de conta da OP Caixa.")
+    return _account_segments(
+        payment, sequence, document, purpose="  ",
+        account_type=order.destination_account_type, beneficiary_document=beneficiary_document,
+    )
 
 
 def _boleto_reference(value: str, width: int, field: str) -> str:
@@ -296,7 +332,7 @@ def _with_linked_funds_beneficiary(detail: str, beneficiary_tax_id: str) -> str:
 
 def _diagnostic_reference(payment: object) -> str | None:
     """Obtém a referência também quando o pagamento está envolvido pela extensão Caixa."""
-    original = payment.payment if isinstance(payment, CaixaLinkedFundsPayment) else payment
+    original = payment.payment if isinstance(payment, (CaixaLinkedFundsPayment, CaixaOrderPayment)) else payment
     if isinstance(original, AccountPayment):
         return original.reference
     return getattr(original, "payer_reference", None)
@@ -310,6 +346,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
     linked_funds_batch = cancellation is None and isinstance(payments[0], CaixaLinkedFundsPayment)
+    order_payment_batch = cancellation is None and isinstance(payments[0], CaixaOrderPayment)
     linked_funds_payment_type = type(payments[0].payment) if linked_funds_batch else None
     if cancellation is not None:
         cancellation.validate(remittance)
@@ -317,6 +354,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                          else (cancellation.payment_type,))
     elif linked_funds_batch:
         payment_types = (CaixaLinkedFundsPayment,)
+    elif order_payment_batch:
+        payment_types = (CaixaOrderPayment,)
     else:
         payment_types = (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, FGTSPayment, GpsPayment)
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
@@ -343,11 +382,14 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 error = _InvalidField("payments", "A remessa Caixa não aceita DARF Simples (N3).")
                 error.reference = payment.payer_reference
                 raise error
-            error = _InvalidField("payments", "Informe um pagamento em conta, boleto, conta de arrecadação, FGTS, GPS ou DARF.")
+            error = _InvalidField("payments", "Informe um pagamento em conta, Ordem de Pagamento Caixa, boleto, conta de arrecadação, FGTS, GPS ou DARF.")
             error.reference = _diagnostic_reference(payment)
             raise error
         linked_funds = payment if isinstance(payment, CaixaLinkedFundsPayment) else None
-        original = linked_funds.payment if linked_funds is not None else payment
+        order_payment = payment if isinstance(payment, CaixaOrderPayment) else None
+        if order_payment is not None and not isinstance(order_payment.payment, AccountPayment):
+            raise _InvalidField("payment", "Informe um AccountPayment para a Ordem de Pagamento Caixa.")
+        original = linked_funds.payment if linked_funds is not None else order_payment.payment if order_payment is not None else payment
         reference = _diagnostic_reference(original)
         field = "reference" if isinstance(original, AccountPayment) else "payer_reference"
         try:
@@ -399,6 +441,9 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                         raise _InvalidField(field, "Informe a identidade original única: Seu Número, data e valor.")
                     cancellation_keys.add(key)
                 records = (detail,)
+            elif order_payment is not None:
+                a, b, cents = _order_payment_segments(order_payment, sequence, document)
+                records, form = (a, b), "10"
             else:
                 a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000")
                 if batch_form is not None and batch_form != form:

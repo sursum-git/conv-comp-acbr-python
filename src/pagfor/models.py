@@ -220,6 +220,15 @@ class CaixaLinkedFundsPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaOrderPayment:
+    """OP Caixa com o código B.23 e o tipo A.18 declarados pelo convênio."""
+
+    payment: AccountPayment
+    beneficiary_document: str
+    destination_account_type: str
+
+
+@dataclass(frozen=True, slots=True)
 class DarfSimplesPayment:
     """Pagamento de DARF Simples com os valores informados pelo chamador."""
 

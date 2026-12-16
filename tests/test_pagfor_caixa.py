@@ -6,7 +6,7 @@ import pytest
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    CaixaLinkedFundsPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
+    CaixaLinkedFundsPayment, CaixaOrderPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
     PaymentRemittance,
 )
 
@@ -40,6 +40,14 @@ def external(payment, method):
         payment, beneficiary=replace(payment.beneficiary, bank_account=account),
         transfer_method=method, clearing_house_code="018" if method == "TED" else "700",
         transfer_code=None if method == "TED" else "07",
+    )
+
+
+@pytest.fixture
+def order_payment(remittance):
+    payment, = remittance.payments
+    return CaixaOrderPayment(
+        replace(payment, transfer_method="OP", clearing_house_code="700"), "CODIGO-FAV-0001", "0",
     )
 
 
@@ -299,6 +307,107 @@ def test_internal_credit_generates_caixa_headers_details_and_totals(remittance):
     assert b1[32:] == " " * 30 + "00000" + " " * 50 + "0" * 8 + "  15122026" + "0" * 75 + " " * 30
     assert subtotal == "10400015" + " " * 9 + "000006000000000000012446" + "0" * 24 + " " * 175
     assert trailer == "10499999" + " " * 9 + "000001000008000000" + " " * 205
+
+
+def test_caixa_order_payment_writes_form_10_a_b_and_beneficiary_document(remittance, order_payment):
+    second_inner = replace(order_payment.payment, reference="29", amount=Decimal("1.01"))
+    second = CaixaOrderPayment(second_inner, "CODIGO-FAV-0002", "2")
+
+    result = generate(replace(remittance, payments=(order_payment, second)))
+
+    assert result.errors == ()
+    header, batch, a1, b1, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert all(len(row) == 240 for row in (header, batch, a1, b1, a2, b2, subtotal, trailer))
+    assert header[163:166] == "080"
+    assert batch[:17] == "10400011C2010041 "
+    assert a1[:43] == "1040001300001A0007001040001230001000004567 "
+    assert a1[73:93] == "000028" + " " * 13 + "0"
+    assert a1[217:229] == " " * 12
+    assert b1[:32] == "1040001300002B   100001234567890"
+    assert b1[127:135] == "15122026"
+    assert b1[210:225] == "CODIGO-FAV-0001"
+    assert b1[225:] == " " * 15
+    assert a2[:14] == "1040001300003A" and a2[73:93] == "000029" + " " * 13 + "2"
+    assert b2[:14] == "1040001300004B" and b2[210:225] == "CODIGO-FAV-0002"
+    assert subtotal[17:41] == "000006000000000000012446"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_caixa_order_payment_leaves_legacy_account_form_and_b23_unchanged(remittance):
+    result = generate(remittance)
+
+    assert result.errors == ()
+    _, batch, _a, b, *_ = result.content.decode("ascii").split("\r\n")
+    assert batch[:17] == "10400011C2001041 "
+    assert b[210:] == " " * 30
+
+
+@pytest.mark.parametrize("change,field", [
+    ("method", "transfer_method"),
+    ("chamber", "clearing_house_code"),
+    ("transfer_code", "transfer_code"),
+    ("ispb", "ispb"),
+    ("beneficiary_document", "beneficiary_document"),
+    ("beneficiary_document_leading_space", "beneficiary_document"),
+    ("account_type", "destination_account_type"),
+    ("reference", "reference"),
+])
+def test_caixa_order_payment_rejects_invalid_second_item_atomically(remittance, order_payment, change, field):
+    payment = order_payment.payment
+    kwargs = {"beneficiary_document": "FAV-43", "destination_account_type": "0"}
+    if change == "method":
+        payment = replace(payment, transfer_method="TED", clearing_house_code="018")
+    elif change == "chamber":
+        payment = replace(payment, clearing_house_code="000")
+    elif change == "transfer_code":
+        payment = replace(payment, transfer_code="07")
+    elif change == "ispb":
+        payment = replace(payment, ispb="12345678")
+    elif change == "beneficiary_document":
+        kwargs["beneficiary_document"] = " "
+    elif change == "beneficiary_document_leading_space":
+        kwargs["beneficiary_document"] = " FAV-43"
+    elif change == "account_type":
+        kwargs["destination_account_type"] = "3"
+    else:
+        payment = replace(payment, reference="000000")
+    invalid = CaixaOrderPayment(replace(payment, reference="29") if change != "reference" else payment, **kwargs)
+
+    result = generate(replace(remittance, payments=(order_payment, invalid)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.payment.reference)
+
+
+def test_caixa_order_payment_requires_an_exclusive_inclusion_batch_and_rejects_cancellation(remittance, order_payment):
+    account, = remittance.payments
+    mixed = generate(replace(remittance, payments=(order_payment, replace(account, reference="29"))))
+    cancelled = CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_account_cancellation(
+        replace(remittance, payments=(order_payment,)), original_agreement_code="001234010098", last_file_sequence=6,
+    )
+
+    assert mixed.content is None and mixed.errors[0].field == "payments"
+    assert cancelled.content is None and cancelled.errors[0].field == "payments"
+
+
+def test_caixa_order_payment_rejects_a_non_account_wrapper_without_partial_content(remittance, boleto):
+    invalid = CaixaOrderPayment(boleto, "CODIGO-FAV-0001", "0")
+
+    result = generate(replace(remittance, payments=(invalid,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "payment", None)
+
+
+def test_caixa_order_payment_still_rejects_unwrapped_op(remittance, order_payment):
+    result = generate(replace(remittance, payments=(order_payment.payment,)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "transfer_method", "28")
 
 
 @pytest.mark.parametrize("method,form,chamber,purpose", [("TED", "41", "018", "00"), ("DOC", "03", "700", "07")])
