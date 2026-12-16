@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Santander e Sicoob também oferecem arquivos multilote por `generate_batches(...)`.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Itaú, Santander e Sicoob também oferecem arquivos multilote por `generate_batches(...)`.
 
 ## Rastreabilidade
 
@@ -364,6 +364,8 @@ A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13/19` e N `16/
 Além dessas formas, a manutenção também cobre GNRE `91` em segmento O e serviço `22`: `517`, `519` e `999` usam os mesmos offsets O, Nosso Número e trailers zerados. Homologue a forma GNRE com o convênio antes de produção.
 
 `ItauPagForGenerator().generate(remittance)` gera um lote por arquivo, na versão ACBr `081`. Pagamentos a fornecedores usam o serviço `20` e tributos usam o serviço `22`. Transferências usam lote `040`. Boletos, QR Pix, contas de concessionárias e tributos usam lote `030`. J e J52 repetem o sequencial do pagamento, assim como A e B. Os trailers contam todas as linhas físicas.
+
+**Arquivo multilote.** Use `ItauPagForGenerator().generate_batches((remessa_conta, remessa_concessionaria, ...))` para reunir até 9.998 lotes válidos no mesmo arquivo. Cada `PaymentRemittance` continua homogênea, conserva serviço, forma, detalhes e trailer; empresa, NSA (`sequence`), data/hora de geração e ambiente precisam coincidir. A biblioteca valida todos os lotes antes de gerar bytes, renumera-os de `0001` a `9998` e recalcula o trailer de arquivo. `generate_batches((remessa,))` preserva exatamente os bytes de `generate(remessa)`. O SISPAG exige arquivo separado para Pix: um multilote pode conter somente lotes Pix (`45`/`47`) ou somente os demais lotes. A combinação de modalidades permanece sujeita à homologação do convênio. [Manual SISPAG, estrutura de arquivo](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=7) · [Lotes e totais](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=53)
 
 ### Faturas e retenções no segmento C
 
