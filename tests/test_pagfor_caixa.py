@@ -426,6 +426,7 @@ def test_caixa_order_payment_leaves_legacy_account_form_and_b23_unchanged(remitt
     ("beneficiary_document_too_long", "beneficiary_document"),
     ("account_type", "destination_account_type"),
     ("beneficiary_savings", "account_type"),
+    ("beneficiary_missing_account", "bank_account"),
     ("reference", "reference"),
 ])
 def test_caixa_order_payment_rejects_invalid_second_item_atomically(remittance, order_payment, change, field):
@@ -454,6 +455,8 @@ def test_caixa_order_payment_rejects_invalid_second_item_atomically(remittance, 
             payment.beneficiary,
             bank_account=replace(payment.beneficiary.bank_account, account_type="03"),
         ))
+    elif change == "beneficiary_missing_account":
+        payment = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=None))
     else:
         payment = replace(payment, reference="000000")
     invalid = CaixaOrderPayment(replace(payment, reference="29") if change != "reference" else payment, **kwargs)

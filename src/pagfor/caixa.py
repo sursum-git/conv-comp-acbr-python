@@ -162,6 +162,7 @@ def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: s
     if not isinstance(payment, AccountPayment):
         raise _InvalidField("payment", "Informe um AccountPayment para a Ordem de Pagamento Caixa.")
     if (isinstance(payment.beneficiary, Beneficiary)
+            and isinstance(payment.beneficiary.bank_account, BankAccount)
             and payment.beneficiary.bank_account.account_type == "03"):
         raise _InvalidField("account_type", "A Ordem de Pagamento Caixa não aceita conta poupança.")
     if payment.transfer_method != "OP":
