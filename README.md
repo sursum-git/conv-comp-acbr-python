@@ -222,8 +222,11 @@ O campo `ted_purpose` preserva as cinco posições de finalidade da TED (220–2
 | Modalidade | Dados do `AccountPayment` |
 | --- | --- |
 | Crédito interno | Destino Bradesco (`237`) e `clearing_house_code="000"`. Omita `transfer_method` e `transfer_code`. |
+| Crédito em poupança | Forma `05`: destino Bradesco (`237`), `BankAccount.account_type="03"` e `clearing_house_code="000"`. Omita `transfer_method`, `transfer_code` e `ispb`. |
 | TED | Destino em outro banco, `transfer_method="TED"`, `clearing_house_code="018"` e `transfer_code` com cinco dígitos. |
 | DOC | Destino em outro banco, `transfer_method="DOC"`, `clearing_house_code="700"` e `transfer_code` com dois dígitos. |
+
+O crédito em poupança é somente inclusão interna, em lote exclusivo da forma `05`. Não o misture com a forma `01`; manutenção e o Segmento 5 não o aceitam. A validação posicional não substitui a homologação da remessa pelo convênio Bradesco. [G029 Multipag](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=83)
 
 Para um Pix por dados bancários (tipo 05), use `PixTransferPayment` com `pix_key=None`. Para Pix por telefone internacional, e-mail ou chave aleatória, informe a chave no mesmo modelo. Uma chave vazia (`pix_key=""`) continua inválida. Em ambos os casos, use um `Beneficiary` completo com nome, CPF/CNPJ e `BankAccount` com banco, agência, conta, dígitos e `account_type` (`01` corrente, `02` pagamento ou `03` poupança). Informe em `ispb` uma string com exatamente oito dígitos, inclusive `00000000`.
 
@@ -275,6 +278,7 @@ Em `Company.agreement_code`, informe os 12 dígitos do convênio no formato `CCC
 | Modalidade | Forma | Dados do pagamento |
 | --- | --- | --- |
 | Crédito em conta corrente Caixa | `01` | Banco `104`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
+| Crédito em conta-poupança Caixa | `05` | Banco `104`, `BankAccount.account_type="03"`, câmara `000` e A.18=`2`. Omita `transfer_method`, `transfer_code` e `ispb`. |
 | Ordem de Pagamento à disposição | `10` | `CaixaOrderPayment` com `AccountPayment(transfer_method="OP")`, câmara `700`, B.23 e A.18 explícitos. |
 | TED para conta corrente | `41` | Outro banco, câmara `018`, `transfer_method="TED"`. Omita `transfer_code`. |
 | DOC (leiaute histórico) | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade `01` a `11` em `transfer_code`. |
@@ -284,6 +288,8 @@ Em `Company.agreement_code`, informe os 12 dígitos do convênio no formato `CCC
 | FGTS Caixa 0181 | `11` | `FGTSPayment` exclusivo, com O seguido de W1 por guia. |
 | DARF comum | `16` | `DarfPayment`, serviço `22`, um N com complemento N2 por guia. |
 | GPS | `17` | `GpsPayment`, serviço `22`, um N com complemento N1 por guia. |
+
+O crédito em conta-poupança é somente inclusão interna, em lote exclusivo da forma `05`. Não misture as formas `01` e `05`; TED, DOC, exclusão de agendamento e OP não usam esta modalidade. Homologue A.18 e a remessa com o convênio Caixa antes de produção. [G029](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=41) · [A.18](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=17)
 
 **Ordem de Pagamento à disposição.** Use um lote exclusivo de `CaixaOrderPayment(payment, beneficiary_document, destination_account_type)`. O `payment` interno é um `AccountPayment` com `transfer_method="OP"`, câmara `"700"`, `transfer_code=None` e `ispb=None`; sua referência continua sendo o agendamento numérico, positivo, consecutivo e de até seis posições. `beneficiary_document` é o número/código do favorecido e ocupa B.23 (211--225), com até 15 caracteres ASCII imprimíveis. Informe explicitamente `destination_account_type` como `"0"`, `"1"` ou `"2"` para A.18: o manual lista esses valores, mas não fixa qual usar para OP. Banco, agência, conta e DVs continuam sendo os dados de `Beneficiary.bank_account` e são serializados como informados, sem defaults criados pelo adaptador. A saída é `104/080/C/20/10/041`, com A+B por OP. Não use essa forma para cancelamento, retorno ou baixa automática; valide uma remessa e retorno reais com o convênio antes da produção. Execute `python examples/generate_pagfor_caixa.py --ordem-pagamento op.rem` para um arquivo de teste estrutural. [Manual Caixa, A](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=17) · [B.23](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=20)
 
@@ -537,16 +543,19 @@ resultado = SantanderPagForGenerator().generate(replace(nova_remessa, payments=(
 
 **Bloquear ou desbloquear GPS/DARF.** Use `SantanderTaxScheduleInstruction` com a guia GPS/N1 ou DARF/N2 original, o Nosso Número retornado pelo banco e `action="block"` ou `action="unblock"`. O lote deve conter exclusivamente instruções tributárias da mesma modalidade. A guia preserva Seu Número, data, valor e os campos fiscais; o Nosso Número retornado é único no lote e é gravado nas posições 38–57 do N. O gerador emite `510` ou `511` nas posições 15–17, mantém o total financeiro original e rejeita número bancário vazio ou repetido. DARF Simples/N3, cancelamento e autorização não são suportados. A homologação do convênio é obrigatória: o manual lista versão `010` para a remessa tributária, enquanto o perfil ACBr adotado emite `030`. [Movimentos G011/G012](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=43) · [Identificação G017](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=45)
 
-O gerador mantém os dados e valores originais de A/B para crédito interno em conta corrente (01) e TED em conta corrente via CIP (03/018). Para TED, atende às finalidades ordinárias exemplificadas em G013 A: 00001–00003, 00005–00010 e 00101. Outras finalidades, DOC, Pix, poupança e pagamentos com ISPB exigem conferência manual. A exclusão depende da confirmação do código nas posições 16–17 do A para o tipo 9. A autorização pela instrução 14 depende da confirmação do tipo na posição 15. A homologação do convênio está pendente. [Manual Santander, movimentos G011/G012](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=43) · [Identificação G017](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=45)
+O gerador mantém os dados e valores originais de A/B para crédito interno em conta corrente (01) e TED em conta corrente via CIP (03/018). Para TED, atende às finalidades ordinárias exemplificadas em G013 A: 00001–00003, 00005–00010 e 00101. Outras finalidades, DOC, Pix, poupança nas instruções e pagamentos com ISPB exigem conferência manual. A exclusão depende da confirmação do código nas posições 16–17 do A para o tipo 9. A autorização pela instrução 14 depende da confirmação do tipo na posição 15. A homologação do convênio está pendente. [Manual Santander, movimentos G011/G012](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=43) · [Identificação G017](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=45)
 
 `SantanderPagForGenerator().generate(remittance)` gera uma remessa de fornecedores com um lote por modalidade. O arquivo usa a versão `060` do ACBr. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. Cada `AccountPayment` convencional gera A e B no lote `031`. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
 | Crédito em conta Santander | `01` | Banco `033`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
+| Crédito em conta-poupança Santander | `05` | Banco `033`, `BankAccount.account_type="03"` e câmara `000`. Omita `transfer_method`, `transfer_code` e `ispb`. |
 | TED CIP | `03` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
 | TED para conta de pagamento | `03` | Outro banco, câmara `018`, `transfer_method="TED"`, `account_type="02"` e `payment_account_number` numérico de 20 posições. |
 | DOC histórico | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
+
+O crédito em conta-poupança é somente inclusão interna em lote exclusivo da forma `05`; não misture com `01` e não o use para bloqueio, desbloqueio ou outra manutenção. O retorno existente pode ser lido para conferência, mas a remessa exige homologação do convênio Santander. [G002](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=39)
 
 Use `test_mode=False` e confirme o procedimento de homologação do seu convênio. Quando o convênio usa o sequencial para teste, o banco trata as sequências de 1 a 10 como teste e as seguintes como produção. A homologação Santander está pendente. [Manual de pagamento a fornecedores Santander, notas G009 e G010](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-de-arquivos-1/17-10-26_171722_258-37-pagamento%2Ba%2Bfornecedores%2Blayout%2Bcnab%2B240%2B-%2Bv10.pdf)
 
