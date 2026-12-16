@@ -239,6 +239,94 @@ def test_retention_payment_checks_physical_detail_limit_before_formatting(remitt
     assert [(error.field, error.reference) for error in result.errors] == [("payments", payment.reference)]
 
 
+def test_segment5_follows_all_account_complements_and_preserves_financial_total(remittance, retention, segment5):
+    """Catches 5 before C, duplicate financial total, or a skipped physical sequence."""
+    payment, = remittance.payments
+    wrapped = BradescoSegment5Payment(BradescoRetentionPayment(payment, (retention,)), segment5)
+
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.errors == ()
+    _, batch, a, b, c, five, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "23700011C2001045 "
+    assert [record[8:14] for record in (a, b, c, five)] == ["00001A", "00002B", "00003C", "000045"]
+    assert five[17:26] == "000000123" and five[135:205] == " " * 55 + "0" * 15
+    assert subtotal[17:41] == "000006000000000000012345"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("dda,linked", [(False, True), (True, False)])
+def test_segment5_follows_j53_for_external_boleto_with_dda(remittance, boleto, segment5, dda, linked):
+    """Catches 5 before J53 or a DDA wrapper rejected before generating the external boleto."""
+    external_boleto = replace(
+        boleto, barcode="341" + boleto.barcode[3:], dda_linked=linked,
+        payer=IdentifiedParty("Agregador", "12345678901"),
+    )
+    wrapped = BradescoSegment5Payment(external_boleto, segment5)
+
+    result = generate(replace(remittance, payments=(wrapped,)), dda=dda)
+
+    assert result.errors == ()
+    _, batch, j, j52, j53, five, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "23700011C2031040 "
+    assert (j[13:17], j52[13:19], j53[13:19], five[13:17]) == ("J000", "J 0052", "J 0053", "5   ")
+    assert [record[8:13] for record in (j, j52, j53, five)] == ["00001", "00002", "00003", "00004"]
+    assert five[135:] == " " * 105
+    assert subtotal[17:41] == "000006000000000000001685"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_segment5_counts_global_and_inline_dda_only_once(remittance, boleto, segment5, monkeypatch):
+    """Catches counting two J53 records when both existing DDA flags request the same one."""
+    external_boleto = replace(boleto, barcode="341" + boleto.barcode[3:], dda_linked=True)
+    wrapped = BradescoSegment5Payment(external_boleto, segment5)
+
+    monkeypatch.setattr(bradesco, "_MAX_ACCOUNT_DETAIL_RECORDS", 4, raising=False)
+    result = generate(replace(remittance, payments=(wrapped,)), dda=True)
+
+    assert result.errors == ()
+    j, j52, j53, five = result.content.decode("ascii").splitlines()[2:6]
+    assert (j[13:17], j52[13:19], j53[13:19], five[13:17]) == ("J000", "J 0052", "J 0053", "5   ")
+
+
+@pytest.mark.parametrize("kind", ["pix", "own_boleto", "concession", "gps", "maintenance"])
+def test_segment5_rejects_unsupported_parent_payment_atomically(
+    remittance, segment5, boleto, pix, concession, gps, kind,
+):
+    """Catches a wrapper silently enabling a form for which ACBr has no valid 240-byte 5 record."""
+    account, = remittance.payments
+    payment = {
+        "pix": pix,
+        "own_boleto": boleto,
+        "concession": concession,
+        "gps": gps,
+        "maintenance": BradescoScheduleInstruction(account, "RET-5-01", "cancel"),
+    }[kind]
+    wrapped = BradescoSegment5Payment(payment, segment5)
+
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    reference = getattr(payment, "reference", getattr(payment, "payer_reference", None))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payment", reference)]
+
+
+def test_segment5_checks_physical_detail_limit_before_formatting_company(remittance, segment5, monkeypatch):
+    """Catches a 5 record overflowing the five-position sequence after header formatting starts."""
+    payment, = remittance.payments
+    wrapped = BradescoSegment5Payment(payment, segment5)
+
+    def unexpected_company_fields(*args):
+        pytest.fail("O lote acima do limite iniciou a formatação")
+
+    monkeypatch.setattr(bradesco, "_MAX_ACCOUNT_DETAIL_RECORDS", 2, raising=False)
+    monkeypatch.setattr(bradesco, "_company_fields", unexpected_company_fields)
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", payment.reference)]
+
+
 @pytest.mark.parametrize("kind,form,date_start,number_start", [
     ("account", "01", 93, 134), ("TED", "03", 93, 134), ("DOC", "03", 93, 134),
     ("own", "30", 144, 202), ("other", "31", 144, 202),

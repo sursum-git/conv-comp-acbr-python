@@ -127,22 +127,61 @@ def _retention_payment(entry: BradescoRetentionPayment) -> tuple[AccountPayment,
     return payment, retentions
 
 
-def _preflight_retention_details(payments: tuple[object, ...]) -> None:
-    """Impede que C extrapole o sequencial físico de cinco posições do lote."""
+def _payment_reference(payment: object) -> str | None:
+    return getattr(payment, "reference", getattr(payment, "payer_reference", None))
+
+
+def _unpack_bradesco_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None]:
+    """Separa os complementos Bradesco sem alterar o tipo público do pagamento-base."""
+    segment_5 = None
+    payment = entry
+    if isinstance(entry, BradescoSegment5Payment):
+        payment, segment_5 = entry.payment, entry.segment_5
+        if not isinstance(segment_5, BradescoSegment5):
+            error = _InvalidField("segment_5", "Informe o complemento Bradesco do segmento 5.")
+            error.reference = _payment_reference(payment)
+            raise error
+    if isinstance(payment, BradescoRetentionPayment):
+        base, retentions = _retention_payment(payment)
+        return base, retentions, segment_5
+    if segment_5 is not None and not isinstance(payment, (AccountPayment, BoletoPayment)):
+        error = _InvalidField("payment", "O segmento 5 Bradesco aceita pagamento em conta ou boleto externo.")
+        error.reference = _payment_reference(payment)
+        raise error
+    return payment, (), segment_5
+
+
+def _preflight_account_details(
+    payments: tuple[tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None], ...],
+) -> None:
+    """Impede que B/C/5 extrapolem o sequencial físico de cinco posições do lote."""
     detail_count = 0
-    for entry in payments:
-        if isinstance(entry, BradescoRetentionPayment):
-            payment, retentions = _retention_payment(entry)
-            detail_count += 2 + len(retentions)
+    for payment, retentions, segment_5 in payments:
+        if isinstance(payment, AccountPayment):
+            detail_count += 2 + len(retentions) + (segment_5 is not None)
             reference = payment.reference
-        elif isinstance(entry, AccountPayment):
-            detail_count += 2
-            reference = entry.reference
         else:
             continue
         if detail_count > _MAX_ACCOUNT_DETAIL_RECORDS:
             error = _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
             error.reference = reference
+            raise error
+
+
+def _preflight_boleto_details(
+    payments: tuple[tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None], ...], dda: bool,
+) -> None:
+    """Conta J/J52/J53/5 antes da formatação dos cabeçalhos do Bradesco."""
+    detail_count = 0
+    for payment, _retentions, segment_5 in payments:
+        if not isinstance(payment, BoletoPayment):
+            return
+        pix = payment.pix_key is not None or payment.pix_txid is not None
+        detail_count += 2 if pix else 2 + bool(dda or payment.dda_linked)
+        detail_count += segment_5 is not None
+        if detail_count > _MAX_ACCOUNT_DETAIL_RECORDS:
+            error = _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
+            error.reference = payment.payer_reference
             raise error
 
 
@@ -383,9 +422,8 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com pelo menos um pagamento.")
     maintenance = isinstance(payments[0], BradescoScheduleInstruction)
-    first = payments[0].original_payment if maintenance else payments[0]
-    if not maintenance and isinstance(first, BradescoRetentionPayment):
-        first, _ = _retention_payment(first)
+    prepared = () if maintenance else tuple(_unpack_bradesco_payment(entry) for entry in payments)
+    first = payments[0].original_payment if maintenance else prepared[0][0]
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
     gare_sp_batch = isinstance(first, GareSpPayment)
@@ -407,25 +445,27 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 error.reference = payment.payer_reference
                 raise error
     else:
-        _preflight_dda(payments, dda)
+        _preflight_dda(tuple(payment for payment, _retentions, _segment_5_data in prepared), dda)
         if isinstance(first, AccountPayment):
-            _preflight_retention_details(payments)
+            _preflight_account_details(prepared)
+        elif isinstance(first, BoletoPayment):
+            _preflight_boleto_details(prepared, dda)
     company = _company_fields(remittance.company)
     details = []
     batch_method = None
     mixed_batch = "Separe os pagamentos por modalidade em lotes distintos."
     total = 0
     seen_numbers = set()
-    for entry in payments:
+    for entry_index, entry in enumerate(payments):
         reference = None
         try:
             instruction = isinstance(entry, BradescoScheduleInstruction)
             if maintenance != instruction:
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
-            payment = entry.original_payment if instruction else entry
-            retentions = ()
-            if not instruction and isinstance(payment, BradescoRetentionPayment):
-                payment, retentions = _retention_payment(payment)
+            if instruction:
+                payment, retentions, segment_5_data = entry.original_payment, (), None
+            else:
+                payment, retentions, segment_5_data = prepared[entry_index]
             if instruction and isinstance(payment, FGTSPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
@@ -453,6 +493,10 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                     _segment_c("237", 1, sequence + 2 + offset, retention)
                     for offset, retention in enumerate(retentions)
                 ))
+                if segment_5_data is not None:
+                    if not isinstance(payment, AccountPayment):
+                        raise _InvalidField("payment", "O segmento 5 Bradesco não aceita Pix.")
+                    records += (_segment_5(segment_5_data, sequence + len(records), payment, method),)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
             elif isinstance(payment, BoletoPayment):
@@ -462,6 +506,10 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 records, method, cents = _bradesco_boleto(payment, sequence)
                 if not instruction and method in ("30", "31"):
                     _append_j53(records, payment, sequence, "237", remittance.company, dda)
+                if segment_5_data is not None:
+                    if method != "31":
+                        raise _InvalidField("payment", "O segmento 5 Bradesco exige boleto convencional de outro banco.")
+                    records.append(_segment_5(segment_5_data, sequence + len(records), payment, method))
                 if batch_method is not None and method != batch_method:
                     raise _InvalidField("barcode", "Separe os títulos próprios, de outros bancos e Pix em lotes distintos.")
             elif isinstance(payment, ConcessionPayment):
