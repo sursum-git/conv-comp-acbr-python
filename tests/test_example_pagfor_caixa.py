@@ -12,6 +12,7 @@ import pytest
     (["--boleto", "boleto.rem"], "boleto.rem", "31", ("J", "J")),
     (["--concessionaria", "agua.rem"], "agua.rem", "11", ("O",)),
     (["--fgts", "fgts.rem"], "fgts.rem", "11", ("O", "W")),
+    pytest.param(["--ordem-pagamento", "op.rem"], "op.rem", "10", ("A", "B"), id="ordem_pagamento"),
 ])
 def test_caixa_example_writes_test_remittance(tmp_path, arguments, filename, form, segments):
     root = Path(__file__).resolve().parents[1]
@@ -29,3 +30,8 @@ def test_caixa_example_writes_test_remittance(tmp_path, arguments, filename, for
     assert records[0][40] == "T"
     assert records[1][9:16] == ("22" if form == "11" else "20") + form + "041"
     assert tuple(line[13] for line in records[2:-2]) == segments
+    if form == "10":
+        assert records[2][17:20] == "700"
+        assert records[2][92] == "0"
+        assert records[3][210:225] == "FORNECEDOR-OP".ljust(15)
+        assert records[3][225:] == " " * 15

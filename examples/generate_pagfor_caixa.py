@@ -1,4 +1,4 @@
-"""Gera uma remessa Caixa de teste para crédito em conta, boleto, concessionária ou FGTS."""
+"""Gera uma remessa Caixa de teste para conta, OP, boleto, concessionária ou FGTS."""
 
 import argparse
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    Company, ConcessionPayment, FGTSPayment, IdentifiedParty, PaymentRemittance,
+    CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -17,6 +17,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gerar boleto de outro banco com J/J52.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar conta de arrecadação com segmento O.")
     modes.add_argument("--fgts", action="store_true", help="Gerar guia FGTS Caixa com O/W1.")
+    modes.add_argument("--ordem-pagamento", action="store_true", help="Gerar OP Caixa à disposição com A/B.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_caixa.rem"))
     args = parser.parse_args()
 
@@ -52,6 +53,14 @@ def main() -> None:
             fgts_identifier="0000000187963460", seal_number="", seal_digit="",
             payment_date=date(2026, 12, 18), payment_amount=Decimal("36.27"), payer_reference="1",
             due_date=date(2026, 12, 18), concessionaire_name="FGTS",
+        )
+    elif args.ordem_pagamento:
+        payment = CaixaOrderPayment(
+            AccountPayment(
+                beneficiary=beneficiary, payment_date=date(2026, 12, 18),
+                amount=Decimal("123.45"), reference="1", clearing_house_code="700", transfer_method="OP",
+            ),
+            beneficiary_document="FORNECEDOR-OP", destination_account_type="0",
         )
     else:
         payment = AccountPayment(
