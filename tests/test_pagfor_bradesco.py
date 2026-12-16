@@ -255,6 +255,24 @@ def test_segment5_follows_all_account_complements_and_preserves_financial_total(
     assert trailer[17:29] == "000001000008"
 
 
+def test_segment5_retention_checks_combined_physical_detail_limit_before_formatting(
+    remittance, retention, segment5, monkeypatch,
+):
+    """Catches an A/B/C/5 combination crossing the physical limit before formatting starts."""
+    payment, = remittance.payments
+    wrapped = BradescoSegment5Payment(BradescoRetentionPayment(payment, (retention,)), segment5)
+
+    def unexpected_company_fields(*args):
+        pytest.fail("O lote acima do limite iniciou a formatação")
+
+    monkeypatch.setattr(bradesco, "_MAX_ACCOUNT_DETAIL_RECORDS", 3, raising=False)
+    monkeypatch.setattr(bradesco, "_company_fields", unexpected_company_fields)
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", payment.reference)]
+
+
 @pytest.mark.parametrize("dda,linked", [(False, True), (True, False)])
 def test_segment5_follows_j53_for_external_boleto_with_dda(remittance, boleto, segment5, dda, linked):
     """Catches 5 before J53 or a DDA wrapper rejected before generating the external boleto."""
@@ -274,6 +292,23 @@ def test_segment5_follows_j53_for_external_boleto_with_dda(remittance, boleto, s
     assert five[135:] == " " * 105
     assert subtotal[17:41] == "000006000000000000001685"
     assert trailer[17:29] == "000001000008"
+
+
+def test_segment5_follows_j52_without_dda_for_external_boleto(remittance, boleto, segment5):
+    """Catches an unnecessary J53 or missing 5 in the non-DDA external boleto path."""
+    external_boleto = replace(boleto, barcode="341" + boleto.barcode[3:], dda_linked=False)
+    wrapped = BradescoSegment5Payment(external_boleto, segment5)
+
+    result = generate(replace(remittance, payments=(wrapped,)), dda=False)
+
+    assert result.errors == ()
+    _, batch, j, j52, five, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "23700011C2031040 "
+    assert (j[13:17], j52[13:19], five[13:17]) == ("J000", "J 0052", "5   ")
+    assert [record[8:13] for record in (j, j52, five)] == ["00001", "00002", "00003"]
+    assert five[135:] == " " * 105
+    assert subtotal[17:41] == "000005000000000000001685"
+    assert trailer[17:29] == "000001000007"
 
 
 def test_segment5_counts_global_and_inline_dda_only_once(remittance, boleto, segment5, monkeypatch):
