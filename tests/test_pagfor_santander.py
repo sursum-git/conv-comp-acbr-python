@@ -1218,6 +1218,84 @@ def test_two_payments_fill_santander_records_and_trailers(remittance):
     assert trailer == "03399999" + " " * 9 + "000001000008" + " " * 211
 
 
+def test_santander_savings_credit_uses_form_05_with_blank_complementary_purpose(remittance):
+    """Catches a savings account emitted as ordinary form 01."""
+    original, = remittance.payments
+    first = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type="03"),
+    ))
+    second = replace(first, amount=Decimal("0.07"), reference="NF-p", beneficiary=replace(
+        first.beneficiary, tax_id="12345678000195",
+    ))
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _header, batch, a1, b1, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (batch, a1, b1, a2, b2, subtotal, trailer))
+    assert batch[:17] == "03300011C2005031 "
+    assert [row[8:14] for row in (a1, b1, a2, b2)] == ["00001A", "00002B", "00003A", "00004B"]
+    assert a1[217:224] == " " * 7 and a1[224:226] == "  "
+    assert subtotal[17:41] == "000006000000000000002520"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("route", ["external", "ted", "doc"])
+def test_santander_savings_credit_rejects_external_and_transfer_routes(remittance, route):
+    """Catches savings leaking into form 01 or 03 outside the internal route."""
+    original, = remittance.payments
+    account = replace(original.beneficiary.bank_account, account_type="03")
+    savings = replace(original, beneficiary=replace(original.beneficiary, bank_account=account))
+    if route == "external":
+        savings = replace(savings, beneficiary=replace(
+            savings.beneficiary, bank_account=replace(account, bank_code="001"),
+        ))
+    else:
+        savings = replace(
+            savings,
+            beneficiary=replace(savings.beneficiary, bank_account=replace(account, bank_code="001")),
+            transfer_method=route.upper(), clearing_house_code="018" if route == "ted" else "700",
+            transfer_code="00010" if route == "ted" else "07",
+        )
+
+    result = generate(replace(remittance, payments=(savings,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("account_type", original.reference)]
+
+
+def test_santander_savings_credit_rejects_mixed_form_and_schedule(remittance):
+    """Catches form 01/05 mixing or a schedule instruction silently accepting savings."""
+    current, = remittance.payments
+    savings = replace(current, reference="NF-p", beneficiary=replace(
+        current.beneficiary, bank_account=replace(current.beneficiary.bank_account, account_type="03"),
+    ))
+
+    mixed = generate(replace(remittance, payments=(current, savings)))
+    scheduled = generate(replace(
+        remittance, payments=(pagfor.SantanderScheduleInstruction(savings, "POUP-01", "block"),),
+    ))
+
+    assert mixed.content is None
+    assert [(error.field, error.reference) for error in mixed.errors] == [("account_type", savings.reference)]
+    assert [(error.field, error.reference) for error in scheduled.errors] == [("original_payment", savings.reference)]
+
+
+@pytest.mark.parametrize("account_type", [None, "01"])
+def test_santander_current_account_bytes_are_unchanged_by_savings_support(remittance, account_type):
+    """Catches form 05 selection affecting default or explicit current accounts."""
+    original, = remittance.payments
+    explicit = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type=account_type),
+    ))
+
+    baseline = generate(remittance)
+    result = generate(replace(remittance, payments=(explicit,)))
+
+    assert baseline.errors == result.errors == ()
+    assert result.content == baseline.content
+
+
 def external(payment, method, chamber, purpose):
     beneficiary = payment.beneficiary
     return replace(payment, beneficiary=replace(beneficiary, bank_account=replace(beneficiary.bank_account,

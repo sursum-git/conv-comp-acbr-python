@@ -139,10 +139,18 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
                 raise _InvalidField("bank_code", "A conta de pagamento TED deve usar banco favorecido externo.")
             if payment.ispb is not None:
                 raise _InvalidField("ispb", "Conta de pagamento Santander não aceita ISPB nesta rota.")
-        form, doc, ted = _transfer(payment, destination, "033")
-        chamber = payment.clearing_house_code
-        if form == "01" and chamber != "000":
-            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+        if beneficiary_account.account_type == "03":
+            if (destination != "033" or payment.transfer_method is not None or payment.transfer_code is not None
+                    or payment.ispb is not None):
+                raise _InvalidField("account_type", "Conta poupança Santander aceita somente crédito interno na forma 05.")
+            if payment.clearing_house_code != "000":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno em poupança.")
+            form, doc, ted, chamber = "05", "  ", "     ", "000"
+        else:
+            form, doc, ted = _transfer(payment, destination, "033")
+            chamber = payment.clearing_house_code
+            if form == "01" and chamber != "000":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
         identification = _record(
             "03300013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
             " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 8, "0" * 75,
@@ -344,8 +352,12 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 records, cents, form, entry_service = _segments(payment, len(details) + 1)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+                if isinstance(payment, AccountPayment) and batch_form is not None and form != batch_form:
+                    raise _InvalidField("account_type", "Separe crédito em conta corrente e poupança em lotes distintos.")
                 if batch_service is not None and entry_service != batch_service:
                     raise _InvalidField("payments", "Separe TED convencional e TED para conta de pagamento em lotes distintos.")
+                if instruction and form == "05":
+                    raise _InvalidField("original_payment", "O agendamento Santander não aceita crédito em poupança.")
                 if instruction:
                     a, b, *_ = records
                     a = _schedule_account(entry, a, b, form, seen_numbers)
