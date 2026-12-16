@@ -6,6 +6,7 @@ from decimal import Decimal
 from ._cnab240 import (
     _InvalidField, _cents, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
 )
+from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from .diagnostics import Diagnostic
 from .models import DarfPayment, DarfSimplesPayment, GpsPayment
 
@@ -22,6 +23,7 @@ _GPS_CONTRIBUTOR_CODES = {
 }
 
 _FEDERAL_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
+_ACBR_TAX_PAYMENTS = _FEDERAL_TAX_PAYMENTS + _VEHICLE_TAX_PAYMENTS
 _ACBR_FEDERAL_TAX_COMPATIBILITY_PROFILE = "acbr_compatibility"
 
 
@@ -78,6 +80,25 @@ def _require_acbr_federal_tax_payments(payments, *, mixed_message: str, limit: i
             error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
             raise error
     return payments
+
+
+def _require_acbr_tax_payments(payments, *, mixed_message: str, limit: int = 99999):
+    """Confere um lote tributário de compatibilidade ACBr antes da serialização."""
+    if not isinstance(payments, tuple) or not 1 <= len(payments) <= limit:
+        raise _InvalidField("payments", f"O lote de tributos admite até {limit} guias.")
+    for payment in payments:
+        if not isinstance(payment, _ACBR_TAX_PAYMENTS):
+            error = _InvalidField("payments", mixed_message)
+            error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            raise error
+    return payments
+
+
+def _acbr_tax_batch_details(payments, bank: str, *, mixed_message: str) -> tuple[list[str], str, int]:
+    """Seleciona N1--N3 ou N5--N7 no perfil explícito de compatibilidade."""
+    if isinstance(payments[0], _FEDERAL_TAX_PAYMENTS):
+        return _acbr_federal_tax_batch_details(payments, bank, mixed_message=mixed_message)
+    return _acbr_vehicle_tax_batch_details(payments, bank, _tax_identifier, mixed_message=mixed_message)
 
 def _percentage_hundredths(value: Decimal) -> int:
     if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 100_000:

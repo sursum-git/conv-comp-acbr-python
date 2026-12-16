@@ -12,9 +12,12 @@ import pytest
 
 import pagfor
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, Company, DarfPayment, DarfSimplesPayment, GpsPayment,
+    AccountPayment, BankAccount, Beneficiary, Company, DarfPayment, DarfSimplesPayment, DpvatPayment, GpsPayment,
+    IpvaPayment, LicensingPayment,
     PaymentRemittance,
 )
+from pagfor._cnab240 import _InvalidField
+from pagfor._cnab240_federal_tax import _acbr_tax_batch_details
 
 
 DAY = date(2026, 12, 15)
@@ -52,9 +55,74 @@ def _darf_simples() -> DarfSimplesPayment:
     )
 
 
+def _ipva() -> IpvaPayment:
+    return IpvaPayment(
+        "123456", "12345678000195", "Comércio Sul", "2026", "123456789", "CE", "12345", "ABC1234", "3",
+        "012345678901", Decimal("102.50"), DAY, "IPVA-100", "BANCO-110",
+    )
+
+
+def _dpvat() -> DpvatPayment:
+    return DpvatPayment(
+        "654321", "52998224725", "Ana", "2026", "987654321", "SP", "54321", "XYZ9876", "001234567890",
+        Decimal("59.75"), DAY, "DPVAT-100", "BANCO-111",
+    )
+
+
+def _licensing() -> LicensingPayment:
+    return LicensingPayment(
+        "123456", "12345678000195", "Comércio Sul", "2026", "123456789", "CE", "12345", "ABC1234", "2",
+        "012345678901", Decimal("60.25"), DAY, "LIC-100", "BANCO-112",
+    )
+
+
 def _account_payment(bank: str) -> AccountPayment:
     beneficiary = Beneficiary("Fornecedor", "01234567890", BankAccount(bank, "4321", "1", "123", "8"))
     return AccountPayment(beneficiary, DAY, Decimal("1.00"), "ACC-100", "000")
+
+
+@pytest.mark.parametrize(("payment_factory", "form", "total", "taxpayer_name", "complement"), [
+    (
+        _ipva, "25", 10250, "COMERCIO SUL",
+        "1234560112345678000195252026123456789CE12345ABC12343012345678901" + " " * 56,
+    ),
+    (
+        _dpvat, "27", 5975, "ANA",
+        "65432102" + "52998224725".zfill(14) + "272026987654321SP54321XYZ98765001234567890" + " " * 56,
+    ),
+    (
+        _licensing, "26", 6025, "COMERCIO SUL",
+        "1234560112345678000195262026123456789CE12345ABC123452012345678901" + " " * 55,
+    ),
+])
+def test_acbr_vehicle_tax_segments_keep_febraban_offsets(payment_factory, form, total, taxpayer_name, complement):
+    """Catches a shifted N5/N6/N7 field or a non-240-byte shared detail."""
+    payment = payment_factory()
+
+    details, batch_form, cents = _acbr_tax_batch_details(
+        (payment,), "133", mixed_message="Informe uma única guia por lote.",
+    )
+
+    detail, = details
+    assert batch_form == form and cents == total
+    assert len(detail) == 240
+    assert detail[:17] == "1330001300001N000"
+    assert detail[17:57] == payment.payer_reference.ljust(20) + payment.our_number.ljust(20)
+    assert detail[57:87] == taxpayer_name.ljust(30)
+    assert detail[87:110] == "15122026" + f"{total:015d}"
+    assert detail[110:230] == complement
+    assert detail[230:] == " " * 10
+
+
+def test_acbr_vehicle_tax_profile_rejects_mixed_forms_without_a_partial_detail():
+    """Catches selecting the first vehicle form while serializing a different guide."""
+    with pytest.raises(_InvalidField) as raised:
+        _acbr_tax_batch_details(
+            (_ipva(), _dpvat()), "133", mixed_message="Separe as guias veiculares em lotes próprios.",
+        )
+
+    assert raised.value.field == "payments"
+    assert raised.value.reference == "DPVAT-100"
 
 
 _TAX_GENERATORS = [
