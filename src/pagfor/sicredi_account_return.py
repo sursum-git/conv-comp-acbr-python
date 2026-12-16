@@ -105,9 +105,9 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                  identity: str) -> SicrediAccountReturnBatch:
     header, trailer = rows[0], rows[-1]
     form, version = header[11:13], header[13:16]
-    if (len(rows) < 3 or header[7:11] != "1C20" or form not in ("01", "41") or version != "045"
+    if (len(rows) < 3 or header[7:11] != "1C20" or form not in ("01", "10", "41") or version != "045"
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Sicredi C/20 nas formas 01 ou 41, versão 045.")
+        raise ValueError(f"Lote {number}: esperado retorno Sicredi C/20 nas formas 01, 10 ou 41, versão 045.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
     production = (production and _origin(header) and header[17:72] == identity[:55] and header[16] == " "
@@ -144,7 +144,7 @@ def _read_sicredi_return(content: bytes, production: bool, read_batch: Callable,
 
 
 def parse_sicredi_account_return(content: bytes, *, production: bool = False) -> SicrediAccountReturn:
-    """Lê retornos Sicredi 089/045 de crédito em conta e TED. Informe o ambiente de origem para habilitar a baixa."""
+    """Lê retornos Sicredi 089/045 de conta, OP e TED. Informe o ambiente de origem para habilitar a baixa."""
     version, sequence, generated_on, confirmed, batches = _read_sicredi_return(
         content, production, _parse_batch, "Esperado ao menos um lote de pagamentos em conta Sicredi.",
     )

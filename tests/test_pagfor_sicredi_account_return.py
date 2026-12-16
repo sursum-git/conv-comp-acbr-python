@@ -70,6 +70,29 @@ def test_sicredi_account_return_reads_layout_and_settles_only_in_production(form
     assert not pagfor.parse_sicredi_account_return(content).batches[0].payments[0].is_settled
 
 
+def test_sicredi_account_return_reads_current_order_payment():
+    """Catches the account-return parser rejecting the current C/20/10/045 OP envelope."""
+    content = return_file(batch(a(p21="341"), b(), z(), form="10"))
+
+    returned = pagfor.parse_sicredi_account_return(content, production=True)
+
+    group, = returned.batches
+    payment, = group.payments
+    assert (group.form, group.version, payment.beneficiary_bank) == ("10", "045", "341")
+    assert payment.ted_purpose == " " * 5
+    assert payment.is_settled
+
+
+def test_sicredi_order_payment_return_preserves_invalid_chamber_without_settlement():
+    """Catches form 10 being treated as a TED or settling when its OP chamber is wrong."""
+    content = return_file(batch(a(p18="018341"), b(), z(), form="10"))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.clearing_house == "018"
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize("details, options", [
     ((a(p231="BD"), b()), {}), ((a(p15="999", p231="BF"), b()), {}),
     ((a(p231="0001"), b(), z()), {}), ((a(p231="03"), b(), z()), {}),
