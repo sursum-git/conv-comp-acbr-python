@@ -134,7 +134,7 @@ Run: `C:\Python313\python.exe -m pytest -q -p no:cacheprovider`
 
 Expected: PASS.
 
-- [ ] **Step 3: Integrar por fast-forward no master e publicar**
+- [x] **Step 3: Integrar por fast-forward no master e publicar**
 
 Executar a suíte no `master`, fazer push e confirmar que `HEAD` e
 `origin/master` apontam ao mesmo commit.
@@ -158,6 +158,8 @@ independente ao final.
 
 - Não houve achados Critical ou Important.
 - A suíte completa da branch passou com `4725 passed`.
+- A suíte completa do `master` integrado passou com `4725 passed` antes da
+  publicação.
 - Menor, adiado: a anotação de `PaymentRemittance.payments` ainda não inclui
   `CaixaOrderPayment`. A geração funciona em tempo de execução; a correção de
   tipagem será tratada como manutenção isolada, sem ampliar esta entrega.
