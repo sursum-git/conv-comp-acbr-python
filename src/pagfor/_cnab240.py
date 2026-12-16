@@ -133,6 +133,21 @@ def _assemble_batch(bank: str, header: str, batch: str, details: list[str],
     return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
 
 
+def _assemble_batches(bank: str, header: str, batches: list[list[str]], file_reserved: str) -> bytes:
+    if not batches:
+        raise _InvalidField("batches", "Informe pelo menos um lote.")
+    if len(batches) > 9998:
+        raise _InvalidField("batches", "O arquivo CNAB 240 comporta no máximo 9.998 lotes.")
+    rows: list[str] = []
+    for number, batch in enumerate(batches, start=1):
+        if not batch:
+            raise _InvalidField("batches", "Informe os registros físicos de cada lote.")
+        batch_number = f"{number:04d}"
+        rows.extend(row[:3] + batch_number + row[7:] for row in batch)
+    trailer = _record(bank, "99999", " " * 9, f"{len(batches):06d}", f"{len(rows) + 2:06d}", file_reserved)
+    return "\r\n".join((header, *rows, trailer, "")).encode("ascii")
+
+
 def _account(
     account: BankAccount, combined_digit: str | None, *,
     allow_blank_branch_digit: bool = False, allow_blank_account_digit: bool = False,
