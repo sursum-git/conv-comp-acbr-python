@@ -173,6 +173,11 @@ def test_validates_unicred_return_counts_and_terminal_ctrl_z():
         parse_unicred_account_return(content(batch(a()), file_count=99))
 
 
+def test_rejects_ctrl_z_that_is_not_terminal():
+    with pytest.raises(ValueError):
+        parse_unicred_account_return(content(batch(a((102, "\x1a")))))
+
+
 @pytest.mark.parametrize("data", [
     b"",
     content(batch(a()), version="999"),

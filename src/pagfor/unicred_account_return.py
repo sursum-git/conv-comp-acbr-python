@@ -189,6 +189,8 @@ def parse_unicred_account_return(content: bytes) -> UnicredAccountReturn:
     """Lê A/B/C Unicred 136/103/042 apenas para conferência, sem baixa automática."""
     if isinstance(content, bytes) and content.endswith(b"\x1a"):
         content = content[:-1]
+    if isinstance(content, bytes) and b"\x1a" in content:
+        raise ValueError("Ctrl-Z é aceito somente no final do retorno Unicred.")
     rows = _read_rows(content, _BANK_CODE.encode(), _BANK_NAME)
     if len(rows) < 2:
         raise ValueError("Esperado retorno Unicred versão 103 com cabeçalho, trailer e sequencial válidos.")
