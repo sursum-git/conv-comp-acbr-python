@@ -309,6 +309,78 @@ def test_internal_credit_generates_caixa_headers_details_and_totals(remittance):
     assert trailer == "10499999" + " " * 9 + "000001000008000000" + " " * 205
 
 
+def test_caixa_savings_credit_uses_form_05_and_account_type_2(remittance):
+    """Catches a savings account emitted as form 01 or A.18 current account."""
+    original, = remittance.payments
+    first = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type="03"),
+    ))
+    second = replace(first, reference="29", amount=Decimal("1.01"), beneficiary=replace(
+        first.beneficiary, tax_id="12345678000195",
+    ))
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _header, batch, a1, b1, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (batch, a1, b1, a2, b2, subtotal, trailer))
+    assert batch[:17] == "10400011C2005041 "
+    assert [row[8:14] for row in (a1, b1, a2, b2)] == ["00001A", "00002B", "00003A", "00004B"]
+    assert a1[73:93] == "000028" + " " * 13 + "2" and a2[92] == "2"
+    assert subtotal[17:41] == "000006000000000000012446"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("route", ["external", "ted", "doc"])
+def test_caixa_savings_credit_rejects_external_and_transfer_routes(remittance, route):
+    """Catches savings leaking into an external, TED or DOC Caixa layout."""
+    original, = remittance.payments
+    if route == "external":
+        routed = replace(original, beneficiary=replace(
+            original.beneficiary, bank_account=replace(original.beneficiary.bank_account, bank_code="001"),
+        ))
+    else:
+        routed = external(original, route.upper())
+    savings = replace(routed, beneficiary=replace(
+        routed.beneficiary, bank_account=replace(routed.beneficiary.bank_account, account_type="03"),
+    ))
+
+    result = generate(replace(remittance, payments=(savings,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("account_type", original.reference)]
+
+
+def test_caixa_savings_credit_rejects_mixed_form_and_cancellation(remittance):
+    """Catches a form 01/05 batch or an exclusion silently accepting savings."""
+    current, = remittance.payments
+    savings = replace(current, reference="29", beneficiary=replace(
+        current.beneficiary, bank_account=replace(current.beneficiary.bank_account, account_type="03"),
+    ))
+
+    mixed = generate(replace(remittance, payments=(current, savings)))
+    cancelled = cancel_account(replace(remittance, payments=(savings,)))
+
+    assert mixed.content is None
+    assert [(error.field, error.reference) for error in mixed.errors] == [("transfer_method", savings.reference)]
+    assert [(error.field, error.reference) for error in cancelled.errors] == [("account_type", savings.reference)]
+
+
+@pytest.mark.parametrize("account_type", [None, "01"])
+def test_caixa_current_account_bytes_are_unchanged_by_savings_support(remittance, account_type):
+    """Catches form 05 selection affecting default or explicit current accounts."""
+    original, = remittance.payments
+    explicit = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type=account_type),
+    ))
+
+    baseline = generate(remittance)
+    result = generate(replace(remittance, payments=(explicit,)))
+
+    assert baseline.errors == result.errors == ()
+    assert result.content == baseline.content
+
+
 def test_caixa_order_payment_writes_form_10_a_b_and_beneficiary_document(remittance, order_payment):
     second_inner = replace(order_payment.payment, reference="29", amount=Decimal("1.01"))
     second = CaixaOrderPayment(second_inner, "CODIGO-FAV-0002", "2")

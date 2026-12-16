@@ -98,6 +98,13 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
 
 
 def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, str]:
+    if payment.beneficiary.bank_account.account_type == "03":
+        if (destination != "104" or payment.transfer_method is not None or payment.transfer_code is not None
+                or payment.ispb is not None):
+            raise _InvalidField("account_type", "Conta poupança Caixa aceita somente crédito interno na forma 05.")
+        if payment.clearing_house_code != "000":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno em poupança.")
+        return "05", "00"
     if destination != "104" and payment.transfer_method == "TED":
         if payment.clearing_house_code != "018":
             raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED.")
@@ -145,7 +152,7 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
     form, purpose = _transfer_fields(payment, destination)
     detail, identification, cents = _account_segments(
         payment, sequence, document, purpose=purpose,
-        account_type="2" if purpose == "11" else "1", movement=movement,
+        account_type="2" if form == "05" or purpose == "11" else "1", movement=movement,
     )
     return detail, identification, form, cents
 
@@ -446,6 +453,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 records, form = (a, b), "10"
             else:
                 a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000")
+                if cancellation is not None and form == "05":
+                    raise _InvalidField("account_type", "A exclusão Caixa não aceita crédito em poupança.")
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
                 records = (a, b)
