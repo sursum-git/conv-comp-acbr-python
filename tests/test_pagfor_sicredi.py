@@ -668,3 +668,117 @@ def test_sicredi_invalid_envelope(remittance):
         result = generate(invalid)
         assert result.content is None
         assert result.errors[0].field == field
+
+
+@pytest.fixture
+def order_payment(remittance):
+    beneficiary = Beneficiary(
+        "José da Silva", "01234567890", BankAccount("341", "4321", "5", "123", "8"),
+    )
+    return AccountPayment(
+        beneficiary, date(2026, 12, 15), Decimal("10000.00"), "OP-12345678901234567", "000", "OP",
+    )
+
+
+def test_sicredi_current_order_payment_writes_089_045_a_b_and_current_trailers(remittance, order_payment):
+    result = generate(
+        replace(remittance, payments=(order_payment,)), account_layout="current_089_045",
+    )
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert [len(line) for line in (header, batch, a, b, subtotal, trailer)] == [240] * 6
+    assert header[:17] == "74800000" + " " * 9
+    assert header[17:52] == "212345678000195" + "0a42" + " " * 16
+    assert header[163:171] == "08901600"
+    assert batch[:17] == "74800011C2010045 "
+    assert batch[17:52] == "212345678000195" + "0a42" + " " * 16
+    assert batch[220:] == " " * 20
+    assert a[:43] == "7480001300001A0000003410432150000000001238 "
+    assert a[43:73] == "JOSE DA SILVA".ljust(30)
+    assert a[73:93] == "OP-12345678901234567"
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000001000000"
+    assert a[134:154] == " " * 20
+    assert a[154:177] == "0" * 23
+    assert a[177:229] == " " * 52
+    assert a[229:] == "0" + " " * 10
+    assert b[:32] == "7480001300002B   100001234567890"
+    assert b[32:] == (
+        " " * 30 + "00000" + " " * 50 + "00000000  " + "0" * 83 + " " * 15 + "0" + " " * 14
+    )
+    assert subtotal == "74800015" + " " * 9 + "000004000000000001000000" + "0" * 18 + " " * 181
+    assert trailer == "74899999" + " " * 9 + "000001000006" + "0" * 6 + " " * 205
+
+
+def test_sicredi_current_order_payment_leaves_legacy_default_byte_identical(remittance):
+    default = generate(remittance)
+    explicit = generate(remittance, account_layout="legacy_082_042")
+
+    assert default.errors == explicit.errors == ()
+    assert default.content == explicit.content
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"transfer_method": None}, "transfer_method"),
+    ({"transfer_method": "TED", "transfer_code": "00010"}, "transfer_method"),
+    ({"clearing_house_code": "018"}, "clearing_house_code"),
+    ({"transfer_code": "00010"}, "transfer_code"),
+    ({"ispb": "12345678"}, "ispb"),
+    ({"reference": "X" * 21}, "reference"),
+    ({"amount": Decimal("10000.01")}, "amount"),
+    ({"beneficiary": IdentifiedParty("José", "01234567890")}, "beneficiary"),
+])
+def test_sicredi_current_order_payment_rejects_invalid_second_item_atomically(
+    remittance, order_payment, changes, field,
+):
+    invalid = replace(order_payment, **{"reference": "op-invalid", **changes})
+    result = generate(
+        replace(remittance, payments=(order_payment, invalid)), account_layout="current_089_045",
+    )
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
+
+
+@pytest.mark.parametrize("kind", ["ted", "doc", "pix", "concession"])
+def test_sicredi_current_order_payment_rejects_other_modalities(remittance, order_payment, concession, kind):
+    if kind == "ted":
+        other = external(order_payment, "TED", "018", "00010")
+    elif kind == "doc":
+        other = external(order_payment, "DOC", "700", "07")
+    elif kind == "pix":
+        other = pix_transfer()
+    else:
+        other = concession
+
+    result = generate(replace(remittance, payments=(order_payment, other)), account_layout="current_089_045")
+
+    assert result.content is None
+    assert result.errors[0].field == ("transfer_method" if kind in ("ted", "doc") else "payments")
+
+
+def test_sicredi_current_order_payment_limit_and_unknown_layout(remittance, order_payment):
+    allowed = generate(
+        replace(remittance, payments=(order_payment,) * 10000), account_layout="current_089_045",
+    )
+    assert allowed.errors == ()
+    assert allowed.content.split(b"\r\n")[-3][17:23] == b"020002"
+
+    excess = generate(
+        replace(remittance, payments=(order_payment,) * 10001), account_layout="current_089_045",
+    )
+    unknown = generate(replace(remittance, payments=(order_payment,)), account_layout="other")
+    assert excess.content is None and excess.errors[0].field == "payments"
+    assert unknown.content is None and unknown.errors[0].field == "account_layout"
+
+
+def test_sicredi_current_order_payment_rejects_historical_taxes_and_legacy_op(remittance, order_payment):
+    current = generate(
+        replace(remittance, payments=(order_payment,)), account_layout="current_089_045", historical_taxes=True,
+    )
+    legacy = generate(replace(remittance, payments=(order_payment,)))
+
+    assert current.content is None and current.errors[0].field == "historical_taxes"
+    assert legacy.content is None and legacy.errors[0].field == "transfer_method"
