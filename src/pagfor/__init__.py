@@ -46,6 +46,10 @@ from ._acbr_account_return import (
     AcbrAccountReturnRetention, parse_cecred_account_return, parse_cresol_account_return,
     parse_safra_account_return,
 )
+from ._acbr_statement_return import (
+    AcbrStatementAccount, AcbrStatementBatch, AcbrStatementEntry, AcbrStatementProfile,
+    AcbrStatementReturn, parse_acbr_statement_return,
+)
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
 from .bb_boleto_tax_return import (
     BBBoletoReturnJ52, BBBoletoReturnPayment, BBPaymentReturn, BBPaymentReturnBatch, BBReturnParty,
@@ -236,6 +240,11 @@ __all__ = [
     "AcbrAccountReturnComplement",
     "AcbrAccountReturnPayment",
     "AcbrAccountReturnRetention",
+    "AcbrStatementAccount",
+    "AcbrStatementBatch",
+    "AcbrStatementEntry",
+    "AcbrStatementProfile",
+    "AcbrStatementReturn",
     "AcbrConcessionReturn",
     "AcbrConcessionReturnAuthentication",
     "AcbrConcessionReturnBatch",
@@ -367,6 +376,7 @@ __all__ = [
     "CecredPagForGenerator",
     "parse_cecred_boleto_return",
     "parse_cecred_account_return",
+    "parse_acbr_statement_return",
     "parse_cecred_concession_return",
     "parse_cecred_tax_return",
     "Company",

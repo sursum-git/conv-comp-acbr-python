@@ -311,6 +311,23 @@ O escritor CECRED do ACBr usa `085`, arquivo `088` e lote `045`. O leitor do pro
 
 `parse_cecred_account_return` reproduz A/B/C/D/5/Z do leitor-base somente para conferência, nos envelopes `085/088/C/20/<01|03|41>/045`. A, B convencional, C e Z ganham campos posicionais; B Pix, D e 5 permanecem físicos e brutos. Mesmo com ocorrência `00` ou Z, `is_settled=False`. Ainda falta confirmar as versões de retorno e o contrato real para Seu Número, Nosso Número, datas, valor efetivo, B/Z e ocorrências. A tabela de ocorrências do fluxo de boletos distingue `00` de `BD`. O manual do convênio ou amostras anonimizadas dos retornos de agendamento, efetivação e rejeição de cada forma permitiriam confirmar esses códigos e os totais para transferências. [Testes posicionais](../tests/test_pagfor_acbr_account_return.py) · [Manual técnico v06, seções 1, 5 e 9](https://pt.scribd.com/document/740052206/Manual-Tecnico-de-Pagamento-por-Arquivo-2021)
 
+### Extrato e conciliação CNAB-240 Segmento E
+
+`parse_acbr_statement_return(content, profile=...)` converte o núcleo de
+leitura E do ACBr em parser de conferência, separado dos retornos de pagamento.
+Aceita somente `0 -> 1/E/04/40 -> 3E+ -> 5 -> 9`, valida identidade H1/E/H5,
+sequência física, domínios de saldo e lançamento, totais de débito/crédito,
+H5.171–176 e as contagens H9, inclusive contas conciliadas. O documento
+E.202–240 não passa por ocorrências. H5.213–240 é preservado como área
+reservada bruta.
+
+O integrador cria `AcbrStatementProfile` com banco e versões de arquivo/lote.
+Não há wrapper nem perfil bancário pronto: versões encontradas em escritores
+de **remessa** ACBr não são evidência de que exista retorno E nesses envelopes.
+Também não há `is_settled`, baixa, conciliação automática ou homologação. Um
+manual de extrato aplicável ou fixture real anonimizada deve confirmar o perfil
+antes de produção. [Testes posicionais](../tests/test_pagfor_acbr_statement_return.py) · [Leiaute CNAB 240 FEBRABAN](https://cmsarquivos.febraban.org.br/Arquivos/documentos/PDF/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf)
+
 ### Retorno em conta no HSBC legado
 
 O provedor `pagHSBC` do ACBr usa banco `269` e o escritor específico produz arquivo e lote `020`. O leitor `TArquivoR_HSBC` herda A/B/Z do CNAB 240 genérico. O manual CPG `020` disponível fixa o banco `399`. Nesse manual, o cabeçalho de retorno usa a posição 181 para distinguir consistência (`1`) de confirmação (`2`). Em A, a referência da empresa ocupa 74–89, o valor do crédito 122–134, a opção de comprovante a posição 135 e a ocorrência 231–232. Em B, o tipo e a inscrição do favorecido ocupam 18–32. Em Z, o comprovante bancário ocupa 79–125. [Leitor HSBC no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.HSBC.LerTxtRetorno.pas#L46-L54) · [Manual CPG, parte B](https://tdn.totvs.com/download/attachments/560649320/Hsbc-contas_a_pagar.pdf?api=v2&modificationDate=1598359172780&version=1#page=49) · [Manual CPG com A/B/Z de retorno](https://suporte.quarta.com.br/LayOuts/Bancos/19-HSBC%28febraban%29.pdf#page=58)
