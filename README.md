@@ -818,7 +818,11 @@ python examples/generate_pagfor_unicred_cooperativa.py --tributo darf-simples un
 python examples/generate_pagfor_hsbc.py --tributo darf hsbc_darf.rem
 ```
 
-Esse perfil reproduz os N1/N2/N3 herdados pelo ACBr, mas não substitui o aceite do arquivo pelo banco. Retorno, manutenção e baixa automática permanecem fora desta rota. Consulte a [matriz de cobertura](docs/pagfor-cobertura.md#guias-tributárias-e-complemento-w) antes de produção.
+Esse perfil reproduz os N1/N2/N3 herdados pelo ACBr, mas não substitui o aceite do arquivo pelo banco. Manutenção e baixa automática permanecem fora desta rota. Consulte a [matriz de cobertura](docs/pagfor-cobertura.md#guias-tributárias-e-complemento-w) antes de produção.
+
+#### Retorno tributário de compatibilidade ACBr
+
+Para conferência de retorno, use `parse_cecred_tax_return`, `parse_cresol_tax_return`, `parse_hsbc_tax_return`, `parse_safra_tax_return`, `parse_unicred_tax_return` ou `parse_inter_tax_return`. Elas aceitam, respectivamente, apenas `085/088/045`, `133/087/012`, `269/020/020`, `422/103/000`, `136/103/042` e `077/103/000`, com lote `C/22` nas formas `17`, `16` ou `18`. O leitor valida o envelope, sequenciais e contagens, normaliza N1/N2/N3 e preserva B/W/Z físicos brutos; um Ctrl-Z terminal é aceito. Todos os pagamentos ficam com `is_settled=False`: não há parâmetro de produção, baixa, manutenção ou homologação. O Inter entra somente nesta leitura de retorno, não na geração tributária.
 
 ## PagFor CECRED (Ailos)
 
