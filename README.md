@@ -832,6 +832,10 @@ Para conferir boletos convencionais, use `parse_cecred_boleto_return`, `parse_cr
 
 Para conferir arrecadação, use `parse_cecred_concession_return`, `parse_cresol_concession_return`, `parse_hsbc_concession_return`, `parse_safra_concession_return` ou `parse_unicred_concession_return`. Elas aceitam somente retorno tipo `2` e, respectivamente, os lotes `C/22/11`, `C/22/11`, `C/20/13`, `C/22/11` e `C/20/11`, com os perfis `085/088/045`, `133/087/012`, `269/020/020`, `422/103/000` e `136/103/042`. O leitor abre cada grupo em O, preserva W/5/Z físicos em ordem e normaliza as autenticações Z; no HSBC, o indicador `N` após o Nosso Número fica preservado na reserva bruta. Envelope, sequenciais e contagens são validados, inclusive Ctrl-Z terminal. Todo lançamento mantém `is_settled=False`: não há Pix, baixa, manutenção, parâmetro de produção ou homologação nesta rota.
 
+#### Retorno de conta de compatibilidade ACBr
+
+Para conferir pagamentos em conta, use `parse_cecred_account_return`, `parse_cresol_account_return` ou `parse_safra_account_return`. Elas aceitam somente retorno tipo `2` nos perfis `085/088/C/20/<01|03|41>/045`, `133/087/C/20/<01|03|41>/045` e `422/103/C/20/<01|03>/000`. Cada grupo abre em A e preserva B/C/D/5/Z na ordem física, inclusive repetições; A, B convencional, C e Z recebem leitura posicional, enquanto B Pix, D e 5 permanecem brutos. Envelope, sequenciais e contagens são validados, inclusive Ctrl-Z terminal. Todos os lançamentos mantêm `is_settled=False`: não há parâmetro de produção, baixa, Pix, manutenção ou homologação nessa rota. HSBC fica fora porque seu layout conhecido diverge dos offsets-base; Unicred usa leitor próprio para A/B e não lê Z.
+
 ## PagFor CECRED (Ailos)
 
 `CecredPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) para o banco `085`, com segmentos A/B por `AccountPayment` ou J/J52 por `BoletoPayment`. O adaptador segue o arquivo `088` e o lote `045` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`, com até 20 caracteres ASCII. A referência de cada pagamento também aceita até 20 posições. [Escritor CECRED do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)
@@ -1010,7 +1014,7 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.
 
 Para crédito interno, o segmento B grava `AccountPayment.ispb` nas posições 233–240, completando o campo com zeros à esquerda. O valor padrão é `00000000`. Para TED e DOC, o campo fica em branco conforme o ACBr. Use uma modalidade por arquivo e `test_mode=False`. A homologação com o Safra está pendente. [Leiautes publicados pelo banco](https://www.safra.com.br/servicos/pessoa-juridica/cash-management.htm)
 
-O retorno A/B/Z de fornecedores aguarda confirmação do leiaute de retorno para o serviço `20` e as formas `01` e `03` da remessa. [Evidências do retorno Safra](docs/pagfor-cobertura.md#retorno-em-conta-no-safra)
+`parse_safra_account_return` converte A/B/C/D/5/Z pela base do ACBr, somente para conferência dos envelopes `422/103/C/20/<01|03>/000`. O contrato real de retorno para o serviço `20` continua pendente: o leitor não recebe `production`, não interpreta B Pix/D/5 e nunca dá baixa automática. [Evidências do retorno Safra](docs/pagfor-cobertura.md#retorno-em-conta-no-safra)
 
 Para boletos em reais, passe um `BoletoPayment` por título com o código de barras de 44 dígitos, pagador e beneficiário. O gerador escolhe a forma `30` para títulos do Safra e `31` para os de outros bancos. Cada pagamento gera J e J52. Use `sacador_avalista` se houver.
 

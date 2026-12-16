@@ -40,6 +40,12 @@ from ._acbr_concession_return import (
     parse_cresol_concession_return, parse_hsbc_concession_return, parse_safra_concession_return,
     parse_unicred_concession_return,
 )
+from ._acbr_account_return import (
+    AcbrAccountReturn, AcbrAccountReturnAuthentication, AcbrAccountReturnBatch,
+    AcbrAccountReturnBeneficiary, AcbrAccountReturnComplement, AcbrAccountReturnPayment,
+    AcbrAccountReturnRetention, parse_cecred_account_return, parse_cresol_account_return,
+    parse_safra_account_return,
+)
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
 from .bb_boleto_tax_return import (
     BBBoletoReturnJ52, BBBoletoReturnPayment, BBPaymentReturn, BBPaymentReturnBatch, BBReturnParty,
@@ -219,6 +225,13 @@ __all__ = [
     "AcbrBoletoReturnJ53",
     "AcbrBoletoReturnParty",
     "AcbrBoletoReturnPayment",
+    "AcbrAccountReturn",
+    "AcbrAccountReturnAuthentication",
+    "AcbrAccountReturnBatch",
+    "AcbrAccountReturnBeneficiary",
+    "AcbrAccountReturnComplement",
+    "AcbrAccountReturnPayment",
+    "AcbrAccountReturnRetention",
     "AcbrConcessionReturn",
     "AcbrConcessionReturnAuthentication",
     "AcbrConcessionReturnBatch",
@@ -349,6 +362,7 @@ __all__ = [
     "CaixaAccountReturnPayment",
     "CecredPagForGenerator",
     "parse_cecred_boleto_return",
+    "parse_cecred_account_return",
     "parse_cecred_concession_return",
     "parse_cecred_tax_return",
     "Company",
@@ -358,6 +372,7 @@ __all__ = [
     "ConcessionPayment",
     "CresolPagForGenerator",
     "parse_cresol_boleto_return",
+    "parse_cresol_account_return",
     "parse_cresol_concession_return",
     "parse_cresol_tax_return",
     "DarfPayment",
@@ -420,6 +435,7 @@ __all__ = [
     "PixTransferPayment",
     "SafraPagForGenerator",
     "parse_safra_boleto_return",
+    "parse_safra_account_return",
     "parse_safra_concession_return",
     "parse_safra_tax_return",
     "SantanderAccountReturn",
