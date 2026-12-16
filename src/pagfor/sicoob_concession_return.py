@@ -1,6 +1,6 @@
 """Retorno Sicoob 087/012 de arrecadação com código de barras (O/W/Z)."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 
@@ -12,7 +12,7 @@ from ._account_return import (
     unique_account_identities,
 )
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _read_amount
-from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_return
+from ._cnab240_fgts import FGTSW1ReturnComplement, _read_fgts_w1_complements
 from ._collection_barcode import FIRST_BRL_DAY, _has_collection_identity, _ordinary_collection_profile, _payment_value_matches
 from ._concession_return import read_concession_return_fields
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
@@ -23,6 +23,8 @@ class SicoobConcessionReturnComplement:
     sequence: int
     raw_fields: str
     occurrences: tuple[str, ...]
+    raw_occurrences: str = field(default="", kw_only=True)
+    occurrences_valid: bool = field(default=True, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,13 +56,28 @@ class SicoobConcessionReturn(AccountReturn):
     batches: tuple[SicoobConcessionReturnBatch, ...]
 
 
+def _read_tax_complement(detail: str) -> SicoobConcessionReturnComplement:
+    """Preserva um W de arrecadação mesmo quando suas ocorrências são inválidas."""
+    sequence = int(detail[8:13])
+    raw_occurrences = detail[230:240]
+    try:
+        occurrences = _occurrences(detail)
+    except ValueError:
+        return SicoobConcessionReturnComplement(
+            sequence, detail[14:], (), raw_occurrences=raw_occurrences, occurrences_valid=False,
+        )
+    return SicoobConcessionReturnComplement(
+        sequence, detail[14:], occurrences, raw_occurrences=raw_occurrences,
+    )
+
+
 def _payment(group: list[str], production: bool, generated_on: date | None) -> SicoobConcessionReturnPayment:
     row, *complements = group
     z = next((detail for detail in complements if detail[13] == "Z"), None)
     auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
-    tax = tuple(SicoobConcessionReturnComplement(int(detail[8:13]), detail[14:], _occurrences(detail))
-                for detail in complements if detail[13] == "W")
-    fgts_w1 = tuple(item for detail in complements if (item := _read_fgts_w1_return(detail)) is not None)
+    w_complements = tuple(detail for detail in complements if detail[13] == "W")
+    tax = tuple(_read_tax_complement(detail) for detail in w_complements)
+    fgts_w1 = _read_fgts_w1_complements(w_complements)
     fields = read_concession_return_fields(row)
     settled = (production and fields.movement == "000" and fields.occurrences == ("00",) and not tax
                and aligned_identifier(fields.payer_reference) and aligned_identifier(fields.our_number)

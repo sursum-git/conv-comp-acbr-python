@@ -129,6 +129,55 @@ def test_sicoob_o_keeps_only_confirmed_fgts_w1s_structured_and_in_physical_order
     assert payment.authentication.sequence == 5 and not payment.is_settled
 
 
+def test_sicoob_o_preserves_invalid_w_occurrences_without_aborting_next_payment():
+    """Catches an invalid W1 occurrence aborting the next physical O/W/Z group."""
+    malformed = w1((231, "0 "), seq=2)
+    valid = w1(seq=5)
+    result = pagfor.parse_sicoob_concession_return(
+        contents(batch(
+            o(), malformed, z(seq=3),
+            o((123, "SEGUNDO".ljust(20)), seq=4), valid, z(seq=6), total=7254,
+        )), production=True,
+    )
+    first, second = result.batches[0].payments
+    complement, = first.tax_complements
+
+    assert complement.raw_fields == malformed[14:].decode()
+    assert complement.raw_occurrences == malformed[230:].decode()
+    assert complement.occurrences == () and not complement.occurrences_valid
+    assert first.fgts_w1_complements == () and not first.is_settled
+    assert [item.sequence for item in second.fgts_w1_complements] == [5]
+    assert not second.is_settled
+
+
+def test_sicoob_o_marks_invalid_non_fgts_w_occurrence_without_discarding_it():
+    """Catches treating an unknown W with bad occurrence bytes as an absent W."""
+    malformed = entry("W", (15, "11"), (231, "0 "), seq=2)
+    payment, = pagfor.parse_sicoob_concession_return(
+        contents(batch(o(), malformed, z(seq=3))), production=True,
+    ).batches[0].payments
+    complement, = payment.tax_complements
+
+    assert complement.raw_fields == malformed[14:].decode()
+    assert complement.raw_occurrences == malformed[230:].decode()
+    assert complement.occurrences == () and not complement.occurrences_valid
+    assert payment.fgts_w1_complements == () and not payment.is_settled
+
+
+def test_sicoob_o_marks_empty_w_occurrence_as_valid_and_keeps_legacy_constructor():
+    """Catches conflating an empty occurrence with an invalid one or breaking positional use."""
+    empty = entry("W", (15, "11"), seq=2)
+    payment, = pagfor.parse_sicoob_concession_return(
+        contents(batch(o(), empty, z(seq=3))), production=True,
+    ).batches[0].payments
+    complement, = payment.tax_complements
+    legacy = pagfor.SicoobConcessionReturnComplement(1, "CORPO", ())
+
+    assert complement.raw_occurrences == " " * 10
+    assert complement.occurrences == () and complement.occurrences_valid
+    assert legacy.raw_occurrences == "" and legacy.occurrences_valid
+
+
 @pytest.mark.parametrize("position,field", [(92, "due_date"), (100, "payment_date")])
 @pytest.mark.parametrize("raw,expected", [
     ("01010001", date.min),
