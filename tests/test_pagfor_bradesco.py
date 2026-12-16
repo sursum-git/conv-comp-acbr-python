@@ -903,6 +903,83 @@ def test_internal_credit_has_bradesco_headers_paired_details_and_exact_totals(re
     assert trailer[:35] == "23799999" + " " * 9 + "000001000008000000"
 
 
+def test_bradesco_savings_credit_uses_form_05_with_paired_details_and_totals(remittance):
+    """Catches a savings account emitted as ordinary form 01."""
+    original, = remittance.payments
+    first = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type="03"),
+    ))
+    second = replace(first, reference="NF-p02", amount=Decimal("1.01"), beneficiary=replace(
+        first.beneficiary, tax_id="12345678000195",
+    ))
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _header, batch, a1, b1, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (batch, a1, b1, a2, b2, subtotal, trailer))
+    assert batch[:17] == "23700011C2005045 "
+    assert [row[8:14] for row in (a1, b1, a2, b2)] == ["00001A", "00002B", "00003A", "00004B"]
+    assert a1[17:23] == "000237" and a1[217:224] == " " * 7
+    assert subtotal[17:41] == "000006000000000000012446"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("route", ["external", "ted", "doc"])
+def test_bradesco_savings_credit_rejects_external_and_transfer_routes(remittance, route):
+    """Catches savings leaking into form 01 or 03 outside the internal route."""
+    original, = remittance.payments
+    account = replace(original.beneficiary.bank_account, account_type="03")
+    savings = replace(original, beneficiary=replace(original.beneficiary, bank_account=account))
+    if route == "external":
+        savings = replace(savings, beneficiary=replace(
+            savings.beneficiary, bank_account=replace(account, bank_code="001"),
+        ))
+    else:
+        savings = replace(
+            savings,
+            beneficiary=replace(savings.beneficiary, bank_account=replace(account, bank_code="001")),
+            transfer_method=route.upper(), clearing_house_code="018" if route == "ted" else "700",
+            transfer_code="00010" if route == "ted" else "07",
+        )
+
+    result = generate(replace(remittance, payments=(savings,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("account_type", original.reference)]
+
+
+def test_bradesco_savings_credit_rejects_mixed_form_and_maintenance_extensions(remittance, segment5):
+    """Catches a form 01/05 batch or maintenance extension silently using savings."""
+    current, = remittance.payments
+    savings = replace(current, reference="NF-p02", beneficiary=replace(
+        current.beneficiary, bank_account=replace(current.beneficiary.bank_account, account_type="03"),
+    ))
+    mixed = generate(replace(remittance, payments=(current, savings)))
+    scheduled = generate(replace(remittance, payments=(BradescoScheduleInstruction(savings, "POUP-01", "cancel"),)))
+    with_segment_5 = generate(replace(remittance, payments=(BradescoSegment5Payment(savings, segment5),)))
+
+    assert mixed.content is None
+    assert [(error.field, error.reference) for error in mixed.errors] == [("account_type", savings.reference)]
+    assert [(error.field, error.reference) for error in scheduled.errors] == [("original_payment", savings.reference)]
+    assert [(error.field, error.reference) for error in with_segment_5.errors] == [("payment", savings.reference)]
+
+
+@pytest.mark.parametrize("account_type", [None, "01"])
+def test_bradesco_current_account_bytes_are_unchanged_by_savings_support(remittance, account_type):
+    """Catches form 05 selection affecting default or explicit current accounts."""
+    original, = remittance.payments
+    explicit = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type=account_type),
+    ))
+
+    baseline = generate(remittance)
+    result = generate(replace(remittance, payments=(explicit,)))
+
+    assert baseline.errors == result.errors == ()
+    assert result.content == baseline.content
+
+
 @pytest.mark.parametrize("method,expected", [("TED", "  00010"), ("DOC", "07     ")])
 def test_external_transfer_encodes_clearing_house_bank_and_purpose(remittance, method, expected):
     payment = external(remittance.payments[0], method)

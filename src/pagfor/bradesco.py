@@ -239,10 +239,18 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
         information = banking_data + " " * 16
         identification = _record("23700013", f"{index + 1:05d}", fields, "000000", ispb)
     else:
-        method, doc, ted = _transfer(payment, destination, "237")
-        chamber = payment.clearing_house_code
-        if destination == "237" and chamber != "000":
-            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+        if account.account_type == "03":
+            if (destination != "237" or payment.transfer_method is not None or payment.transfer_code is not None
+                    or payment.ispb is not None):
+                raise _InvalidField("account_type", "Conta poupança Bradesco aceita somente crédito interno na forma 05.")
+            if payment.clearing_house_code != "000":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno em poupança.")
+            method, doc, ted, chamber = "05", "  ", "     ", "000"
+        else:
+            method, doc, ted = _transfer(payment, destination, "237")
+            chamber = payment.clearing_house_code
+            if destination == "237" and chamber != "000":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
         information = " " * 40
         identification = _record(
             "23700013", f"{index + 1:05d}", "B   ", registration,
@@ -496,9 +504,15 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 if segment_5_data is not None:
                     if not isinstance(payment, AccountPayment):
                         raise _InvalidField("payment", "O segmento 5 Bradesco não aceita Pix.")
+                    if method == "05":
+                        raise _InvalidField("payment", "O segmento 5 Bradesco não aceita crédito em poupança.")
                     records += (_segment_5(segment_5_data, sequence + len(records), payment, method),)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
+                if isinstance(payment, AccountPayment) and batch_method is not None and method != batch_method:
+                    raise _InvalidField("account_type", "Separe crédito em conta corrente e poupança em lotes distintos.")
+                if instruction and method == "05":
+                    raise _InvalidField("original_payment", "A manutenção Bradesco não aceita crédito em poupança.")
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
