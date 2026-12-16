@@ -5,7 +5,10 @@ from decimal import Decimal
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, DarjPayment, GpsPayment, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, DarjPayment, GpsPayment,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment,
+)
 
 from pagfor._cnab240 import _assemble_batches, _record
 
@@ -196,3 +199,97 @@ def test_sicoob_generate_batches_preserves_the_acbr_darj_profile():
     assert result.errors == ()
     assert result.content == generator.generate(remittance, darj_profile="acbr_compatibility").content
     assert result.content.decode("ascii").splitlines()[-2][41:] == " " * 199
+
+
+def _itau_remittance(payments: tuple[object, ...]) -> PaymentRemittance:
+    company = Company("Comércio CE", "01234567000189", BankAccount("341", "1234", " ", "78901", "5"), "")
+    return PaymentRemittance(company, 9, datetime(2026, 12, 10, 9, 3, 2), payments)
+
+
+def _itau_account(reference: str = "NF-ML-01") -> AccountPayment:
+    beneficiary = Beneficiary("João", "01234567890", BankAccount("341", "4321", " ", "112233", "7"))
+    return AccountPayment(beneficiary, date(2026, 12, 15), Decimal("25.13"), reference, "000")
+
+
+def _itau_concession(reference: str = "CON-ML-01", *, our_number: str = "") -> ConcessionPayment:
+    return ConcessionPayment(
+        "84610000000362700060002000102000000457986595", "Agua Sul", date(2026, 12, 20),
+        date(2026, 12, 19), Decimal("36.27"), reference, our_number,
+    )
+
+
+def _itau_pix(reference: str = "PIX-ML-01") -> PixTransferPayment:
+    return PixTransferPayment(
+        IdentifiedParty("João", "01234567890"), date(2026, 12, 15), Decimal("25.13"), reference, "joao@example.com",
+    )
+
+
+def test_itau_generate_batches_preserves_each_non_pix_validated_lot():
+    account = _itau_remittance((_itau_account(),))
+    concession = _itau_remittance((_itau_concession(),))
+    generator = pagfor.ItauPagForGenerator()
+
+    result = generator.generate_batches((account, concession))
+    account_rows = generator.generate(account).content.decode("ascii").splitlines()
+    concession_rows = generator.generate(concession).content.decode("ascii").splitlines()
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[0] == account_rows[0] == concession_rows[0]
+    assert rows[1:-1] == _renumber(account_rows[1:-1], 1) + _renumber(concession_rows[1:-1], 2)
+    assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"
+    assert rows[-1][29:] == " " * 211
+    assert all(len(row) == 240 for row in rows)
+
+
+def test_itau_generate_batches_with_one_lot_is_the_existing_file():
+    remittance = _itau_remittance((_itau_account(),))
+    generator = pagfor.ItauPagForGenerator()
+
+    result = generator.generate_batches((remittance,))
+
+    assert result.errors == ()
+    assert result.content == generator.generate(remittance).content
+
+
+def test_itau_generate_batches_rejects_a_later_invalid_lot_atomically():
+    account = _itau_remittance((_itau_account(),))
+    invalid = _itau_remittance((_itau_concession("CON-INVALID", our_number="123"),))
+
+    result = pagfor.ItauPagForGenerator().generate_batches((account, invalid))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("our_number", "CON-INVALID")]
+
+
+def test_itau_generate_batches_rejects_different_file_context():
+    account = _itau_remittance((_itau_account(),))
+    other_sequence = replace(_itau_remittance((_itau_concession(),)), sequence=10)
+
+    result = pagfor.ItauPagForGenerator().generate_batches((account, other_sequence))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("sequence", None)]
+
+
+def test_itau_generate_batches_rejects_pix_with_other_payment_forms():
+    account = _itau_remittance((_itau_account(),))
+    pix = _itau_remittance((_itau_pix(),))
+
+    result = pagfor.ItauPagForGenerator().generate_batches((account, pix))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("remittances", None)]
+
+
+def test_itau_generate_batches_keeps_pix_in_a_dedicated_multilot_file():
+    first = _itau_remittance((_itau_pix(),))
+    second = _itau_remittance((_itau_pix("PIX-ML-02"),))
+    generator = pagfor.ItauPagForGenerator()
+
+    result = generator.generate_batches((first, second))
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert [row[3:7] for row in rows[1:-1]] == ["0001"] * 4 + ["0002"] * 4
+    assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"

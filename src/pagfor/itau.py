@@ -3,8 +3,8 @@
 from datetime import datetime
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _assemble_batch, _cents, _check_digit, _collection_barcode48, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text,
+    _InvalidField, _InvalidRecordWidth, _assemble_batch, _assemble_batches, _cents, _check_digit, _collection_barcode48,
+    _date_field, _digits, _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
@@ -412,12 +412,34 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     )
 
 
+def _build_batches(remittances: tuple[PaymentRemittance, ...]) -> bytes:
+    remittances = _require_batch_remittances(remittances)
+    files = [_build(remittance).decode("ascii").splitlines() for remittance in remittances]
+    header = files[0][0]
+    if any(rows[0] != header for rows in files[1:]):
+        raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
+    forms = [rows[1][11:13] for rows in files]
+    pix_forms = {"45", "47"}
+    if any(form in pix_forms for form in forms) and not all(form in pix_forms for form in forms):
+        raise _InvalidField("remittances", "Separe os lotes Pix das demais formas de pagamento.")
+    return _assemble_batches("341", header, [rows[1:-1] for rows in files], " " * 211)
+
+
 class ItauPagForGenerator:
     """Gera um lote SISPAG de fornecedores ou tributos."""
 
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
             return GenerationResult(content=_build(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_batches(self, remittances: tuple[PaymentRemittance, ...]) -> GenerationResult:
+        """Gera um arquivo SISPAG com lotes independentes de contexto comum."""
+        try:
+            return GenerationResult(content=_build_batches(remittances))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
