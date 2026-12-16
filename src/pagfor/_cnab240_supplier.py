@@ -10,7 +10,7 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_federal_tax import (
-    _acbr_federal_tax_batch_details, _require_acbr_federal_tax_payments, _resolve_acbr_federal_tax_compatibility,
+    _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
@@ -112,7 +112,7 @@ class _SupplierBatch:
     service: str = "20"
     concession_form: str = "11"
     concession_only: bool = False
-    federal_tax_only: bool = False
+    acbr_tax_only: bool = False
     compatibility_debit_indicators: tuple[str, ...] = ()
 
     finish_file = staticmethod(_finish_transfer_file)
@@ -162,11 +162,11 @@ class _SupplierBatch:
             raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
         payments = remittance.payments
         first_payment = payments[0] if isinstance(payments, tuple) and payments else None
-        if self.federal_tax_only:
+        if self.acbr_tax_only:
             if dda:
                 raise _InvalidField("dda", "O perfil tributário de compatibilidade ACBr não usa DDA.")
-            payments = _require_acbr_federal_tax_payments(
-                payments, mixed_message=f"O perfil {self.name} aceita somente GPS, DARF ou DARF Simples.",
+            payments = _require_acbr_tax_payments(
+                payments, mixed_message=f"O perfil {self.name} aceita somente tributos de compatibilidade ACBr.",
             )
         elif self.concession_only:
             if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
@@ -183,7 +183,7 @@ class _SupplierBatch:
             description = "pagamentos" if self.boleto_segments else "pagamentos em conta"
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
-        if not self.federal_tax_only:
+        if not self.acbr_tax_only:
             _preflight_dda(payments, dda, pix_detail_count=self.pix_detail_count)
         company = self.company_fields(remittance.company)
         header = _record(
@@ -191,8 +191,8 @@ class _SupplierBatch:
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
             f"{remittance.sequence:06d}", self.file_version, "01600", " " * 69,
         )
-        if self.federal_tax_only:
-            details, batch_form, total = _acbr_federal_tax_batch_details(
+        if self.acbr_tax_only:
+            details, batch_form, total = _acbr_tax_batch_details(
                 payments, self.bank, mixed_message="Informe um único tipo de tributo por lote.",
             )
         else:
@@ -333,7 +333,7 @@ def _generate_acbr_supplier_compatibility(
     concession_profile: str | None, concession_service: str | None, concession_form: str | None,
     concession_debit_indicator: str | None, tax_profile: str | None,
 ) -> GenerationResult:
-    """Seleciona O configurável ou N1/N2/N3 fixo sem misturar os perfis."""
+    """Seleciona O configurável ou N1--N3/N5--N7 fixo sem misturar os perfis."""
     tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
     if isinstance(tax, Diagnostic):
         return GenerationResult(errors=(tax,))
@@ -344,7 +344,7 @@ def _generate_acbr_supplier_compatibility(
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com opções de arrecadação.", "tax_profile",
             ),))
-        return replace(layout, federal_tax_only=True, service="22").generate(remittance, dda=dda)
+        return replace(layout, acbr_tax_only=True, service="22").generate(remittance, dda=dda)
     return _generate_acbr_concession_compatibility(
         layout, remittance, dda=dda, concession_profile=concession_profile,
         concession_service=concession_service, concession_form=concession_form,

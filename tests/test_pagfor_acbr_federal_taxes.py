@@ -64,7 +64,7 @@ def _ipva() -> IpvaPayment:
 
 def _dpvat() -> DpvatPayment:
     return DpvatPayment(
-        "654321", "52998224725", "Ana", "2026", "987654321", "SP", "54321", "XYZ9876", "001234567890",
+        "654321", "52998224725", "Comércio Sul", "2026", "987654321", "SP", "54321", "XYZ9876", "001234567890",
         Decimal("59.75"), DAY, "DPVAT-100", "BANCO-111",
     )
 
@@ -81,13 +81,22 @@ def _account_payment(bank: str) -> AccountPayment:
     return AccountPayment(beneficiary, DAY, Decimal("1.00"), "ACC-100", "000")
 
 
+_TAX_GENERATORS = [
+    (pagfor.CecredPagForGenerator, "085", True),
+    (pagfor.CresolPagForGenerator, "133", True),
+    (pagfor.SafraPagForGenerator, "422", True),
+    (pagfor.UnicredCooperativaPagForGenerator, "136", True),
+    (pagfor.HsbcPagForGenerator, "269", False),
+]
+
+
 @pytest.mark.parametrize(("payment_factory", "form", "total", "taxpayer_name", "complement"), [
     (
         _ipva, "25", 10250, "COMERCIO SUL",
         "1234560112345678000195252026123456789CE12345ABC12343012345678901" + " " * 56,
     ),
     (
-        _dpvat, "27", 5975, "ANA",
+        _dpvat, "27", 5975, "COMERCIO SUL",
         "65432102" + "52998224725".zfill(14) + "272026987654321SP54321XYZ98765001234567890" + " " * 56,
     ),
     (
@@ -125,13 +134,53 @@ def test_acbr_vehicle_tax_profile_rejects_mixed_forms_without_a_partial_detail()
     assert raised.value.reference == "DPVAT-100"
 
 
-_TAX_GENERATORS = [
-    (pagfor.CecredPagForGenerator, "085", True),
-    (pagfor.CresolPagForGenerator, "133", True),
-    (pagfor.SafraPagForGenerator, "422", True),
-    (pagfor.UnicredCooperativaPagForGenerator, "136", True),
-    (pagfor.HsbcPagForGenerator, "269", False),
-]
+@pytest.mark.parametrize(("generator", "bank", "file_layout", "batch_layout"), [
+    (pagfor.CecredPagForGenerator, "085", "088", "045"),
+    (pagfor.CresolPagForGenerator, "133", "087", "012"),
+    (pagfor.SafraPagForGenerator, "422", "103", "000"),
+    (pagfor.UnicredCooperativaPagForGenerator, "136", "103", "042"),
+    (pagfor.HsbcPagForGenerator, "269", "020", "020"),
+])
+@pytest.mark.parametrize(("payment_factory", "form", "total", "revenue", "registration", "complement"), [
+    (
+        _ipva, "25", 10250, "123456", "01",
+        "12345678000195" + "25" + "2026" + "123456789" + "CE" + "12345" + "ABC1234" + "3"
+        + "012345678901" + " " * 56,
+    ),
+    (
+        _dpvat, "27", 5975, "654321", "02",
+        "52998224725".zfill(14) + "27" + "2026" + "987654321" + "SP" + "54321" + "XYZ9876" + "5"
+        + "001234567890" + " " * 56,
+    ),
+    (
+        _licensing, "26", 6025, "123456", "01",
+        "12345678000195" + "26" + "2026" + "123456789" + "CE" + "12345" + "ABC1234" + "5" + "2"
+        + "012345678901" + " " * 55,
+    ),
+])
+def test_acbr_vehicle_tax_profile_writes_each_guide_in_all_source_envelopes(
+    generator, bank, file_layout, batch_layout, payment_factory, form, total, revenue, registration, complement,
+):
+    """Catches a compatible N5/N6/N7 being omitted from one inherited ACBr envelope."""
+    payment = payment_factory()
+    result = generator().generate(
+        replace(_remittance(bank), payments=(payment,)), tax_profile="acbr_compatibility",
+    )
+
+    _assert_tax_records(
+        result, bank, file_layout, batch_layout, form, payment, total, revenue, registration, complement,
+    )
+
+
+@pytest.mark.parametrize(("generator", "bank", "_supports_dda"), _TAX_GENERATORS)
+def test_acbr_vehicle_tax_profile_rejects_mixed_forms_atomically(generator, bank, _supports_dda):
+    """Catches a batch header using IPVA while appending a different vehicle form."""
+    result = generator().generate(
+        replace(_remittance(bank), payments=(_ipva(), _dpvat())), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", "DPVAT-100")]
 
 
 def _assert_tax_records(result, bank: str, file_layout: str, batch_layout: str, form: str, payment, total: int,

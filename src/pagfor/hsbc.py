@@ -8,7 +8,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _j52_segments
 from ._cnab240_federal_tax import (
-    _acbr_federal_tax_batch_details, _require_acbr_federal_tax_payments, _resolve_acbr_federal_tax_compatibility,
+    _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -151,7 +151,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
 
 
-def _build_federal_tax(remittance: PaymentRemittance | None) -> bytes:
+def _build_acbr_tax(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -161,8 +161,8 @@ def _build_federal_tax(remittance: PaymentRemittance | None) -> bytes:
     generated = remittance.generated_at
     if not isinstance(generated, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
-    payments = _require_acbr_federal_tax_payments(
-        remittance.payments, mixed_message="Separe os tributos federais em um lote próprio.",
+    payments = _require_acbr_tax_payments(
+        remittance.payments, mixed_message="Separe os tributos de compatibilidade ACBr em um lote próprio.",
     )
 
     company = _company_fields(remittance.company)
@@ -171,7 +171,7 @@ def _build_federal_tax(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), f"{remittance.sequence:06d}",
         "02001600CPGY2K", " " * 63,
     )
-    details, batch_form, total = _acbr_federal_tax_batch_details(
+    details, batch_form, total = _acbr_tax_batch_details(
         payments, _BANK, mixed_message="Informe um único tipo de tributo por lote HSBC.",
     )
     if total >= 10**15:
@@ -194,7 +194,7 @@ class HsbcPagForGenerator:
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
         try:
-            return GenerationResult(content=_build_federal_tax(remittance) if tax else _build(remittance))
+            return GenerationResult(content=_build_acbr_tax(remittance) if tax else _build(remittance))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

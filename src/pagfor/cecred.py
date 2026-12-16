@@ -12,7 +12,7 @@ from ._cnab240_boleto import (
     _validate_dda_flag,
 )
 from ._cnab240_federal_tax import (
-    _acbr_federal_tax_batch_details, _require_acbr_federal_tax_payments, _resolve_acbr_federal_tax_compatibility,
+    _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from ._cnab240_supplier import (
     _AcbrConcessionCompatibilityOptions, _concession_segment, _resolve_acbr_concession_compatibility,
@@ -159,7 +159,7 @@ def _build_concession(
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
-def _build_federal_tax(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+def _build_acbr_tax(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if dda:
@@ -171,8 +171,8 @@ def _build_federal_tax(remittance: PaymentRemittance | None, dda: bool) -> bytes
     generated = remittance.generated_at
     if not isinstance(generated, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
-    payments = _require_acbr_federal_tax_payments(
-        remittance.payments, mixed_message="Separe os tributos federais em um lote próprio.", limit=_MAX_DETAILS,
+    payments = _require_acbr_tax_payments(
+        remittance.payments, mixed_message="Separe os tributos de compatibilidade ACBr em um lote próprio.", limit=_MAX_DETAILS,
     )
 
     company = _company_fields(remittance.company)
@@ -181,7 +181,7 @@ def _build_federal_tax(remittance: PaymentRemittance | None, dda: bool) -> bytes
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "088", "01600", " " * 69,
     )
-    details, batch_form, total = _acbr_federal_tax_batch_details(
+    details, batch_form, total = _acbr_tax_batch_details(
         payments, _BANK, mixed_message="Informe um único tipo de tributo por lote CECRED.",
     )
     batch = _record(
@@ -211,7 +211,7 @@ class CecredPagForGenerator:
                     "invalid_field", "Não combine tax_profile com opções de arrecadação.", "tax_profile",
                 ),))
             try:
-                return GenerationResult(content=_build_federal_tax(remittance, dda))
+                return GenerationResult(content=_build_acbr_tax(remittance, dda))
             except _InvalidField as error:
                 return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
             except _InvalidRecordWidth as error:
