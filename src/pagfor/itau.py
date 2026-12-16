@@ -89,18 +89,33 @@ def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str
     destination = _digits(bank_account.bank_code, 3, "bank_code", exact=True)
     if destination == "000":
         raise _InvalidField("bank_code", "Informe o banco do favorecido.")
-    if bank_account.account_type != "01":
-        raise _InvalidField("account_type", "Informe conta corrente (01) no Pix por dados bancários Itaú.")
     if payment.ispb is not None:
         raise _InvalidField("ispb", "O Pix por dados bancários Itaú não aceita ISPB.")
-    account = _account_fields(bank_account, pix_dict=True)
+    if bank_account.account_type == "02":
+        account = _digits(
+            bank_account.payment_account_number, 20, "payment_account_number", exact=True,
+        )
+        transfer_identifier = "PG"
+    elif bank_account.account_type in ("01", "03"):
+        if bank_account.payment_account_number is not None:
+            raise _InvalidField(
+                "payment_account_number",
+                "Informe conta de pagamento somente com account_type 02.",
+            )
+        account = _account_fields(bank_account, pix_dict=True)
+        transfer_identifier = bank_account.account_type
+    else:
+        raise _InvalidField(
+            "account_type",
+            "Informe conta corrente (01), de pagamento (02) ou poupança (03) no Pix por dados bancários Itaú.",
+        )
     registration = _pix_registration(beneficiary.tax_id)
     fields = (
         "B05 " + registration
         + _transfer_txid_message_fields(payment, txid_width=30, message_width=65, allow_txid=True)
         + " " * 100
     )
-    return destination, account, registration, "01", fields
+    return destination, account, registration, transfer_identifier, fields
 
 
 def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_tax_id: str) -> tuple[str, str, str, int]:

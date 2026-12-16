@@ -231,13 +231,39 @@ def test_itau_pix_banking_data_writes_acbr_b05(pix_banking_transfer, remittance)
     assert trailer[17:29] == "000001000008"
 
 
+@pytest.mark.parametrize(("account_type", "payment_account_number", "account"), [
+    ("02", "12345678901234567890", "00112345678901234567890"),
+    ("03", None, "00100321 001234567890X1"),
+])
+def test_itau_pix_banking_data_writes_payment_and_savings_accounts(
+    pix_banking_transfer, remittance, account_type, payment_account_number, account,
+):
+    bank_account = replace(
+        pix_banking_transfer.beneficiary.bank_account,
+        account_type=account_type, payment_account_number=payment_account_number,
+    )
+    payment = replace(
+        pix_banking_transfer,
+        beneficiary=replace(pix_banking_transfer.beneficiary, bank_account=bank_account),
+    )
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, _, detail, b05, _, _ = result.content.decode("ascii").splitlines()
+    assert detail[17:20] == "009" and detail[20:43] == account
+    assert detail[104:119] == "00000000" + ("PG" if account_type == "02" else "03") + "00000"
+    assert b05[13:17] == "B05 " and b05[17:32] == "298765432000101"
+    assert b05[32:127] == "B05TXID".ljust(30) + "Mensagem B05".ljust(65)
+    assert b05[127:] == " " * 113
+
+
 @pytest.mark.parametrize("payment_changes,account_changes,field", [
     ({"beneficiary": IdentifiedParty("Sem conta", "01234567890")}, {}, "beneficiary"),
     ({"beneficiary": Beneficiary("Sem conta", "01234567890", None)}, {}, "bank_account"),
     ({}, {"account_type": None}, "account_type"),
     ({}, {"account_type": "PG"}, "account_type"),
-    ({}, {"account_type": "02"}, "account_type"),
-    ({}, {"account_type": "03"}, "account_type"),
+    ({}, {"account_type": "02"}, "payment_account_number"),
     ({"ispb": "12345678"}, {}, "ispb"),
     ({}, {"bank_code": "000"}, "bank_code"),
     ({"pix_txid": "X" * 31}, {}, "pix_txid"),
@@ -258,6 +284,32 @@ def test_itau_pix_banking_data_rejects_invalid_second_item_atomically(
 
     assert result.content is None
     assert [(error.field, error.reference) for error in result.errors] == [(field, "b05-invalido")]
+
+
+@pytest.mark.parametrize(("account_type", "payment_account_number", "field"), [
+    ("02", "1234567890123456789", "payment_account_number"),
+    ("02", "1234567890123456789A", "payment_account_number"),
+    ("02", "123456789012345678901", "payment_account_number"),
+    ("01", "12345678901234567890", "payment_account_number"),
+    ("03", "12345678901234567890", "payment_account_number"),
+])
+def test_itau_pix_banking_data_rejects_incompatible_payment_account_number_atomically(
+    pix_banking_transfer, remittance, account_type, payment_account_number, field,
+):
+    bank_account = replace(
+        pix_banking_transfer.beneficiary.bank_account,
+        account_type=account_type, payment_account_number=payment_account_number,
+    )
+    invalid = replace(
+        pix_banking_transfer,
+        reference="b05-conta-invalida",
+        beneficiary=replace(pix_banking_transfer.beneficiary, bank_account=bank_account),
+    )
+
+    result = generate(replace(remittance, payments=(pix_banking_transfer, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "b05-conta-invalida")]
 
 
 def test_itau_pix_banking_data_rejects_empty_key(pix_banking_transfer, remittance):
