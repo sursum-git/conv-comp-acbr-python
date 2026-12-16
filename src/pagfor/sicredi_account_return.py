@@ -64,6 +64,8 @@ def _destination(row: str, form: str) -> bool:
         return False
     if form == "01":
         return bank == "748" and chamber == "000" and purpose == " " * 5
+    if form == "10":
+        return _positive_digits(bank) and chamber == "000" and purpose == " " * 5
     return _positive_digits(bank) and bank != "748" and chamber == "018" and purpose in _CONVENTIONAL_TED_PURPOSES
 
 

@@ -67,7 +67,7 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
         raise ValueError("Informe a remessa de inclusão Sicredi aceita, com um lote completo.")
     header, head, *details, tail, trailer = rows
     form = head[11:13]
-    account = head[9:16] in ("2001045", "2041045")
+    account = head[9:16] in ("2001045", "2010045", "2041045")
     concession = head[9:16] == "2211012"
     boleto = head[9:16] in ("0330040", "0331040")
     # A seção 5.2 reserva brancos em 223–230. A crítica AB também prevê 01 em 223–224.

@@ -7,7 +7,7 @@ import pytest
 from pagfor import SicrediPagForGenerator
 from pagfor_bb_return_fixtures import record
 from test_pagfor_sicredi_account_return import ORIGIN
-from test_pagfor_sicredi import boleto, concession, remittance
+from test_pagfor_sicredi import boleto, concession, order_payment, remittance
 
 
 def changed(line, start, value):
@@ -113,6 +113,31 @@ def test_cancellation_accepts_generated_current_concession(remittance, concessio
     assert output[2][14:17] == "999"
     assert output[-2][17:41] == "000003000000000000001807"
     assert output[-1][23:29] == "000005"
+
+
+def test_cancellation_reissues_selected_current_order_payment(remittance, order_payment):
+    """Catches the cancellation reader rejecting the current C/20/10/045 OP envelope."""
+    second = replace(order_payment, reference="OP-SECOND", amount=Decimal("10.00"))
+    original = SicrediPagForGenerator().generate(
+        replace(remittance, payments=(order_payment, second)), account_layout="current_089_045",
+    )
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=(second.reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == ()
+    assert result.errors == ()
+    before = original.content.decode("ascii").splitlines()
+    output = result.content.decode("ascii").splitlines()
+    assert len(output) == 6 and all(len(line) == 240 for line in output)
+    assert output[0] == changed(before[0], 143, "10122026090504000079")
+    assert output[1] == before[1]
+    assert output[2] == changed(changed(before[4], 8, "00001"), 14, "999")
+    assert output[3] == changed(before[5], 8, "00002")
+    assert output[-2] == changed(before[-2], 17, "000004000000000000001000")
+    assert output[-1] == changed(before[-1], 23, "000006")
 
 
 @pytest.mark.parametrize("mutate", [
