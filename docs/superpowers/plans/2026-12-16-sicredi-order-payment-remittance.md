@@ -14,7 +14,7 @@
 
 - `account_layout="legacy_082_042"` continua padrão e byte a byte compatível.
 - `account_layout="current_089_045"` aceita somente OP homogênea `AccountPayment` no envelope `748/089/C/20/10/045`.
-- A OP exige câmara `000`, sem `transfer_code` ou `ispb`, referência de 1--20, valor positivo de até R$ 10.000,00 e até 10.000 itens.
+- A OP exige câmara `000`, sem `transfer_code` ou `ispb`, referência identificável e alinhada de 1--20, banco/agência/conta não-zerados, valor positivo de até R$ 10.000,00 e até 10.000 itens.
 - O novo perfil usa A+B, trailer com 18 zeros e sem campos de finalidade TED/DOC.
 - Não ampliar retorno, cancelamento, manutenção, baixa nem alegar homologação bancária.
 
@@ -104,12 +104,12 @@ Run: `git add README.md docs/pagfor-cobertura.md docs/superpowers/specs/2026-12-
 - Consumes: tarefas 1--2 concluídas.
 - Produces: entrega revisada, integrada e publicada em `master`.
 
-- [ ] **Step 1: Solicitar revisão independente da branch**
+- [x] **Step 1: Solicitar revisão independente da branch**
 
 Revisar isolamento de perfil, offsets A/B, tamanho de referência, limites,
 trailer, compatibilidade legado e documentação de homologação.
 
-- [ ] **Step 2: Corrigir achados Critical/Important por TDD e executar a suíte completa**
+- [x] **Step 2: Corrigir achados Critical/Important por TDD e executar a suíte completa**
 
 Run: `C:\Python313\python.exe -m pytest -q -p no:cacheprovider`
 
@@ -134,3 +134,13 @@ Executar a suíte no `master`, fazer push e confirmar que `HEAD` e
 O usuário já determinou execução contínua, testes, commits e push no
 repositório principal. A implementação será nativa, com uma revisão
 independente ao final.
+
+## Resultado da revisão
+
+- Não houve achado crítico.
+- Dois achados importantes foram corrigidos por TDD: referência OP com espaço
+  inicial ou apenas zeros e banco/agência/conta do favorecido apenas com
+  zeros agora são rejeitados sem conteúdo parcial.
+- Itens menores registrados para acompanhamento: o checkbox histórico do
+  commit de documentação e a docstring interna anterior, que ainda cita
+  apenas o perfil legado. Não alteram o contrato público nem a remessa.

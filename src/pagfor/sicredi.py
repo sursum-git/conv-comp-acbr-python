@@ -227,11 +227,20 @@ class _SicrediCurrentOrderPaymentBatch(_SicrediCurrentBatch):
             raise _InvalidField("amount", "O valor da Ordem de Pagamento não pode exceder R$ 10.000,00.")
 
         destination = _digits(account.bank_code, 3, "bank_code", exact=True)
+        branch_number = _digits(account.branch_number, 5, "branch_number")
+        account_number = _digits(account.account_number, 12, "account_number")
+        for field, value in (("bank_code", destination), ("branch_number", branch_number),
+                             ("account_number", account_number)):
+            if not value.strip("0"):
+                raise _InvalidField(field, "Informe dados bancários identificáveis do favorecido.")
         combined_digit = None if account.branch_account_digit == " " else account.branch_account_digit
         destination_fields = destination + _account(account, combined_digit, allow_blank_branch_digit=True)
+        reference = _identifier(payment.reference, 20, "reference")
+        if not aligned_identifier(reference):
+            raise _InvalidField("reference", "Informe um Seu Número identificável e alinhado à esquerda.")
         a = _record(
             self.bank_code, "00013", f"{sequence:05d}", "A000", "000", destination_fields,
-            _text(beneficiary.name, 30, "name"), _identifier(payment.reference, 20, "reference"),
+            _text(beneficiary.name, 30, "name"), reference,
             _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
             " " * 20, "0" * 23, " " * 52, "0", " " * 10,
         )

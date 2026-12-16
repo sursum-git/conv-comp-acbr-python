@@ -57,9 +57,10 @@ legados mantêm seus bytes.
   42--59; o arquivo continua ASCII, registros de 240 posições e CRLF.
 
 O perfil exige câmara `000`, `transfer_code is None`, `ispb is None`, valor
-positivo até R$ 10.000,00, referência ASCII imprimível de 1 a 20 posições,
-favorecido identificado com CPF/CNPJ e conta bancária válida. Há no máximo
-10.000 OPs por lote. Qualquer erro devolve diagnóstico sem conteúdo parcial.
+positivo até R$ 10.000,00, referência ASCII imprimível, identificável e
+alinhada à esquerda de 1 a 20 posições, favorecido identificado com CPF/CNPJ
+e banco/agência/conta não-zerados. Há no máximo 10.000 OPs por lote. Qualquer
+erro devolve diagnóstico sem conteúdo parcial.
 
 ## Fora de escopo
 

@@ -725,6 +725,8 @@ def test_sicredi_current_order_payment_leaves_legacy_default_byte_identical(remi
     ({"clearing_house_code": "018"}, "clearing_house_code"),
     ({"transfer_code": "00010"}, "transfer_code"),
     ({"ispb": "12345678"}, "ispb"),
+    ({"reference": " OP-1234567890123456"}, "reference"),
+    ({"reference": "0" * 20}, "reference"),
     ({"reference": "X" * 21}, "reference"),
     ({"amount": Decimal("10000.01")}, "amount"),
     ({"beneficiary": IdentifiedParty("José", "01234567890")}, "beneficiary"),
@@ -733,6 +735,27 @@ def test_sicredi_current_order_payment_rejects_invalid_second_item_atomically(
     remittance, order_payment, changes, field,
 ):
     invalid = replace(order_payment, **{"reference": "op-invalid", **changes})
+    result = generate(
+        replace(remittance, payments=(order_payment, invalid)), account_layout="current_089_045",
+    )
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
+
+
+@pytest.mark.parametrize("account_changes,field", [
+    ({"bank_code": "000"}, "bank_code"),
+    ({"branch_number": "00000"}, "branch_number"),
+    ({"account_number": "0"}, "account_number"),
+])
+def test_sicredi_current_order_payment_rejects_unidentified_destination_atomically(
+    remittance, order_payment, account_changes, field,
+):
+    account = replace(order_payment.beneficiary.bank_account, **account_changes)
+    invalid = replace(
+        order_payment, reference="op-invalid", beneficiary=replace(order_payment.beneficiary, bank_account=account),
+    )
     result = generate(
         replace(remittance, payments=(order_payment, invalid)), account_layout="current_089_045",
     )
