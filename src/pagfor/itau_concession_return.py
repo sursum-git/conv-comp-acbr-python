@@ -48,7 +48,8 @@ def _payment(rows: list[str], sequence: int, form: str, production: bool, genera
     invoice = row[162:171].rstrip(" ")
     payer, ours = row[174:194].rstrip(" "), row[215:230].rstrip(" ")
     # Anexo B, item 3.2, prevê DAC 1 nos casos excepcionais de módulo 11 no O.
-    optical = _confirmed_barcode(barcode, paid, exceptional_mod11_digit=1)
+    # Linhas digitáveis de indicador 8 aguardam homologação no retorno Itaú.
+    optical = _confirmed_barcode(barcode, paid, exceptional_mod11_digit=1, allow_mod11_line_digit=False)
     segments = {"13": "234", "19": "1", "91": ""}[form]
     settled = (production and _eligible(row, generated_on, day, paid) and due is not None and bool(name)
                and currency == "REA" and quantity == 0 and amount == paid

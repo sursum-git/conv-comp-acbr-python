@@ -35,7 +35,8 @@ def _values(row: str, start: int, count: int):
 
 
 def _fgts_barcode(field: str, paid: Decimal | None) -> bool:
-    return field.startswith("85") and _confirmed_barcode(field, paid, exceptional_mod11_digit=0) is not None
+    return (field.startswith("85")
+            and _confirmed_barcode(field, paid, exceptional_mod11_digit=0, allow_mod11_line_digit=False) is not None)
 
 
 def _tax_data(row: str, form: str) -> _Guide:

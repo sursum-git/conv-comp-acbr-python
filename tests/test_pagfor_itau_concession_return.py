@@ -70,6 +70,12 @@ def test_taxes_and_currency_quantities_preserved():
     municipal = change(o(), 18, "8164" + OPTICAL[4:])
     assert read(batch(municipal, profile="2219")).payments[0].is_settled
     assert not read(batch(municipal, profile="2013")).payments[0].is_settled
+    # A linha digitável com indicador 8 ainda depende de retorno Itaú homologado.
+    municipal_typed = "818100000006362700060005200010200005004579866958"
+    assert not read(batch(change(o(), 18, municipal_typed), profile="2219")).payments[0].is_settled
+    # Mesmo retorno formalmente válido de GNRE continua para conferência manual.
+    gnre = change(o(), 18, "85620000000362700000000000000000000000000000")
+    assert not read(batch(gnre, profile="2291")).payments[0].is_settled
 
 
 @pytest.mark.parametrize("barcode,settled", [
