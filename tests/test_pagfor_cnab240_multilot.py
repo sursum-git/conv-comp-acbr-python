@@ -1,4 +1,11 @@
+from dataclasses import replace
+from datetime import date, datetime
+from decimal import Decimal
+
 import pytest
+
+import pagfor
+from pagfor import AccountPayment, BankAccount, Beneficiary, Company, GpsPayment, PaymentRemittance
 
 from pagfor._cnab240 import _assemble_batches, _record
 
@@ -38,3 +45,74 @@ def test_assemble_batches_rejects_empty_and_file_trailer_batch_number():
     batches = [_batch(marker="A")] * 9999
     with pytest.raises(ValueError, match="9.998"):
         _assemble_batches("033", _header(), batches, " " * 211)
+
+
+def _santander_remittance(payments: tuple[object, ...]) -> PaymentRemittance:
+    company = Company(
+        "Comércio CE", "01234567000189", BankAccount("033", "1234", "5", "318", "9"),
+        "00331234000000003984",
+    )
+    return PaymentRemittance(company, 12, datetime(2026, 12, 10, 9, 3, 2), payments, False)
+
+
+def _santander_account(reference: str = "NF-ML-01") -> AccountPayment:
+    beneficiary = Beneficiary("João", "01234567890", BankAccount("033", "123", "4", "4567", "8"))
+    return AccountPayment(beneficiary, date(2026, 12, 15), Decimal("25.13"), reference, "000")
+
+
+def _santander_gps(reference: str = "GPS-ML-01") -> GpsPayment:
+    return GpsPayment(
+        "2100", "CNPJ", "11222333000181", "Comércio CE", "122026",
+        Decimal("100.25"), Decimal("0.75"), Decimal("1.00"), date(2026, 12, 15), reference, "NOSSO-GPS",
+    )
+
+
+def _renumber(rows: list[str], number: int) -> list[str]:
+    return [row[:3] + f"{number:04d}" + row[7:] for row in rows]
+
+
+def test_santander_generate_batches_preserves_each_validated_lot():
+    account = _santander_remittance((_santander_account(),))
+    gps = _santander_remittance((_santander_gps(),))
+    generator = pagfor.SantanderPagForGenerator()
+
+    result = generator.generate_batches((account, gps))
+    account_rows = generator.generate(account).content.decode("ascii").splitlines()
+    gps_rows = generator.generate(gps).content.decode("ascii").splitlines()
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[0] == account_rows[0] == gps_rows[0]
+    assert rows[1:-1] == _renumber(account_rows[1:-1], 1) + _renumber(gps_rows[1:-1], 2)
+    assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"
+    assert all(len(row) == 240 for row in rows)
+
+
+def test_santander_generate_batches_with_one_lot_is_the_existing_file():
+    remittance = _santander_remittance((_santander_account(),))
+    generator = pagfor.SantanderPagForGenerator()
+
+    result = generator.generate_batches((remittance,))
+
+    assert result.errors == ()
+    assert result.content == generator.generate(remittance).content
+
+
+def test_santander_generate_batches_rejects_a_later_invalid_lot_atomically():
+    account = _santander_remittance((_santander_account(),))
+    invalid = _santander_remittance((replace(_santander_gps("GPS-INVALID"), revenue_code="12A4"),))
+
+    result = pagfor.SantanderPagForGenerator().generate_batches((account, invalid))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", "GPS-INVALID")]
+
+
+def test_santander_generate_batches_rejects_different_file_context():
+    account = _santander_remittance((_santander_account(),))
+    other_sequence = replace(_santander_remittance((_santander_gps(),)), sequence=13)
+
+    result = pagfor.SantanderPagForGenerator().generate_batches((account, other_sequence))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("sequence", None)]

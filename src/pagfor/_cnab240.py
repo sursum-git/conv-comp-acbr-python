@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from unicodedata import combining, normalize
 
-from .models import AccountPayment, BankAccount, DarfPayment, DarfSimplesPayment
+from .models import AccountPayment, BankAccount, DarfPayment, DarfSimplesPayment, PaymentRemittance
 
 
 class _InvalidField(ValueError):
@@ -146,6 +146,20 @@ def _assemble_batches(bank: str, header: str, batches: list[list[str]], file_res
         rows.extend(row[:3] + batch_number + row[7:] for row in batch)
     trailer = _record(bank, "99999", " " * 9, f"{len(batches):06d}", f"{len(rows) + 2:06d}", file_reserved)
     return "\r\n".join((header, *rows, trailer, "")).encode("ascii")
+
+
+def _require_batch_remittances(remittances: tuple[PaymentRemittance, ...]) -> tuple[PaymentRemittance, ...]:
+    if not isinstance(remittances, tuple) or not remittances:
+        raise _InvalidField("remittances", "Informe uma tupla com pelo menos uma remessa.")
+    if len(remittances) > 9998:
+        raise _InvalidField("remittances", "O arquivo CNAB 240 comporta no máximo 9.998 lotes.")
+    if not all(isinstance(remittance, PaymentRemittance) for remittance in remittances):
+        raise _InvalidField("remittances", "Informe somente remessas de pagamento.")
+    first = remittances[0]
+    for field in ("company", "sequence", "generated_at", "test_mode"):
+        if any(getattr(remittance, field) != getattr(first, field) for remittance in remittances[1:]):
+            raise _InvalidField(field, "As remessas multilote devem compartilhar o contexto do arquivo.")
+    return remittances
 
 
 def _account(

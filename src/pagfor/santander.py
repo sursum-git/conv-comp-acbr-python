@@ -4,8 +4,9 @@ from datetime import datetime
 import re
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _cents, _check_digit, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _unique_schedule_number,
+    _InvalidField, _InvalidRecordWidth, _assemble_batches, _cents, _check_digit, _date_field, _digits,
+    _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances, _text, _transfer,
+    _unique_schedule_number,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
@@ -466,6 +467,15 @@ def _build_acbr_darj(remittance: PaymentRemittance | None) -> bytes:
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
+def _build_batches(remittances: tuple[PaymentRemittance, ...]) -> bytes:
+    remittances = _require_batch_remittances(remittances)
+    files = [_build(remittance).decode("ascii").splitlines() for remittance in remittances]
+    header = files[0][0]
+    if any(rows[0] != header for rows in files[1:]):
+        raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
+    return _assemble_batches("033", header, [rows[1:-1] for rows in files], " " * 211)
+
+
 class SantanderPagForGenerator:
     """Gera remessas Santander de pagamentos em conta, transferências Pix, boletos, QR ou arrecadação."""
 
@@ -475,6 +485,15 @@ class SantanderPagForGenerator:
             return GenerationResult(errors=(profile,))
         try:
             return GenerationResult(content=_build_acbr_darj(remittance) if profile else _build(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_batches(self, remittances: tuple[PaymentRemittance, ...]) -> GenerationResult:
+        """Gera um arquivo Santander com lotes independentes de contexto comum."""
+        try:
+            return GenerationResult(content=_build_batches(remittances))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
