@@ -8,7 +8,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 ## Rastreabilidade
 
-O [Project de conversão](https://github.com/users/sursum-git/projects/3) e o [guia de rastreabilidade](docs/traceability.md) ligam cada capacidade ao contexto, às decisões, aos commits e à validação.
+O [projeto operacional no Odoo](https://157.173.110.195:8443/odoo/project/10), o [Project público de conversão](https://github.com/users/sursum-git/projects/3) e o [guia de rastreabilidade](docs/traceability.md) ligam cada capacidade ao contexto, às decisões, aos commits e à validação.
 
 Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identificar as operações disponíveis por banco, a revisão Delphi comparada e as pendências de conversão e homologação.
 
