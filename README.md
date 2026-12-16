@@ -809,17 +809,17 @@ Para incluir contas ou tributos com código de barras de arrecadação, passe um
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta, `python examples/generate_pagfor_banrisul.py --op op.rem` para uma OP à disposição, `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para um boleto convencional, `python examples/generate_pagfor_banrisul.py --pix-qr pix.rem` para uma cobrança Pix por QR Code, ou `--gps`, `--darf` e `--darf-simples` para as respectivas guias fictícias.
 
-### Tributos federais ACBr: CECRED, Cresol, Safra, Unicred e HSBC
+### Tributos de compatibilidade ACBr: CECRED, Cresol, Safra, Unicred e HSBC
 
-Para gerar GPS, DARF ou DARF Simples sem código de barras nos cinco adaptadores, passe um lote homogêneo e ative o perfil explícito:
+Para gerar guia sem código de barras nos cinco adaptadores, passe um lote homogêneo e ative o perfil explícito:
 
 ```python
 resultado = gerador.generate(remessa, tax_profile="acbr_compatibility")
 ```
 
-Use `GpsPayment` para N1/forma `17`, `DarfPayment` para N2/forma `16` e `DarfSimplesPayment` para N3/forma `18`. O serviço é `22`; N3 fixa a receita `6106` e exige `due_date=None`. Cada guia gera um N, o limite é 99.999 guias e DDA, Pix e opções de arrecadação não podem ser combinados ao perfil.
+Use `GpsPayment` para N1/forma `17`, `DarfPayment` para N2/forma `16`, `DarfSimplesPayment` para N3/forma `18`, `IpvaPayment` para N5/forma `25`, `DpvatPayment` para N6/forma `27` e `LicensingPayment` para N7/forma `26`. O serviço é `22`; N3 fixa a receita `6106` e exige `due_date=None`. Para veículos, informe receita, contribuinte, exercício, RENAVAM, UF, município, placa (`LLLNNNN` ou Mercosul `LLLNLNN`) e novo RENAVAM; IPVA aceita opção `1` a `8`, DPVAT grava a opção `5` e licenciamento grava `5` e retirada do CRLV `1` ou `2`. Cada guia gera um N de 240 posições, o limite é 99.999 guias e DDA, Pix e opções de arrecadação não podem ser combinados ao perfil.
 
-| Banco | Arquivo/lote N1–N3 |
+| Banco | Arquivo/lote N1–N3/N5–N7 |
 | --- | --- |
 | CECRED/Ailos | `088/C/22/<forma>/045` |
 | Cresol | `087/C/22/<forma>/012` |
@@ -837,7 +837,7 @@ python examples/generate_pagfor_unicred_cooperativa.py --tributo darf-simples un
 python examples/generate_pagfor_hsbc.py --tributo darf hsbc_darf.rem
 ```
 
-Esse perfil reproduz os N1/N2/N3 herdados pelo ACBr, mas não substitui o aceite do arquivo pelo banco. Manutenção e baixa automática permanecem fora desta rota. Consulte a [matriz de cobertura](docs/pagfor-cobertura.md#guias-tributárias-e-complemento-w) antes de produção.
+N1/N2/N3 reproduzem a estrutura herdada pelo ACBr. Para N5/N6/N7, o escritor Delphi genérico tem 239 posições; este projeto usa um serializador CNAB de 240 posições, baseado no padrão FEBRABAN, sem afirmar que qualquer banco aceite a variante. Manutenção, baixa automática e retorno N5/N6/N7 permanecem fora desta rota. Consulte a [matriz de cobertura](docs/pagfor-cobertura.md#guias-tributárias-e-complemento-w) antes de produção.
 
 #### Retorno tributário de compatibilidade ACBr
 
