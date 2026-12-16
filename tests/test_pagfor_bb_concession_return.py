@@ -106,6 +106,21 @@ def test_associates_structured_w1_with_its_preceding_o_only():
     assert not first.is_settled and not second.is_settled
 
 
+def test_preserves_malformed_w1_without_losing_the_following_payment():
+    malformed = fgts_w1(sequence=2, codes="0 ")
+    valid = fgts_w1(sequence=5, fgts_identifier="FGTS-00000000002")
+    result = parse_bb_concession_return(contents(lot(
+        payment(), malformed, z(sequence=3), payment(sequence=4, reference="00000000000000000002"), valid, z(sequence=6),
+    ))).batches[0]
+    first, second = result.payments
+
+    assert first.raw_w_complements == (malformed.decode("latin-1"),)
+    assert first.fgts_w1_complements == ()
+    assert second.raw_w_complements == (valid.decode("latin-1"),)
+    assert [entry.fgts_identifier for entry in second.fgts_w1_complements] == ["FGTS-00000000002"]
+    assert not first.is_settled and not second.is_settled
+
+
 def test_associates_w_complements_with_the_correct_o_in_a_multi_payment_batch():
     first_w = w(sequence=2, text="FGTS PRIMEIRO")
     second_w, third_w = w(sequence=5, text="FGTS SEGUNDO A"), w(sequence=6, text="FGTS SEGUNDO B")

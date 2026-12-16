@@ -51,6 +51,19 @@ class BBConcessionReturn:
 _CONFIRMED = {"00", "03"}
 
 
+def _fgts_w1_complements(raw_w_complements: tuple[str, ...]) -> tuple[FGTSW1ReturnComplement, ...]:
+    """Projeta somente W1 válidos, sem descartar o complemento bruto do retorno."""
+    complements = []
+    for raw in raw_w_complements:
+        try:
+            complement = _read_fgts_w1_return(raw)
+        except ValueError:
+            continue
+        if complement is not None:
+            complements.append(complement)
+    return tuple(complements)
+
+
 def _payment(row: str, sequence: int, may_settle: bool, codes: tuple[str, ...],
              raw_w_complements: tuple[str, ...] = ()) -> BBConcessionReturnPayment:
     movement = row[14:17]
@@ -58,9 +71,7 @@ def _payment(row: str, sequence: int, may_settle: bool, codes: tuple[str, ...],
     payment_date = _read_date(row[99:107])
     settled = (may_settle and not raw_w_complements and movement == "000" and bool(codes) and set(codes) <= _CONFIRMED
                and payment_date is not None and amount is not None and amount > 0)
-    fgts_w1_complements = tuple(
-        item for complement in raw_w_complements if (item := _read_fgts_w1_return(complement)) is not None
-    )
+    fgts_w1_complements = _fgts_w1_complements(raw_w_complements)
     return BBConcessionReturnPayment(
         sequence=sequence, movement=movement, barcode=row[17:61].rstrip(" "),
         concessionaire_name=row[61:91].rstrip(" "), due_date=_read_date(row[91:99]),
