@@ -22,7 +22,8 @@ def _substitute_account(value: BankAccount | None) -> str:
         raise
 
 
-def _segment_c(bank_code: str, batch_number: int, sequence: int, retention: Cnab240Retention) -> str:
+def _segment_c(bank_code: str, batch_number: int, sequence: int, retention: Cnab240Retention,
+               *, allow_payment_account: bool = True) -> str:
     """Monta um C genérico com valores de duas casas e campos opcionais do ACBr."""
     if not isinstance(retention, Cnab240Retention):
         raise _InvalidField("retention", "Informe uma retenção CNAB 240 válida.")
@@ -40,9 +41,17 @@ def _segment_c(bank_code: str, batch_number: int, sequence: int, retention: Cnab
     )
     social_security = _cents(retention.social_security, "retention.social_security", allow_zero=True,
                              integer_digits=13)
+    if type(allow_payment_account) is not bool:
+        raise _InvalidField("allow_payment_account", "Informe uma opção booleana para a conta de pagamento.")
+    if not allow_payment_account and retention.payment_account != "":
+        raise _InvalidField("retention.payment_account", "O segmento C do Banco do Brasil não aceita conta creditada.")
+    payment_account = (
+        _optional_identifier(retention.payment_account, 20, "retention.payment_account")
+        if allow_payment_account else " " * 20
+    )
     return _record(
         _digits(bank_code, 3, "bank_code", exact=True), f"{batch_number:04d}", "3", f"{sequence:05d}", "C",
         " " * 3, *(f"{amount:015d}" for amount in amounts), _substitute_account(retention.substitute_account),
-        f"{social_security:015d}", _optional_identifier(retention.payment_account, 20, "retention.payment_account"),
+        f"{social_security:015d}", payment_account,
         " " * 93,
     )

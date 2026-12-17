@@ -70,6 +70,14 @@ class Cnab240Retention:
 
 
 @dataclass(frozen=True, slots=True)
+class BBRetentionPayment:
+    """Pagamento em conta BB acompanhado de um ou mais segmentos C de retenção."""
+
+    payment: AccountPayment
+    retentions: tuple[Cnab240Retention, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoRetentionPayment:
     """Pagamento em conta Bradesco acompanhado de um ou mais segmentos C."""
 
@@ -500,6 +508,7 @@ class PaymentRemittance:
     payments: tuple[
         AccountPayment
         | BBAccountScheduleCancellation
+        | BBRetentionPayment
         | PixTransferPayment
         | BoletoPayment
         | BradescoScheduleInstruction

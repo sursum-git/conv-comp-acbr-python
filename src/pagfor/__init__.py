@@ -187,6 +187,7 @@ from .sicredi_tax_return import (
 from .models import (
     AccountPayment,
     BBAccountScheduleCancellation,
+    BBRetentionPayment,
     BankAccount,
     BanrisulOrderPayment,
     Beneficiary,
@@ -260,6 +261,7 @@ __all__ = [
     "AcbrFederalTaxReturnPayment",
     "AccountPayment",
     "BBAccountScheduleCancellation",
+    "BBRetentionPayment",
     "BBAccountReturn",
     "BBAccountReturnBatch",
     "BBAccountReturnPayment",

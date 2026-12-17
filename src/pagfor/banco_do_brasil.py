@@ -10,11 +10,13 @@ from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _fgts_w1_segment
+from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _concession_segment
 from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, BBAccountScheduleCancellation, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    AccountPayment, BankAccount, BBAccountScheduleCancellation, BBRetentionPayment, Beneficiary, BoletoPayment,
+    Cnab240Retention, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment,
@@ -24,6 +26,47 @@ from .models import (
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _FGTS_REVENUE_CODES = {"0327", "0337", "0345"}
 _MAX_DETAIL_RECORDS = 99_999
+
+
+def _retention_payment(entry: BBRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...]]:
+    payment = entry.payment
+    if not isinstance(payment, AccountPayment):
+        raise _InvalidField("payment", "Informe um pagamento em conta para as retenções do Banco do Brasil.")
+    retentions = entry.retentions
+    if (not isinstance(retentions, tuple) or not retentions
+            or not all(isinstance(retention, Cnab240Retention) for retention in retentions)):
+        error = _InvalidField("retentions", "Informe uma tupla não vazia de retenções CNAB 240.")
+        error.reference = payment.reference
+        raise error
+    return payment, retentions
+
+
+def _unpack_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...]]:
+    if isinstance(entry, BBRetentionPayment):
+        return _retention_payment(entry)
+    return entry, ()
+
+
+def _preflight_retention_details(payments: tuple[tuple[object, tuple[Cnab240Retention, ...]], ...]) -> None:
+    """Valida e conta A/B/C antes de formatar os cabeçalhos do Banco do Brasil."""
+    detail_count = 0
+    for payment, retentions in payments:
+        if not isinstance(payment, AccountPayment):
+            continue
+        try:
+            records, _cents_value, _method = _segment(payment, detail_count + 1)
+            for offset, retention in enumerate(retentions):
+                _segment_c("001", 1, detail_count + len(records) + offset + 1, retention,
+                           allow_payment_account=False)
+        except _InvalidField as error:
+            if error.reference is None:
+                error.reference = payment.reference
+            raise
+        detail_count += len(records) + len(retentions)
+        if detail_count > _MAX_DETAIL_RECORDS:
+            error = _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+            error.reference = payment.reference
+            raise error
 
 
 def _company_fields(remittance: PaymentRemittance, *, pix: bool = False) -> str:
@@ -227,7 +270,10 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         raise _InvalidField("test_mode", "O modo de teste deve ser booleano.")
     if not isinstance(remittance.payments, tuple) or not remittance.payments:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
-    first_payment = remittance.payments[0]
+    payments = tuple(_unpack_payment(entry) for entry in remittance.payments)
+    first_payment = payments[0][0]
+    if any(retentions for _payment, retentions in payments):
+        _preflight_retention_details(payments)
     if not isinstance(first_payment, (AccountPayment, BBAccountScheduleCancellation)) and len(remittance.payments) > _MAX_DETAIL_RECORDS:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
     pix = isinstance(first_payment, PixTransferPayment)
@@ -270,7 +316,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         batch_type, batch_service, batch_method = AccountPayment, "20", ""
     details = []
     total = 0
-    for index, payment in enumerate(remittance.payments, start=1):
+    for index, (payment, retentions) in enumerate(payments, start=1):
         if not isinstance(
             payment,
             (AccountPayment, BBAccountScheduleCancellation, PixTransferPayment, BoletoPayment, ConcessionPayment, DarfPayment,
@@ -378,6 +424,12 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 if batch_method and method != batch_method:
                     raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
                 batch_method = method
+                records = list(records)
+                records.extend(
+                    _segment_c("001", 1, len(details) + len(records) + 1, retention,
+                               allow_payment_account=False)
+                    for retention in retentions
+                )
                 details.extend(records)
         except _InvalidField as error:
             error.reference = reference

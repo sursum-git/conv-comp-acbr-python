@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 
 from pagfor import (
-    AccountPayment, BankAccount, BBAccountScheduleCancellation, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    AccountPayment, BankAccount, BBAccountScheduleCancellation, BBRetentionPayment, Beneficiary, BoletoPayment,
+    Cnab240Retention, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
     PagForGenerator, PaymentRemittance,
@@ -1701,3 +1702,98 @@ def test_bb_conventional_b_physical_limit_precedes_formatting(remittance, monkey
     monkeypatch.setattr(banco_do_brasil, "_MAX_DETAIL_RECORDS", 2)
     follow_up = replace(follow_up, amount=Decimal("-1"))
     assert_error(replace(batch, payments=(first, follow_up)), "payments", follow_up.reference)
+
+
+@pytest.fixture
+def bb_retention():
+    return Cnab240Retention(
+        income_tax=Decimal("1.23"), service_tax=Decimal("4.56"), financial_operations_tax=Decimal("7.89"),
+        other_deductions=Decimal("10.11"), other_additions=Decimal("12.13"),
+        substitute_account=BankAccount("237", "321", "Z", "654", "Y", "X"),
+        social_security=Decimal("14.15"),
+    )
+
+
+def test_bb_retention_payment_writes_c_without_credited_payment_account(remittance, bb_retention):
+    """Catches BB C writing the Bradesco credited-account area or entering C in the total."""
+    payment, = remittance.payments
+    result = PagForGenerator().generate(replace(remittance, payments=(BBRetentionPayment(payment, (bb_retention,)),)))
+
+    assert result.errors == ()
+    _, batch, a, c, subtotal, trailer = result.content.splitlines()
+    assert batch[:17] == b"00100011C2003003 "
+    assert [row[8:14] for row in (a, c)] == [b"00001A", b"00002C"]
+    assert c[17:127] == (
+        b"000000000000123000000000000456000000000000789000000000001011000000000001213"
+        b"00321Z000000000654YX000000000001415"
+    )
+    assert c[127:240] == b" " * 113
+    assert subtotal[17:41] == b"000004000000000000012345"
+    assert trailer[17:29] == b"000001000006"
+
+
+def test_bb_retention_payment_keeps_a_b_c_sequence_and_total(remittance, bb_retention):
+    """Catches C skipping a following A or changing its financial total."""
+    payment, = remittance.payments
+    wrapped = BBRetentionPayment(payment=replace(payment, bb_conventional_b=True), retentions=(
+        bb_retention, replace(bb_retention, income_tax=Decimal("2.00")),
+    ))
+    simple = replace(payment, reference="fatura-02", amount=Decimal("1.00"))
+
+    result = PagForGenerator().generate(replace(remittance, payments=(wrapped, simple)))
+
+    assert result.errors == ()
+    _, _, *details, subtotal, trailer = result.content.splitlines()
+    assert [row[8:14] for row in details] == [b"00001A", b"00002B", b"00003C", b"00004C", b"00005A"]
+    assert details[-1][73:93] == b"FATURA-02".ljust(20)
+    assert subtotal[17:41] == b"000007000000000000012445"
+    assert trailer[17:29] == b"000001000009"
+
+
+@pytest.mark.parametrize(("wrapped", "field", "reference"), [
+    (lambda payment, retention: BBRetentionPayment(payment, ()), "retentions", "fatura-01"),
+    (lambda _payment, retention: BBRetentionPayment(None, (retention,)), "payment", None),
+    (
+        lambda payment, retention: BBRetentionPayment(
+            payment, (replace(retention, payment_account="CRED-001"),),
+        ),
+        "retention.payment_account", "fatura-01",
+    ),
+])
+def test_bb_retention_payment_rejects_invalid_wrapper_atomically(remittance, bb_retention, wrapped, field, reference):
+    """Catches malformed C wrappers serializing a partial BB remittance."""
+    payment, = remittance.payments
+    result = PagForGenerator().generate(replace(remittance, payments=(wrapped(payment, bb_retention),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
+
+
+def test_bb_retention_payment_rejects_cancellation_and_mixed_lot(remittance, bb_retention, boleto):
+    """Catches a BB retention C being silently discarded by unsupported operations."""
+    payment, = remittance.payments
+    wrapped = BBRetentionPayment(payment, (bb_retention,))
+
+    cancelled = PagForGenerator().generate(replace(remittance, payments=(wrapped,)), cancel_scheduled=True)
+    mixed = PagForGenerator().generate(replace(remittance, payments=(wrapped, boleto)))
+
+    assert cancelled.content is None
+    assert cancelled.errors[0].field == "payments"
+    assert mixed.content is None
+    assert mixed.errors[0].field == "payments"
+
+
+def test_bb_retention_payment_checks_physical_limit_before_formatting(remittance, bb_retention, monkeypatch):
+    """Catches a C-driven limit error after the BB header has started formatting."""
+    payment, = remittance.payments
+    wrapped = BBRetentionPayment(payment, (bb_retention,))
+
+    def unexpected_company_fields(*args):
+        pytest.fail("O lote acima do limite iniciou a formatação")
+
+    monkeypatch.setattr(banco_do_brasil, "_MAX_DETAIL_RECORDS", 1)
+    monkeypatch.setattr(banco_do_brasil, "_company_fields", unexpected_company_fields)
+    result = PagForGenerator().generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", payment.reference)]
