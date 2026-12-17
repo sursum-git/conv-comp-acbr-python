@@ -1,0 +1,119 @@
+"""Leitor unificado de retornos financeiros Santander CNAB 240."""
+
+from dataclasses import dataclass
+from datetime import date
+from functools import partial
+from operator import attrgetter
+
+from ._account_return import unique_account_identities
+from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _read_lots
+from ._santander_financial_return import _financial_return_confirmed
+from .santander_account_return import (
+    SantanderAccountReturnBatch, _parse_batch as _account_batch, _read_santander_file,
+)
+from .santander_boleto_return import (
+    SantanderBoletoReturnBatch, _batch as _boleto_batch, _commitment as _boleto_commitment,
+)
+from .santander_concession_return import SantanderConcessionReturnBatch, _batch as _concession_batch
+from .santander_tax_return import (
+    SantanderTaxReturnBatch, _batch as _tax_batch, _federal_commitment,
+)
+
+
+_ACCOUNT_FORMS = frozenset(("01", "03", "05", "45"))
+_BOLETO_FORMS = frozenset(("30", "31", "47"))
+_FEDERAL_FORMS = frozenset(("16", "17"))
+_VEHICLE_FORMS = frozenset(("25", "26", "27"))
+
+
+@dataclass(frozen=True, slots=True)
+class SantanderReturn:
+    """Arquivo Santander 060 com lotes financeiros preservados na ordem física."""
+
+    file_version: str
+    file_sequence: int
+    generated_on: date | None
+    header_occurrences: tuple[str, ...]
+    batches: tuple[
+        SantanderAccountReturnBatch | SantanderBoletoReturnBatch | SantanderTaxReturnBatch | SantanderConcessionReturnBatch,
+        ...,
+    ]
+
+
+def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confirmed: bool,
+                 financial_confirmed: bool, generated_on: date | None, identity: str, origin: str):
+    header = rows[0]
+    if header[7:16] == "1I03  020":
+        raise ValueError("Lote DDA Santander I/03/020 exige parse_santander_dda_return.")
+    if header[7:9] != "1C":
+        raise ValueError(f"Lote {number}: não é um retorno financeiro Santander suportado.")
+    service, form = header[9:11], header[11:13]
+    if (service == "20" and form in _ACCOUNT_FORMS) or (service == "23" and form == "03"):
+        return _account_batch(number, rows, account_confirmed, generated_on=generated_on, identity=identity)
+    if service == "20" and form in _BOLETO_FORMS:
+        return _boleto_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
+    if ((service == "22" and form in (_FEDERAL_FORMS | _VEHICLE_FORMS))
+            or (service == "14" and form in _VEHICLE_FORMS)):
+        return _tax_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
+    if service == "22" and form == "11":
+        return _concession_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
+    raise ValueError(f"Lote {number}: não é um retorno financeiro Santander suportado.")
+
+
+def _replace_family(batches, family, transform):
+    indexes = tuple(index for index, batch in enumerate(batches) if isinstance(batch, family))
+    if not indexes:
+        return batches
+    replacement = transform(tuple(batches[index] for index in indexes))
+    result = list(batches)
+    for index, batch in zip(indexes, replacement):
+        result[index] = batch
+    return tuple(result)
+
+
+def _post_process(batches, account_confirmed: bool):
+    if account_confirmed:
+        batches = _replace_family(batches, SantanderAccountReturnBatch, _check_bank_numbers)
+    batches = _replace_family(
+        batches, SantanderBoletoReturnBatch,
+        lambda family: _check_duplicate_keys(
+            _check_duplicate_keys(unique_account_identities(family, normalize=lambda field: field.lstrip(" ")),
+                                  lambda item: item.barcode or None),
+            _boleto_commitment,
+        ),
+    )
+    batches = _replace_family(
+        batches, SantanderTaxReturnBatch,
+        lambda family: _check_duplicate_keys(
+            _check_duplicate_keys(unique_account_identities(family, normalize=lambda field: field.lstrip(" ")),
+                                  lambda item: item.payer_reference.lstrip(" ")),
+            _federal_commitment,
+        ),
+    )
+    return _replace_family(
+        batches, SantanderConcessionReturnBatch,
+        lambda family: _check_duplicate_keys(
+            _check_duplicate_keys(unique_account_identities(family, normalize=lambda field: field.lstrip(" ")),
+                                  attrgetter("barcode")),
+            lambda item: item.payer_reference.lstrip(" "),
+        ),
+    )
+
+
+def parse_santander_return(content: bytes, *, production: bool = False) -> SantanderReturn:
+    """Lê lotes financeiros A, J, N e O Santander 060 no mesmo arquivo.
+
+    A captura DDA I/03/020 permanece em :func:`parse_santander_dda_return`.
+    """
+    rows, version, sequence, generated_on, codes, account_confirmed = _read_santander_file(content, production)
+    batches = _read_lots(
+        rows,
+        partial(
+            _parse_batch, account_confirmed=account_confirmed,
+            financial_confirmed=_financial_return_confirmed(rows, account_confirmed, codes, sequence),
+            generated_on=generated_on, identity=rows[0][17:52], origin=rows[0],
+        ),
+        False,
+        "Esperado ao menos um lote de retorno financeiro Santander.",
+    )
+    return SantanderReturn(version, sequence, generated_on, codes, _post_process(batches, account_confirmed))
