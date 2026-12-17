@@ -829,8 +829,12 @@ def test_sicredi_current_pix_rejects_mixed_account_payment_atomically(remittance
         assert result.errors[0].field == "payments"
 
 
-def test_sicredi_current_pix_cancellation_is_rejected(remittance):
-    payment = replace(pix_transfer(), reference="pix-current-1")
+@pytest.mark.parametrize("key", [
+    "+5511991234567", "contato@exemplo.com.br", "01234567890", "6ABCBDE0-1234-5678-90AB-112233445566", None,
+])
+def test_sicredi_current_pix_cancellation_reissues_a_and_preserves_b(remittance, pix_banking_transfer, key):
+    payment = pix_banking_transfer if key is None else pix_transfer(key)
+    payment = replace(payment, reference="pix-current-1")
     original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
 
     cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
@@ -839,8 +843,89 @@ def test_sicredi_current_pix_cancellation_is_rejected(remittance):
     )
 
     assert original.errors == ()
+    assert cancelled.errors == ()
+    before = original.content.decode("ascii").splitlines()
+    output = cancelled.content.decode("ascii").splitlines()
+    assert output[1] == before[1]
+    assert output[2] == before[2][:14] + "999" + before[2][17:]
+    assert output[3] == before[3]
+    assert output[-2][17:41] == before[-2][17:41]
+
+
+@pytest.mark.parametrize("key,row,index,value", [
+    ("+5511991234567", 2, 20, "3410432150000000001238X"),
+    ("contato@exemplo.com.br", 2, 20, "3410432150000000001238X"),
+    ("6ABCBDE0-1234-5678-90AB-112233445566", 2, 20, "3410432150000000001238X"),
+    (None, 3, 62, "LIVRE"),
+])
+def test_sicredi_current_pix_cancellation_preserves_valid_external_fields(
+    remittance, pix_banking_transfer, key, row, index, value,
+):
+    payment = pix_banking_transfer if key is None else pix_transfer(key)
+    payment = replace(payment, reference="pix-current-1")
+    original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+    lines = original.content.decode("ascii").splitlines()
+    lines[row] = lines[row][:index] + value + lines[row][index + len(value):]
+
+    cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
+        ("\r\n".join(lines) + "\r\n").encode("ascii"), payer_references=(payment.reference,),
+        last_file_sequence=78, generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == cancelled.errors == ()
+    before = lines
+    output = cancelled.content.decode("ascii").splitlines()
+    assert output[2] == before[2][:14] + "999" + before[2][17:]
+    assert output[3] == before[3]
+
+
+@pytest.mark.parametrize("key,row,index,value", [
+    ("+5511991234567", 2, 17, "000"),
+    ("contato@exemplo.com.br", 3, 14, "06"),
+    (None, 3, 89, "04"),
+    (None, 2, 20, "00000000 0000000000000 "),
+    ("contato@exemplo.com.br", 3, 127, "CONTATO@EXEMPLO.COM.BR"),
+])
+def test_sicredi_current_pix_cancellation_rejects_invalid_a_or_b(
+    remittance, pix_banking_transfer, key, row, index, value,
+):
+    payment = pix_banking_transfer if key is None else pix_transfer(key)
+    payment = replace(payment, reference="pix-current-1")
+    original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+    lines = original.content.decode("ascii").splitlines()
+    lines[row] = lines[row][:index] + value + lines[row][index + len(value):]
+
+    cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
+        ("\r\n".join(lines) + "\r\n").encode("ascii"), payer_references=(payment.reference,),
+        last_file_sequence=78, generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == ()
     assert cancelled.content is None
     assert cancelled.errors[0].field == "original_content"
+
+
+@pytest.mark.parametrize("account_changes,field", [
+    ({"bank_code": "000"}, "bank_code"),
+    ({"branch_number": "00000"}, "branch_number"),
+    ({"account_number": "0"}, "account_number"),
+])
+def test_sicredi_current_pix_banking_data_rejects_unidentified_destination_atomically(
+    remittance, pix_banking_transfer, account_changes, field,
+):
+    payee = pix_banking_transfer.beneficiary
+    account = replace(payee.bank_account, **account_changes)
+    invalid = replace(
+        pix_banking_transfer, reference="pix-invalid", beneficiary=replace(payee, bank_account=account),
+    )
+
+    result = generate(
+        replace(remittance, payments=(pix_banking_transfer, invalid)), account_layout="current_089_045",
+    )
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
 
 
 @pytest.mark.parametrize("kind", ["internal", "ted"])

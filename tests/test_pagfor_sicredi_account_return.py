@@ -28,6 +28,37 @@ def b(sequence=2, lot=1, document="100001234567890", due="00000000"):
     return record((1, f"748{lot:04d}3{sequence:05d}B"), (18, document), (128, due + "0" * 75), (226, "0"))
 
 
+def pix_a(sequence=1, lot=1, *, banking=False):
+    destination = "3410432150000000001238X" if banking else "0" * 8 + " " + "0" * 13 + " "
+    return record(
+        (1, f"748{lot:04d}3{sequence:05d}A000009" + destination),
+        (44, "FAVORECIDA12345678901234567890"),
+        (74, "PIX-CLIENTE-1234567"),
+        (94, "10122026BRL" + "0" * 15 + f"{12345:015d}"),
+        (135, "PIX-BANCO-1234567890"),
+        (155, "10122026" + f"{12345:015d}"),
+        (230, "000"),
+    )
+
+
+def pix_b(code, sequence=2, lot=1):
+    registration = "100001234567890"
+    fields = [(1, f"748{lot:04d}3{sequence:05d}B{code} "), (18, registration)]
+    if code == "05":
+        fields.extend(((33, "TXID-PIX-RETORNO".ljust(30)), (63, " " * 5),
+                       (68, "000012345678900123456701"), (92, " " * 149)))
+    else:
+        key = {
+            "01": "+5511991234567",
+            "02": "contato@exemplo.com.br",
+            "03": "",
+            "04": "6abcbde0-1234-5678-90ab-112233445566",
+        }[code]
+        fields.extend(((33, "TXID-PIX-RETORNO".ljust(30)), (63, "mensagem".ljust(65)),
+                       (128, key.ljust(99))))
+    return record(*fields)
+
+
 def z(sequence=3, lot=1, *, codes="00", filler="", protocol="P" * 25, authentication="A" * 64):
     return record((1, f"748{lot:04d}3{sequence:05d}Z"), (15, authentication), (79, protocol),
                   (104, filler), (231, codes))
@@ -83,6 +114,100 @@ def test_sicredi_account_return_reads_current_order_payment():
     assert (group.form, group.version, payment.beneficiary_bank) == ("10", "045", "341")
     assert payment.ted_purpose == " " * 5
     assert payment.is_settled
+
+
+@pytest.mark.parametrize("code", ["01", "02", "03", "04", "05"])
+def test_sicredi_current_pix_return_reads_b01_to_b05_and_settles_when_confirmed(code):
+    content = return_file(batch(pix_a(banking=code == "05"), pix_b(code), z(), form="45"))
+
+    returned = pagfor.parse_sicredi_account_return(content, production=True)
+
+    group, = returned.batches
+    payment, = group.payments
+    assert (group.form, group.version, payment.clearing_house, payment.beneficiary_bank) == ("45", "045", "009", "000" if code != "05" else "341")
+    assert isinstance(payment.pix, pagfor.SicrediPixReturn)
+    assert payment.pix is not None
+    assert (payment.pix.initiation, payment.pix.txid) == (code, "TXID-PIX-RETORNO")
+    assert payment.pix.key == ({"01": "+5511991234567", "02": "contato@exemplo.com.br", "03": "01234567890", "04": "6abcbde0-1234-5678-90ab-112233445566", "05": None}[code])
+    assert (payment.pix.ispb, payment.pix.account_type) == (("01234567", "01") if code == "05" else (None, None))
+    assert payment.is_settled
+
+
+@pytest.mark.parametrize("code,position,value", [
+    ("01", 128, "chave invalida".ljust(99)),
+    ("03", 128, "CPF-NAO-PERMITIDO".ljust(99)),
+    ("05", 90, "04"),
+])
+def test_sicredi_current_pix_return_preserves_invalid_b_without_settlement(code, position, value):
+    malformed_b = pix_b(code)
+    encoded = value.encode("ascii")
+    malformed_b = malformed_b[:position - 1] + encoded + malformed_b[position - 1 + len(encoded):]
+    content = return_file(batch(pix_a(banking=code == "05"), malformed_b, z(), form="45"))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.pix is None
+    assert payment.raw_b_complement == malformed_b[14:].decode("ascii")
+    assert not payment.is_settled
+
+
+def test_sicredi_current_pix_b05_preserves_optional_zero_txid():
+    b05 = pix_b("05")
+    b05 = b05[:32] + b"0".ljust(30) + b05[62:]
+    content = return_file(batch(pix_a(banking=True), b05, z(), form="45"))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.pix is not None
+    assert payment.pix.txid == "0"
+    assert payment.is_settled
+
+
+@pytest.mark.parametrize("code", ["01", "02", "04"])
+def test_sicredi_current_pix_key_return_preserves_informed_a_destination_without_settlement(code):
+    detail = pix_a()
+    detail = detail[:20] + b"3410432150000000001238X" + detail[43:]
+    content = return_file(batch(detail, pix_b(code), z(), form="45"))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.pix is not None
+    assert payment.beneficiary_bank == "341"
+    assert not payment.is_settled
+
+
+def test_sicredi_current_pix_b05_accepts_free_field_without_settlement():
+    b05 = pix_b("05")
+    b05 = b05[:62] + b"LIVRE" + b05[67:]
+    content = return_file(batch(pix_a(banking=True), b05, z(), form="45"))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.pix is not None
+    assert payment.raw_b_complement == b05[14:].decode("ascii")
+    assert not payment.is_settled
+
+
+def test_sicredi_current_pix_b05_with_zero_destination_never_settles():
+    detail = pix_a(banking=True)
+    detail = detail[:20] + b"00000000 0000000000000 " + detail[43:]
+    content = return_file(batch(detail, pix_b("05"), z(), form="45"))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.pix is not None
+    assert not payment.is_settled
+
+
+def test_sicredi_current_pix_uppercase_email_is_not_a_validated_return_key():
+    b02 = pix_b("02")
+    b02 = b02[:127] + b"CONTATO@EXEMPLO.COM.BR".ljust(99) + b02[226:]
+    content = return_file(batch(pix_a(), b02, z(), form="45"))
+
+    payment, = pagfor.parse_sicredi_account_return(content, production=True).batches[0].payments
+
+    assert payment.pix is None
+    assert not payment.is_settled
 
 
 def test_sicredi_order_payment_return_preserves_invalid_chamber_without_settlement():
@@ -167,7 +292,7 @@ def test_sicredi_return_checks_duplicate_settlement_identity_across_batches(bank
 
 @pytest.mark.parametrize("content", [
     return_file(batch(a()), version="082"), return_file(batch(a(), version="042")),
-    return_file(batch(a(), form="45")), return_file(batch(a()), direction="1"),
+    return_file(batch(a()), direction="1"),
     return_file(batch(a()), count=11), return_file(batch(b(1), a(2))),
     return_file(batch(a(), b(1))), return_file(batch(a(), z(2), b(3))),
     return_file(batch(a(), b(), z(), z(4))), return_file(batch()),

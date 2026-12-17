@@ -99,10 +99,16 @@ def _tax_segment(
 def _pix_destination(account: BankAccount) -> str:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+    bank_code = _digits(account.bank_code, 3, "bank_code", exact=True)
+    branch_number = _digits(account.branch_number, 5, "branch_number")
+    account_number = _digits(account.account_number, 12, "account_number")
+    for field, value in (("bank_code", bank_code), ("branch_number", branch_number), ("account_number", account_number)):
+        if not value.strip("0"):
+            raise _InvalidField(field, "Informe dados bancários identificáveis do favorecido.")
     if account.account_digit == " ":
         account = replace(account, account_digit="0")
     combined = None if account.branch_account_digit == " " else account.branch_account_digit
-    return _digits(account.bank_code, 3, "bank_code", exact=True) + _account(
+    return bank_code + _account(
         account, combined, allow_blank_branch_digit=True,
     )
 

@@ -175,7 +175,7 @@ from .sicredi_boleto_return import (
 )
 from .sicredi_account_return import (
     SicrediAccountReturn, SicrediAccountReturnBatch, SicrediAccountReturnPayment,
-    SicrediReturnAuthentication, parse_sicredi_account_return,
+    SicrediPixReturn, SicrediReturnAuthentication, parse_sicredi_account_return,
 )
 from .sicredi_concession_return import (
     SicrediConcessionReturn, SicrediConcessionReturnBatch, SicrediConcessionReturnPayment,
@@ -539,6 +539,7 @@ __all__ = [
     "SicrediAccountReturn",
     "SicrediAccountReturnBatch",
     "SicrediAccountReturnPayment",
+    "SicrediPixReturn",
     "SicrediReturnAuthentication",
     "parse_sicredi_account_return",
     "SicrediConcessionReturn",

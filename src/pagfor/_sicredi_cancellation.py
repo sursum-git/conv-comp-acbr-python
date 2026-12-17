@@ -6,7 +6,7 @@ from ._account_return import aligned_identifier
 from ._boleto_return import _boleto_segment
 from ._cnab240 import _InvalidField
 from ._cnab240_return import _document, _physical_groups, _positive_digits, _read_date, _read_rows
-from .sicredi_account_return import _destination, _origin
+from .sicredi_account_return import _destination, _origin, _parse_pix_b, _pix_destination
 
 
 _CURRENT_TAX_FORMS = ("16", "17", "18")
@@ -22,9 +22,13 @@ def _payment_fields(row: str, complement: str, form: str) -> tuple[str, int]:
     if row[14:17] != "000" or row[230:] != " " * 10 or complement[230:] != " " * 10:
         raise ValueError("Esperada inclusão original sem ocorrências em ambos os detalhes.")
     if row[13] == "A":
-        if (not _destination(row, form) or row[101:119] != "BRL" + "0" * 15 or complement[14:17] != "   "
-                or not _document(complement[17], complement[18:32]) or row[154:177] != "0" * 23):
-            raise ValueError("Esperado crédito em conta Sicredi ou TED convencional com o complemento B original.")
+        pix = _parse_pix_b(complement) if form == "45" else None
+        valid = (_pix_destination(row, pix, b05_identifiable=True) if form == "45" else _destination(row, form))
+        valid_b = pix is not None if form == "45" else (
+            complement[14:17] == "   " and _document(complement[17], complement[18:32])
+        )
+        if (not valid or not valid_b or row[101:119] != "BRL" + "0" * 15 or row[154:177] != "0" * 23):
+            raise ValueError("Esperado crédito em conta, TED ou Pix Sicredi com o complemento B original.")
         reference, bank_ref, amount, day = row[73:93], row[134:154], row[119:134], row[93:101]
     else:
         barcode = row[17:61]
@@ -116,7 +120,7 @@ def cancellation(original_content: bytes, payer_references: tuple[str, ...], las
         raise ValueError("Informe a remessa de inclusão Sicredi aceita, com um lote completo.")
     header, head, *details, tail, trailer = rows
     form = head[11:13]
-    account = head[9:16] in ("2001045", "2010045", "2041045")
+    account = head[9:16] in ("2001045", "2010045", "2041045", "2045045")
     concession = head[9:16] == "2211012"
     tax = head[9:16] in _CURRENT_TAX_HEADERS
     boleto = head[9:16] in ("0330040", "0331040")
