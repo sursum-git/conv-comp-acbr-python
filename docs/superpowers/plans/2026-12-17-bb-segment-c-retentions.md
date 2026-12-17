@@ -120,4 +120,3 @@ git commit -m "feat(pagfor): lê retenções no retorno BB"
 - [ ] Start the repository-wide pytest suite. If it exceeds 60 seconds, stop it and report the incomplete global run explicitly.
 - [ ] Create a review package, get a fresh reviewer, and resolve Critical/Important findings with test-first fixes.
 - [ ] Merge the reviewed branch fast-forward into `master`, push `origin/master`, and verify `master...origin/master` has zero ahead/behind commits.
-

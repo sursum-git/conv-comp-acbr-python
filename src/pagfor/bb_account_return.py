@@ -70,17 +70,22 @@ def _payment(row: str, sequence: int, processing: bool) -> BBAccountReturnPaymen
     )
 
 
-def _complement(payment: BBAccountReturnPayment, segment: str, row: str) -> BBAccountReturnPayment:
+def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequence: int) -> BBAccountReturnPayment:
     if segment == "B":
         return replace(payment, registration_type=row[17].rstrip(" "), registration_number=row[18:32].rstrip(" "),
                        ispb=row[232:240].rstrip(" "))
     if segment == "C":
         codes = _occurrences(row)
-        credited_payment_account = row[127:147].rstrip(" ")
+        incoming_account = row[127:147].rstrip(" ")
+        if (payment.credited_payment_account and incoming_account
+                and payment.credited_payment_account != incoming_account):
+            raise ValueError("Segmentos C possuem contas creditadas divergentes.")
+        credited_payment_account = incoming_account or payment.credited_payment_account
         if row[17:127].strip():
+            retention_row = row[:8] + f"{sequence:05d}" + row[13:]
             return replace(
                 payment, credited_payment_account=credited_payment_account,
-                retentions=(*payment.retentions, _retention(row)), is_settled=False,
+                retentions=(*payment.retentions, _retention(retention_row)), is_settled=False,
             )
         return replace(
             payment, credited_payment_account=credited_payment_account,
@@ -116,14 +121,19 @@ def _parse_batch(number: int, records: list[str], processing: bool) -> BBAccount
         ):
             raise ValueError(f"Lote {number}: esperado detalhe com sequencial {expected_sequence}.")
         if blank_sequence:
+            sequence = expected_sequence
+            previous_sequence = sequence
             expected_sequence += 1
-        elif not repeated_c_sequence:
-            previous_sequence = int(raw_sequence)
+        elif repeated_c_sequence:
+            sequence = previous_sequence
+        else:
+            sequence = int(raw_sequence)
+            previous_sequence = sequence
             expected_sequence += 1
         if segment == "A":
-            payments.append(_payment(row, int(raw_sequence), may_settle))
+            payments.append(_payment(row, sequence, may_settle))
         elif segment in _COMPLEMENTS_AFTER.get(previous_segment, ()):
-            payments[-1] = _complement(payments[-1], segment, row)
+            payments[-1] = _complement(payments[-1], segment, row, sequence=sequence)
         else:
             raise ValueError(
                 f"Lote {number}, detalhe {physical_sequence}: esperado A com complementos opcionais B/C/Z em ordem."

@@ -24,8 +24,8 @@ def b(sequence="00002"):
     return record((1, "00100013" + sequence + "B"), (18, "200123456000199"), (233, "01234567"))
 
 
-def c(sequence="00003"):
-    return record((1, "00100013" + sequence + "C"), (128, "00000000000000004567"))
+def c(sequence="00003", credited_account="00000000000000004567"):
+    return record((1, "00100013" + sequence + "C"), (128, credited_account))
 
 
 def c_retention(sequence="00002", codes=""):
@@ -94,6 +94,49 @@ def test_reads_acbr_repeated_c_sequence_before_the_next_a():
 
     assert [payment.sequence for payment in payments] == [1, 2]
     assert [retention.sequence for retention in payments[0].retentions] == [1]
+
+
+def test_reads_structured_c_with_blank_sequence_before_the_next_a():
+    """Catches blank C sequences crashing the structured ACBr retention parser."""
+    rows = batch(account(), c_retention(sequence="     "), account(sequence=3, codes="02"))
+    payments = parse_bb_account_return(contents(rows, stage="PROCESSAMEN")).batches[0].payments
+
+    assert [payment.sequence for payment in payments] == [1, 3]
+    assert [retention.sequence for retention in payments[0].retentions] == [2]
+
+
+def test_rejects_acbr_c_repeated_before_a_blank_b_sequence():
+    """Catches a C repeating A instead of the physical B slot consumed by a blank sequence."""
+    rows = batch(account(), b(sequence="     "), c_retention(sequence="00001"), account(sequence=3, codes="02"))
+
+    with pytest.raises(ValueError):
+        parse_bb_account_return(contents(rows, stage="PROCESSAMEN"))
+
+
+def test_reads_acbr_c_repeated_after_a_blank_b_sequence():
+    """Catches a valid C repeat being rejected after B consumed a blank physical slot."""
+    rows = batch(account(), b(sequence="     "), c_retention(sequence="00002"), account(sequence=3, codes="02"))
+    payments = parse_bb_account_return(contents(rows, stage="PROCESSAMEN")).batches[0].payments
+
+    assert [payment.sequence for payment in payments] == [1, 3]
+    assert [retention.sequence for retention in payments[0].retentions] == [2]
+
+
+def test_structured_c_preserves_the_credited_account_from_a_legacy_c():
+    """Catches a later BB retention C erasing a credited account returned by a legacy C."""
+    rows = batch(account(), c(sequence="00002"), c_retention(sequence="00003"), account(sequence=4, codes="02"))
+    item = parse_bb_account_return(contents(rows, stage="PROCESSAMEN")).batches[0].payments[0]
+
+    assert item.credited_payment_account == "00000000000000004567"
+    assert [retention.sequence for retention in item.retentions] == [3]
+
+
+def test_rejects_conflicting_legacy_credited_accounts():
+    """Catches a second legacy C silently replacing an already confirmed credited account."""
+    rows = batch(account(), c(sequence="00002"), c(sequence="00003", credited_account="00000000000000001234"))
+
+    with pytest.raises(ValueError, match="contas creditadas divergentes"):
+        parse_bb_account_return(contents(rows, stage="PROCESSAMEN"))
 
 
 def test_c_retention_occurrence_blocks_automatic_settlement():
