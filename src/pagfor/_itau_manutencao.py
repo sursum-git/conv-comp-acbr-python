@@ -20,6 +20,7 @@ _ACCOUNT = _ScheduleLayout("A", 94, 120, 15, ((18, 23), (94, 101), (115, 134), (
 _BOLETO = _ScheduleLayout("J", 145, 153, 15, ((18, 61), (92, 182)))
 _COLLECTION = _ScheduleLayout("O", 137, 122, 15, ((96, 103), (107, 159), (163, 171)))
 _VEHICLE = _ScheduleLayout("N", 117, 95, 14, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
+_DARJ = _ScheduleLayout("N", 142, 120, 14, ((18, 24), (39, 62), (64, 155)))
 _LAYOUTS = {
     **dict.fromkeys(("01", "03", "41", "45"), _ACCOUNT),
     **dict.fromkeys(("30", "31", "47"), _BOLETO),
@@ -28,7 +29,8 @@ _LAYOUTS = {
     "16": _ScheduleLayout("N", 128, 106, 14, ((18, 24), (39, 135))),  # DARF
     "18": _ScheduleLayout("N", 128, 106, 14, ((18, 24), (39, 59), (64, 135))),  # DARF Simples
     "22": _ScheduleLayout("N", 147, 125, 14, ((18, 154),)),  # GARE-SP ICMS
-    "25": _VEHICLE, "27": _VEHICLE,  # IPVA e DPVAT
+    "21": _DARJ,  # DARJ
+    "25": _VEHICLE, "26": _VEHICLE, "27": _VEHICLE,  # IPVA, licenciamento e DPVAT
     "35": _ScheduleLayout("N", 144, 152, 14, ((18, 38), (87, 113), (144, 165))),  # FGTS
 }
 

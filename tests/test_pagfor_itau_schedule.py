@@ -22,6 +22,7 @@ def generate(*instructions):
     ("17", "N", "22", "030", 100, 216, 56), ("16", "N", "22", "030", 128, 216, 56),
     ("18", "N", "22", "030", 128, 216, 56), ("22", "N", "22", "030", 147, 216, 56),
     ("25", "N", "22", "030", 117, 216, 56), ("27", "N", "22", "030", 117, 216, 56),
+    ("21", "N", "22", "030", 142, 216, 56), ("26", "N", "22", "030", 117, 216, 56),
     ("35", "N", "22", "030", 144, 216, 56),
 ])
 def test_cancel_and_reschedule_have_one_physical_record_each(form, segment, service, version, date_start,
@@ -52,14 +53,17 @@ def test_cancel_and_reschedule_have_one_physical_record_each(form, segment, serv
         assert first[17:215] == " " * 78 + "0" * 8 + " " * 3 + "0" * 53 + " " * 3 + "0" * 9 + " " * 44
     elif form in ("16", "18"):
         assert first[24:38] == " " * 14 and first[135:215] == " " * 80
+    elif form == "21":
+        assert first[17:24] == "0" * 7 and first[24:38] == " " * 14
+        assert first[38:62] == "0" * 24 and first[62] == " "
+        assert first[63:155] == "0" * 92 and first[155:215] == " " * 60
 
 
 @pytest.mark.parametrize("changes,field", [
     ({"our_number": ""}, "our_number"), ({"our_number": " " * 15}, "our_number"),
     ({"our_number": "0" * 15}, "our_number"), ({"our_number": " 000 00 "}, "our_number"),
     ({"our_number": "A" * 16}, "our_number"), ({"our_number": "x\ny"}, "our_number"),
-    ({"payment_form": "99"}, "payment_form"), ({"payment_form": "21"}, "payment_form"),
-    ({"payment_form": "26"}, "payment_form"), ({"action": "517"}, "action"),
+    ({"payment_form": "99"}, "payment_form"), ({"action": "517"}, "action"),
     ({"action": "reschedule"}, "new_payment_date"),
     ({"action": "cancel", "new_payment_date": date(2026, 12, 15)}, "new_payment_date"),
     ({"action": "reschedule", "new_payment_date": "2026-12-15"}, "new_payment_date"),
@@ -70,7 +74,7 @@ def test_invalid_schedule_instruction_returns_diagnostic(changes, field):
     assert result.content is None and [err.field for err in result.errors] == [field]
 
 
-@pytest.mark.parametrize("payment_form", ["99", "21", "26"])
+@pytest.mark.parametrize("payment_form", ["99"])
 def test_unsupported_first_schedule_form_preserves_reference(payment_form):
     command = pagfor.ItauScheduleInstruction(payment_form, "DoBanco", "change_amount", new_payment_amount=Decimal("1.00"))
 
@@ -108,6 +112,8 @@ def test_maintenance_requires_same_form_and_does_not_mix_inclusions():
     ("22", "N", 125, 138, 216),
     ("25", "N", 95, 108, 216),
     ("27", "N", 95, 108, 216),
+    ("21", "N", 120, 133, 216),
+    ("26", "N", 95, 108, 216),
     ("35", "N", 152, 165, 216),
 ])
 def test_change_amount_only_updates_movement_and_value(form, segment, amount_start, amount_end, our_start):
