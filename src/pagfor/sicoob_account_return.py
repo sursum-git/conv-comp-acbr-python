@@ -25,9 +25,24 @@ class SicoobReturnAuthentication(ReturnAuthentication):
 
 
 @dataclass(frozen=True, slots=True)
+class SicoobAccountReturnPix:
+    """Campos do B Pix da forma 45, sem decisão automática de liquidação."""
+
+    sequence: int
+    initiation: str
+    registration_type: str
+    registration_number: str
+    pix_txid: str
+    message: str
+    pix_key: str | None
+    account_type: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class SicoobAccountReturnPayment(AccountReturnPayment):
     authentication: SicoobReturnAuthentication | None
     is_settled: bool
+    pix: SicoobAccountReturnPix | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +58,7 @@ class SicoobAccountReturn(AccountReturn):
 
 
 _ORDINARY_TED = frozenset(f"{n:05d}" for n in range(1, 12))
+_PIX_INITIATIONS = frozenset(("01", "02", "03", "04", "05"))
 
 
 def _origin(row: str, valid_company_name: Callable[[str], bool]) -> bool:
@@ -70,6 +86,17 @@ def _ordinary_transfer(a: str, b: str, form: str, company_id: str, amount: Decim
             and purpose in _ORDINARY_TED and (b[17:32] == company_id) == (form == "43"))
 
 
+def _pix_b(row: str) -> SicoobAccountReturnPix | None:
+    initiation = row[14:16]
+    if initiation not in _PIX_INITIATIONS:
+        return None
+    return SicoobAccountReturnPix(
+        int(row[8:13]), initiation, row[17], row[18:32], row[32:67].rstrip(" "), row[67:127].rstrip(" "),
+        None if initiation == "05" else row[127:226].rstrip(" "),
+        row[127:129] if initiation == "05" else None,
+    )
+
+
 def _payment(group: list[str], form: str, company_id: str, production: bool,
              generated_on: date | None) -> SicoobAccountReturnPayment:
     if len(group) < 2 or group[1][13] != "B":
@@ -77,11 +104,12 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
     a, b, *extra = group
     z = extra[0] if extra else None
     auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
+    pix = _pix_b(b) if form == "45" else None
     scheduled, effective = _read_date(a[93:101]), _read_date(a[154:162])
     amount, paid = _read_amount(a[119:134]), _read_amount(a[162:177])
     payer, ours = a[73:93].rstrip(" "), a[134:154].rstrip(" ")
     codes = _occurrences(a)
-    settled = (production and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
+    settled = (form != "45" and production and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and aligned_identifier(payer) and aligned_identifier(ours) and _ordinary_transfer(a, b, form, company_id, amount)
@@ -90,6 +118,7 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
     return SicoobAccountReturnPayment(
         int(a[8:13]), a[14], a[15:17], a[17:20], a[20:23], a[23:43], a[43:73].rstrip(" "), payer, ours,
         scheduled, amount, effective, paid, a[219:224], codes, b[17], b[18:32], b[14:], auth, settled,
+        pix,
     )
 
 

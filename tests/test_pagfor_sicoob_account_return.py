@@ -26,6 +26,13 @@ def b(*changes, seq=2, lot=1):
                  (226, "0" * 7), *changes, seq=seq, lot=lot)
 
 
+def pix_b(*changes, initiation="01", seq=2, lot=1):
+    return b(
+        (15, initiation), (18, "200012345678901"), (33, "TXID-SICOOB".ljust(35)), (68, "MENSAGEM PIX".ljust(60)),
+        (128, "chave@exemplo.com".ljust(99)), *changes, seq=seq, lot=lot,
+    )
+
+
 def z(*changes, seq=3, lot=1):
     return entry("Z", (15, "A" * 64), (79, "P" * 25), (231, "00"), *changes, seq=seq, lot=lot)
 
@@ -56,6 +63,7 @@ def test_confirmed_account_payment_and_optional_z():
     assert item.effective_date == date(2026, 12, 10) and item.effective_amount == Decimal("50.32")
     assert item.beneficiary_document == "00012345678901"
     assert (item.authentication.code, item.authentication.protocol) == ("A"*64, "P"*25)
+    assert item.pix is None
     assert not pagfor.parse_sicoob_account_return(contents(batch(a(), b()))).batches[0].payments[0].is_settled
 
 
@@ -114,6 +122,47 @@ def test_rejects_non_credit_payroll_forms(form):
 def test_forms_and_ownership(form, changes, doc, expected):
     result = payment(a(*changes), b((18, doc)), form=form)
     assert result.is_settled is expected
+
+
+@pytest.mark.parametrize("initiation", ("01", "02", "03", "04"))
+def test_pix_key_return_exposes_the_b_fields_for_manual_conference(initiation):
+    raw_b = pix_b(initiation=initiation)
+    item = payment(a((18, "009756")), raw_b, form="45")
+
+    assert isinstance(item.pix, pagfor.SicoobAccountReturnPix)
+    assert item.pix.sequence == 2
+    assert item.pix.initiation == initiation
+    assert item.pix.registration_type == "2"
+    assert item.pix.registration_number == "00012345678901"
+    assert item.pix.pix_txid == "TXID-SICOOB"
+    assert item.pix.message == "MENSAGEM PIX"
+    assert item.pix.pix_key == "chave@exemplo.com"
+    assert item.pix.account_type is None
+    assert item.raw_b_complement == raw_b[14:].decode("latin-1")
+    assert not item.is_settled
+
+
+def test_pix_b05_return_exposes_the_account_type_for_manual_conference():
+    item = payment(
+        a((18, "009756")),
+        pix_b((33, "TXID-B05".ljust(35)), (68, " " * 60), (128, "02" + " " * 97), initiation="05"),
+        form="45",
+    )
+
+    assert item.pix.initiation == "05"
+    assert item.pix.pix_txid == "TXID-B05"
+    assert item.pix.message == ""
+    assert item.pix.pix_key is None
+    assert item.pix.account_type == "02"
+    assert not item.is_settled
+
+
+def test_pix_return_keeps_unknown_initiation_raw_without_inventing_fields():
+    item = payment(a((18, "009756")), pix_b(initiation="99"), form="45")
+
+    assert item.pix is None
+    assert item.raw_b_complement.startswith("99")
+    assert not item.is_settled
 
 
 @pytest.mark.parametrize("position,value", [

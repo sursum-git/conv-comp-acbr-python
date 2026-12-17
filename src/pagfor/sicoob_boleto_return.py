@@ -41,12 +41,24 @@ class SicoobBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
+class SicoobBoletoReturnPixJ52:
+    """J52 Pix da forma 47, disponível somente para conferência manual."""
+
+    sequence: int
+    payer: SicoobBoletoReturnParty
+    beneficiary: SicoobBoletoReturnParty
+    pix_key: str
+    pix_txid: str
+
+
+@dataclass(frozen=True, slots=True)
 class SicoobBoletoReturnPayment(BoletoReturnPaymentFields):
     j52: SicoobBoletoReturnJ52 | None
     raw_j52: str | None
     raw_j53: str | None
     authentication: SicoobReturnAuthentication | None
     is_settled: bool
+    pix_j52: SicoobBoletoReturnPixJ52 | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,20 +71,29 @@ class SicoobBoletoReturn(AccountReturn):
     batches: tuple[SicoobBoletoReturnBatch, ...]
 
 
+def _pix_j52(row: str) -> SicoobBoletoReturnPixJ52:
+    party = SicoobBoletoReturnParty._read
+    return SicoobBoletoReturnPixJ52(
+        int(row[8:13]), party(row[19:75]), party(row[75:131]),
+        row[131:210].rstrip(" "), row[210:240].rstrip(" "),
+    )
+
+
 def _payment(group: list[str], form: str, confirmed: bool, origin: str, generated: date | None):
     row, *extra = group
     complements = {_boleto_segment(record): record for record in extra}
     j52, j53, z = (complements.get(segment) for segment in ("J52", "J53", "Z"))
     supplement = SicoobBoletoReturnJ52._read(j52) if j52 and form != "47" else None
+    pix_supplement = _pix_j52(j52) if j52 and form == "47" else None
     auth = read_authentication(z, SicoobReturnAuthentication) if z else None
     fields = BoletoFields.read(row)
-    settled = (confirmed and fields.confirmed_in_reais(row, form, generated, own_bank="756")
+    settled = (form != "47" and confirmed and fields.confirmed_in_reais(row, form, generated, own_bank="756")
                and _positive_digits(fields.barcode[19:]) and supplement is not None
                and supplement._matches(origin, fields.beneficiary_name) and j53 is None
                and z is not None and auth is not None and aligned_identifier(auth.code) and aligned_identifier(auth.protocol)
                and z[103:230] == " " * 127 and auth.occurrences in ((), ("00",)))
     return SicoobBoletoReturnPayment(*fields, supplement, j52[14:] if j52 else None, j53[14:] if j53 else None,
-                                     auth, settled)
+                                     auth, settled, pix_supplement)
 
 
 def _batch(number: int, rows: list[str], production: bool, *, origin: str, generated_on: date | None):

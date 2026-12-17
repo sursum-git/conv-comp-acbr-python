@@ -38,6 +38,7 @@ def test_conventional_boleto_with_receipt(form, bank):
     assert item.due_date == date(2026, 12, 18) and item.payment_date == date(2026, 12, 9)
     assert item.j52.beneficiary.registration_number == "0CD345678000195"
     assert item.j52.payer.name == "EMPRESA" and item.j52.guarantor is None and item.authentication.protocol == "P"*25
+    assert item.pix_j52 is None
 
 
 @pytest.mark.parametrize("detail,supplement,receipt", [
@@ -74,9 +75,15 @@ def test_names_need_identifying_content_and_preserve_accents(payer, receiver, gu
 
 
 def test_pix_and_j53_preserve_the_received_complement():
-    qrcode = j52((132, "https://pix.example/01"))
+    qrcode = j52((132, "https://pix.example/01"), (211, "TXID-SICOOB-01"))
     item, = parse(batch(j(), qrcode, z(), form="47")).batches[0].payments
     assert not item.is_settled and item.j52 is None and "https://pix.example/01" in item.raw_j52
+    assert isinstance(item.pix_j52, pagfor.SicoobBoletoReturnPixJ52)
+    assert item.pix_j52.sequence == 2
+    assert item.pix_j52.payer.name == "EMPRESA"
+    assert item.pix_j52.beneficiary.name == "LOJA DO SUL"
+    assert item.pix_j52.pix_key == "https://pix.example/01"
+    assert item.pix_j52.pix_txid == "TXID-SICOOB-01"
     extra = entry("J", (15, " 0153"), (20, "DADOS"), seq=3)
     item, = parse(batch(j(), j52(), extra, z(seq=4))).batches[0].payments
     assert not item.is_settled and "DADOS" in item.raw_j53
