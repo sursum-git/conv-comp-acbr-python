@@ -903,6 +903,32 @@ def test_santander_pix_payment_account_rejects_more_than_33333_transfers(remitta
     assert "33333" in result.errors[0].message
 
 
+@pytest.mark.parametrize("account_first", [True, False])
+def test_santander_pix_payment_account_mixed_batch_does_not_use_first_item_limit(remittance, account_first):
+    account = pix_payment_account(remittance)
+    regular = replace(pix_transfer(remittance, None), reference="PIX-COMUM-LIMITE")
+    payments = ((account,) + (regular,) * 33333 if account_first else (regular,) * 33333 + (account,))
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.errors == ()
+    assert result.content is not None
+
+
+@pytest.mark.parametrize("account_first", [True, False])
+def test_santander_pix_payment_account_mixed_batch_rejects_more_than_99999_details(remittance, account_first):
+    account = pix_payment_account(remittance)
+    regular = replace(pix_transfer(remittance, None), reference="PIX-COMUM-DETALHE")
+    payments = ((account, account) + (regular,) * 49997 if account_first
+                else (regular,) * 49997 + (account, account))
+
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+    assert "99999" in result.errors[0].message
+
+
 @pytest.fixture
 def boleto():
     return BoletoPayment("0339" + "2" * 40, "José Ltda", date(2026, 12, 15), Decimal("20"),

@@ -315,15 +315,23 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
     federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment, DarfSimplesPayment))
+    pix_batch = isinstance(first, PixTransferPayment)
+    all_pix_payments = pix_batch and all(isinstance(payment, PixTransferPayment) for payment in payments)
+    all_pix_payment_accounts = all_pix_payments and all(_uses_payment_account_segment_c(payment) for payment in payments)
     payment_account_batch = _uses_payment_account_segment_c(first)
     ipva_batch = isinstance(first, IpvaPayment)
     dpvat_batch = isinstance(first, DpvatPayment)
     licensing_batch = isinstance(first, LicensingPayment)
     vehicle_tax_batch = ipva_batch or dpvat_batch or licensing_batch
     tax_batch = federal_tax_batch or vehicle_tax_batch
-    limit = 33333 if payment_account_batch else 49999 if fgts_batch else 99999 if concession_batch or tax_batch else 49999
+    limit = (33333 if payment_account_batch and (not pix_batch or all_pix_payment_accounts)
+             else 49999 if fgts_batch else 99999 if concession_batch or tax_batch else 49999)
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
+    if all_pix_payments:
+        physical_details = sum(3 if _uses_payment_account_segment_c(payment) else 2 for payment in payments)
+        if physical_details > 99999:
+            raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
     company = _company_fields(remittance.company, pix_transfer=isinstance(first, PixTransferPayment))
     header = _record(
         "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",

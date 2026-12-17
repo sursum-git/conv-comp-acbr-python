@@ -92,6 +92,6 @@ Run: `C:\anaconda3\python.exe -m pytest -q -p no:cacheprovider tests/test_pagfor
 
 Expected: PASS.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 Registrar documentação e plano com `docs(pagfor): documenta Pix Santander em conta de pagamento`.
