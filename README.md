@@ -191,6 +191,27 @@ pagamento_com_segmento_5 = BradescoSegment5Payment(
 
 Preencha ao menos um campo do complemento: lista e horário de débito, códigos de entrada/extrato, uso da empresa ou dados do documento. Os campos judiciais são exclusivos de TED com `transfer_code="00100"`; `judicial_pis_pasep` deve ser numérico e é serializado em 15 posições. Pix, boleto próprio na forma `30`, arrecadação O, tributos N, manutenção de agendamento e o perfil DARJ são rejeitados. Homologue o convênio Bradesco antes de produção. [Segmento 5 Multipag](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=21) · [Testes posicionais](tests/test_pagfor_bradesco.py)
 
+**Segmento B tributário.** Para complementar uma guia GPS, DARF, DARF Simples ou GARE-SP, envolva-a em `BradescoTaxSegmentBPayment` com uma tupla não vazia de `BradescoTaxSegmentB`. Cada B vem logo após o N correspondente, recebe sequência física própria e entra nos trailers, mas não altera o valor financeiro da guia. O limite do lote é 99.999 detalhes físicos, sem divisão automática.
+
+```python
+from datetime import date
+from decimal import Decimal
+from pagfor import BradescoTaxSegmentB, BradescoTaxSegmentBPayment, PostalAddress
+
+guia_com_endereco = BradescoTaxSegmentBPayment(
+    payment=guia_gps,
+    segments_b=(BradescoTaxSegmentB(
+        tax_id="12345678000195",
+        address=PostalAddress("Rua Exemplo", "42", "Fortaleza", "60000000", "CE"),
+        due_date=date(2026, 12, 20),
+        amount=Decimal("123.45"),
+        document_code="DOC-42",
+    ),),
+)
+```
+
+Além do endereço, o B aceita abatimento, desconto, juros, multa, aviso e unidade gestora; os valores auxiliares são `Decimal` e começam em zero. O complemento é exclusivo da inclusão N1–N4: manutenção, DARJ e os demais tipos de pagamento são rejeitados. A estrutura segue o escritor atual do ACBr, mas o aceite depende de homologação do convênio Bradesco. [Escritor B tributário ACBr](https://github.com/frones/ACBr/blob/master/Fontes/ACBrPagFor/Bancos/PagFor.Bradesco.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_bradesco_tax_segment_b.py)
+
 **Excluir, reagendar, bloquear ou liberar.** Use o pagamento da remessa original e o Nosso Número que o Bradesco atribuiu no retorno. A manutenção cobre crédito em conta (01), TED ou DOC histórico (03) e boletos convencionais (30/31). Monte um lote exclusivo de comandos da mesma modalidade, com uma instrução por Nosso Número. O cancelamento conserva a data original. No reagendamento, informe a nova data.
 
 ```python

@@ -6,7 +6,7 @@ from functools import partial
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
-    _require_batch_remittances,
+    _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
 from ._cnab240_darj import (
@@ -23,14 +23,15 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoRetentionPayment, BradescoScheduleInstruction,
-    BradescoSegment5, BradescoSegment5Payment,
+    BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
     Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment,
-    GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress,
 )
 
 
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _MAX_ACCOUNT_DETAIL_RECORDS = 99999
+_TAX_SEGMENT_B_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment)
 
 
 def _optional_identifier(value: str, width: int, field: str) -> str:
@@ -133,6 +134,88 @@ def _payment_reference(payment: object) -> str | None:
     return getattr(payment, "reference", getattr(payment, "payer_reference", None))
 
 
+def _unpack_tax_segment_b(entry: object) -> tuple[object, tuple[BradescoTaxSegmentB, ...]]:
+    if not isinstance(entry, BradescoTaxSegmentBPayment):
+        return entry, ()
+    payment, segments_b = entry.payment, entry.segments_b
+    if not isinstance(payment, _TAX_SEGMENT_B_PAYMENTS):
+        error = _InvalidField("payment", "O segmento B tributário Bradesco exige uma guia N1 a N4.")
+        error.reference = _payment_reference(payment)
+        raise error
+    if (not isinstance(segments_b, tuple) or not segments_b
+            or not all(isinstance(segment, BradescoTaxSegmentB) for segment in segments_b)):
+        error = _InvalidField("segments_b", "Informe uma tupla não vazia de segmentos B tributários Bradesco.")
+        error.reference = _payment_reference(payment)
+        raise error
+    return payment, segments_b
+
+
+def _tax_segment_b_optional_text(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _text(value, width, field)
+
+
+def _tax_segment_b_document_code(value: str) -> str:
+    if not isinstance(value, str):
+        raise _InvalidField("document_code", "Informe um identificador ASCII imprimível de até 15 posições.")
+    value = value.strip()
+    return " " * 15 if value == "" else _identifier(value, 15, "document_code")
+
+
+def _tax_segment_b_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str]:
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe o endereço do segmento B tributário Bradesco.")
+    postal_code = "0" * 8 if address.postal_code == "" else _digits(address.postal_code, 8, "address.postal_code")
+    return (
+        _tax_segment_b_optional_text(address.street, 30, "address.street"),
+        _zero_padded_reference(address.number, 5, "address.number"),
+        _tax_segment_b_optional_text(address.complement, 15, "address.complement"),
+        _tax_segment_b_optional_text(address.neighborhood, 15, "address.neighborhood"),
+        _tax_segment_b_optional_text(address.city, 20, "address.city"),
+        postal_code,
+        _tax_segment_b_optional_text(address.state, 2, "address.state"),
+    )
+
+
+def _tax_segment_b_amount(value, field: str) -> str:
+    return f"{_cents(value, field, allow_zero=True, integer_digits=13):015d}"
+
+
+def _tax_segment_b_integer(value: int, width: int, field: str) -> str:
+    if type(value) is not int or not 0 <= value < 10**width:
+        raise _InvalidField(field, f"Informe um inteiro de até {width} posições.")
+    return f"{value:0{width}d}"
+
+
+def _tax_segment_b(segment: BradescoTaxSegmentB, sequence: int) -> str:
+    if not isinstance(segment, BradescoTaxSegmentB):
+        raise _InvalidField("segments_b", "Informe um segmento B tributário Bradesco válido.")
+    tax_id = _tax_id(segment.tax_id, "tax_id")
+    kind = "1" if len(segment.tax_id) == 11 else "2"
+    street, number, complement, neighborhood, city, postal_code, state = _tax_segment_b_address(segment.address)
+    due_date = "0" * 8 if segment.due_date is None else _date_field(segment.due_date, "due_date")
+    return _record(
+        "23700013", f"{sequence:05d}", "B", " " * 3, kind, tax_id,
+        street, number, complement, neighborhood, city, postal_code, state, due_date,
+        _tax_segment_b_amount(segment.amount, "amount"),
+        _tax_segment_b_amount(segment.abatement, "abatement"),
+        _tax_segment_b_amount(segment.discount, "discount"),
+        _tax_segment_b_amount(segment.interest, "interest"),
+        _tax_segment_b_amount(segment.penalty, "penalty"),
+        _tax_segment_b_document_code(segment.document_code),
+        _tax_segment_b_integer(segment.notice, 1, "notice"),
+        _tax_segment_b_integer(segment.government_unit_code, 6, "government_unit_code"), " " * 8,
+    )
+
+
+def _tax_segment_b_records(
+    detail: str, segments_b: tuple[BradescoTaxSegmentB, ...], sequence: int,
+) -> tuple[str, ...]:
+    return (detail, *(
+        _tax_segment_b(segment, sequence + 1 + offset)
+        for offset, segment in enumerate(segments_b)
+    ))
+
+
 def _unpack_bradesco_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None]:
     """Separa os complementos Bradesco sem alterar o tipo público do pagamento-base."""
     segment_5 = None
@@ -153,12 +236,22 @@ def _unpack_bradesco_payment(entry: object) -> tuple[object, tuple[Cnab240Retent
     return payment, (), segment_5
 
 
+def _unpack_bradesco_entry(
+    entry: object,
+) -> tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None, tuple[BradescoTaxSegmentB, ...]]:
+    payment, tax_segments_b = _unpack_tax_segment_b(entry)
+    payment, retentions, segment_5 = _unpack_bradesco_payment(payment)
+    return payment, retentions, segment_5, tax_segments_b
+
+
 def _preflight_account_details(
-    payments: tuple[tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None], ...],
+    payments: tuple[
+        tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None, tuple[BradescoTaxSegmentB, ...]], ...
+    ],
 ) -> None:
     """Impede que B/C/5 extrapolem o sequencial físico de cinco posições do lote."""
     detail_count = 0
-    for payment, retentions, segment_5 in payments:
+    for payment, retentions, segment_5, _tax_segments_b in payments:
         if isinstance(payment, AccountPayment):
             detail_count += 2 + len(retentions) + (segment_5 is not None)
             reference = payment.reference
@@ -171,16 +264,35 @@ def _preflight_account_details(
 
 
 def _preflight_boleto_details(
-    payments: tuple[tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None], ...], dda: bool,
+    payments: tuple[
+        tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None, tuple[BradescoTaxSegmentB, ...]], ...
+    ], dda: bool,
 ) -> None:
     """Conta J/J52/J53/5 antes da formatação dos cabeçalhos do Bradesco."""
     detail_count = 0
-    for payment, _retentions, segment_5 in payments:
+    for payment, _retentions, segment_5, _tax_segments_b in payments:
         if not isinstance(payment, BoletoPayment):
             return
         pix = payment.pix_key is not None or payment.pix_txid is not None
         detail_count += 2 if pix else 2 + bool(dda or payment.dda_linked)
         detail_count += segment_5 is not None
+        if detail_count > _MAX_ACCOUNT_DETAIL_RECORDS:
+            error = _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
+            error.reference = payment.payer_reference
+            raise error
+
+
+def _preflight_tax_segment_b_details(
+    payments: tuple[
+        tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None, tuple[BradescoTaxSegmentB, ...]], ...
+    ],
+) -> None:
+    """Conta N/B antes da formatação do lote tributário Bradesco."""
+    detail_count = 0
+    for payment, _retentions, _segment_5, tax_segments_b in payments:
+        if not isinstance(payment, _TAX_SEGMENT_B_PAYMENTS):
+            continue
+        detail_count += 1 + len(tax_segments_b)
         if detail_count > _MAX_ACCOUNT_DETAIL_RECORDS:
             error = _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
             error.reference = payment.payer_reference
@@ -432,7 +544,7 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com pelo menos um pagamento.")
     maintenance = isinstance(payments[0], BradescoScheduleInstruction)
-    prepared = () if maintenance else tuple(_unpack_bradesco_payment(entry) for entry in payments)
+    prepared = () if maintenance else tuple(_unpack_bradesco_entry(entry) for entry in payments)
     first = payments[0].original_payment if maintenance else prepared[0][0]
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
@@ -450,16 +562,24 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
             if not isinstance(entry, BradescoScheduleInstruction):
                 continue
             payment = entry.original_payment
+            if isinstance(payment, BradescoTaxSegmentBPayment):
+                error = _InvalidField(
+                    "original_payment", "A manutenção Bradesco não aceita guia tributária acompanhada de segmento B.",
+                )
+                error.reference = _payment_reference(payment.payment)
+                raise error
             if isinstance(payment, BoletoPayment) and payment.dda_linked is not False:
                 error = _InvalidField("dda_linked", "Informe False para o vínculo DDA na manutenção Bradesco.")
                 error.reference = payment.payer_reference
                 raise error
     else:
-        _preflight_dda(tuple(payment for payment, _retentions, _segment_5_data in prepared), dda)
+        _preflight_dda(tuple(payment for payment, _retentions, _segment_5_data, _tax_segments_b in prepared), dda)
         if isinstance(first, AccountPayment):
             _preflight_account_details(prepared)
         elif isinstance(first, BoletoPayment):
             _preflight_boleto_details(prepared, dda)
+        elif isinstance(first, _TAX_SEGMENT_B_PAYMENTS):
+            _preflight_tax_segment_b_details(prepared)
     company = _company_fields(remittance.company)
     details = []
     batch_method = None
@@ -473,9 +593,9 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
             if maintenance != instruction:
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             if instruction:
-                payment, retentions, segment_5_data = entry.original_payment, (), None
+                payment, retentions, segment_5_data, tax_segments_b = entry.original_payment, (), None, ()
             else:
-                payment, retentions, segment_5_data = prepared[entry_index]
+                payment, retentions, segment_5_data, tax_segments_b = prepared[entry_index]
             if instruction and isinstance(payment, FGTSPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
@@ -554,19 +674,20 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 if batch_method is not None and tax_code != batch_method:
                     raise _InvalidField("payments", "Separe as GARE-SP por modalidade em lotes distintos.")
                 detail, cents = _gare_sp_segment(payment, sequence, tax_code)
-                records, method = (detail,), tax_code
+                records = _tax_segment_b_records(detail, tax_segments_b, sequence)
+                method = tax_code
             elif isinstance(payment, DarfSimplesPayment):
                 reference = payment.payer_reference
                 if not darf_simples_batch:
                     raise _InvalidField("payments", mixed_batch)
                 detail, cents, method = _darf_simples_segment(payment, sequence)
-                records = (detail,)
+                records = _tax_segment_b_records(detail, tax_segments_b, sequence)
             elif isinstance(payment, (GpsPayment, DarfPayment)):
                 reference = payment.payer_reference
                 if not tax_batch or isinstance(payment, GpsPayment) != isinstance(first, GpsPayment):
                     raise _InvalidField("payments", mixed_batch)
                 detail, cents, method = _tax_segment(payment, sequence)
-                records = (detail,)
+                records = _tax_segment_b_records(detail, tax_segments_b, sequence)
             else:
                 raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto, concessionária, FGTS, GARE-SP, GPS ou DARF.")
             if instruction:

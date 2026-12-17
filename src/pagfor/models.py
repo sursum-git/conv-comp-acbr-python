@@ -341,6 +341,31 @@ class GareSpPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoTaxSegmentB:
+    """Complemento B convencional de uma guia tributária Multipag."""
+
+    tax_id: str
+    address: PostalAddress
+    due_date: date | None = None
+    amount: Decimal = Decimal("0")
+    abatement: Decimal = Decimal("0")
+    discount: Decimal = Decimal("0")
+    interest: Decimal = Decimal("0")
+    penalty: Decimal = Decimal("0")
+    document_code: str = ""
+    notice: int = 0
+    government_unit_code: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BradescoTaxSegmentBPayment:
+    """Guia tributária Bradesco acompanhada de um ou mais segmentos B."""
+
+    payment: GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment
+    segments_b: tuple[BradescoTaxSegmentB, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class DarjPayment:
     """Pagamento de DARJ com os dados informados pelo chamador."""
 
@@ -531,6 +556,7 @@ class PaymentRemittance:
         | BradescoScheduleInstruction
         | BradescoRetentionPayment
         | BradescoSegment5Payment
+        | BradescoTaxSegmentBPayment
         | CaixaLinkedFundsPayment
         | CaixaOrderPayment
         | ConcessionPayment
