@@ -612,6 +612,21 @@ pagamento_com_b = SantanderConventionalSegmentBPayment(
 
 O wrapper vale somente para `AccountPayment`, não para Pix. Também pode ser usado como `original_payment` de `SantanderScheduleInstruction` nas rotas de manutenção já aceitas. A soma de A, B e C não pode ultrapassar 99.999 detalhes físicos; a biblioteca não divide o lote. O formato reproduz o escritor atual do ACBr, mas precisa de homologação no convênio Santander. [Escritor B Santander no ACBr](https://github.com/frones/ACBr/blob/master/Fontes/ACBrPagFor/Bancos/PagFor.Santander.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_santander_conventional_segment_b.py)
 
+**OP/Recibo.** Use `SantanderOrderPayment` em um lote exclusivo para gerar `033/C/20/10/031` com A+B obrigatórios. Informe um `IdentifiedParty` com CPF/CNPJ válido, agência de saque de exatamente cinco dígitos, data, valor e referência. A agência `"00000"` disponibiliza o saque em toda a rede; outra agência só restringe o saque se o convênio tiver trava de agência. `receipt_message` ocupa A.178–217; endereço, vencimento e os valores documentais de B são opcionais. Como o manual só define a agência para OP, A.30–43 é emitido com conta zerada e DVs em branco: esta convenção exige homologação explícita do convênio antes de produção. O leitor de retorno ainda não aceita a forma `10`; não há baixa automática, cancelamento ou manutenção de OP nesta versão. [Manual Santander v11.7, OP e A/B](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=9) · [Testes posicionais](tests/test_pagfor_santander_order_payment.py)
+
+```python
+from datetime import date
+from decimal import Decimal
+from pagfor import IdentifiedParty, SantanderOrderPayment
+
+op = SantanderOrderPayment(
+    beneficiary=IdentifiedParty("Favorecido", "52998224725"),
+    withdrawal_branch="00000",  # toda a rede Santander
+    payment_date=date(2026, 12, 18), amount=Decimal("123.45"), reference="OP-100",
+    receipt_message="RETIRE COM DOCUMENTO",
+)
+```
+
 **Arquivo multilote.** Use `SantanderPagForGenerator().generate_batches((remessa_conta, remessa_boleto, remessa_guia))` para reunir até 9.998 lotes já válidos em um arquivo. Cada `PaymentRemittance` continua homogênea e usa suas próprias forma, serviço, detalhes e total; todas precisam compartilhar empresa, NSA (`sequence`), data/hora de geração e ambiente. A biblioteca valida todos os lotes antes de montar os bytes, renumera os lotes de `0001` a `9998` e recalcula o trailer de arquivo. `generate_batches((remessa,))` preserva exatamente os bytes de `generate(remessa)`. Não misture cabeçalhos contratuais diferentes; homologue a combinação de lotes no convênio Santander. [Estrutura e trailer CNAB Santander](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=3)
 
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
@@ -628,7 +643,7 @@ Use `test_mode=False` e confirme o procedimento de homologação do seu convêni
 
 **TED para conta de pagamento.** A conta tipo `"02"` gera o lote exclusivo `C/23/03/031`, com A/B/C por padrão. Não reutilize `account_number`: informe o número de 20 dígitos em `BankAccount.payment_account_number`. A.24–43 fica zerado/em branco e C.128–147 recebe a conta de pagamento. Com o B neutro padrão, cada TED ocupa A/B/C e o lote comporta até 33.333 guias; ao usar `SantanderConventionalSegmentBPayment`, a contagem real de A, B(s) e C continua limitada a 99.999 detalhes. TED convencional `C/20`, DOC, Pix, ISPB e manutenção são rejeitados nessa rota. O leiaute é documentado pelo Santander, mas o convênio ainda precisa ser homologado antes de produção. [Manual Santander v11.7, conta de pagamento](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=11)
 
-**Retorno em conta.** `parse_santander_account_return(content, production=False)` lê os bytes de um retorno Santander `060`, com lotes `C/20` versão `031` (formas `01`, `03`, `05` e `45`) e `C/23/03/031` para conta de pagamento. O A expõe as referências da empresa e do banco, ambas com até 20 caracteres, além das datas e dos valores previstos e efetivos. Se presentes, B preserva os dados do favorecido e Z expõe a autenticação de 64 caracteres e o protocolo de 25. B pode ser omitido ou repetido: o primeiro permanece em `raw_b_complement`, todos ficam em `raw_b_complements`, e repetição mantém o lançamento para conferência (`is_settled=False`). No serviço 23, C é obrigatório; `credited_payment_account` expõe C.128–147 e `raw_c_complement` preserva o C. O leitor vincula os complementos ao A anterior na sequência física do lote. [Manual Santander v11.7, seções 3.1 e 3.2](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=8)
+**Retorno em conta.** `parse_santander_account_return(content, production=False)` lê os bytes de um retorno Santander `060`, com lotes `C/20` versão `031` (formas `01`, `03`, `05` e `45`) e `C/23/03/031` para conta de pagamento. A forma OP/Recibo `10` ainda não é aceita. O A expõe as referências da empresa e do banco, ambas com até 20 caracteres, além das datas e dos valores previstos e efetivos. Se presentes, B preserva os dados do favorecido e Z expõe a autenticação de 64 caracteres e o protocolo de 25. B pode ser omitido ou repetido: o primeiro permanece em `raw_b_complement`, todos ficam em `raw_b_complements`, e repetição mantém o lançamento para conferência (`is_settled=False`). No serviço 23, C é obrigatório; `credited_payment_account` expõe C.128–147 e `raw_c_complement` preserva o C. O leitor vincula os complementos ao A anterior na sequência física do lote. [Manual Santander v11.7, seções 3.1 e 3.2](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=8)
 
 ```python
 from pathlib import Path

@@ -344,6 +344,21 @@ def test_caixa_order_payment_is_accepted_in_remittance_type(remittance):
     assert replace(remittance, payments=(payment,)).payments == (payment,)
 
 
+def test_santander_order_payment_is_public_and_accepted_in_remittance_type(remittance):
+    payment = pagfor.SantanderOrderPayment(
+        pagfor.IdentifiedParty("Maria", "52998224725"), "00000", date(2026, 12, 18),
+        Decimal("10.00"), "OP-SANT-MODEL",
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert "SantanderOrderPayment" in pagfor.__all__
+    assert pagfor.SantanderOrderPayment in get_args(payment_types)
+    assert replace(remittance, payments=(payment,)).payments == (payment,)
+    assert not hasattr(payment, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        payment.reference = "OUTRA"
+
+
 def test_public_gare_sp_payment_model_is_accepted_in_remittance(remittance):
     assert "GareSpPayment" in pagfor.__all__
     payment = pagfor.GareSpPayment(

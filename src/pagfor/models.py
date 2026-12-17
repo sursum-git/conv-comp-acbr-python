@@ -490,6 +490,25 @@ class SantanderConventionalSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderOrderPayment:
+    """Ordem de Pagamento/Recibo Santander à disposição do favorecido."""
+
+    beneficiary: IdentifiedParty
+    withdrawal_branch: str
+    payment_date: date
+    amount: Decimal
+    reference: str
+    receipt_message: str = ""
+    address: PostalAddress | None = None
+    due_date: date | None = None
+    document_amount: Decimal = Decimal("0")
+    abatement: Decimal = Decimal("0")
+    discount: Decimal = Decimal("0")
+    interest: Decimal = Decimal("0")
+    penalty: Decimal = Decimal("0")
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderScheduleInstruction:
     """Bloqueio ou desbloqueio Santander do agendamento identificado no retorno."""
 
@@ -597,6 +616,7 @@ class PaymentRemittance:
         | ItauScheduleInstruction
         | MunicipalTaxPayment
         | SantanderConventionalSegmentBPayment
+        | SantanderOrderPayment
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction
         | LicensingPayment,

@@ -29,7 +29,8 @@ from .models import (
     DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment,
     LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
-    SantanderConventionalSegmentBPayment, SantanderScheduleInstruction, SantanderTaxScheduleInstruction,
+    SantanderConventionalSegmentBPayment, SantanderOrderPayment, SantanderScheduleInstruction,
+    SantanderTaxScheduleInstruction,
 )
 
 
@@ -179,6 +180,75 @@ def _neutral_conventional_segment_b(beneficiary: Beneficiary, sequence: int) -> 
         " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 8, "0" * 75,
         "0000", " " * 11, "00000", " N", " " * 8,
     )
+
+
+def _santander_order_payment_segments(payment: SantanderOrderPayment, sequence: int) -> tuple[str, str, int]:
+    """Gera A/B da OP/recibo sem inferir uma conta de crédito inexistente."""
+    if not isinstance(payment, SantanderOrderPayment):
+        raise _InvalidField("payments", "Informe uma Ordem de Pagamento/Recibo Santander.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, IdentifiedParty):
+        raise _InvalidField("beneficiary", "Informe o favorecido da Ordem de Pagamento/Recibo Santander.")
+    tax_id = _tax_id(beneficiary.tax_id, "tax_id")
+    if not valid_numeric_registration(tax_id, cpf=len(beneficiary.tax_id) == 11):
+        raise _InvalidField("tax_id", "Informe um CPF ou CNPJ válido para a Ordem de Pagamento/Recibo Santander.")
+    withdrawal_branch = _digits(payment.withdrawal_branch, 5, "withdrawal_branch", exact=True)
+    address = payment.address if payment.address is not None else PostalAddress("", "", "", "", "")
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe o endereço opcional da Ordem de Pagamento/Recibo Santander.")
+    if address.number != "" and (
+        not isinstance(address.number, str) or not address.number.isascii() or not address.number.isdigit()
+    ):
+        raise _InvalidField("address.number", "Informe somente dígitos no número do endereço do favorecido.")
+    for value, field in (
+        (payment.document_amount, "document_amount"), (payment.abatement, "abatement"),
+        (payment.discount, "discount"), (payment.interest, "interest"), (payment.penalty, "penalty"),
+    ):
+        _conventional_b_amount(value, field)
+    b_data = SantanderConventionalSegmentB(
+        beneficiary.tax_id, address, payment.due_date, payment.document_amount, payment.abatement,
+        payment.discount, payment.interest, payment.penalty,
+    )
+    receipt_message = " " * 40 if payment.receipt_message == "" else _text(
+        payment.receipt_message, 40, "receipt_message",
+    )
+    cents = _cents(payment.amount)
+    detail = _record(
+        "03300013", f"{sequence:05d}", "A000", "000", "033",
+        withdrawal_branch + " " + "0" * 12 + "  ",
+        _text(beneficiary.name, 30, "beneficiary.name"), _identifier(payment.reference, 20, "reference"),
+        _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+        " " * 20, "0" * 23, receipt_message, " " * 2, " " * 5, " " * 2, " " * 3, "0", " " * 10,
+    )
+    return detail, _conventional_segment_b(b_data, sequence + 1), cents
+
+
+def _build_santander_order_payments(
+    remittance: PaymentRemittance, payments: tuple[SantanderOrderPayment, ...], generated: datetime,
+) -> bytes:
+    if len(payments) > 49999:
+        raise _InvalidField("payments", "O lote comporta até 49999 Ordens de Pagamento/Recibo Santander.")
+    company = _company_fields(remittance.company)
+    header = _record(
+        "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "06001600", " " * 69,
+    )
+    details: list[str] = []
+    total = 0
+    for payment in payments:
+        reference = payment.reference if isinstance(payment, SantanderOrderPayment) else None
+        try:
+            a, b, cents = _santander_order_payment_segments(payment, len(details) + 1)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((a, b))
+        total += cents
+    batch = _record(
+        "03300011C", "20", "10", "031", " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+    )
+    return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
 def _account_detail_count(
@@ -435,6 +505,17 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    order_payment = next((payment for payment in payments if isinstance(payment, SantanderOrderPayment)), None)
+    if order_payment is not None:
+        if not all(isinstance(payment, SantanderOrderPayment) for payment in payments):
+            invalid = (
+                next(payment for payment in payments if not isinstance(payment, SantanderOrderPayment))
+                if isinstance(payments[0], SantanderOrderPayment) else order_payment
+            )
+            error = _InvalidField("payments", "Separe as Ordens de Pagamento/Recibo Santander em um lote próprio.")
+            error.reference = _payment_reference(invalid)
+            raise error
+        return _build_santander_order_payments(remittance, payments, generated)
     maintenance = isinstance(payments[0], (SantanderScheduleInstruction, SantanderTaxScheduleInstruction))
     instruction_type = type(payments[0]) if maintenance else None
     if maintenance:

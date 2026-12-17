@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito, TED, boleto, Pix, concessionária, FGTS, GARE-SP ou DARJ fictício."""
+"""Gera uma remessa Santander de crédito, OP, TED, boleto, Pix, concessionária, FGTS, GARE-SP ou DARJ fictício."""
 
 import argparse
 from datetime import date, datetime
@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, FGTSPayment,
     GareSpPayment,
-    IdentifiedParty, PaymentRemittance, SantanderPagForGenerator,
+    IdentifiedParty, PaymentRemittance, PostalAddress, SantanderOrderPayment, SantanderPagForGenerator,
 )
 
 
@@ -17,6 +17,7 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--boleto", action="store_true", help="Gera boleto de outro banco.")
     group.add_argument("--pix", action="store_true", help="Gera cobrança por QR Pix dinâmico.")
+    group.add_argument("--op-recibo", action="store_true", help="Gera Ordem de Pagamento/Recibo Santander.")
     group.add_argument("--ted-conta-pagamento", action="store_true", help="Gera TED para conta de pagamento.")
     group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
     group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
@@ -28,7 +29,15 @@ def main() -> None:
         "Comércio Modelo", "12345678000195", BankAccount("033", "1234", " ", "123456", "7"),
         agreement_code="00331234000000000007",
     )
-    if args.ted_conta_pagamento:
+    if args.op_recibo:
+        payment = SantanderOrderPayment(
+            beneficiary=IdentifiedParty("Favorecido OP", "52998224725"),
+            withdrawal_branch="00000", payment_date=date(2026, 12, 18), amount=Decimal("123.45"),
+            reference="OP-100", receipt_message="RETIRE COM DOCUMENTO",
+            address=PostalAddress("Rua Exemplo", "42", "Fortaleza", "60000000", "CE"),
+            due_date=date(2026, 12, 18), document_amount=Decimal("123.45"),
+        )
+    elif args.ted_conta_pagamento:
         beneficiary = Beneficiary(
             "Conta de Pagamento", "01234567890",
             BankAccount("001", "", "", "", "", account_type="02", payment_account_number="00000000000000004567"),
