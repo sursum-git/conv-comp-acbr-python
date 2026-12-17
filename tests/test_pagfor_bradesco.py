@@ -1007,6 +1007,116 @@ def test_external_transfer_encodes_clearing_house_bank_and_purpose(remittance, m
     assert lines[5][23:29] == "000006"
 
 
+@pytest.mark.parametrize("account_type", [None, "01"])
+def test_ted_same_owner_uses_form_43_and_current_account_complement(remittance, account_type):
+    """Catches a same-owner TED falling back to ordinary form 03 or blank P013."""
+    original, = remittance.payments
+    payment = external(original, "TED")
+    payment = replace(payment, beneficiary=replace(
+        payment.beneficiary,
+        tax_id=remittance.company.tax_id,
+        bank_account=replace(payment.beneficiary.bank_account, account_type=account_type),
+    ))
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (batch, a, b, subtotal, trailer))
+    assert batch[:17] == "23700011C2043045 "
+    assert a[17:23] == "018001"
+    assert a[217:226] == "  00010CC"
+    assert b[:32] == "2370001300002B   201234567000189"
+    assert subtotal[17:41] == "000004000000000000012345"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_ted_other_owner_keeps_form_03_and_current_account_complement(remittance):
+    """Catches form 43 selection from transfer data instead of normalized ownership."""
+    payment = external(remittance.payments[0], "TED")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _header, batch, a, _b, _subtotal, _trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert batch[:17] == "23700011C2003045 "
+    assert a[217:226] == "  00010CC"
+
+
+def test_ted_same_owner_rejects_complements_and_maintenance(remittance, retention, segment5):
+    """Catches unconfirmed C, 5, or maintenance records leaking into form 43."""
+    original, = remittance.payments
+    payment = external(original, "TED")
+    payment = replace(payment, beneficiary=replace(payment.beneficiary, tax_id=remittance.company.tax_id))
+
+    retention_result = generate(replace(
+        remittance, payments=(BradescoRetentionPayment(payment, (retention,)),),
+    ))
+    segment_5_result = generate(replace(
+        remittance, payments=(BradescoSegment5Payment(payment, segment5),),
+    ))
+    maintenance_result = generate(replace(
+        remittance, payments=(BradescoScheduleInstruction(payment, "TED-43", "cancel"),),
+    ))
+
+    assert retention_result.content is None
+    assert [(error.field, error.reference) for error in retention_result.errors] == [("retentions", payment.reference)]
+    assert segment_5_result.content is None
+    assert [(error.field, error.reference) for error in segment_5_result.errors] == [("payment", payment.reference)]
+    assert maintenance_result.content is None
+    assert [(error.field, error.reference) for error in maintenance_result.errors] == [("original_payment", payment.reference)]
+
+
+@pytest.mark.parametrize("account_type,ispb,field", [
+    ("02", None, "account_type"), ("99", None, "account_type"), (None, "12345678", "ispb"),
+])
+def test_ted_same_owner_requires_compe_current_account_without_ispb(remittance, account_type, ispb, field):
+    """Catches form 43 being emitted through an unconfirmed destination profile."""
+    original, = remittance.payments
+    payment = external(original, "TED")
+    payment = replace(payment, ispb=ispb, beneficiary=replace(
+        payment.beneficiary,
+        tax_id=remittance.company.tax_id,
+        bank_account=replace(payment.beneficiary.bank_account, account_type=account_type),
+    ))
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, payment.reference)]
+
+
+def test_ted_same_owner_rejects_zero_destination_bank(remittance):
+    """Catches form 43 using the non-COMPE destination code that its return rejects."""
+    payment = external(remittance.payments[0], "TED")
+    payment = replace(payment, beneficiary=replace(
+        payment.beneficiary,
+        tax_id=remittance.company.tax_id,
+        bank_account=replace(payment.beneficiary.bank_account, bank_code="000"),
+    ))
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("bank_code", payment.reference)]
+
+
+@pytest.mark.parametrize("same_owner_first", [True, False])
+def test_ted_same_owner_and_other_owner_require_distinct_batches(remittance, same_owner_first):
+    """Catches a C/20/43 lot silently mixing the ordinary C/20/03 TED route."""
+    same_owner = external(remittance.payments[0], "TED")
+    same_owner = replace(same_owner, beneficiary=replace(same_owner.beneficiary, tax_id=remittance.company.tax_id))
+    other_owner = replace(external(remittance.payments[0], "TED"), reference="TED-OUTRO")
+
+    payments = (same_owner, other_owner) if same_owner_first else (other_owner, same_owner)
+    rejected = other_owner if same_owner_first else same_owner
+    result = generate(replace(remittance, payments=payments))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("transfer_method", rejected.reference)]
+
+
 @pytest.mark.parametrize("method", [None, "DOC"])
 def test_mixed_modalities_fail_atomically(remittance, method):
     first = remittance.payments[0]

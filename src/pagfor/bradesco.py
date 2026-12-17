@@ -313,7 +313,9 @@ def _company_fields(company: Company) -> str:
     ))
 
 
-def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple[str, str, int, str]:
+def _segments(
+    payment: AccountPayment | PixTransferPayment, index: int, company_registration: str,
+) -> tuple[str, str, int, str]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
     if pix and isinstance(beneficiary, IdentifiedParty):
@@ -326,6 +328,7 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     account_fields = _account(account, account.branch_account_digit)
     pix_by_bank_data = pix and payment.pix_key is None
+    complementary_purpose = " " * 5
     if not pix_by_bank_data:
         registration = _registration(beneficiary.tax_id)
     if pix:
@@ -365,6 +368,18 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
             chamber = payment.clearing_house_code
             if destination == "237" and chamber != "000":
                 raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+            if payment.transfer_method == "TED":
+                if account.account_type not in (None, "01"):
+                    raise _InvalidField(
+                        "account_type", "A TED Bradesco exige conta corrente do favorecido (None ou 01).",
+                    )
+                complementary_purpose = "CC" + " " * 3
+                if registration == company_registration:
+                    if destination == "000":
+                        raise _InvalidField("bank_code", "A TED de mesma titularidade exige banco COMPE externo.")
+                    if payment.ispb is not None:
+                        raise _InvalidField("ispb", "A TED de mesma titularidade Bradesco não aceita ISPB.")
+                    method = "43"
         information = " " * 40
         identification = _record(
             "23700013", f"{index + 1:05d}", "B   ", registration,
@@ -377,7 +392,7 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int) -> tuple
         account_fields, _text(beneficiary.name, 30, "name"),
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
         "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, information,
-        doc, ted, " " * 5, "0", " " * 10,
+        doc, ted, complementary_purpose, "0", " " * 10,
     )
     return detail, identification, cents, method
 
@@ -581,6 +596,7 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
         elif isinstance(first, _TAX_SEGMENT_B_PAYMENTS):
             _preflight_tax_segment_b_details(prepared)
     company = _company_fields(remittance.company)
+    company_registration = _registration(remittance.company.tax_id)
     details = []
     batch_method = None
     mixed_batch = "Separe os pagamentos por modalidade em lotes distintos."
@@ -618,9 +634,11 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 payment_class = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
                 if not isinstance(first, payment_class):
                     raise _InvalidField("payments", mixed_batch)
-                a, b, cents, method = _segments(payment, sequence)
+                a, b, cents, method = _segments(payment, sequence, company_registration)
                 if method == "05" and retentions:
                     raise _InvalidField("retentions", "As retenções Bradesco não aceitam crédito em poupança.")
+                if method == "43" and retentions:
+                    raise _InvalidField("retentions", "As retenções Bradesco não aceitam TED de mesma titularidade.")
                 records = (a, b, *(
                     _segment_c("237", 1, sequence + 2 + offset, retention)
                     for offset, retention in enumerate(retentions)
@@ -630,11 +648,19 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                         raise _InvalidField("payment", "O segmento 5 Bradesco não aceita Pix.")
                     if method == "05":
                         raise _InvalidField("payment", "O segmento 5 Bradesco não aceita crédito em poupança.")
+                    if method == "43":
+                        raise _InvalidField("payment", "O segmento 5 Bradesco não aceita TED de mesma titularidade.")
                     records += (_segment_5(segment_5_data, sequence + len(records), payment, method),)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
                 if isinstance(payment, AccountPayment) and batch_method is not None and method != batch_method:
+                    if {method, batch_method} <= {"03", "43"}:
+                        raise _InvalidField(
+                            "transfer_method", "Separe TED ordinária e TED de mesma titularidade em lotes distintos.",
+                        )
                     raise _InvalidField("account_type", "Separe crédito em conta corrente e poupança em lotes distintos.")
+                if instruction and method == "43":
+                    raise _InvalidField("original_payment", "A manutenção Bradesco não aceita TED de mesma titularidade.")
                 if instruction and method == "05":
                     raise _InvalidField("original_payment", "A manutenção Bradesco não aceita crédito em poupança.")
             elif isinstance(payment, BoletoPayment):
