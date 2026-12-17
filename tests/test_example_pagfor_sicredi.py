@@ -6,14 +6,18 @@ import sys
 import pytest
 
 
-@pytest.mark.parametrize("args,filename,service_form", [
-    ([], "pagamentos_sicredi.rem", b"2001"), (["exemplo.rem"], "exemplo.rem", b"2001"),
-    (["--boleto", "titulo.rem"], "titulo.rem", b"0331"), (["--pix", "qr.rem"], "qr.rem", b"0347"),
-    (["--gps", "gps.rem"], "gps.rem", b"2217"),
-    (["--concessionaria", "contas.rem"], "contas.rem", b"2211"),
-    (["--darj-historico", "darj.rem"], "darj.rem", b"2221"),
+@pytest.mark.parametrize("args,filename,service_form,file_layout,batch_layout", [
+    ([], "pagamentos_sicredi.rem", b"2001", b"082", b"042"),
+    (["exemplo.rem"], "exemplo.rem", b"2001", b"082", b"042"),
+    (["--boleto", "titulo.rem"], "titulo.rem", b"0331", b"082", b"042"),
+    (["--pix", "qr.rem"], "qr.rem", b"0347", b"082", b"042"),
+    (["--gps", "gps.rem"], "gps.rem", b"2217", b"082", b"042"),
+    (["--gps", "--leiaute-atual", "gps-atual.rem"], "gps-atual.rem", b"2217", b"089", b"012"),
+    (["--concessionaria", "contas.rem"], "contas.rem", b"2211", b"082", b"042"),
+    (["--concessionaria", "--leiaute-atual", "contas-atual.rem"], "contas-atual.rem", b"2211", b"089", b"012"),
+    (["--darj-historico", "darj.rem"], "darj.rem", b"2221", b"082", b"042"),
 ])
-def test_sicredi_example_writes_remittance(tmp_path, args, filename, service_form):
+def test_sicredi_example_writes_remittance(tmp_path, args, filename, service_form, file_layout, batch_layout):
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_sicredi.py"), *args], cwd=tmp_path,
@@ -23,8 +27,8 @@ def test_sicredi_example_writes_remittance(tmp_path, args, filename, service_for
     *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
     assert end == b""
     assert [len(line) for line in records] == [240] * (5 if service_form.startswith(b"22") else 6)
-    assert records[0][163:166] == b"082"
-    assert records[1][:17] == b"74800011C" + service_form + b"042 "
+    assert records[0][163:166] == file_layout
+    assert records[1][:17] == b"74800011C" + service_form + batch_layout + b" "
     if service_form == b"2001":
         assert records[2][8:14] == b"00001A"
         assert records[3][8:14] == b"00002B"

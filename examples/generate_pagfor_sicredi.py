@@ -19,6 +19,10 @@ def main() -> None:
     modes.add_argument("--gps", action="store_true", help="Gera uma GPS no segmento N.")
     modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta com código de barras no segmento O.")
     modes.add_argument("--darj-historico", action="store_true", help="Gera um DARJ N8 histórico para homologação.")
+    parser.add_argument(
+        "--leiaute-atual", action="store_true",
+        help="Usa o perfil Sicredi atual 089/012 para GPS ou concessionária.",
+    )
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicredi.rem"))
     args = parser.parse_args()
     company = Company("Cooperada Exemplo", "12345678000195", BankAccount("748", "1234", " ", "5378", "6"), "0142")
@@ -55,8 +59,13 @@ def main() -> None:
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("748", "4321", " ", "321", "5"))
         payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
+    if args.leiaute_atual and not (args.gps or args.concessionaria):
+        parser.error("--leiaute-atual exige --gps ou --concessionaria.")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = SicrediPagForGenerator().generate(remittance, historical_taxes=args.darj_historico)
+    result = SicrediPagForGenerator().generate(
+        remittance, historical_taxes=args.darj_historico,
+        concession_layout="current_089_012" if args.leiaute_atual else "legacy_082_042",
+    )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

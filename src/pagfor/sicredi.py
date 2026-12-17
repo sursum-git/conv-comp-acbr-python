@@ -10,7 +10,7 @@ from ._cnab240 import (
     _zero_padded_reference,
 )
 from ._cnab240_darj import _darj_segment
-from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
@@ -50,6 +50,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
 
 
 _TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", DarjPayment: "21"}
+_CURRENT_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
 
 
 def _tax_segment(
@@ -204,6 +205,25 @@ class _SicrediCurrentConcessionBatch(_SicrediCurrentBatch):
 
 
 @dataclass(frozen=True)
+class _SicrediCurrentTaxBatch(_SicrediCurrentBatch):
+    """Perfil atual Sicredi 089/012 para GPS, DARF e DARF Simples."""
+
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
+        for payment in remittance.payments:
+            reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            try:
+                if not isinstance(payment, _CURRENT_TAX_PAYMENTS):
+                    raise _InvalidField(
+                        "payments", "O perfil atual Sicredi 089/012 aceita somente GPS, DARF ou DARF Simples.",
+                    )
+                _acbr_federal_tax_profile(payment)
+            except _InvalidField as error:
+                error.reference = reference
+                raise
+        return super()._batch_details(remittance, dda)
+
+
+@dataclass(frozen=True)
 class _SicrediCurrentOrderPaymentBatch(_SicrediCurrentBatch):
     """Perfil atual Sicredi 089/045 para Ordem de Pagamento A/B."""
 
@@ -272,11 +292,13 @@ _GENERATOR = _SicrediBatch(
     boleto_segments=_boleto, boleto_service="03", boleto_limit=10000,
 )
 _HISTORICAL_GENERATOR = replace(_GENERATOR, historical_taxes=True)
-_CURRENT_CONCESSION_GENERATOR = _SicrediCurrentConcessionBatch(
+_CURRENT_012_GENERATOR_OPTIONS = dict(
     bank_code="748", bank_name="Sicredi", file_layout="089",
     boleto_segments=_boleto, boleto_service="03", boleto_limit=10000,
     batch_layout="012", batch_tail="  01" + " " * 16, batch_reserved="0" * 18 + " " * 181,
 )
+_CURRENT_CONCESSION_GENERATOR = _SicrediCurrentConcessionBatch(**_CURRENT_012_GENERATOR_OPTIONS)
+_CURRENT_TAX_GENERATOR = _SicrediCurrentTaxBatch(**_CURRENT_012_GENERATOR_OPTIONS)
 _CURRENT_ORDER_PAYMENT_GENERATOR = _SicrediCurrentOrderPaymentBatch(
     bank_code="748", bank_name="Sicredi", file_layout="089", payment_limit=10000,
     batch_layout="045", batch_reserved="0" * 18 + " " * 181,
@@ -293,7 +315,7 @@ class SicrediPagForGenerator:
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False, historical_taxes: bool = False,
                  concession_layout: str = _LEGACY_CONCESSION_LAYOUT,
                  account_layout: str = _LEGACY_ACCOUNT_LAYOUT) -> GenerationResult:
-        """Ative os perfis atuais O-only ou OP, ou ``historical_taxes`` nos caminhos específicos."""
+        """Ative os perfis atuais O/N ou OP, ou ``historical_taxes`` nos caminhos específicos."""
         if account_layout == _CURRENT_ACCOUNT_LAYOUT:
             if historical_taxes is True:
                 return GenerationResult(errors=(Diagnostic(
@@ -313,6 +335,9 @@ class SicrediPagForGenerator:
                 return GenerationResult(errors=(Diagnostic(
                     "invalid_field", "O perfil atual de arrecadação não aceita historical_taxes=True.", "historical_taxes",
                 ),))
+            if (isinstance(remittance, PaymentRemittance) and remittance.payments
+                    and isinstance(remittance.payments[0], _CURRENT_TAX_PAYMENTS)):
+                return _CURRENT_TAX_GENERATOR.generate(remittance, dda=dda)
             return _CURRENT_CONCESSION_GENERATOR.generate(remittance, dda=dda)
         if concession_layout != _LEGACY_CONCESSION_LAYOUT:
             return GenerationResult(errors=(Diagnostic(

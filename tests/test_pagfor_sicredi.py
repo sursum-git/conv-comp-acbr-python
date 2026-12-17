@@ -301,8 +301,8 @@ def _non_concession_current_profile_payment(kind, remittance, boleto):
     )
 
 
-@pytest.mark.parametrize("kind", ["account", "boleto", "pix", "gps", "darf", "simples", "darj"])
-def test_sicredi_current_arrecadacao_rejects_every_non_o_mode(remittance, concession, boleto, kind):
+@pytest.mark.parametrize("kind", ["account", "boleto", "pix", "darj"])
+def test_sicredi_current_012_rejects_modes_other_than_o_or_documented_n(remittance, concession, boleto, kind):
     other = _non_concession_current_profile_payment(kind, remittance, boleto)
     for payments in ((concession, other), (other, concession), (other,)):
         result = generate(replace(remittance, payments=payments), concession_layout="current_089_012")
