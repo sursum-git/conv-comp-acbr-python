@@ -15,6 +15,7 @@ from ._cnab240_darj import (
 )
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _fgts_collection_barcode, _fgts_w1_segment
+from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._santander_account import _destination
@@ -367,27 +368,10 @@ def _gare_sp_segment(payment: GareSpPayment, sequence: int, form: str) -> tuple[
     """Serializa o N4 genérico herdado pelo escritor Santander do ACBr."""
     if payment.receipt_messages != ():
         raise _InvalidField("receipt_messages", "A GARE-SP Santander não possui mensagens de comprovante contratadas.")
-    revenue_code = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6)
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    document_kind = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
-    reference = _digits(payment.reference, 6, "reference", exact=True)
-    if not "01" <= reference[:2] <= "12" or reference[2:] == "0000":
-        raise _InvalidField("reference", "Informe uma referência MMAAAA com mês de 01 a 12 e ano diferente de 0000.")
-    revenue = _cents(payment.revenue_amount, "revenue_amount")
-    penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True, integer_digits=12)
-    interest = _cents(payment.interest_amount, "interest_amount", allow_zero=True, integer_digits=12)
-    total = revenue + penalty + interest
-    if total >= 10**15:
-        raise _InvalidField("total", "Total da GARE-SP excede 15 posições em centavos.")
-    return _record(
-        "03300013", f"{sequence:05d}", "N000",
+    return generic_gare_sp_segment(
+        payment, sequence, "033", form,
         _tax_identifier(payment.payer_reference, "payer_reference"), _tax_identifier(payment.our_number, "our_number"),
-        _text(payment.taxpayer_name, 30, "taxpayer_name"), _date_field(payment.payment_date, "payment_date"),
-        f"{total:015d}", revenue_code, document_kind, document, form, _date_field(payment.due_date, "due_date"),
-        _digits(payment.state_registration, 12, "state_registration"), _digits(payment.label_number, 13, "label_number"),
-        reference, _digits(payment.installment_number, 13, "installment_number"), f"{revenue:015d}",
-        f"{penalty:014d}", f"{interest:014d}", " " * 11,
-    ), total
+    )
 
 
 def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:

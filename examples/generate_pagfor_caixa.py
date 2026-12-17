@@ -1,4 +1,4 @@
-"""Gera uma remessa Caixa de teste para conta, OP, boleto, concessionária ou FGTS."""
+"""Gera uma remessa Caixa de teste para conta, OP, boleto, concessionária, FGTS ou GARE-SP."""
 
 import argparse
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, IdentifiedParty, PaymentRemittance,
+    CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, GareSpPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -17,6 +17,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gerar boleto de outro banco com J/J52.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar conta de arrecadação com segmento O.")
     modes.add_argument("--fgts", action="store_true", help="Gerar guia FGTS Caixa com O/W1.")
+    modes.add_argument("--gare-sp", action="store_true", help="Gerar GARE-SP ICMS no segmento N4 do ACBr.")
     modes.add_argument("--ordem-pagamento", action="store_true", help="Gerar OP Caixa à disposição com A/B.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_caixa.rem"))
     args = parser.parse_args()
@@ -53,6 +54,14 @@ def main() -> None:
             fgts_identifier="0000000187963460", seal_number="", seal_digit="",
             payment_date=date(2026, 12, 18), payment_amount=Decimal("36.27"), payer_reference="1",
             due_date=date(2026, 12, 18), concessionaire_name="FGTS",
+        )
+    elif args.gare_sp:
+        payment = GareSpPayment(
+            tax_type="ICMS", revenue_code="1234", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            due_date=date(2026, 12, 18), state_registration="123456789012", label_number="1234567890123",
+            reference="122026", installment_number="1", revenue_amount=Decimal("123.45"),
+            penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 18),
+            payer_reference="1", our_number="GARE-100",
         )
     elif args.ordem_pagamento:
         payment = CaixaOrderPayment(

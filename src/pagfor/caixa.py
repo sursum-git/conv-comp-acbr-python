@@ -9,6 +9,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_supplier import _concession_segment
 from ._collection_barcode import _payment_value_matches
 from ._pix import _is_cobv_location
@@ -16,8 +17,11 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaLinkedFundsPayment, CaixaOrderPayment, Company, ConcessionPayment, DarfPayment,
-    DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
+
+
+_CAIXA_GARE_SP_FORMS = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 
 
 _CAIXA_FGTS_REVENUE_CODES = frozenset(("0418", "0604"))
@@ -91,7 +95,7 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
         f"{remittance.sequence:06d}", "08001600", "PIX" if form == "47" else "   ", " " * 51, "000", " " * 12,
     )
     batch = _record(
-        "10400011C", "22" if form in ("11", "16", "17") else "20", form, "041 ", registration, agreement, parameter, " " * 6,
+        "10400011C", "22" if form in ("11", "16", "17", "22", "23", "24") else "20", form, "041 ", registration, agreement, parameter, " " * 6,
         account, name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return header, batch
@@ -263,6 +267,20 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, movement: 
     return detail, cents, form
 
 
+def _gare_sp_segment(payment: GareSpPayment, sequence: int) -> tuple[str, int, str]:
+    """Serializa a GARE-SP no N4 genérico herdado pelo escritor Caixa do ACBr."""
+    if payment.receipt_messages != ():
+        raise _InvalidField("receipt_messages", "A GARE-SP Caixa não possui mensagens de comprovante contratadas.")
+    if not isinstance(payment.tax_type, str) or payment.tax_type not in _CAIXA_GARE_SP_FORMS:
+        raise _InvalidField("tax_type", "Informe ICMS, DR ou ITCMD para GARE-SP Caixa.")
+    form = _CAIXA_GARE_SP_FORMS[payment.tax_type]
+    our_number = " " * 20 if payment.our_number == "" else _identifier(payment.our_number, 20, "our_number")
+    detail, cents = generic_gare_sp_segment(
+        payment, sequence, "104", form, payment.payer_reference.ljust(20), our_number,
+    )
+    return detail, cents, form
+
+
 def _caixa_fgts_check_digit(value: str, first_weight: int) -> int:
     weights = tuple(range(first_weight, 1, -1)) + tuple(range(9, 1, -1))
     remainder = sum(int(digit) * weight for digit, weight in zip(value, weights)) % 11
@@ -368,10 +386,10 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     elif order_payment_batch:
         payment_types = (CaixaOrderPayment,)
     else:
-        payment_types = (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, FGTSPayment, GpsPayment)
+        payment_types = (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, FGTSPayment, GareSpPayment, GpsPayment)
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
     fgts_batch = batch_type is FGTSPayment
-    single_detail = linked_funds_batch or batch_type in (ConcessionPayment, DarfPayment, GpsPayment)
+    single_detail = linked_funds_batch or batch_type in (ConcessionPayment, DarfPayment, GareSpPayment, GpsPayment)
     limit = 49999 if fgts_batch else 99999 if single_detail else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos.")
@@ -386,14 +404,14 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 kind = {AccountPayment: "pagamentos em conta", BoletoPayment: "boletos",
                         ConcessionPayment: "contas de arrecadação"}.get(cancellation.payment_type, "tributos federais")
                 error = _InvalidField("payments", f"A exclusão Caixa aceita apenas {kind}.")
-                if isinstance(payment, FGTSPayment):
+                if isinstance(payment, (FGTSPayment, GareSpPayment)):
                     error.reference = payment.payer_reference
                 raise error
             if isinstance(payment, DarfSimplesPayment):
                 error = _InvalidField("payments", "A remessa Caixa não aceita DARF Simples (N3).")
                 error.reference = payment.payer_reference
                 raise error
-            error = _InvalidField("payments", "Informe um pagamento em conta, Ordem de Pagamento Caixa, boleto, conta de arrecadação, FGTS, GPS ou DARF.")
+            error = _InvalidField("payments", "Informe um pagamento em conta, Ordem de Pagamento Caixa, boleto, conta de arrecadação, FGTS, GPS, DARF ou GARE-SP.")
             error.reference = _diagnostic_reference(payment)
             raise error
         linked_funds = payment if isinstance(payment, CaixaLinkedFundsPayment) else None
@@ -452,6 +470,11 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                         raise _InvalidField(field, "Informe a identidade original única: Seu Número, data e valor.")
                     cancellation_keys.add(key)
                 records = (detail,)
+            elif isinstance(original, GareSpPayment):
+                detail, cents, form = _gare_sp_segment(original, sequence)
+                if batch_form is not None and batch_form != form:
+                    raise _InvalidField("payments", "Guias GARE-SP de tributos diferentes exigem lotes distintos.")
+                records = (detail,)
             elif order_payment is not None:
                 a, b, cents = _order_payment_segments(order_payment, sequence, document)
                 records, form = (a, b), "10"
@@ -475,7 +498,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
 
 
 class CaixaPagForGenerator:
-    """Gera um lote Caixa de pagamentos em conta, boletos, arrecadação, FGTS, GPS ou DARF."""
+    """Gera um lote Caixa de pagamentos em conta, boletos, arrecadação, FGTS ou tributos."""
 
     def __init__(self, config: CaixaPagForConfig):
         self.config = config
