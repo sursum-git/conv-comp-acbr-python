@@ -53,6 +53,16 @@ _TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", Darf
 _CURRENT_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
 
 
+def _current_identifier(value: str, width: int, field: str) -> None:
+    if not aligned_identifier(_text(value, width, field)):
+        raise _InvalidField(field, "Informe um texto identificável e alinhado à esquerda.")
+
+
+def _current_payer_reference(value: str) -> None:
+    if value != "" and not aligned_identifier(_identifier(value, 20, "payer_reference")):
+        raise _InvalidField("payer_reference", "Informe um Seu Número identificável e alinhado à esquerda.")
+
+
 def _tax_segment(
     payment: ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment, sequence: int,
 ) -> tuple[str, int]:
@@ -192,12 +202,8 @@ class _SicrediCurrentConcessionBatch(_SicrediCurrentBatch):
             if not isinstance(payment, ConcessionPayment):
                 raise _InvalidField("payments", "O perfil Sicredi 089/012 aceita somente contas de arrecadação.")
             try:
-                if not aligned_identifier(_text(payment.concessionaire_name, 30, "concessionaire_name")):
-                    raise _InvalidField("concessionaire_name", "Informe uma concessionária identificável e alinhada.")
-                if payment.payer_reference != "" and not aligned_identifier(
-                    _identifier(payment.payer_reference, 20, "payer_reference"),
-                ):
-                    raise _InvalidField("payer_reference", "Informe um Seu Número identificável e alinhado.")
+                _current_identifier(payment.concessionaire_name, 30, "concessionaire_name")
+                _current_payer_reference(payment.payer_reference)
             except _InvalidField as error:
                 error.reference = payment.payer_reference
                 raise
@@ -217,6 +223,9 @@ class _SicrediCurrentTaxBatch(_SicrediCurrentBatch):
                         "payments", "O perfil atual Sicredi 089/012 aceita somente GPS, DARF ou DARF Simples.",
                     )
                 _acbr_federal_tax_profile(payment)
+                name = payment.contributor_name if isinstance(payment, GpsPayment) else payment.taxpayer_name
+                _current_identifier(name, 30, "contributor_name" if isinstance(payment, GpsPayment) else "taxpayer_name")
+                _current_payer_reference(payment.payer_reference)
             except _InvalidField as error:
                 error.reference = reference
                 raise
@@ -348,7 +357,7 @@ class SicrediPagForGenerator:
 
     def generate_cancellation(self, original_content: bytes, *, payer_references: tuple[str, ...],
                               last_file_sequence: int, generated_at: datetime) -> GenerationResult:
-        """Reenvia A/B, J/J52 ou O selecionados de uma inclusão aceita no perfil Sicredi 089."""
+        """Reenvia A/B, J/J52, O ou N selecionados de uma inclusão aceita no perfil Sicredi 089."""
         try:
             return GenerationResult(content=cancellation(original_content, payer_references, last_file_sequence, generated_at))
         except _InvalidField as error:

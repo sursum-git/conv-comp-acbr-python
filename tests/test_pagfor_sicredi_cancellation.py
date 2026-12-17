@@ -1,13 +1,14 @@
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
 
-from pagfor import SicrediPagForGenerator
+from pagfor import DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance, SicrediPagForGenerator
 from pagfor_bb_return_fixtures import record
 from test_pagfor_sicredi_account_return import ORIGIN
 from test_pagfor_sicredi import boleto, concession, order_payment, remittance
+from test_pagfor_sicredi_current_taxes import COMPANY
 
 
 def changed(line, start, value):
@@ -216,6 +217,135 @@ def test_cancellation_limits_current_concessions_to_ten_thousand_details():
 
     too_many = current_concession(*details, concession_o("REF-10000", sequence=10001))
     assert cancel_concession(too_many, payer_references=("REF-10000",)).content is None
+
+
+def current_tax_payment(form, reference):
+    if form == "17":
+        return GpsPayment(
+            "2100", "CNPJ", "12345678000195", "Empresa", "112026", Decimal("12.34"), Decimal("0"),
+            Decimal("0"), date(2026, 12, 15), reference, "",
+        )
+    if form == "16":
+        return DarfPayment(
+            "0561", "12345678000195", "Empresa", date(2026, 11, 30), "23", Decimal("10"),
+            Decimal("2.10"), Decimal("0.33"), date(2026, 12, 18), date(2026, 12, 15), reference, "",
+        )
+    return DarfSimplesPayment(
+        "12345678000195", "Empresa", date(2026, 11, 30), Decimal("845.76"), Decimal("2.58"),
+        Decimal("10"), Decimal("2.10"), Decimal("0.33"), date(2026, 12, 15), reference, "",
+    )
+
+
+def current_taxes(*payments):
+    return SicrediPagForGenerator().generate(
+        PaymentRemittance(COMPANY, 78, datetime(2026, 12, 10, 9, 5, 3), payments),
+        concession_layout="current_089_012",
+    )
+
+
+@pytest.mark.parametrize(("form", "reference"), [("17", "gps-1"), ("16", "darf-1"), ("18", "simples-1")])
+def test_cancellation_reissues_generated_current_tax_as_n999(form, reference):
+    """Catches N1/N2/N3 cancellation falling back to the legacy profile or changing fiscal data."""
+    original = current_taxes(current_tax_payment(form, reference))
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=(reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == () and result.errors == ()
+    before = original.content.decode("ascii").splitlines()
+    output = result.content.decode("ascii").splitlines()
+    assert len(output) == 5 and all(len(row) == 240 for row in output)
+    assert output[0] == changed(before[0], 143, "10122026090504000079")
+    assert output[1] == before[1]
+    assert output[2] == changed(before[2], 14, "999")
+    assert output[-2:] == before[-2:]
+
+
+def test_cancellation_reissues_selected_current_taxes_in_physical_order():
+    """Catches a request order changing N order, sequences, or the tax batch total."""
+    original = current_taxes(
+        current_tax_payment("17", "gps-1"), current_tax_payment("17", "gps-2"), current_tax_payment("17", "gps-3"),
+    )
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=("gps-3", "gps-1"), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == () and result.errors == ()
+    before = original.content.decode("ascii").splitlines()
+    output = result.content.decode("ascii").splitlines()
+    assert output[2] == changed(before[2], 14, "999")
+    assert output[3] == changed(changed(before[4], 8, "00002"), 14, "999")
+    assert output[-2][17:41] == "000004" + f"{2 * int(before[2][95:110]):018d}"
+    assert output[-1][23:29] == "000006"
+
+
+def test_cancellation_allows_unselected_blank_current_tax_reference():
+    """Catches a blank optional Seu Número blocking cancellation of another N in the same lot."""
+    original = current_taxes(current_tax_payment("17", ""), current_tax_payment("17", "gps-2"))
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=("gps-2",), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == () and result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][17:37] == "gps-2".ljust(20)
+
+
+def test_cancellation_reissues_current_gps_with_nit_registration():
+    """Catches reuse of the return parser, which only accepts CPF/CNPJ for settlement."""
+    original = current_taxes(GpsPayment(
+        "2100", "NIT_PIS_PASEP", "12345678901", "Segurado", "112026", Decimal("12.34"), Decimal("0"),
+        Decimal("0"), date(2026, 12, 15), "gps-nit", "",
+    ))
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=("gps-nit",), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == () and result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][14:17] == "999"
+
+
+def test_cancellation_rejects_current_tax_with_physical_complement():
+    """Catches B/W/Z after N being silently carried into an exclusion file."""
+    original = current_taxes(current_tax_payment("17", "gps-1"), current_tax_payment("17", "gps-2"))
+    rows = original.content.decode("ascii").splitlines()
+    rows[3] = changed(rows[3], 13, "B")
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        content(rows), payer_references=("gps-1",), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == ()
+    assert result.content is None and result.errors
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda rows: [changed(rows[0], 163, "082"), *rows[1:]],
+    lambda rows: [rows[0], changed(rows[1], 11, "21"), *rows[2:]],
+    lambda rows: [*rows[:2], changed(rows[2], 14, "999"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 230, "BD"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 37, "BANCO"), *rows[3:]],
+    lambda rows: [*rows[:2], changed(rows[2], 132, "16"), *rows[3:]],
+    lambda rows: [*rows[:-2], changed(rows[-2], 23, "000000000000000001233"), rows[-1]],
+])
+def test_cancellation_rejects_invalid_current_tax_origin(mutate):
+    original = current_taxes(current_tax_payment("17", "gps-1"))
+
+    result = SicrediPagForGenerator().generate_cancellation(
+        content(mutate(original.content.decode("ascii").splitlines())), payer_references=("gps-1",),
+        last_file_sequence=78, generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == ()
+    assert result.content is None and result.errors
 
 
 @pytest.fixture(params=["A", "J"])
