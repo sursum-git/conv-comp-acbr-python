@@ -114,6 +114,19 @@ def test_credit_beneficiary_b_respects_document_type_and_keeps_raw_data(kind, do
     assert item.is_settled is settled
 
 
+def test_credit_return_keeps_repeated_b_complements_for_manual_reconciliation():
+    first_b = record((1, "0330001300002B"), (18, "100052998224725"))
+    second_b = record((1, "0330001300003B"), (18, "212345678000195"))
+    item = pagfor.parse_santander_account_return(
+        make_file(make_batch(detail(), first_b, second_b, auth(4))), production=True,
+    ).batches[0].payments[0]
+
+    assert item.raw_b_complement == first_b[14:].decode("latin-1")
+    assert item.raw_b_complements == (first_b[14:].decode("latin-1"), second_b[14:].decode("latin-1"))
+    assert item.authentication.sequence == 4
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("zrow", [auth(codes="PA"), auth(filler="X")])
 def test_z_conflicts_block_settlement_and_preserve_authentication(zrow):
     payment = pagfor.parse_santander_account_return(make_file(make_batch(detail(), zrow)),
@@ -158,8 +171,21 @@ def test_ted_payment_account_return_reads_c23_and_preserves_c_without_settlement
     assert not payment.is_settled
 
 
+def test_ted_payment_account_return_allows_the_optional_b_to_be_omitted():
+    ted = detail(p18="018001", p24="00000 " + "0" * 12 + "  ")
+    c = payment_account_complement(sequence=2)
+    returned = pagfor.parse_santander_account_return(
+        make_file(make_batch(ted, c, auth(3), service="23", form="03")), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+    assert payment.raw_b_complement is None and payment.raw_b_complements == ()
+    assert payment.raw_c_complement == c[14:].decode("latin-1")
+    assert payment.authentication.sequence == 3
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize("rows", [
-    lambda: (detail(p18="018001"), payment_account_complement(sequence=2)),
     lambda: (detail(p18="018001"), record((1, "0330001300002B"), (18, "212345678000195"))),
     lambda: (detail(p18="018001"), payment_account_complement(sequence=2),
              record((1, "0330001300003B"), (18, "212345678000195"))),

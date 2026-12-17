@@ -40,6 +40,7 @@ class SantanderAccountReturnPayment:
     is_settled: bool
     credited_payment_account: str | None = None
     raw_c_complement: str | None = None
+    raw_b_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,11 +77,12 @@ def _origin(record: str) -> bool:
 def _payment(rows: list[str], service: str, form: str, production: bool,
              generated_on: date | None) -> SantanderAccountReturnPayment:
     row, *complements = rows
-    b = next((detail for detail in complements if detail[13] == "B"), None)
+    b_rows = [detail for detail in complements if detail[13] == "B"]
+    b = b_rows[0] if b_rows else None
     c = next((detail for detail in complements if detail[13] == "C"), None)
     z = next((detail for detail in complements if detail[13] == "Z"), None)
-    if service == "23" and (b is None or c is None):
-        raise ValueError("Retorno Santander C/23 exige segmentos B e C para cada TED em conta de pagamento.")
+    if service == "23" and c is None:
+        raise ValueError("Retorno Santander C/23 exige segmento C para cada TED em conta de pagamento.")
     auth = None if z is None else SantanderReturnAuthentication(
         int(z[8:13]), z[14:78].rstrip(" "), z[78:103].rstrip(" "), _occurrences(z),
     )
@@ -93,6 +95,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and row[217:219] == "  " and row[226:229] == "   " and _destination(row, form, b)
+               and len(b_rows) <= 1
                and (b is None or b[14:17] == "   ")
                and (auth is None or (bool(auth.code.strip(" 0")) and z[103:230] == " " * 127
                                       and set(auth.occurrences) <= {"00"})))
@@ -100,6 +103,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
         int(row[8:13]), row[14], row[15:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "),
         payer, ours, scheduled, amount, effective, paid, codes, b[17] if b else None, b[18:32] if b else None,
         b[14:] if b else None, auth, settled, c[127:147].rstrip(" ") if c else None, c[14:] if c else None,
+        tuple(detail[14:] for detail in b_rows),
     )
 
 
@@ -116,7 +120,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                   and trailer[41:59] == "0" * 18 and trailer[65:230] == " " * 165)
     segments = "ABCZ" if service == "23" else "ABZ"
     payments = tuple(_payment(group, service, form, production, generated_on)
-                     for group in _physical_groups(number, rows[1:-1], segments))
+                     for group in _physical_groups(number, rows[1:-1], segments, repeatable=("B",)))
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or total != sum(amounts):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)

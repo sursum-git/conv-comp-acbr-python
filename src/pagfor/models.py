@@ -467,10 +467,33 @@ class BradescoScheduleInstruction:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderConventionalSegmentB:
+    """Dados convencionais do segmento B Santander para um pagamento em conta."""
+
+    tax_id: str
+    address: PostalAddress
+    due_date: date | None = None
+    amount: Decimal = Decimal("0")
+    abatement: Decimal = Decimal("0")
+    discount: Decimal = Decimal("0")
+    interest: Decimal = Decimal("0")
+    penalty: Decimal = Decimal("0")
+    government_unit_code: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class SantanderConventionalSegmentBPayment:
+    """Pagamento Santander em conta com lista explícita (inclusive vazia) de segmentos B."""
+
+    payment: AccountPayment
+    segments_b: tuple[SantanderConventionalSegmentB, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderScheduleInstruction:
     """Bloqueio ou desbloqueio Santander do agendamento identificado no retorno."""
 
-    original_payment: AccountPayment
+    original_payment: AccountPayment | SantanderConventionalSegmentBPayment
     our_number: str
     action: Literal["block", "unblock"]
 
@@ -573,6 +596,7 @@ class PaymentRemittance:
         | ItauTaxSegmentBPayment
         | ItauScheduleInstruction
         | MunicipalTaxPayment
+        | SantanderConventionalSegmentBPayment
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction
         | LicensingPayment,
