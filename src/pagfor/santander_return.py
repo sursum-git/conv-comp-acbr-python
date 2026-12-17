@@ -20,7 +20,7 @@ from .santander_tax_return import (
 )
 
 
-_ACCOUNT_FORMS = frozenset(("01", "03", "05", "45"))
+_ACCOUNT_FORMS = frozenset(("01", "03", "05", "10", "45"))
 _BOLETO_FORMS = frozenset(("30", "31", "47"))
 _FEDERAL_FORMS = frozenset(("16", "17", "18"))
 _VEHICLE_FORMS = frozenset(("25", "26", "27"))

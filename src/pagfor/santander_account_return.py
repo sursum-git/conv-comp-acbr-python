@@ -90,7 +90,8 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     payer, ours = row[73:93].rstrip(" "), row[134:154].rstrip(" ")
     codes = _occurrences(row)
-    settled = (service == "20" and production and row[14:17] == "000" and set(codes) == {"00"} and row[101:104] == "BRL"
+    settled = (service == "20" and form != "10" and production and row[14:17] == "000" and set(codes) == {"00"}
+               and row[101:104] == "BRL"
                and row[104:119] == "0" * 15 and bool(payer.strip()) and bool(ours.strip(" 0"))
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
@@ -110,7 +111,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
 def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, identity: str):
     header, trailer = rows[0], rows[-1]
     service, form = header[9:11], header[11:13]
-    valid_route = ((service == "20" and form in ("01", "03", "05", "45")) or (service == "23" and form == "03"))
+    valid_route = ((service == "20" and form in ("01", "03", "05", "10", "45")) or (service == "23" and form == "03"))
     if (len(rows) < 3 or header[7:9] != "1C" or not valid_route or header[13:16] != "031"
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Santander C/20 ou C/23 de pagamentos em conta, versão 031.")
@@ -144,7 +145,7 @@ def _read_santander_file(content: bytes, production: bool):
 
 
 def parse_santander_account_return(content: bytes, *, production: bool = False) -> SantanderAccountReturn:
-    """Lê lotes Santander C/20 e C/23; o retorno de conta de pagamento fica para conferência."""
+    """Lê lotes Santander C/20 e C/23; OP e conta de pagamento ficam para conferência."""
     rows, version, sequence, generated_on, codes, confirmed = _read_santander_file(content, production)
     batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=rows[0][17:52]), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Santander.")

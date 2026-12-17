@@ -154,6 +154,24 @@ def test_ted_reads_its_b_before_optional_z_and_requires_document_for_settlement(
     assert not missing.is_settled
 
 
+def test_order_payment_return_reads_a_b_z_for_manual_reconciliation_only():
+    order = detail(p18="000033", p24="00000 " + "0" * 12 + "  ")
+    receiver = record((1, "0330001300002B"), (18, "100001234567890"))
+    returned = pagfor.parse_santander_account_return(
+        make_file(make_batch(order, receiver, auth(3), form="10")), production=True,
+    )
+
+    batch = returned.batches[0]
+    payment, = batch.payments
+    assert batch.service == "20" and batch.form == "10"
+    assert payment.clearing_house == "000" and payment.beneficiary_bank == "033"
+    assert payment.beneficiary_account == "00000 " + "0" * 12 + "  "
+    assert payment.beneficiary_document == "00001234567890"
+    assert payment.authentication.sequence == 3
+    assert payment.raw_b_complement == receiver[14:].decode("latin-1")
+    assert not payment.is_settled
+
+
 def test_ted_payment_account_return_reads_c23_and_preserves_c_without_settlement():
     ted = detail(p18="018001", p24="00000 " + "0" * 12 + "  ")
     receiver = record((1, "0330001300002B"), (18, "212345678000195"))

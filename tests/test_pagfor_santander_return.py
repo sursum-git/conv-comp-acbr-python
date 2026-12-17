@@ -69,6 +69,21 @@ def test_preserves_dedicated_account_and_boleto_confirmation_contracts():
     assert mixed_boleto.is_settled is dedicated_boleto.is_settled is True
 
 
+def test_dispatches_order_payment_return_for_manual_reconciliation():
+    order = account_detail(p18="000033", p24="00000 " + "0" * 12 + "  ")
+    receiver = record((1, "0330001300002B"), (18, "100001234567890"))
+
+    result = pagfor.parse_santander_return(
+        account_file(account_batch(order, receiver, account_auth(3), form="10")), production=True,
+    )
+
+    batch, = result.batches
+    payment, = batch.payments
+    assert isinstance(batch, pagfor.SantanderAccountReturnBatch)
+    assert batch.form == "10" and payment.authentication.sequence == 3
+    assert not payment.is_settled
+
+
 def test_settles_confirmed_account_and_boleto_lots_in_the_same_file():
     """Catches one family confirmation contract invalidating another in a real mixed envelope."""
     account = list(account_batch(account_detail(), lot=1))
