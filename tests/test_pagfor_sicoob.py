@@ -28,6 +28,10 @@ def generate(remittance, **options):
     return pagfor.SicoobPagForGenerator().generate(remittance, **options)
 
 
+def generate_payroll(remittance, **options):
+    return pagfor.SicoobPagForGenerator().generate_payroll(remittance, **options)
+
+
 @pytest.fixture
 def gps():
     return GpsPayment(
@@ -724,12 +728,78 @@ def test_sicoob_file_records(remittance):
     assert trailer == "75699999" + " " * 9 + "000001000008" + "0" * 6 + " " * 205
 
 
+def test_sicoob_payroll_writes_c30_01_045_with_required_payroll_name(remittance):
+    """Catches the payroll path falling back to the supplier C/20 header."""
+    first, = remittance.payments
+    second = replace(first, amount=Decimal("14.99"), reference="NF-b")
+
+    result = generate_payroll(
+        replace(remittance, payments=(first, second)), payroll_name="Folha dezembro",
+    )
+
+    assert result.errors == ()
+    header, batch, a, b, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert [len(line) for line in (header, batch, a, b, a2, b2, subtotal, trailer)] == [240] * 8
+    assert header[:17] == "75600000" + " " * 9
+    assert batch[:17] == "75600011C3001045 "
+    assert batch[17:102] == header[17:102]
+    assert batch[102:142] == "FOLHA DEZEMBRO".ljust(40)
+    assert batch[142:] == " " * 30 + "00000" + " " * 35 + "00000000  01" + " " * 16
+    assert a[:43] == "7560001300001A0000007560012340000000045678X"
+    assert a[43:93] == "JOAO".ljust(30) + "NF-a".ljust(20)
+    assert b[:32] == "7560001300002B   100001234567890"
+    assert a2[8:14] == "00003A" and b2[8:32] == "00004B   100001234567890"
+    assert subtotal == "75600015" + " " * 9 + "000006000000000000004012" + "0" * 24 + " " * 175
+    assert trailer == "75699999" + " " * 9 + "000001000008" + "0" * 6 + " " * 205
+
+
 def external(payment, method, chamber, purpose):
     account = replace(payment.beneficiary.bank_account, bank_code="341", branch_digit=" ")
     return replace(
         payment, beneficiary=replace(payment.beneficiary, bank_account=account),
         transfer_method=method, clearing_house_code=chamber, transfer_code=purpose,
     )
+
+
+@pytest.mark.parametrize("payroll_name", ["", " FOLHA", "0" * 40, "F" * 41, None])
+def test_sicoob_payroll_rejects_non_identifiable_name(remittance, payroll_name):
+    result = generate_payroll(remittance, payroll_name=payroll_name)
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payroll_name", None)]
+
+
+def test_sicoob_payroll_rejects_non_internal_or_unserialized_payments_atomically(remittance, concession):
+    first, = remittance.payments
+    for invalid, field in [
+        (replace(first, ispb="12345678", reference="ISPB"), "ispb"),
+        (replace(first, bb_conventional_b=True, reference="BB-B"), "bb_conventional_b"),
+        (replace(first, clearing_house_code="018", reference="CAMARA"), "clearing_house_code"),
+        (replace(first, transfer_code="00010", reference="FINALIDADE"), "transfer_code"),
+        (external(first, "TED", "018", "00010"), "transfer_method"),
+    ]:
+        result = generate_payroll(
+            replace(remittance, payments=(first, invalid)), payroll_name="Folha dezembro",
+        )
+
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.reference)]
+
+    result = generate_payroll(replace(remittance, payments=(concession,)), payroll_name="Folha dezembro")
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", concession.payer_reference)]
+
+
+def test_sicoob_payroll_rejects_dda_and_uses_its_own_limit(remittance):
+    result = generate_payroll(remittance, payroll_name="Folha dezembro", dda=True)
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("dda", None)]
+
+    too_many = replace(remittance, payments=remittance.payments * 50000)
+    result = generate_payroll(too_many, payroll_name="Folha dezembro")
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
 
 
 @pytest.mark.parametrize("method,chamber,purpose,form,wire", [

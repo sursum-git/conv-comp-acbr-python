@@ -12,6 +12,7 @@ from ._cnab240_boleto import (
     _account_or_boleto_details, _append_j53, _boleto_segments, _conventional_boleto, _our_number, _payer_reference,
     _preflight_dda, _validate_dda_flag,
 )
+from ._account_return import aligned_identifier
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
@@ -215,6 +216,69 @@ def _fgts_batch_details(payments) -> tuple[list[str], str, int]:
     return details, "11", total
 
 
+def _payroll_name(value: str) -> str:
+    name = _text(value, 40, "payroll_name")
+    if not aligned_identifier(name):
+        raise _InvalidField("payroll_name", "Informe um nome de folha identificável e alinhado à esquerda.")
+    return name
+
+
+def _payroll_details(payments: tuple[object, ...]) -> tuple[list[str], int]:
+    details: list[str] = []
+    total = 0
+    for payment in payments:
+        reference = getattr(payment, "reference", getattr(payment, "payer_reference", None))
+        try:
+            if not isinstance(payment, AccountPayment):
+                raise _InvalidField("payments", "A folha Sicoob aceita somente pagamentos em conta.")
+            if payment.ispb is not None:
+                raise _InvalidField("ispb", "A folha Sicoob não admite ISPB.")
+            if payment.bb_conventional_b is not False:
+                raise _InvalidField("bb_conventional_b", "A folha Sicoob não admite o complemento exclusivo do BB.")
+            a, b, form, cents = _segments(payment, len(details) + 1)
+            if form != "01":
+                raise _InvalidField("transfer_method", "A folha Sicoob aceita somente crédito interno.")
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((a, b))
+        total += cents
+    return details, total
+
+
+def _build_payroll(remittance: PaymentRemittance | None, payroll_name: str, dda: bool) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "Selecione o ambiente de teste no canal do Sicoob.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    if len(payments) > 49999:
+        raise _InvalidField("payments", "O lote de folha comporta até 49999 pagamentos.")
+    _validate_dda_flag(dda)
+    if dda:
+        raise _InvalidField("dda", "A folha Sicoob não admite vínculo DDA.")
+    company = _company_fields(remittance.company)
+    name = _payroll_name(payroll_name)
+    header = _record(
+        _BANK, "00000", " " * 9, company, "SICOOB".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "08701600", " " * 69,
+    )
+    details, total = _payroll_details(payments)
+    batch = _record(
+        _BANK, "00011C", "30", "01", "045", " ", company,
+        name, " " * 30, "00000", " " * 35, "00000000", "  ", "01", " " * 16,
+    )
+    return _finish_transfer_file(_BANK, header, batch, details, total)
+
+
 def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -322,6 +386,17 @@ class SicoobPagForGenerator:
             return GenerationResult(errors=(profile,))
         try:
             return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll(
+        self, remittance: PaymentRemittance | None, *, payroll_name: str, dda: bool = False,
+    ) -> GenerationResult:
+        """Gera uma folha exclusiva Sicoob em ``C/30/01/045``."""
+        try:
+            return GenerationResult(content=_build_payroll(remittance, payroll_name, dda))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

@@ -33,6 +33,8 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
 @dataclass(frozen=True, slots=True)
 class SicoobAccountReturnBatch(AccountReturnBatch):
     payments: tuple[SicoobAccountReturnPayment, ...]
+    service: str = "20"
+    payroll_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,15 +96,19 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
 def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
                  generated_on: date | None) -> SicoobAccountReturnBatch:
     head, tail = rows[0], rows[-1]
-    form = head[11:13]
-    if (len(rows) < 3 or head[7:11] != "1C20" or form not in ("01", "05", "41", "43", "45")
+    service, form = head[9:11], head[11:13]
+    account_form = service == "20" and form in ("01", "05", "41", "43", "45")
+    payroll_form = service == "30" and form == "01"
+    if (len(rows) < 3 or head[7:9] != "1C" or not (account_form or payroll_form)
             or head[13:16] != "045" or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Sicoob C/20 de transferência, versão 045 e contagem válida.")
+        raise ValueError(f"Lote {number}: esperado retorno Sicoob C/20 ou C/30 de transferência, versão 045 e contagem válida.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
+    payroll_name = head[102:142].rstrip(" ") if payroll_form else None
     confirmed = (production and head[16] == " " and head[17:72] == origin[:55]
                  and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
                  and tail[8:17] == " " * 9 and tail[41:59] == "0" * 18 and tail[59:65].isascii()
-                 and tail[59:65].isdigit() and tail[65:230] == " " * 165 and set(head_codes + tail_codes) <= {"00"})
+                 and tail[59:65].isdigit() and tail[65:230] == " " * 165 and set(head_codes + tail_codes) <= {"00"}
+                 and (not payroll_form or (aligned_identifier(head[102:142]) and head[142:172] == " " * 30)))
     items = tuple(_payment(group, form, head[17:32], confirmed, generated_on)
                   for group in _physical_groups(number, rows[1:-1], "ABZ"))
     total = _read_amount(tail[23:41])
@@ -110,7 +116,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
     if None in amounts or total != sum(amounts):
         items = tuple(replace(item, is_settled=False) for item in items)
     return SicoobAccountReturnBatch(number, form, "045", head[18:32], head[32:52].rstrip(" "), head[52:72],
-                                    head_codes, tail_codes, total, items)
+                                    head_codes, tail_codes, total, items, service=service, payroll_name=payroll_name)
 
 
 def _read_sicoob_return(

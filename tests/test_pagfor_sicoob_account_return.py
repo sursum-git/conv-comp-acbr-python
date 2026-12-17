@@ -30,8 +30,8 @@ def z(*changes, seq=3, lot=1):
     return entry("Z", (15, "A" * 64), (79, "P" * 25), (231, "00"), *changes, seq=seq, lot=lot)
 
 
-def batch(*details, lot=1, form="01", header=(), trailer=()):
-    return [record((1, f"756{lot:04d}1C20{form}045"), (18, ORIGIN), (223, "01"), *header), *details,
+def batch(*details, lot=1, service="20", form="01", header=(), trailer=()):
+    return [record((1, f"756{lot:04d}1C{service}{form}045"), (18, ORIGIN), (223, "01"), *header), *details,
             record((1, f"756{lot:04d}5"), (18, f"{len(details)+2:06d}{5032:018}" + "0"*24), *trailer)]
 
 
@@ -57,6 +57,49 @@ def test_confirmed_account_payment_and_optional_z():
     assert item.beneficiary_document == "00012345678901"
     assert (item.authentication.code, item.authentication.protocol) == ("A"*64, "P"*25)
     assert not pagfor.parse_sicoob_account_return(contents(batch(a(), b()))).batches[0].payments[0].is_settled
+
+
+def test_confirmed_payroll_return_uses_c30_and_exposes_the_service():
+    """Catches payroll returns being rejected as if they were only supplier C/20 lots."""
+    result = pagfor.parse_sicoob_account_return(
+        contents(batch(a(), b(), service="30", header=((103, "FOLHA DEZEMBRO".ljust(40)),))), production=True,
+    )
+
+    lot, = result.batches
+    assert lot.service == "30"
+    assert lot.payroll_name == "FOLHA DEZEMBRO"
+    assert lot.form == "01" and lot.payments[0].is_settled
+
+
+def test_account_return_batch_keeps_its_existing_positional_constructor():
+    original, = pagfor.parse_sicoob_account_return(contents(batch(a(), b()))).batches
+    copied = type(original)(
+        original.number, original.form, original.version, original.company_tax_id, original.agreement_code,
+        original.debit_account, original.header_occurrences, original.trailer_occurrences, original.total_amount,
+        original.payments,
+    )
+
+    assert copied.payments == original.payments
+    assert copied.service == "20" and copied.payroll_name is None
+
+
+@pytest.mark.parametrize("payroll_name", ["", " FOLHA", "0" * 40])
+def test_payroll_return_with_invalid_name_stays_for_manual_review(payroll_name):
+    result = pagfor.parse_sicoob_account_return(
+        contents(batch(a(), b(), service="30", header=((103, payroll_name.ljust(40)),))), production=True,
+    )
+
+    lot, = result.batches
+    assert lot.service == "30" and lot.payroll_name == payroll_name.rstrip(" ")
+    assert not lot.payments[0].is_settled
+
+
+@pytest.mark.parametrize("form", ["05", "41"])
+def test_rejects_non_credit_payroll_forms(form):
+    with pytest.raises(ValueError, match="C/20 ou C/30"):
+        pagfor.parse_sicoob_account_return(
+            contents(batch(a(), b(), service="30", form=form, header=((103, "FOLHA".ljust(40)),))),
+        )
 
 
 @pytest.mark.parametrize("form,changes,doc,expected", [

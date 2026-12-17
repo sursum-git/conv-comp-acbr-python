@@ -1,4 +1,4 @@
-"""Gera uma remessa Sicoob de crédito, boleto, arrecadação, FGTS ou DARJ com dados fictícios."""
+"""Gera uma remessa Sicoob de crédito, folha, boleto, arrecadação, FGTS ou DARJ com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -18,6 +18,7 @@ def main() -> None:
     modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta de concessionária.")
     modes.add_argument("--fgts", action="store_true", help="Gera uma guia FGTS com os segmentos O e W1.")
     modes.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
+    modes.add_argument("--folha", action="store_true", help="Gera crédito interno no serviço de folha.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicoob.rem"))
     args = parser.parse_args()
     company = Company(
@@ -61,8 +62,10 @@ def main() -> None:
         company, sequence=11, generated_at=datetime(2026, 12, 17, 9, 30), payments=(payment,),
         test_mode=False,
     )
+    generator = SicoobPagForGenerator()
     options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
-    result = SicoobPagForGenerator().generate(remittance, **options)
+    result = (generator.generate_payroll(remittance, payroll_name="Folha exemplo") if args.folha
+              else generator.generate(remittance, **options))
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)
