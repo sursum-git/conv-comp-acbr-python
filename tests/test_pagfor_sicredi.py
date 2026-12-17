@@ -717,6 +717,132 @@ def test_sicredi_current_account_writes_089_045_a_b_and_current_trailers(
     assert trailer == "74899999" + " " * 9 + "000001000006" + "0" * 6 + " " * 205
 
 
+@pytest.mark.parametrize(("key", "code", "encoded"), [
+    ("+5511991234567", "01", "+5511991234567"),
+    ("Contato@Example.com", "02", "contato@example.com"),
+    ("01234567890", "03", ""),
+    ("6ABCBDE0-1234-5678-90AB-112233445566", "04", "6abcbde0-1234-5678-90ab-112233445566"),
+])
+def test_sicredi_current_pix_key_writes_089_045_with_twenty_character_reference(remittance, key, code, encoded):
+    """Catches current Pix reusing the legacy A serializer, which limits the reference to 16 positions."""
+    payment = replace(pix_transfer(key), reference="PIX-CURRENT-REF-1234")
+
+    result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert [len(line) for line in (header, batch, a, b, subtotal, trailer)] == [240] * 6
+    assert header[163:171] == "08901600"
+    assert batch[:17] == "74800011C2045045 "
+    assert a[:43] == "7480001300001A000009" + "0" * 8 + " " + "0" * 13 + " "
+    assert a[43:73] == "JOSE".ljust(30)
+    assert a[73:93] == payment.reference
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000000001995"
+    assert a[134:] == " " * 20 + "0" * 23 + " " * 52 + "0" + " " * 10
+    assert b[:17] == "7480001300002B" + code + " "
+    assert b[32:62] == " " * 30
+    assert b[62:127] == " " * 65
+    assert b[127:226] == encoded.ljust(99)
+    assert b[226:] == " " * 14
+    assert subtotal[17:41] == "000004000000000000001995"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_sicredi_current_pix_banking_data_writes_destination_and_b05(remittance, pix_banking_transfer):
+    """Catches Pix 05 using the key-only A destination or legacy file and batch versions."""
+    payment = replace(pix_banking_transfer, reference="PIX-CURRENT-REF-1234", pix_txid="TXID-CURRENT-05")
+
+    result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert [len(line) for line in (header, batch, a, b, subtotal, trailer)] == [240] * 6
+    assert header[163:171] == "08901600"
+    assert batch[:17] == "74800011C2045045 "
+    assert a[:43] == "7480001300001A0000093410432150000000001238X"
+    assert a[43:73] == "JOSE".ljust(30)
+    assert a[73:93] == payment.reference
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000000001995"
+    assert a[134:] == " " * 20 + "0" * 23 + " " * 52 + "0" + " " * 10
+    assert b[:17] == "7480001300002B05 "
+    assert b[17:32] == "100001234567890"
+    assert b[32:62] == "TXID-CURRENT-05".ljust(30)
+    assert b[62:67] == " " * 5
+    assert b[67:91] == "000012345678900123456701"
+    assert b[91:] == " " * 149
+    assert subtotal[17:41] == "000004000000000000001995"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_sicredi_current_pix_key_zeros_destination_even_with_beneficiary_account(remittance):
+    payment = replace(
+        pix_transfer(), beneficiary=remittance.payments[0].beneficiary, reference="pix-current-1",
+    )
+
+    result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][20:43] == "0" * 8 + " " + "0" * 13 + " "
+
+
+def test_sicredi_current_pix_rejects_reference_over_twenty_characters_atomically(remittance):
+    valid = replace(pix_transfer(), reference="pix-current-1")
+    invalid = replace(valid, reference="X" * 21)
+
+    result = generate(replace(remittance, payments=(valid, invalid)), account_layout="current_089_045")
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("reference", invalid.reference)
+
+
+def test_sicredi_current_pix_can_mix_keys_and_banking_data(remittance, pix_banking_transfer):
+    first = replace(pix_transfer("+5511991234567"), reference="pix-current-1")
+    middle = replace(pix_banking_transfer, reference="pix-current-2", amount=Decimal("0.07"))
+    last = replace(pix_transfer("6ABCBDE0-1234-5678-90AB-112233445566"), reference="pix-current-3", amount=Decimal("0.03"))
+
+    result = generate(replace(remittance, payments=(first, middle, last)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    lines = result.content.decode("ascii").splitlines()
+    assert [len(line) for line in lines] == [240] * 10
+    assert lines[0][163:171] == "08901600"
+    assert lines[1][:17] == "74800011C2045045 "
+    assert [line[8:17] for line in lines[2:8]] == [
+        "00001A000", "00002B01 ", "00003A000", "00004B05 ", "00005A000", "00006B04 ",
+    ]
+    assert lines[2][20:43] == "0" * 8 + " " + "0" * 13 + " "
+    assert lines[4][20:43] == "3410432150000000001238X"
+    assert lines[8][17:41] == "000008000000000000002005"
+    assert lines[9][17:29] == "000001000010"
+
+
+def test_sicredi_current_pix_rejects_mixed_account_payment_atomically(remittance):
+    pix = replace(pix_transfer(), reference="pix-current-1")
+    account, = remittance.payments
+
+    for payments in ((pix, account), (account, pix)):
+        result = generate(replace(remittance, payments=payments), account_layout="current_089_045")
+        assert result.content is None
+        assert result.errors[0].field == "payments"
+
+
+def test_sicredi_current_pix_cancellation_is_rejected(remittance):
+    payment = replace(pix_transfer(), reference="pix-current-1")
+    original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=(payment.reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == ()
+    assert cancelled.content is None
+    assert cancelled.errors[0].field == "original_content"
+
+
 @pytest.mark.parametrize("kind", ["internal", "ted"])
 def test_sicredi_current_account_round_trips_through_cancellation(remittance, kind):
     """Catches an A/B generated in the current profile being rejected by the existing exclusion route."""

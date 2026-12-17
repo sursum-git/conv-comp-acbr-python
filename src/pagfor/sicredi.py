@@ -107,41 +107,47 @@ def _pix_destination(account: BankAccount) -> str:
     )
 
 
+def _pix_fields(payment: PixTransferPayment) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
+    beneficiary = payment.beneficiary
+    if payment.pix_key is None:
+        if not isinstance(beneficiary, Beneficiary):
+            raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")
+        account = beneficiary.bank_account
+        destination = _pix_destination(account)
+        registration, banking_block = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type)
+        return beneficiary, registration, destination, banking_block
+    if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
+        raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
+    return beneficiary, _registration(beneficiary.tax_id), None, None
+
+
+def _pix_segment_b(payment: PixTransferPayment, sequence: int, registration: str, banking_block: str | None) -> str:
+    if banking_block is None:
+        fields = _transfer_b_fields(
+            payment, registration, static_keys=_SISPAG_STATIC_KEY, reserved_width=30,
+            message_width=65, key_width=99, allow_txid=True, document_in_registration_only=True,
+        )
+        return _record("74800013", f"{sequence + 1:05d}", fields, " " * 14)
+    if payment.message != "":
+        raise _InvalidField("message", "Deixe a mensagem vazia no Pix por dados bancários.")
+    txid = " " * 30 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 30, "pix_txid")
+    return _record("74800013", f"{sequence + 1:05d}", "B05 ", registration, txid, " " * 5, banking_block, " " * 149)
+
+
 @dataclass(frozen=True)
 class _SicrediBatch(_TransferBatch042):
     historical_taxes: bool = False
 
     def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
-        beneficiary = payment.beneficiary
-        if payment.pix_key is None:
-            if not isinstance(beneficiary, Beneficiary):
-                raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")
-            account = beneficiary.bank_account
-            destination = _pix_destination(account)
-            registration, banking_block = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type)
-        else:
-            if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
-                raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
-            registration = _registration(beneficiary.tax_id)
+        beneficiary, registration, destination, banking_block = _pix_fields(payment)
+        if destination is None:
             destination = "0" * 8 + " " + "0" * 13 + " "
             if isinstance(beneficiary, Beneficiary):
                 destination = _pix_destination(beneficiary.bank_account)
-            banking_block = None
 
         cents = _cents(payment.amount)
         a = self._segment_a(payment, sequence, cents, "009", destination, " " * 7)
-        if banking_block is None:
-            fields = _transfer_b_fields(
-                payment, registration, static_keys=_SISPAG_STATIC_KEY, reserved_width=30,
-                message_width=65, key_width=99, allow_txid=True, document_in_registration_only=True,
-            )
-            b = _record("74800013", f"{sequence + 1:05d}", fields, " " * 14)
-        else:
-            if payment.message != "":
-                raise _InvalidField("message", "Deixe a mensagem vazia no Pix por dados bancários.")
-            txid = " " * 30 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 30, "pix_txid")
-            b = _record("74800013", f"{sequence + 1:05d}", "B05 ", registration, txid, " " * 5, banking_block, " " * 149)
-        return (a, b), cents
+        return (a, _pix_segment_b(payment, sequence, registration, banking_block)), cents
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
@@ -231,6 +237,27 @@ class _SicrediCurrentTaxBatch(_SicrediCurrentBatch):
                 error.reference = reference
                 raise
         return super()._batch_details(remittance, dda)
+
+
+@dataclass(frozen=True)
+class _SicrediCurrentPixBatch(_SicrediCurrentBatch):
+    """Perfil atual Sicredi 089/045 para Pix A/B por chave ou dados bancários."""
+
+    def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
+        beneficiary, registration, destination, banking_block = _pix_fields(payment)
+        if destination is None:
+            destination = "0" * 8 + " " + "0" * 13 + " "
+        reference = _identifier(payment.reference, 20, "reference")
+        if not aligned_identifier(reference):
+            raise _InvalidField("reference", "Informe um Seu Número identificável e alinhado à esquerda.")
+        cents = _cents(payment.amount)
+        a = _record(
+            self.bank_code, "00013", f"{sequence:05d}", "A000", "009", destination,
+            _text(beneficiary.name, 30, "name"), reference,
+            _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+            " " * 20, "0" * 23, " " * 42, " " * 5, " " * 5, "0", " " * 10,
+        )
+        return (a, _pix_segment_b(payment, sequence, registration, banking_block)), cents
 
 
 @dataclass(frozen=True)
@@ -341,10 +368,12 @@ _CURRENT_012_GENERATOR_OPTIONS = dict(
 )
 _CURRENT_CONCESSION_GENERATOR = _SicrediCurrentConcessionBatch(**_CURRENT_012_GENERATOR_OPTIONS)
 _CURRENT_TAX_GENERATOR = _SicrediCurrentTaxBatch(**_CURRENT_012_GENERATOR_OPTIONS)
-_CURRENT_ACCOUNT_GENERATOR = _SicrediCurrentAccountBatch(
+_CURRENT_ACCOUNT_GENERATOR_OPTIONS = dict(
     bank_code="748", bank_name="Sicredi", file_layout="089", payment_limit=10000,
     batch_layout="045", batch_reserved="0" * 18 + " " * 181,
 )
+_CURRENT_ACCOUNT_GENERATOR = _SicrediCurrentAccountBatch(**_CURRENT_ACCOUNT_GENERATOR_OPTIONS)
+_CURRENT_PIX_GENERATOR = _SicrediCurrentPixBatch(**_CURRENT_ACCOUNT_GENERATOR_OPTIONS)
 _LEGACY_CONCESSION_LAYOUT = "legacy_082_042"
 _CURRENT_CONCESSION_LAYOUT = "current_089_012"
 _LEGACY_ACCOUNT_LAYOUT = "legacy_082_042"
@@ -367,6 +396,8 @@ class SicrediPagForGenerator:
                 return GenerationResult(errors=(Diagnostic(
                     "invalid_field", "O perfil atual de pagamentos em conta não aceita concession_layout.", "concession_layout",
                 ),))
+            if isinstance(remittance, PaymentRemittance) and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment):
+                return _CURRENT_PIX_GENERATOR.generate(remittance, dda=dda)
             return _CURRENT_ACCOUNT_GENERATOR.generate(remittance, dda=dda)
         if account_layout != _LEGACY_ACCOUNT_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
