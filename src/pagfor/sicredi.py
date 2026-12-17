@@ -12,9 +12,10 @@ from ._cnab240 import (
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segment
 from ._cnab240_supplier import _concession_segment
-from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _payer_reference
+from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
 from ._sicredi_cancellation import cancellation
+from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
@@ -233,28 +234,19 @@ class _SicrediCurrentTaxBatch(_SicrediCurrentBatch):
 
 
 @dataclass(frozen=True)
-class _SicrediCurrentOrderPaymentBatch(_SicrediCurrentBatch):
-    """Perfil atual Sicredi 089/045 para Ordem de Pagamento A/B."""
+class _SicrediCurrentAccountBatch(_SicrediCurrentBatch):
+    """Perfil atual Sicredi 089/045 para crédito, TED ou Ordem de Pagamento A/B."""
 
-    def _segments(self, payment: AccountPayment, sequence: int, company_tax_id: str) -> tuple[str, str, str, int]:
-        if payment.transfer_method != "OP":
-            raise _InvalidField("transfer_method", "O perfil Sicredi 089/045 aceita somente Ordem de Pagamento.")
-        if payment.clearing_house_code != "000":
-            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para Ordem de Pagamento.")
-        if payment.transfer_code is not None:
-            raise _InvalidField("transfer_code", "Ordem de Pagamento não admite finalidade TED/DOC.")
-        if payment.ispb is not None:
-            raise _InvalidField("ispb", "Ordem de Pagamento não admite ISPB.")
+    def _beneficiary_fields(self, payment: AccountPayment) -> tuple[Beneficiary, str, str, str, str, str, int]:
         beneficiary = payment.beneficiary
         if not isinstance(beneficiary, Beneficiary):
-            raise _InvalidField("beneficiary", "Informe o favorecido da Ordem de Pagamento.")
+            raise _InvalidField("beneficiary", "Informe o favorecido.")
         account = beneficiary.bank_account
         if not isinstance(account, BankAccount):
             raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
-        cents = _cents(payment.amount)
-        if cents > 1_000_000:
-            raise _InvalidField("amount", "O valor da Ordem de Pagamento não pode exceder R$ 10.000,00.")
-
+        name = _text(beneficiary.name, 30, "name")
+        if not name.strip(" 0"):
+            raise _InvalidField("name", "Informe o nome do favorecido.")
         destination = _digits(account.bank_code, 3, "bank_code", exact=True)
         branch_number = _digits(account.branch_number, 5, "branch_number")
         account_number = _digits(account.account_number, 12, "account_number")
@@ -267,33 +259,74 @@ class _SicrediCurrentOrderPaymentBatch(_SicrediCurrentBatch):
         reference = _identifier(payment.reference, 20, "reference")
         if not aligned_identifier(reference):
             raise _InvalidField("reference", "Informe um Seu Número identificável e alinhado à esquerda.")
+        return beneficiary, name, destination, account_number, destination_fields, reference, _cents(payment.amount)
+
+    def _records(self, payment: AccountPayment, sequence: int, beneficiary: Beneficiary, chamber: str,
+                 name: str, destination_fields: str, reference: str, cents: int, purpose: str) -> tuple[str, str]:
         a = _record(
-            self.bank_code, "00013", f"{sequence:05d}", "A000", "000", destination_fields,
-            _text(beneficiary.name, 30, "name"), reference,
+            self.bank_code, "00013", f"{sequence:05d}", "A000", chamber, destination_fields,
+            name, reference,
             _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
-            " " * 20, "0" * 23, " " * 52, "0", " " * 10,
+            " " * 20, "0" * 23, " " * 42, purpose, " " * 5, "0", " " * 10,
         )
         b = _record(
             self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
             " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, "0",
             " " * 14,
         )
-        return a, b, "10", cents
+        return a, b
+
+    def _segments(self, payment: AccountPayment, sequence: int) -> tuple[str, str, str, int]:
+        if payment.transfer_method == "OP":
+            if payment.clearing_house_code != "000":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 000 para Ordem de Pagamento.")
+            if payment.transfer_code is not None:
+                raise _InvalidField("transfer_code", "Ordem de Pagamento não admite finalidade TED/DOC.")
+            if payment.ispb is not None:
+                raise _InvalidField("ispb", "Ordem de Pagamento não admite ISPB.")
+            beneficiary, name, _, _, destination_fields, reference, cents = self._beneficiary_fields(payment)
+            if cents > 1_000_000:
+                raise _InvalidField("amount", "O valor da Ordem de Pagamento não pode exceder R$ 10.000,00.")
+            a, b = self._records(payment, sequence, beneficiary, "000", name, destination_fields, reference, cents, " " * 5)
+            return a, b, "10", cents
+
+        beneficiary, name, destination, account_number, destination_fields, reference, cents = self._beneficiary_fields(payment)
+        if destination == self.bank_code:
+            if payment.transfer_method is not None:
+                raise _InvalidField("transfer_method", "Crédito interno não admite modalidade TED/DOC.")
+            if payment.clearing_house_code != "000":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+            if payment.transfer_code is not None:
+                raise _InvalidField("transfer_code", "Crédito interno não admite finalidade TED/DOC.")
+            if payment.ispb is not None:
+                raise _InvalidField("ispb", "Crédito interno não admite ISPB.")
+            if len(account_number.lstrip("0")) > 6:
+                raise _InvalidField("account_number", "O crédito em conta Sicredi aceita até seis dígitos significativos.")
+            a, b = self._records(payment, sequence, beneficiary, "000", name, destination_fields, reference, cents, " " * 5)
+            return a, b, "01", cents
+
+        if payment.transfer_method != "TED":
+            raise _InvalidField("transfer_method", "O perfil Sicredi 089/045 aceita TED para outro banco.")
+        if payment.clearing_house_code != "018":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED.")
+        if payment.ispb is not None:
+            raise _InvalidField("ispb", "A TED Sicredi por COMPE não admite ISPB.")
+        purpose = _digits(payment.transfer_code, 5, "transfer_code", exact=True)
+        if purpose not in _SICREDI_TED_PURPOSES:
+            raise _InvalidField("transfer_code", "Informe uma finalidade TED aceita pelo Sicredi.")
+        a, b = self._records(payment, sequence, beneficiary, "018", name, destination_fields, reference, cents, purpose)
+        return a, b, "41", cents
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
-        records: list[str] = []
-        total = 0
-        for payment in remittance.payments:
-            try:
-                if not isinstance(payment, AccountPayment):
-                    raise _InvalidField("payments", "O perfil Sicredi 089/045 aceita somente Ordem de Pagamento.")
-                a, b, _, cents = self._segments(payment, len(records) + 1, remittance.company.tax_id)
-                records.extend((a, b))
-                total += cents
-            except _InvalidField as error:
-                error.reference = getattr(payment, "reference", None)
-                raise
-        return records, "20", "10", total
+        first = remittance.payments[0]
+
+        def account_segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, int]:
+            if isinstance(first, AccountPayment) and payment.transfer_method != first.transfer_method:
+                raise _InvalidField("transfer_method", "Separe crédito interno, TED e Ordem de Pagamento em lotes distintos.")
+            return self._segments(payment, sequence)
+
+        details, form, total = _account_or_boleto_details(remittance.payments, account_segments, None)
+        return details, "20", form, total
 
 
 _GENERATOR = _SicrediBatch(
@@ -308,7 +341,7 @@ _CURRENT_012_GENERATOR_OPTIONS = dict(
 )
 _CURRENT_CONCESSION_GENERATOR = _SicrediCurrentConcessionBatch(**_CURRENT_012_GENERATOR_OPTIONS)
 _CURRENT_TAX_GENERATOR = _SicrediCurrentTaxBatch(**_CURRENT_012_GENERATOR_OPTIONS)
-_CURRENT_ORDER_PAYMENT_GENERATOR = _SicrediCurrentOrderPaymentBatch(
+_CURRENT_ACCOUNT_GENERATOR = _SicrediCurrentAccountBatch(
     bank_code="748", bank_name="Sicredi", file_layout="089", payment_limit=10000,
     batch_layout="045", batch_reserved="0" * 18 + " " * 181,
 )
@@ -324,17 +357,17 @@ class SicrediPagForGenerator:
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False, historical_taxes: bool = False,
                  concession_layout: str = _LEGACY_CONCESSION_LAYOUT,
                  account_layout: str = _LEGACY_ACCOUNT_LAYOUT) -> GenerationResult:
-        """Ative os perfis atuais O/N ou OP, ou ``historical_taxes`` nos caminhos específicos."""
+        """Ative os perfis atuais O/N ou A/B, ou ``historical_taxes`` nos caminhos específicos."""
         if account_layout == _CURRENT_ACCOUNT_LAYOUT:
             if historical_taxes is True:
                 return GenerationResult(errors=(Diagnostic(
-                    "invalid_field", "O perfil atual de OP não aceita historical_taxes=True.", "historical_taxes",
+                    "invalid_field", "O perfil atual de pagamentos em conta não aceita historical_taxes=True.", "historical_taxes",
                 ),))
             if concession_layout != _LEGACY_CONCESSION_LAYOUT:
                 return GenerationResult(errors=(Diagnostic(
-                    "invalid_field", "O perfil atual de OP não aceita concession_layout.", "concession_layout",
+                    "invalid_field", "O perfil atual de pagamentos em conta não aceita concession_layout.", "concession_layout",
                 ),))
-            return _CURRENT_ORDER_PAYMENT_GENERATOR.generate(remittance, dda=dda)
+            return _CURRENT_ACCOUNT_GENERATOR.generate(remittance, dda=dda)
         if account_layout != _LEGACY_ACCOUNT_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Informe account_layout como legacy_082_042 ou current_089_045.", "account_layout",

@@ -50,7 +50,9 @@ def return_file(*batches, version="089", direction="2", count=None, bank="SICRED
     return b"\r\n".join([header, *rows, trailer]) + b"\r\n"
 
 
-@pytest.mark.parametrize("form,detail", [("01", a()), ("41", a(p18="018001", p220="00005"))])
+@pytest.mark.parametrize("form,detail", [
+    ("01", a()), ("41", a(p18="018001", p220="00005")), ("41", a(p18="018001", p220="00101")),
+])
 def test_sicredi_account_return_reads_layout_and_settles_only_in_production(form, detail):
     content = return_file(batch(detail, b(), z(), form=form))
     returned = pagfor.parse_sicredi_account_return(content, production=True)

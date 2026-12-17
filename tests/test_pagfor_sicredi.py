@@ -680,6 +680,118 @@ def order_payment(remittance):
     )
 
 
+@pytest.mark.parametrize(("kind", "form", "chamber", "destination", "purpose"), [
+    ("internal", "01", "000", "7480432150000000001238X", " " * 5),
+    ("ted", "41", "018", "34104321 0000000001238 ", "00010"),
+])
+def test_sicredi_current_account_writes_089_045_a_b_and_current_trailers(
+    remittance, kind, form, chamber, destination, purpose,
+):
+    """Catches current credit/TED falling back to 082/042 or the OP-only form 10."""
+    payment = remittance.payments[0] if kind == "internal" else external(remittance.payments[0], "TED", "018", "00010")
+
+    result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == ""
+    assert [len(line) for line in (header, batch, a, b, subtotal, trailer)] == [240] * 6
+    assert header[:17] == "74800000" + " " * 9
+    assert header[17:52] == "212345678000195" + "0a42" + " " * 16
+    assert header[163:171] == "08901600"
+    assert batch[:17] == f"74800011C20{form}045 "
+    assert batch[17:52] == "212345678000195" + "0a42" + " " * 16
+    assert batch[220:] == " " * 20
+    assert a[:43] == "7480001300001A000" + chamber + destination
+    assert a[43:73] == "JOSE".ljust(30)
+    assert a[73:93] == "ref-123456789012".ljust(20)
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000000001995"
+    assert a[134:154] == " " * 20
+    assert a[154:177] == "0" * 23
+    assert a[177:219] == " " * 42
+    assert a[219:224] == purpose
+    assert a[224:] == " " * 5 + "0" + " " * 10
+    assert b[:32] == "7480001300002B   100001234567890"
+    assert b[32:] == " " * 30 + "00000" + " " * 50 + "00000000  " + "0" * 83 + " " * 15 + "0" + " " * 14
+    assert subtotal == "74800015" + " " * 9 + "000004000000000000001995" + "0" * 18 + " " * 181
+    assert trailer == "74899999" + " " * 9 + "000001000006" + "0" * 6 + " " * 205
+
+
+@pytest.mark.parametrize("kind", ["internal", "ted"])
+def test_sicredi_current_account_round_trips_through_cancellation(remittance, kind):
+    """Catches an A/B generated in the current profile being rejected by the existing exclusion route."""
+    payment = remittance.payments[0] if kind == "internal" else external(remittance.payments[0], "TED", "018", "00010")
+    original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=(payment.reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == cancelled.errors == ()
+    before = original.content.decode("ascii").splitlines()
+    output = cancelled.content.decode("ascii").splitlines()
+    assert output[1] == before[1]
+    assert output[2] == before[2][:14] + "999" + before[2][17:]
+    assert output[3:] == before[3:]
+
+
+@pytest.mark.parametrize(("purpose", "accepted"), [
+    ("00001", True), ("00011", True), ("00101", True), ("99999", False),
+])
+def test_sicredi_current_ted_accepts_only_official_purposes(remittance, purpose, accepted):
+    """Catches a TED generated with a purpose the Sicredi return/cancellation rejects."""
+    payment = external(remittance.payments[0], "TED", "018", purpose)
+    original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    if not accepted:
+        assert original.content is None
+        assert [(error.field, error.reference) for error in original.errors] == [("transfer_code", payment.reference)]
+        return
+
+    cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
+        original.content, payer_references=(payment.reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+    assert original.errors == cancelled.errors == ()
+    assert original.content.decode("ascii").splitlines()[2][219:224] == purpose
+
+
+@pytest.mark.parametrize(("kind", "changes", "field"), [
+    ("internal", {"transfer_method": "DOC", "clearing_house_code": "700", "transfer_code": "07"}, "transfer_method"),
+    ("internal", {"ispb": "12345678"}, "ispb"),
+    ("internal", {"reference": " ref-123456789012"}, "reference"),
+    ("internal", {"reference": "0" * 20}, "reference"),
+    ("internal", {"reference": "X" * 21}, "reference"),
+    ("internal", {"beneficiary": Beneficiary("000", "01234567890", BankAccount("748", "4321", "5", "123", "8"))}, "name"),
+    ("internal", {"beneficiary": Beneficiary("José", "01234567890", BankAccount("748", "4321", "5", "1234567", "8"))}, "account_number"),
+    ("ted", {"clearing_house_code": "700"}, "clearing_house_code"),
+    ("ted", {"transfer_code": "10"}, "transfer_code"),
+    ("ted", {"ispb": "12345678"}, "ispb"),
+    ("ted", {"beneficiary": Beneficiary("José", "01234567890", BankAccount("748", "4321", "5", "123", "8"))}, "transfer_method"),
+])
+def test_sicredi_current_account_rejects_unsupported_or_non_cancelable_input(remittance, kind, changes, field):
+    """Catches current A/B silently discarding unsupported data or generating an invalid cancellation source."""
+    payment = remittance.payments[0] if kind == "internal" else external(remittance.payments[0], "TED", "018", "00010")
+    invalid = replace(payment, **changes)
+
+    result = generate(replace(remittance, payments=(payment, invalid)), account_layout="current_089_045")
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
+
+
+def test_sicredi_current_account_rejects_mixed_forms_atomically(remittance):
+    internal, = remittance.payments
+    ted = external(internal, "TED", "018", "00010")
+
+    result = generate(replace(remittance, payments=(internal, ted)), account_layout="current_089_045")
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("transfer_method", ted.reference)]
+
+
 def test_sicredi_current_order_payment_writes_089_045_a_b_and_current_trailers(remittance, order_payment):
     result = generate(
         replace(remittance, payments=(order_payment,)), account_layout="current_089_045",
