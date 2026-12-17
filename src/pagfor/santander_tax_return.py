@@ -17,7 +17,9 @@ from .santander_account_return import SantanderReturnAuthentication
 
 
 _FEDERAL_FORMS = ("16", "17", "18")
+_GARE_FORMS = ("22", "23", "24")
 _VEHICLE_FORMS = ("25", "26", "27")
+_MANUAL_ONLY_FORMS = ("18",) + _GARE_FORMS
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,7 +123,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
 
     # N003 do Santander atribui 01 a CPF e 02 a CNPJ.
     taxpayer_valid = kind in ("01", "02") and valid_numeric_registration(document, cpf=kind == "01")
-    settled = (confirmed and tax_type != "18" and tax_type == form and identified and not b and not w
+    settled = (confirmed and tax_type not in _MANUAL_ONLY_FORMS and tax_type == form and identified and not b and not w
                and row[14:17] == "000" and codes == ("00",) and aligned_identifier(payer) and aligned_identifier(ours)
                and aligned_identifier(name) and _positive_digits(revenue.rstrip(" ")) and taxpayer_valid
                and generated is not None and payment_date is not None and FIRST_BRL_DAY <= payment_date <= generated
@@ -143,9 +145,9 @@ def _segment(row: str) -> str:
 def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None) -> SantanderTaxReturnBatch:
     head, tail = rows[0], rows[-1]
     service, form, version = head[9:11], head[11:13], head[13:16]
-    allowed = _FEDERAL_FORMS + _VEHICLE_FORMS if service == "22" else _VEHICLE_FORMS if service == "14" else ()
+    allowed = _FEDERAL_FORMS + _GARE_FORMS + _VEHICLE_FORMS if service == "22" else _VEHICLE_FORMS if service == "14" else ()
     if (len(rows) < 3 or head[7:9] != "1C" or form not in allowed or version not in ("010", "030")
-            or (form == "18" and version != "030")
+            or (form in _MANUAL_ONLY_FORMS and version != "030")
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Santander de tributos sem código de barras.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)

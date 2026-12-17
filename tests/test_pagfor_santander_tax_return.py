@@ -84,6 +84,20 @@ def test_santander_tax_n3_never_settles_even_with_santander_document_indicator()
     assert item.tax_type == "18" and not item.is_settled
 
 
+@pytest.mark.parametrize("form", ("22", "23", "24"))
+def test_santander_gare_forms_are_read_for_manual_conference_only(form):
+    guide = n(form=form)
+    result = pagfor.parse_santander_tax_return(content(batch(guide, z(seq=2), form=form)), production=True)
+
+    lot, = result.batches
+    item, = lot.payments
+    assert (lot.service, lot.form, lot.version, item.tax_type) == ("22", form, "030", form)
+    assert item.raw_tax_data == guide[110:230].decode("latin-1")
+    assert item.authentication.sequence == 2
+    assert item.tax_amounts == () and item.vehicle is None
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("parts,opts", [
     ((n(),), {}), ((n(), z(seq=2)), {"version":"010"}), ((n(), z(seq=2)), {"total":12344}),
     ((n((231,"BD")), z(seq=2)), {}), ((n((231,"0002")), z(seq=2)), {}),
@@ -136,7 +150,8 @@ def test_santander_tax_deduplicates_underlying_document_across_lots():
 
 @pytest.mark.parametrize("lot", [batch(), batch(z(seq=1)), batch(n(), z(seq=3)), batch(n(), z(seq=2), z(seq=3)),
                                batch(n(), z(seq=2), detail("W",3,1)), batch(n(), detail("O",2,1)),
-                               batch(n(form="18"), form="18", version="010"), batch(n(), service="14"), batch(n(),version="040")])
+                               batch(n(form="18"), form="18", version="010"), batch(n(form="22"), form="22", version="010"),
+                               batch(n(), service="14"), batch(n(),version="040")])
 def test_santander_tax_rejects_bad_structure(lot):
     with pytest.raises(ValueError):
         pagfor.parse_santander_tax_return(content(lot))

@@ -109,6 +109,17 @@ def test_dispatches_acbr_n3_as_a_manual_santander_tax_lot():
     assert not payment.is_settled
 
 
+@pytest.mark.parametrize("form", ("22", "23", "24"))
+def test_dispatches_gare_sp_as_manual_santander_tax_lot(form):
+    result = pagfor.parse_santander_return(content(tax_batch(n(form=form), z(seq=2), form=form)), production=True)
+
+    returned_batch, = result.batches
+    payment, = returned_batch.payments
+    assert isinstance(returned_batch, pagfor.SantanderTaxReturnBatch)
+    assert returned_batch.form == form and payment.tax_type == form
+    assert not payment.is_settled
+
+
 def test_rejects_an_invalid_later_financial_lot_without_returning_partial_batches():
     """Catches a valid first route hiding an unsupported route later in the same file."""
     account, boleto, tax, concession = payment_batches()

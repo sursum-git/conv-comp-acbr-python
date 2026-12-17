@@ -16,7 +16,7 @@ from .santander_boleto_return import (
 )
 from .santander_concession_return import SantanderConcessionReturnBatch, _batch as _concession_batch
 from .santander_tax_return import (
-    SantanderTaxReturnBatch, _batch as _tax_batch, _federal_commitment,
+    SantanderTaxReturnBatch, _GARE_FORMS, _batch as _tax_batch, _federal_commitment,
 )
 
 
@@ -24,6 +24,7 @@ _ACCOUNT_FORMS = frozenset(("01", "03", "05", "10", "45"))
 _BOLETO_FORMS = frozenset(("30", "31", "47"))
 _FEDERAL_FORMS = frozenset(("16", "17", "18"))
 _VEHICLE_FORMS = frozenset(("25", "26", "27"))
+_TAX_FORMS = _FEDERAL_FORMS | frozenset(_GARE_FORMS) | _VEHICLE_FORMS
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,7 +53,7 @@ def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confir
         return _account_batch(number, rows, account_confirmed, generated_on=generated_on, identity=identity)
     if service == "20" and form in _BOLETO_FORMS:
         return _boleto_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
-    if ((service == "22" and form in (_FEDERAL_FORMS | _VEHICLE_FORMS))
+    if ((service == "22" and form in _TAX_FORMS)
             or (service == "14" and form in _VEHICLE_FORMS)):
         return _tax_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
     if service == "22" and form == "11":
