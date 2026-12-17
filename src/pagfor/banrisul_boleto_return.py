@@ -45,12 +45,24 @@ class BanrisulBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
+class BanrisulBoletoReturnPixJ52:
+    """J52 Pix da forma 47, exposto somente para conferência manual."""
+
+    sequence: int
+    payer: BanrisulBoletoReturnParty
+    beneficiary: BanrisulBoletoReturnParty
+    pix_key: str
+    pix_txid: str
+
+
+@dataclass(frozen=True, slots=True)
 class BanrisulBoletoReturnPayment(BoletoReturnPaymentFields):
     j52: BanrisulBoletoReturnJ52 | None
     raw_j52: tuple[str, ...]
     raw_j53: str | None
     authentication: BanrisulReturnAuthentication | None
     is_settled: bool
+    pix_j52: BanrisulBoletoReturnPixJ52 | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +80,14 @@ class BanrisulBoletoReturn:
     batches: tuple[BanrisulBoletoReturnBatch, ...]
 
 
+def _pix_j52(row: str) -> BanrisulBoletoReturnPixJ52:
+    party = BanrisulBoletoReturnParty._read
+    return BanrisulBoletoReturnPixJ52(
+        int(row[8:13]), party(row[19:75]), party(row[75:131]),
+        row[131:210].rstrip(" "), row[210:240].rstrip(" "),
+    )
+
+
 def _payment(group: list[str], form: str, confirmed: bool, generated: date | None):
     row, *extra = group
     j52 = [line for line in extra if _boleto_segment(line) == "J52"]
@@ -81,6 +101,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
     j53 = next((line for line in extra if _boleto_segment(line) == "J53"), None)
     z = next((line for line in extra if line[13] == "Z"), None)
     supplement = BanrisulBoletoReturnJ52._read(j52[0]) if form != "47" else None
+    pix_supplement = _pix_j52(j52[0]) if form == "47" else None
     auth = _read_authentication(z) if z else None
     fields = BoletoFields.read(row)
     settled = (confirmed and fields.confirmed_in_reais(row, form, generated, own_bank="041")
@@ -91,7 +112,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
                and _positive_digits(auth.authentication_1[4:8])
                and _authenticated(z, fields.our_number, fields.payment_date, fields.payment_amount))
     return BanrisulBoletoReturnPayment(*fields, supplement, tuple(line[14:] for line in j52),
-                                       j53[14:] if j53 else None, auth, settled)
+                                       j53[14:] if j53 else None, auth, settled, pix_supplement)
 
 
 def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None):

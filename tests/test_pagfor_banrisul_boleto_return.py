@@ -35,6 +35,7 @@ def test_conventional_boleto_accepts_payer_other_than_agreement_owner(form, bank
     assert item.j52.beneficiary.registration_number == "011222333000181" and item.j52.guarantor is None
     assert item.our_number == "BR123456" and item.authentication.tracking_index == "INDICE"
     assert item.raw_j52 == (supplement()[14:].decode("latin-1"),)
+    assert item.pix_j52 is None
 
 
 def test_malformed_guarantor_registration_is_not_treated_as_absent():
@@ -68,14 +69,30 @@ def test_requires_complete_identity_financials_and_receipt(details, options):
     assert not item.is_settled and item.sequence == 1 and item.barcode == details[0][17:61].decode("ascii")
 
 
-def test_qr_boleto_return_preserves_its_only_pix_j52_for_review():
-    pix_j52 = supplement((132, "pix.exemplo.com/cobranca/123"))
+def test_qr_boleto_return_exposes_its_only_pix_j52_for_manual_review():
+    pix_j52 = supplement((132, "pix.exemplo.com/cobranca/123"), (211, "TXID-BANRI-123"))
 
     item = read(j(), pix_j52, z(3), form="47")
 
     assert not item.is_settled
     assert item.j52 is None
     assert item.raw_j52 == (pix_j52[14:].decode("latin-1"),)
+    assert isinstance(item.pix_j52, pagfor.BanrisulBoletoReturnPixJ52)
+    assert item.pix_j52.sequence == 2
+    assert item.pix_j52.payer.name == "JOSÉ CLIENTE"
+    assert item.pix_j52.beneficiary.name == "PAPELARIA SÃO JOSÉ"
+    assert item.pix_j52.pix_key == "pix.exemplo.com/cobranca/123"
+    assert item.pix_j52.pix_txid == "TXID-BANRI-123"
+
+
+def test_qr_boleto_return_exposes_an_empty_optional_pix_txid():
+    pix_j52 = supplement((132, "pix.exemplo.com/cobranca/123"))
+
+    item = read(j(), pix_j52, form="47")
+
+    assert item.pix_j52.pix_key == "pix.exemplo.com/cobranca/123"
+    assert item.pix_j52.pix_txid == ""
+    assert not item.is_settled
 
 
 def test_qr_boleto_return_rejects_a_second_j52():
