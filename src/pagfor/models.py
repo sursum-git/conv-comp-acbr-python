@@ -488,6 +488,23 @@ class ItauInvoicePayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauTaxSegmentB:
+    """Identificação e endereço adicionais do segmento B de guia SISPAG."""
+
+    tax_id: str
+    address: PostalAddress
+    email: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ItauTaxSegmentBPayment:
+    """Guia tributária Itaú acompanhada de um ou mais segmentos B."""
+
+    payment: GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment | FGTSPayment
+    segments_b: tuple[ItauTaxSegmentB, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauScheduleInstruction:
     """Comando SISPAG para um pagamento já identificado pelo banco no retorno."""
 
@@ -527,6 +544,7 @@ class PaymentRemittance:
         | GnrePayment
         | IpvaPayment
         | ItauInvoicePayment
+        | ItauTaxSegmentBPayment
         | ItauScheduleInstruction
         | MunicipalTaxPayment
         | SantanderScheduleInstruction

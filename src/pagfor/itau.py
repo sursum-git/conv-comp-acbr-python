@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _assemble_batch, _assemble_batches, _cents, _check_digit, _collection_barcode48,
+    _InvalidField, _InvalidRecordWidth, _MAX_DETAIL_RECORDS, _assemble_batch, _assemble_batches, _cents, _check_digit, _collection_barcode48,
     _date_field, _digits, _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
@@ -12,16 +12,13 @@ from ._itau_collection import _confirmed_barcode
 from ._pix import (
     _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields,
 )
-from ._itau_tributos import _TAX_FORMS, _tax_details
+from ._itau_tributos import _tax_details, _tax_form
 from ._itau_manutencao import _schedule_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     GnrePayment, IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction, MunicipalTaxPayment,
     PaymentRemittance, PixTransferPayment,
 )
-
-
-_MAX_DETAIL_RECORDS = 999_995
 
 
 def _account_fields(account: BankAccount, *, pix_dict: bool = False) -> str:
@@ -360,7 +357,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     if isinstance(payments[0], ItauScheduleInstruction):
         details, service, form, version, totals = _schedule_details(payments)
         return _assemble_batch("341", header, _batch_header(company, service, form, version), details, totals, " " * 211)
-    tax_form = _TAX_FORMS.get(type(payments[0]))
+    tax_form = _tax_form(payments[0])
     if tax_form is not None:
         details, totals = _tax_details(payments)
         batch = _batch_header(company, "22", tax_form, "030")

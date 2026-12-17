@@ -3,6 +3,8 @@ from datetime import date, datetime
 from decimal import Decimal as D
 
 import pytest
+import pagfor
+import pagfor._itau_tributos as itau_tributos
 
 from pagfor import (
     BankAccount, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GareSpPayment,
@@ -111,6 +113,93 @@ def test_gare_receipt_messages_follow_each_n_and_only_increase_physical_counts()
     assert [n1, n2, n3] == plain[2:-2]
     assert batch[17:23] == "000007" and batch[23:] == plain[-2][23:]
     assert trailer[23:29] == "000009"
+
+
+def tax_segment_b(*, tax_id=CPF, email="fiscal@empresa.test", number="123"):
+    return pagfor.ItauTaxSegmentB(
+        tax_id,
+        pagfor.PostalAddress(
+            "Rua São José", number, "Fortaleza", "60000000", "CE",
+            complement="Sala 2", neighborhood="Centro",
+        ),
+        email,
+    )
+
+
+def test_itau_tax_segment_b_follows_n_with_acbr_logical_sequence_and_physical_counts():
+    wrapped = pagfor.ItauTaxSegmentBPayment(GPS, (tax_segment_b(), tax_segment_b(tax_id=CNPJ, email="")))
+
+    result = generate(wrapped)
+
+    assert result.errors == ()
+    _, batch, n, first_b, second_b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C2217030 "
+    assert [row[8:14] for row in (n, first_b, second_b)] == ["00001N", "00001B", "00001B"]
+    assert first_b == (
+        "3410001300001B" + " " * 3 + "1" + CPF.zfill(14)
+        + "RUA SAO JOSE".ljust(30) + "00123" + "SALA 2".ljust(15) + "CENTRO".ljust(15)
+        + "FORTALEZA".ljust(20) + "60000000CE" + "FISCAL@EMPRESA.TEST".ljust(100) + " " * 13
+    )
+    assert second_b[17:32] == "2" + CNPJ and second_b[127:227] == " " * 100
+    assert subtotal[17:23] == "000005" and trailer[23:29] == "000007"
+
+
+def test_itau_tax_segment_b_precedes_gare_receipt_message_and_can_mix_with_plain_guide():
+    with_b = pagfor.ItauTaxSegmentBPayment(replace(GARE, receipt_messages=("Via B",)), (tax_segment_b(),))
+    plain = replace(GARE, payer_reference="segunda")
+
+    result = generate(with_b, plain)
+
+    assert result.errors == ()
+    _, _, n1, b1, w1, n2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in (n1, b1, w1, n2)] == ["00001N", "00001B", "00001W", "00002N"]
+    assert subtotal[17:23] == "000006" and trailer[23:29] == "000008"
+
+
+@pytest.mark.parametrize("guide,form", [
+    (GPS, "17"), (DARF, "16"), (replace(SIMPLES, due_date=DUE), "18"), (GARE, "22"),
+    (replace(IPVA, due_date=DUE), "25"), (DPVAT, "27"),
+    (replace(LICENSE, due_date=DUE, payment_option="5"), "26"), (DARJ, "21"),
+])
+def test_itau_tax_segment_b_keeps_the_wrapped_tax_form(guide, form):
+    result = generate(pagfor.ItauTaxSegmentBPayment(guide, (tax_segment_b(),)))
+
+    assert result.errors == ()
+    _, batch, n, b, *_ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C22" + form + "030 "
+    assert (n[13], b[13], n[8:13], b[8:13]) == ("N", "B", "00001", "00001")
+
+
+def test_itau_tax_segment_b_preserves_darj_trailer():
+    result = generate(pagfor.ItauTaxSegmentBPayment(DARJ, (tax_segment_b(),)))
+
+    assert result.errors == ()
+    _, _, _, _, subtotal, _ = result.content.decode("ascii").splitlines()
+    assert subtotal == "34100015" + " " * 9 + "000004000000000000010906" + "0" * 18 + " " * 181
+
+
+@pytest.mark.parametrize("kind,field", [
+    ("empty", "segments_b"), ("object", "segments_b"), ("invalid_number", "address.number"),
+])
+def test_itau_tax_segment_b_rejects_invalid_complement_atomically(kind, field):
+    segments = {
+        "empty": (), "object": (object(),), "invalid_number": (tax_segment_b(number="A"),),
+    }[kind]
+    wrapped = pagfor.ItauTaxSegmentBPayment(GPS, segments)
+
+    result = generate(wrapped)
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, GPS.payer_reference)]
+
+
+def test_itau_tax_segment_b_rejects_physical_detail_overflow_atomically(monkeypatch):
+    monkeypatch.setattr(itau_tributos, "_MAX_DETAIL_RECORDS", 2, raising=False)
+
+    result = generate(pagfor.ItauTaxSegmentBPayment(GPS, (tax_segment_b(), tax_segment_b())))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", GPS.payer_reference)]
 
 
 @pytest.mark.parametrize("messages", [
@@ -239,6 +328,15 @@ def fgts():
         barcode="8580" + "1234567890" * 4, fgts_identifier="1234567890123456", seal_number="713",
         seal_digit="2", payment_date=DAY, payment_amount=D("25.60"), payer_reference="Fg-1",
     )
+
+
+def test_itau_tax_segment_b_keeps_fgts_n9_form():
+    result = generate(pagfor.ItauTaxSegmentBPayment(fgts(), (tax_segment_b(),)))
+
+    assert result.errors == ()
+    _, batch, n, b, *_ = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C2235030 "
+    assert (n[13], b[13], n[8:13], b[8:13]) == ("N", "B", "00001", "00001")
 
 
 def test_fgts_itau_document_codes_barcode_name_and_trailer():

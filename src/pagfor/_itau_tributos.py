@@ -1,11 +1,11 @@
 """Segmento N e trailer tributário do Itaú SISPAG."""
 
 from ._cnab240 import (
-    _InvalidField, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
+    _InvalidField, _MAX_DETAIL_RECORDS, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
 )
 from .models import (
     DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
-    IpvaPayment, LicensingPayment,
+    IpvaPayment, ItauTaxSegmentB, ItauTaxSegmentBPayment, LicensingPayment, PostalAddress,
 )
 
 
@@ -22,6 +22,34 @@ _GPS_IDS = {
     **dict.fromkeys(("2003", "2100", "2631", "2909"), ("CNPJ", 14)),
     "2208": ("CEI", 12),
 }
+
+
+def _tax_reference(payment: object) -> str | None:
+    guide = payment.payment if isinstance(payment, ItauTaxSegmentBPayment) else payment
+    return getattr(guide, "payer_reference", getattr(guide, "reference", None))
+
+
+def _tax_form(payment: object) -> str | None:
+    if isinstance(payment, ItauTaxSegmentBPayment):
+        if type(payment.payment) not in _TAX_FORMS:
+            error = _InvalidField("payment", "Informe uma guia tributária Itaú para o segmento B.")
+            error.reference = _tax_reference(payment)
+            raise error
+        return _TAX_FORMS[type(payment.payment)]
+    return _TAX_FORMS.get(type(payment))
+
+
+def _tax_guide_and_segments_b(payment: object) -> tuple[_TaxGuide, tuple[ItauTaxSegmentB, ...]]:
+    if isinstance(payment, ItauTaxSegmentBPayment):
+        guide, segments_b = payment.payment, payment.segments_b
+        if type(guide) not in _TAX_FORMS:
+            raise _InvalidField("payment", "Informe uma guia tributária Itaú para o segmento B.")
+        if not isinstance(segments_b, tuple) or not segments_b or not all(isinstance(segment, ItauTaxSegmentB) for segment in segments_b):
+            raise _InvalidField("segments_b", "Informe uma tupla não vazia de segmentos B Itaú.")
+        return guide, segments_b
+    if type(payment) not in _TAX_FORMS:
+        raise _InvalidField("payments", "Separe os tipos de guia em lotes distintos.")
+    return payment, ()
 
 
 def _month_year(value: str, field: str, last_month: str = "12") -> str:
@@ -223,25 +251,75 @@ def _gare_receipt_segment(messages: tuple[str, ...], seq: int) -> str:
     return _record("34100013", f"{seq:05d}", "W  ", fields.ljust(160), " " * 64)
 
 
+def _tax_b_optional_text(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _text(value, width, field)
+
+
+def _tax_b_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str]:
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe o endereço para o segmento B Itaú.")
+    postal_code = _digits(address.postal_code, 8, "address.postal_code", exact=True)
+    if not postal_code.strip("0"):
+        raise _InvalidField("address.postal_code", "Informe o CEP do segmento B Itaú.")
+    state = _text(address.state, 2, "address.state").rstrip()
+    if len(state) != 2 or not state.isalpha():
+        raise _InvalidField("address.state", "Informe a UF com duas letras.")
+    return (
+        _text(address.street, 30, "address.street"),
+        _digits(address.number, 5, "address.number"),
+        _tax_b_optional_text(address.complement, 15, "address.complement"),
+        _tax_b_optional_text(address.neighborhood, 15, "address.neighborhood"),
+        _text(address.city, 20, "address.city"),
+        postal_code,
+        state,
+    )
+
+
+def _tax_segment_b(segment: ItauTaxSegmentB, seq: int) -> str:
+    if not isinstance(segment, ItauTaxSegmentB):
+        raise _InvalidField("segments_b", "Informe um segmento B Itaú válido.")
+    tax_id = _tax_id(segment.tax_id, "tax_id")
+    kind = "1" if len(segment.tax_id) == 11 else "2"
+    street, number, complement, neighborhood, city, postal_code, state = _tax_b_address(segment.address)
+    return _record(
+        "34100013", f"{seq:05d}", "B", " " * 3, kind, tax_id,
+        street, number, complement, neighborhood, city, postal_code, state,
+        _tax_b_optional_text(segment.email, 100, "email"), " " * 13,
+    )
+
+
 def _tax_details(payments: tuple) -> tuple[list[str], str]:
     details = []
     totals = (0, 0, 0, 0)
-    standard_trailer = isinstance(payments[0], DarjPayment)
+    try:
+        first_guide, _ = _tax_guide_and_segments_b(payments[0])
+    except _InvalidField as error:
+        error.reference = _tax_reference(payments[0])
+        raise
+    standard_trailer = isinstance(first_guide, DarjPayment)
     total_limit = 10**18 if standard_trailer else 10**14
     for seq, payment in enumerate(payments, start=1):
+        reference = _tax_reference(payment)
         try:
-            if type(payment) is not type(payments[0]):
+            guide, segments_b = _tax_guide_and_segments_b(payment)
+            if type(guide) is not type(first_guide):
                 raise _InvalidField("payments", "Separe os tipos de guia em lotes distintos.")
-            record, amounts = _tax_segment(payment, seq)
+            physical_records = 1 + len(segments_b)
+            if isinstance(guide, GareSpPayment) and guide.receipt_messages != ():
+                physical_records += 1
+            if len(details) + physical_records > _MAX_DETAIL_RECORDS:
+                raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+            record, amounts = _tax_segment(guide, seq)
             totals = tuple(a + b for a, b in zip(totals, amounts))
             largest_total = totals[3] if standard_trailer else max(totals)
             if largest_total >= total_limit:
                 raise _InvalidField("total", "O valor acumulado excede o campo do trailer do lote.")
             details.append(record)
-            if isinstance(payment, GareSpPayment) and payment.receipt_messages != ():
-                details.append(_gare_receipt_segment(payment.receipt_messages, seq))
+            details.extend(_tax_segment_b(segment, seq) for segment in segments_b)
+            if isinstance(guide, GareSpPayment) and guide.receipt_messages != ():
+                details.append(_gare_receipt_segment(guide.receipt_messages, seq))
         except _InvalidField as error:
-            error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            error.reference = reference
             raise
     if standard_trailer:
         # GeraRegistro5 do ACBr não inclui flTributoDARJ na lista de quatro acumuladores.

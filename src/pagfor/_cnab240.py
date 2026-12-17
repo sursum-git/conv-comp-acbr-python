@@ -7,6 +7,9 @@ from unicodedata import combining, normalize
 from .models import AccountPayment, BankAccount, DarfPayment, DarfSimplesPayment, PaymentRemittance
 
 
+_MAX_DETAIL_RECORDS = 999_995
+
+
 class _InvalidField(ValueError):
     def __init__(self, field: str, message: str):
         super().__init__(message)
@@ -128,6 +131,8 @@ def _finish_transfer_file(
 def _assemble_batch(bank: str, header: str, batch: str, details: list[str],
                     batch_totals: str, file_reserved: str) -> bytes:
     count = len(details)
+    if count > _MAX_DETAIL_RECORDS:
+        raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
     subtotal = _record(bank, "00015", " " * 9, f"{count + 2:06d}", batch_totals)
     trailer = _record(bank, "99999", " " * 9, "000001", f"{count + 4:06d}", file_reserved)
     return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")

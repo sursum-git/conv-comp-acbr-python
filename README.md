@@ -525,7 +525,7 @@ DARJ e licenciamento seguem as formas de lançamento históricas do ACBr. Confir
 
 Para imprimir informações na GARE-SP ICMS do Itaú, passe, por exemplo, `receipt_messages=("Processo 123", "Parcela 2")`. A tupla comporta até quatro linhas de 40 posições. O gerador converte o texto para maiúsculas sem acentos. Use `""` para reservar uma linha entre mensagens. O valor padrão `()` gera somente N. Com mensagens, o W seguinte repete o sequencial de N e entra na contagem física dos trailers. [Manual SISPAG, segmento W](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=40)
 
-O complemento tributário B segue pendente. Para DARF de pessoa física, o ACBr preenche o CPF com zeros à esquerda nas posições 25–38, e o manual indica três espaços à direita. Confirme esse campo e a versão de arquivo com o banco na homologação. [Manual SISPAG, anexo C](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=72)
+**Segmento B tributário.** Para acrescentar identificação e endereço a uma guia N1–N9, envolva-a em `ItauTaxSegmentBPayment(guia, (ItauTaxSegmentB(tax_id, PostalAddress(...), email=""), ...))`. Cada B vem logo após o N e antes do W de GARE-SP, repete o sequencial lógico do N como no ACBr e entra somente na contagem física dos trailers; ele não altera os valores financeiros. O wrapper aceita mais de um B. Homologue o arquivo e a versão do leiaute com o convênio antes de produção. [Escritor Itaú do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas#L590-L896) · [Testes posicionais](tests/test_pagfor_itau_tributos.py)
 
 ## PagFor Santander
 
