@@ -66,7 +66,7 @@ Run: `PYTHONPATH=src PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q -p no:
 
 Expected: PASS. Temporarily remove the DDA route guard and the family deduplication call; their covering tests must fail before restoration.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/pagfor/santander_return.py src/pagfor/_santander_financial_return.py src/pagfor/__init__.py tests/test_pagfor_santander_return.py README.md docs/pagfor-cobertura.md
@@ -77,4 +77,4 @@ git commit -m "feat(pagfor): lê retorno multilote Santander"
 
 - [x] Run the focused Santander suite and inspect the full result.
 - [x] Run a bounded repository-wide pytest attempt and report it as incomplete if it exceeds 60 seconds.
-- [ ] Obtain a fresh review, fix Critical/Important findings test-first, merge to `master`, push, and verify origin synchronization.
+- [x] Obtain a fresh review; no Critical/Important finding was raised. Merge to `master`, push, and verify origin synchronization.
