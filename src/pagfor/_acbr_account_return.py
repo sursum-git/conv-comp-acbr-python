@@ -148,7 +148,7 @@ class _Profile:
     batch_version: str
 
 
-_CECRED = _Profile("085", "CECRED/Ailos", "088", ("01", "03", "41"), "045")
+_CECRED = _Profile("085", "CECRED/Ailos", "088", ("01", "03", "41", "45"), "045")
 _CRESOL = _Profile("133", "Cresol", "087", ("01", "03", "41"), "045")
 _SAFRA = _Profile("422", "Safra", "103", ("01", "03"), "000")
 _COMPLEMENTS = frozenset(("B", "C", "D", "5", "Z"))

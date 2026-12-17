@@ -14,7 +14,7 @@ from pagfor_bb_return_fixtures import record
 
 ORIGIN = "212345678000195000321" + " " * 14 + "0012300000001234567 " + "EMPRESA"
 PROFILES = (
-    (parse_cecred_account_return, "085", "088", ("01", "03", "41"), "045"),
+    (parse_cecred_account_return, "085", "088", ("01", "03", "41", "45"), "045"),
     (parse_cresol_account_return, "133", "087", ("01", "03", "41"), "045"),
     (parse_safra_account_return, "422", "103", ("01", "03"), "000"),
 )
@@ -126,15 +126,16 @@ def test_reads_each_acbr_account_profile(parser, bank, file_version, forms, batc
     assert not payment.is_settled
 
 
-def test_keeps_physical_complements_and_b_pix_without_settlement():
+def test_reads_cecred_pix_form_and_keeps_b_for_manual_conference():
     returned = parse_cecred_account_return(content(
         batch(
             a(), b(pix=True), c(sequence=3), detail("D", sequence=4), detail("5", sequence=5),
-            z(sequence=6), z(sequence=7), version="045",
+            z(sequence=6), z(sequence=7), form="45", version="045",
         ), terminal_ctrl_z=True,
     ))
 
     payment, = returned.batches[0].payments
+    assert returned.batches[0].form == "45"
     assert [(item.kind, item.sequence) for item in payment.complements] == [
         ("B", 2), ("C", 3), ("D", 4), ("5", 5), ("Z", 6), ("Z", 7),
     ]
