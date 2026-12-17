@@ -13,6 +13,7 @@ import pytest
     (["--ted-conta-pagamento", "conta-pagamento.rem"], "conta-pagamento.rem", b"2303031", b"ABC"),
     (["--concessionaria", "contas.rem"], "contas.rem", b"2211030", b"O"),
     (["--fgts", "fgts.rem"], "fgts.rem", b"2211010", b"OW"),
+    (["--gare-sp", "gare-sp.rem"], "gare-sp.rem", b"2222030", b"N"),
 ])
 def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segments):
     root = Path(__file__).resolve().parents[1]

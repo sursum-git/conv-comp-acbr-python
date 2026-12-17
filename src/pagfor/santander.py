@@ -25,7 +25,8 @@ from ._santander_vehicle_taxes import (
 from ._tax_return import valid_numeric_registration
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment,
+    LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
     SantanderConventionalSegmentBPayment, SantanderScheduleInstruction, SantanderTaxScheduleInstruction,
 )
@@ -35,6 +36,7 @@ _TRANSFER_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
 _SCHEDULE_TED_PURPOSES = frozenset(("00001", "00002", "00003", "00005", "00006", "00007", "00008",
                                     "00009", "00010", "00101"))
 _SANTANDER_VEHICLE_FORMS = frozenset(("25", "26", "27"))
+_SANTANDER_GARE_SP_FORMS = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _SANTANDER_FGTS_REVENUE_CODES = frozenset(("0418", "0604"))
 _MAX_ACCOUNT_DETAIL_RECORDS = 99999
 
@@ -361,6 +363,33 @@ def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequenc
     return detail, cents, form
 
 
+def _gare_sp_segment(payment: GareSpPayment, sequence: int, form: str) -> tuple[str, int]:
+    """Serializa o N4 genérico herdado pelo escritor Santander do ACBr."""
+    if payment.receipt_messages != ():
+        raise _InvalidField("receipt_messages", "A GARE-SP Santander não possui mensagens de comprovante contratadas.")
+    revenue_code = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6)
+    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    document_kind = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
+    reference = _digits(payment.reference, 6, "reference", exact=True)
+    if not "01" <= reference[:2] <= "12" or reference[2:] == "0000":
+        raise _InvalidField("reference", "Informe uma referência MMAAAA com mês de 01 a 12 e ano diferente de 0000.")
+    revenue = _cents(payment.revenue_amount, "revenue_amount")
+    penalty = _cents(payment.penalty_amount, "penalty_amount", allow_zero=True, integer_digits=12)
+    interest = _cents(payment.interest_amount, "interest_amount", allow_zero=True, integer_digits=12)
+    total = revenue + penalty + interest
+    if total >= 10**15:
+        raise _InvalidField("total", "Total da GARE-SP excede 15 posições em centavos.")
+    return _record(
+        "03300013", f"{sequence:05d}", "N000",
+        _tax_identifier(payment.payer_reference, "payer_reference"), _tax_identifier(payment.our_number, "our_number"),
+        _text(payment.taxpayer_name, 30, "taxpayer_name"), _date_field(payment.payment_date, "payment_date"),
+        f"{total:015d}", revenue_code, document_kind, document, form, _date_field(payment.due_date, "due_date"),
+        _digits(payment.state_registration, 12, "state_registration"), _digits(payment.label_number, 13, "label_number"),
+        reference, _digits(payment.installment_number, 13, "installment_number"), f"{revenue:015d}",
+        f"{penalty:014d}", f"{interest:014d}", " " * 11,
+    ), total
+
+
 def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
     revenue = _digits(payment.revenue_code, 4, "revenue_code")
     if revenue not in _SANTANDER_FGTS_REVENUE_CODES:
@@ -439,6 +468,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
     federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment, DarfSimplesPayment))
+    gare_sp_batch = isinstance(first, GareSpPayment)
     pix_batch = isinstance(first, PixTransferPayment)
     all_pix_payments = pix_batch and all(isinstance(payment, PixTransferPayment) for payment in payments)
     all_pix_payment_accounts = all_pix_payments and all(_uses_payment_account_segment_c(payment) for payment in payments)
@@ -447,7 +477,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     dpvat_batch = isinstance(first, DpvatPayment)
     licensing_batch = isinstance(first, LicensingPayment)
     vehicle_tax_batch = ipva_batch or dpvat_batch or licensing_batch
-    tax_batch = federal_tax_batch or vehicle_tax_batch
+    tax_batch = federal_tax_batch or gare_sp_batch or vehicle_tax_batch
     account_batch = isinstance(first, AccountPayment)
     if account_batch:
         legacy_account_batch = all(
@@ -544,6 +574,17 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
                 records, cents = _fgts_segments(payment, len(details) + 1)
                 form = "11"
+            elif isinstance(payment, GareSpPayment):
+                reference = payment.payer_reference
+                if not gare_sp_batch:
+                    raise _InvalidField("payments", "GARE-SP exige um lote exclusivo no Santander.")
+                if not isinstance(payment.tax_type, str) or payment.tax_type not in _SANTANDER_GARE_SP_FORMS:
+                    raise _InvalidField("tax_type", "Informe ICMS, DR ou ITCMD para GARE-SP Santander.")
+                form = _SANTANDER_GARE_SP_FORMS[payment.tax_type]
+                if batch_form is not None and batch_form != form:
+                    raise _InvalidField("payments", "Guias GARE-SP de tributos diferentes exigem lotes distintos.")
+                segment, cents = _gare_sp_segment(payment, len(details) + 1, form)
+                records = (segment,)
             elif isinstance(payment, IpvaPayment):
                 reference = payment.payer_reference
                 if not ipva_batch:
@@ -579,7 +620,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                     segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
             else:
-                raise _InvalidField("payments", "Informe um pagamento em conta, boleto, arrecadação, GPS ou DARF.")
+                raise _InvalidField("payments", "Informe um pagamento em conta, boleto, arrecadação, GPS, DARF ou GARE-SP.")
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -589,8 +630,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         if isinstance(payment, (AccountPayment, PixTransferPayment)):
             batch_service = entry_service
     # N3/IPVA, N4/DPVAT e N5/licenciamento do manual Santander: serviço 22, versão 010.
-    # O N3 DARF Simples do ACBr usa a forma 18 e a versão 030.
-    version = "010" if fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS else "030" if batch_form in ("11", "16", "17", "18", "30", "31") else "031"
+    # O N3 DARF Simples e o N4 GARE-SP do ACBr usam a versão 030.
+    version = ("010" if fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS
+               else "030" if batch_form in ("11", "16", "17", "18", "22", "23", "24", "30", "31") else "031")
     service = "22" if concession_batch or fgts_batch or tax_batch else batch_service or "20"
     batch = _record(
         "03300011C", service, batch_form, version, " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,

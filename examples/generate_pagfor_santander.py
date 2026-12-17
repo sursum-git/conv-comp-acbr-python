@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito, TED, boleto, Pix, concessionária, FGTS ou DARJ fictício."""
+"""Gera uma remessa Santander de crédito, TED, boleto, Pix, concessionária, FGTS, GARE-SP ou DARJ fictício."""
 
 import argparse
 from datetime import date, datetime
@@ -7,6 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, FGTSPayment,
+    GareSpPayment,
     IdentifiedParty, PaymentRemittance, SantanderPagForGenerator,
 )
 
@@ -19,6 +20,7 @@ def main() -> None:
     group.add_argument("--ted-conta-pagamento", action="store_true", help="Gera TED para conta de pagamento.")
     group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
     group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
+    group.add_argument("--gare-sp", action="store_true", help="Gera GARE-SP ICMS no segmento N4 do ACBr.")
     group.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
@@ -57,6 +59,14 @@ def main() -> None:
             fgts_identifier="FGTS-100", seal_number="LACRE-100", seal_digit="1",
             payment_date=date(2026, 12, 17), payment_amount=Decimal("123.45"),
             payer_reference="FGTS-100", due_date=date(2026, 12, 18),
+        )
+    elif args.gare_sp:
+        payment = GareSpPayment(
+            tax_type="ICMS", revenue_code="1234", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            due_date=date(2026, 12, 18), state_registration="123456789012", label_number="1234567890123",
+            reference="122026", installment_number="1", revenue_amount=Decimal("123.45"),
+            penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 17),
+            payer_reference="GARE-100", our_number="",
         )
     elif args.darj_acbr:
         payment = DarjPayment(
