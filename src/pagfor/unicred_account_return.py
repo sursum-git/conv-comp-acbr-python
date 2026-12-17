@@ -20,7 +20,7 @@ _BANK_CODE = "136"
 _BANK_NAME = "Unicred Cooperativa"
 _FILE_VERSION = "103"
 _BATCH_VERSION = "042"
-_FORMS = frozenset(("01", "03", "41"))
+_FORMS = frozenset(("01", "03", "41", "45"))
 _COMPLEMENTS = frozenset(("B", "C", "D", "E", "F", "Z"))
 
 

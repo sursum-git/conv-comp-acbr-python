@@ -130,10 +130,15 @@ def test_reads_only_the_twenty_characters_used_by_acbr_for_a_name():
     assert payment.beneficiary_name_extension == "KLMNOPQRST"
 
 
-def test_reads_pix_b_without_inventing_occurrences():
-    returned = parse_unicred_account_return(content(batch(a(), b_pix())))
+def test_reads_pix_b_in_form_45_without_inventing_occurrences():
+    returned = parse_unicred_account_return(content(batch(
+        a((18, "009"), (21, "0" * 8 + " " + "0" * 13 + " ")),
+        b_pix(), form="45",
+    )))
 
-    payment, = returned.batches[0].payments
+    return_batch, = returned.batches
+    payment, = return_batch.payments
+    assert return_batch.form == "45"
     pix, = payment.pix_beneficiaries
     assert (pix.pix_key_type, pix.registration_type, pix.registration_number) == (
         "05", "2", "12345678000195",
@@ -181,7 +186,7 @@ def test_rejects_ctrl_z_that_is_not_terminal():
 @pytest.mark.parametrize("data", [
     b"",
     content(batch(a()), version="999"),
-    content(batch(a(), form="45")),
+    content(batch(a(), form="44")),
     content(batch(a()), file_type="1"),
     content(batch(a(), lot=2)),
     content(batch(b(sequence=1))),
