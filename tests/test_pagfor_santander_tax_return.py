@@ -14,6 +14,8 @@ CPF = "00052998224725"
 CNPJ = "11222333000181"
 DARF_AMOUNTS = f"{10000:015d}{2000:015d}{345:015d}"
 GPS_AMOUNTS = f"{10000:015d}{2200:015d}{145:015d}"
+N3_GROSS_REVENUE = f"{100000:015d}"
+N3_PERCENTAGE = f"{123:07d}"
 
 
 def n(*changes, form="16", seq=1, lot=1):
@@ -21,6 +23,8 @@ def n(*changes, form="16", seq=1, lot=1):
         tax = ("00170601" + CPF + "16" + "30112026" + "00000000000000123" + DARF_AMOUNTS + "18122026")
     elif form == "17":
         tax = "00210002" + CNPJ + "17" + "112026" + GPS_AMOUNTS
+    elif form == "18":
+        tax = "6106  01" + CNPJ + "18" + "30112026" + N3_GROSS_REVENUE + N3_PERCENTAGE + DARF_AMOUNTS + " " * 21
     else:
         renavam = "001234567890" if form == "26" else "000123456789"
         tax = "00000002" + CNPJ + form + "2026" + "123456789" + "SP" + "00001" + "ABC1234" + "5"
@@ -60,6 +64,24 @@ def test_santander_tax_preserves_n_offsets_and_confirms_federal_tax(form, kind, 
         assert item.tax_reference == "00000000000000123" and item.revenue_code == "001706"
     else:
         assert item.competence == "112026" and item.revenue_code == "002100"
+
+
+def test_santander_tax_reads_acbr_n3_for_manual_conference_only():
+    data = content(batch(n(form="18"), z(seq=2), form="18"))
+
+    item = pagfor.parse_santander_tax_return(data, production=True).batches[0].payments[0]
+
+    assert (item.tax_type, item.taxpayer_document_type, item.taxpayer_document) == ("18", "01", CNPJ)
+    assert item.tax_period == date(2026, 11, 30)
+    assert item.gross_revenue == Decimal("1000.00") and item.percentage == Decimal("1.23")
+    assert item.tax_amounts == (Decimal("100.00"), Decimal("20.00"), Decimal("3.45"))
+    assert not item.is_settled
+
+
+def test_santander_tax_n3_never_settles_even_with_santander_document_indicator():
+    item = read(n((117, "02"), form="18"), z(seq=2), form="18")
+
+    assert item.tax_type == "18" and not item.is_settled
 
 
 @pytest.mark.parametrize("parts,opts", [
@@ -114,7 +136,7 @@ def test_santander_tax_deduplicates_underlying_document_across_lots():
 
 @pytest.mark.parametrize("lot", [batch(), batch(z(seq=1)), batch(n(), z(seq=3)), batch(n(), z(seq=2), z(seq=3)),
                                batch(n(), z(seq=2), detail("W",3,1)), batch(n(), detail("O",2,1)),
-                               batch(n(), form="18"), batch(n(), service="14"), batch(n(),version="040")])
+                               batch(n(form="18"), form="18", version="010"), batch(n(), service="14"), batch(n(),version="040")])
 def test_santander_tax_rejects_bad_structure(lot):
     with pytest.raises(ValueError):
         pagfor.parse_santander_tax_return(content(lot))

@@ -84,6 +84,16 @@ def test_settles_confirmed_account_and_boleto_lots_in_the_same_file():
     assert [[payment.is_settled for payment in batch.payments] for batch in result.batches] == [[True], [True]]
 
 
+def test_dispatches_acbr_n3_as_a_manual_santander_tax_lot():
+    result = pagfor.parse_santander_return(content(tax_batch(n(form="18"), z(seq=2), form="18")), production=True)
+
+    batch, = result.batches
+    payment, = batch.payments
+    assert isinstance(batch, pagfor.SantanderTaxReturnBatch)
+    assert payment.tax_type == "18" and payment.gross_revenue is not None
+    assert not payment.is_settled
+
+
 def test_rejects_an_invalid_later_financial_lot_without_returning_partial_batches():
     """Catches a valid first route hiding an unsupported route later in the same file."""
     account, boleto, tax, concession = payment_batches()

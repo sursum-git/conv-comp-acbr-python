@@ -7,14 +7,16 @@ from decimal import Decimal
 from ._account_return import (
     AccountReturn, AccountReturnBatch, aligned_identifier, read_authentication, unique_account_identities,
 )
-from ._cnab240_return import _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date
+from ._cnab240_return import (
+    _check_duplicate_keys, _occurrences, _physical_groups, _positive_digits, _read_amount, _read_date, _read_decimal,
+)
 from ._collection_barcode import FIRST_BRL_DAY
 from ._santander_financial_return import batch_controls, check_total, read_financial_return, valid_receipt
 from ._tax_return import valid_numeric_registration
 from .santander_account_return import SantanderReturnAuthentication
 
 
-_FEDERAL_FORMS = ("16", "17")
+_FEDERAL_FORMS = ("16", "17", "18")
 _VEHICLE_FORMS = ("25", "26", "27")
 
 
@@ -55,6 +57,8 @@ class SantanderTaxReturnPayment:
     raw_w_complements: tuple[str, ...]
     authentication: SantanderReturnAuthentication | None
     is_settled: bool
+    gross_revenue: Decimal | None = None
+    percentage: Decimal | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,7 +94,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
     payment_date, amount = _read_date(row[87:95]), _read_amount(row[95:110])
     revenue, kind, document, tax_type = row[110:116], row[116:118], row[118:132], row[132:134]
     codes = _occurrences(row)
-    period = competence = reference = due = vehicle = None
+    period = competence = reference = due = vehicle = gross_revenue = percentage = None
     amounts = ()
     identified = False
     if tax_type == "16":
@@ -106,14 +110,20 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         amounts = tuple(_read_amount(row[start:start + 15]) for start in (140, 155, 170))
         identified = (month is not None and payment_date is not None and FIRST_BRL_DAY <= month <= payment_date
                       and row[185:230] == " " * 45)
+    elif tax_type == "18":
+        period = _read_date(row[134:142])
+        gross_revenue, percentage = _read_amount(row[142:157]), _read_decimal(row[157:164], 2)
+        amounts = tuple(_read_amount(row[start:start + 15]) for start in (164, 179, 194))
+        identified = (period is not None and gross_revenue is not None and percentage is not None
+                      and None not in amounts and row[209:230] == " " * 21)
     elif tax_type in _VEHICLE_FORMS:
         vehicle = _read_vehicle(row, tax_type)
 
     # N003 do Santander atribui 01 a CPF e 02 a CNPJ.
     taxpayer_valid = kind in ("01", "02") and valid_numeric_registration(document, cpf=kind == "01")
-    settled = (confirmed and tax_type == form and identified and not b and not w
+    settled = (confirmed and tax_type != "18" and tax_type == form and identified and not b and not w
                and row[14:17] == "000" and codes == ("00",) and aligned_identifier(payer) and aligned_identifier(ours)
-               and aligned_identifier(name) and _positive_digits(revenue) and taxpayer_valid
+               and aligned_identifier(name) and _positive_digits(revenue.rstrip(" ")) and taxpayer_valid
                and generated is not None and payment_date is not None and FIRST_BRL_DAY <= payment_date <= generated
                and None not in amounts and amounts[0] > 0 and amount == sum(amounts) and valid_receipt(auth, z))
     return SantanderTaxReturnPayment(
@@ -122,6 +132,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         taxpayer_document_type=kind, taxpayer_document=document, tax_period=period, competence=competence,
         tax_reference=reference, due_date=due, tax_amounts=amounts, vehicle=vehicle, raw_tax_data=row[110:230],
         occurrences=codes, raw_b_complement=b[0] if b else None, raw_w_complements=w, authentication=auth, is_settled=settled,
+        gross_revenue=gross_revenue, percentage=percentage,
     )
 
 
@@ -134,6 +145,7 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
     service, form, version = head[9:11], head[11:13], head[13:16]
     allowed = _FEDERAL_FORMS + _VEHICLE_FORMS if service == "22" else _VEHICLE_FORMS if service == "14" else ()
     if (len(rows) < 3 or head[7:9] != "1C" or form not in allowed or version not in ("010", "030")
+            or (form == "18" and version != "030")
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Santander de tributos sem código de barras.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
