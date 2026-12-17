@@ -1,10 +1,12 @@
 """Remessa Bradesco Multipag CNAB 240, arquivo 089 e lotes 045, 040 ou 012."""
 
 from datetime import datetime
+from functools import partial
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
+    _require_batch_remittances,
 )
 from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
 from ._cnab240_darj import (
@@ -626,6 +628,20 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file("237", header, batch, details, total)
 
 
+def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool) -> bytes:
+    remittances = _require_batch_remittances(remittances)
+    builder = partial(_build_acbr_darj, dda=dda) if darj_profile else partial(_build, dda=dda)
+    files = [builder(remittance).decode("ascii").splitlines() for remittance in remittances]
+    forms = [rows[1][11:13] for rows in files]
+    pix_forms = {"45", "47"}
+    if any(form in pix_forms for form in forms) and not all(form in pix_forms for form in forms):
+        raise _InvalidField("remittances", "Separe os lotes Pix das demais formas de pagamento.")
+    header = files[0][0]
+    if any(rows[0] != header for rows in files[1:]):
+        raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
+    return _assemble_batches("237", header, [rows[1:-1] for rows in files], "000000" + " " * 205)
+
+
 class BradescoPagForGenerator:
     """Gera um lote Multipag de pagamentos ou instruções de manutenção."""
 
@@ -639,6 +655,20 @@ class BradescoPagForGenerator:
             if not isinstance(remittance, PaymentRemittance):
                 raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
             return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
+    ) -> GenerationResult:
+        """Gera um arquivo Multipag Bradesco com lotes independentes de contexto comum."""
+        profile = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(profile, Diagnostic):
+            return GenerationResult(errors=(profile,))
+        try:
+            return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

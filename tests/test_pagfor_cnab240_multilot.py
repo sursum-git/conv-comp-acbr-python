@@ -324,3 +324,141 @@ def test_itau_generate_batches_keeps_pix_transfer_and_qr_together():
     assert result.errors == ()
     assert rows[1][11:13] == "45" and rows[5][11:13] == "47"
     assert [row[3:7] for row in rows[1:-1]] == ["0001"] * 4 + ["0002"] * 4
+
+
+def _bradesco_remittance(payments: tuple[object, ...]) -> PaymentRemittance:
+    company = Company(
+        "Serviços do Ceará", "01234567000189", BankAccount("237", "123", "X", "45678", "9", "2"), "Cv-123",
+    )
+    return PaymentRemittance(company, 7, datetime(2026, 12, 10, 9, 3, 2), payments)
+
+
+def _bradesco_account(reference: str = "NF-ML-01") -> AccountPayment:
+    beneficiary = Beneficiary("Comércio Azul", "01234567890", BankAccount("237", "12", "3", "456", "X"))
+    return AccountPayment(beneficiary, date(2026, 12, 15), Decimal("123.45"), reference, "000")
+
+
+def _bradesco_gps(reference: str = "GPS-ML-01") -> GpsPayment:
+    return GpsPayment(
+        "2100", "CNPJ", "12345678000195", "João Previdência", "112026", Decimal("120"), Decimal("2"),
+        Decimal("1.45"), date(2026, 12, 18), reference, "",
+    )
+
+
+def _bradesco_pix(reference: str = "PIX-ML-01") -> PixTransferPayment:
+    beneficiary = Beneficiary("José", "01234567890", BankAccount("001", "34", "X", "765", "2", account_type="01"))
+    return PixTransferPayment(
+        beneficiary, date(2026, 12, 15), Decimal("5.30"), reference, "chave@example.com", ispb="00000000",
+    )
+
+
+def _bradesco_pix_qr(reference: str = "PIX-QR-ML-01") -> BoletoPayment:
+    return BoletoPayment(
+        "2379" + "1" * 40, "Indústria Azul", date(2026, 12, 20), Decimal("18.50"), Decimal("2.00"),
+        Decimal("0.35"), date(2026, 12, 16), Decimal("16.85"), reference, "brA-123",
+        IdentifiedParty("Pagador", "01234567000189"), IdentifiedParty("Beneficiário", "01234567890"), "chave@example.com",
+    )
+
+
+def _bradesco_darj_remittance(reference: str = "DARJ-ML-01") -> PaymentRemittance:
+    payment = DarjPayment(
+        "59", "01234567890", "José", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+        Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 10), reference, "",
+    )
+    return _bradesco_remittance((payment,))
+
+
+def test_bradesco_generate_batches_preserves_each_validated_lot():
+    account = _bradesco_remittance((_bradesco_account(),))
+    gps = _bradesco_remittance((_bradesco_gps(),))
+    generator = pagfor.BradescoPagForGenerator()
+
+    result = generator.generate_batches((account, gps))
+    account_rows = generator.generate(account).content.decode("ascii").splitlines()
+    gps_rows = generator.generate(gps).content.decode("ascii").splitlines()
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[0] == account_rows[0] == gps_rows[0]
+    assert rows[1:-1] == _renumber(account_rows[1:-1], 1) + _renumber(gps_rows[1:-1], 2)
+    assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"
+    assert rows[-1][29:] == "000000" + " " * 205
+    assert all(len(row) == 240 for row in rows)
+
+
+def test_bradesco_generate_batches_with_one_lot_is_the_existing_file():
+    remittance = _bradesco_remittance((_bradesco_account(),))
+    generator = pagfor.BradescoPagForGenerator()
+
+    result = generator.generate_batches((remittance,))
+
+    assert result.errors == ()
+    assert result.content == generator.generate(remittance).content
+
+
+def test_bradesco_generate_batches_rejects_a_later_invalid_lot_atomically():
+    account = _bradesco_remittance((_bradesco_account(),))
+    invalid = _bradesco_remittance((replace(_bradesco_gps("GPS-INVALID"), revenue_code="12A4"),))
+
+    result = pagfor.BradescoPagForGenerator().generate_batches((account, invalid))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("revenue_code", "GPS-INVALID")]
+
+
+def test_bradesco_generate_batches_rejects_different_file_context():
+    account = _bradesco_remittance((_bradesco_account(),))
+    other_sequence = replace(_bradesco_remittance((_bradesco_gps(),)), sequence=8)
+
+    result = pagfor.BradescoPagForGenerator().generate_batches((account, other_sequence))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("sequence", None)]
+
+
+@pytest.mark.parametrize("pix_first", [False, True])
+def test_bradesco_generate_batches_rejects_pix_with_non_pix_atomically(pix_first: bool):
+    account = _bradesco_remittance((_bradesco_account(),))
+    pix = _bradesco_remittance((_bradesco_pix(),))
+
+    result = pagfor.BradescoPagForGenerator().generate_batches((pix, account) if pix_first else (account, pix))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("remittances", None)]
+    assert result.errors[0].message == "Separe os lotes Pix das demais formas de pagamento."
+
+
+def test_bradesco_generate_batches_keeps_pix_transfer_and_qr_together():
+    transfer = _bradesco_remittance((_bradesco_pix(),))
+    qr = _bradesco_remittance((_bradesco_pix_qr(),))
+
+    result = pagfor.BradescoPagForGenerator().generate_batches((transfer, qr))
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[1][11:13] == "45" and rows[5][11:13] == "47"
+    assert [row[3:7] for row in rows[1:-1]] == ["0001"] * 4 + ["0002"] * 4
+
+
+def test_bradesco_generate_batches_preserves_the_acbr_darj_profile():
+    first = _bradesco_darj_remittance()
+    second = _bradesco_darj_remittance("DARJ-ML-02")
+    generator = pagfor.BradescoPagForGenerator()
+
+    result = generator.generate_batches((first, second), darj_profile="acbr_compatibility")
+    first_rows = generator.generate(first, darj_profile="acbr_compatibility").content.decode("ascii").splitlines()
+    second_rows = generator.generate(second, darj_profile="acbr_compatibility").content.decode("ascii").splitlines()
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[1:-1] == _renumber(first_rows[1:-1], 1) + _renumber(second_rows[1:-1], 2)
+    assert rows[-1][29:] == "000000" + " " * 205
+
+
+def test_bradesco_generate_batches_rejects_dda_with_the_acbr_darj_profile():
+    result = pagfor.BradescoPagForGenerator().generate_batches(
+        (_bradesco_darj_remittance(),), dda=True, darj_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("dda", None)]

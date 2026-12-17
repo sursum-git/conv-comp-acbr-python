@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Itaú, Santander e Sicoob também oferecem arquivos multilote por `generate_batches(...)`.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Bradesco, Itaú, Santander e Sicoob também oferecem arquivos multilote por `generate_batches(...)`.
 
 ## Rastreabilidade
 
@@ -146,6 +146,8 @@ DARF, GPS e GARE-SP podem receber baixa quando a guia, o comprovante e os totais
 Informe `production=True` ao receber o arquivo no canal de produção. A baixa automática exige inclusão com ocorrência `00` isolada, código de barras com valor efetivo em reais, identificadores, aviso de débito e comprovante compatíveis. FGTS dos convênios 0181/0182, inclusive W1 estruturado, os demais complementos W, B ou 5 e os comprovantes com informação OBB ficam para conferência; W nunca aciona baixa automática. A homologação com retorno real permanece pendente. [Campos e critérios da arrecadação Bradesco](docs/pagfor-cobertura.md#retorno-de-arrecadação-no-bradesco)
 
 O Bradesco Multipag gera um arquivo CNAB 240 no leiaute `089`. Monte um `PaymentRemittance` com a conta de origem Bradesco (banco `237`) e pagamentos de uma única modalidade. Passe a remessa a `BradescoPagForGenerator().generate()`. Para pagamentos em conta, use `AccountPayment`: o lote usa a versão `045` e contém A/B, com C opcional para retenções e 5 opcional. Boleto externo convencional usa J/J52 na versão `040` e também pode receber o 5.
+
+Para compor até 9.998 lotes válidos no mesmo arquivo, use `BradescoPagForGenerator().generate_batches((remessa_a, remessa_b, ...))`. Empresa, sequência, data/hora e ambiente devem coincidir. O método preserva cada lote já validado, renumera somente os lotes e atualiza o trailer do arquivo; qualquer erro não retorna conteúdo parcial. Pix por transferência (45) e QR Pix (47) podem coexistir, mas o arquivo Pix deve ficar separado das demais modalidades. Os argumentos `dda` e `darj_profile="acbr_compatibility"` valem para todos os lotes. Homologue a combinação permitida pelo convênio Bradesco antes de produção. [Estrutura Multipag](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=8)
 
 **Retenções no segmento C.** Envolva um `AccountPayment` em `BradescoRetentionPayment` e informe uma tupla não vazia de `Cnab240Retention`. Cada retenção gera um C após o B do pagamento. Os campos disponíveis são `income_tax`, `service_tax`, `financial_operations_tax`, `other_deductions`, `other_additions`, `social_security`, `substitute_account` e `payment_account`. Os valores são `Decimal` em reais; a classe não calcula líquido nem presume que retenções e acréscimos fechem com o valor de A.
 
