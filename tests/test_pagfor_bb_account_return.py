@@ -28,6 +28,15 @@ def c(sequence="00003"):
     return record((1, "00100013" + sequence + "C"), (128, "00000000000000004567"))
 
 
+def c_retention(sequence="00002", codes=""):
+    return record(
+        (1, "00100013" + sequence + "C"),
+        (18, "000000000000123"), (33, "000000000000456"), (48, "000000000000789"),
+        (63, "000000000001011"), (78, "000000000001213"),
+        (93, "00321Z000000000654YX"), (113, "000000000001415"), (231, codes),
+    )
+
+
 def test_returns_beneficiary_scheduled_and_effective_values_and_physical_sequence():
     all_details = batch(account(), b(), c(sequence="     "), z(sequence=4), account(sequence=5, codes="02"))
     result = parse_bb_account_return(contents(all_details, batch(account(batch=2), number=2, form="01"), stage="PROCESSAMEN"))
@@ -46,9 +55,55 @@ def test_returns_beneficiary_scheduled_and_effective_values_and_physical_sequenc
     assert paid.occurrences == ("00",) and paid.is_settled
     assert (paid.registration_type, paid.registration_number, paid.ispb) == ("2", "00123456000199", "01234567")
     assert paid.credited_payment_account == "00000000000000004567"
+    assert paid.retentions == ()
     assert paid.authentication.bank_protocol == "P" * 25
     assert cancelled.sequence == 5 and not cancelled.is_settled and cancelled.authentication is None
     assert cancelled.registration_type is cancelled.credited_payment_account is None
+
+
+def test_reads_bb_c_retention_values_and_keeps_it_for_manual_conference():
+    """Catches structured C values being discarded or confirming a payment without homologation."""
+    item = parse_bb_account_return(contents(batch(account(), c_retention()), stage="PROCESSAMEN")).batches[0].payments[0]
+
+    assert item.is_settled is False
+    (retention,) = item.retentions
+    assert (
+        retention.sequence, retention.income_tax, retention.service_tax, retention.iof,
+        retention.deductions, retention.additions, retention.social_security,
+    ) == (2, Decimal("1.23"), Decimal("4.56"), Decimal("7.89"), Decimal("10.11"), Decimal("12.13"), Decimal("14.15"))
+    assert (
+        retention.replacement_branch, retention.replacement_branch_digit, retention.replacement_account,
+        retention.replacement_account_digit, retention.replacement_account_check_digit,
+    ) == ("00321", "Z", "000000000654", "Y", "X")
+
+
+def test_reads_multiple_physical_c_records_before_the_next_a():
+    """Catches a second physical C being rejected or attached to the following payment."""
+    rows = batch(account(), c_retention(), c_retention(sequence="00003"), account(sequence=4, codes="02"))
+    payments = parse_bb_account_return(contents(rows, stage="PROCESSAMEN")).batches[0].payments
+
+    assert [payment.sequence for payment in payments] == [1, 4]
+    assert [retention.sequence for retention in payments[0].retentions] == [2, 3]
+    assert payments[1].retentions == ()
+
+
+def test_reads_acbr_repeated_c_sequence_before_the_next_a():
+    """Catches legitimate ACBr C sequence reuse shifting the sequence expected for a following A."""
+    rows = batch(account(), c_retention(sequence="00001"), account(sequence=2, codes="02"))
+    payments = parse_bb_account_return(contents(rows, stage="PROCESSAMEN")).batches[0].payments
+
+    assert [payment.sequence for payment in payments] == [1, 2]
+    assert [retention.sequence for retention in payments[0].retentions] == [1]
+
+
+def test_c_retention_occurrence_blocks_automatic_settlement():
+    """Catches an error occurrence in C being ignored while interpreting a confirmed A."""
+    item = parse_bb_account_return(
+        contents(batch(account(), c_retention(codes="ZZ")), stage="PROCESSAMEN"),
+    ).batches[0].payments[0]
+
+    assert item.retentions[0].occurrences == ("ZZ",)
+    assert not item.is_settled
 
 
 @pytest.mark.parametrize("form", ["01", "03", "05", "41", "43"])

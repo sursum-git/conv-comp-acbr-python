@@ -22,7 +22,7 @@ Cada título selecionado recebe um J53 logo após seu J52. O pagador final é a 
 
 | Pagamento | Leiaute |
 | --- | --- |
-| Crédito em conta | Segmento A, com B convencional opcional |
+| Crédito em conta | Segmento A, B convencional opcional e C de retenções opcional |
 | Transferência Pix por chave | Serviço `20`, forma `45`, segmentos A e B |
 | Boleto de outro banco | Serviço `98`, forma `31`, segmentos J e J52 |
 | Conta de concessionária ou tributo com código de barras | Serviço `98`, forma `11`, um segmento O por pagamento |
@@ -36,7 +36,19 @@ Cada título selecionado recebe um J53 logo após seu J52. O pagador final é a 
 | DPVAT | Serviço `98`, forma `27`, um registro N com complemento N6 por guia |
 | Licenciamento | Serviço `98`, forma `26`, um registro N com complemento N7 por guia |
 
-Para incluir o B convencional nos pagamentos em conta do BB, informe `bb_conventional_b=True` no `AccountPayment`. A opção é opt-in, mantém a remessa anterior quando omitida ou `False` e serve para crédito interno (forma `01`), TED ou DOC (forma `03`). O gerador acrescenta B logo após A, com o CPF/CNPJ do favorecido e campos neutros; endereço, vencimento, valores auxiliares, segmento C e múltiplos B ainda não fazem parte desse contrato. A TED convencional pela câmara `018` só recebe B com essa opção.
+Para incluir o B convencional nos pagamentos em conta do BB, informe `bb_conventional_b=True` no `AccountPayment`. A opção é opt-in, mantém a remessa anterior quando omitida ou `False` e serve para crédito interno (forma `01`), TED ou DOC (forma `03`). O gerador acrescenta B logo após A, com o CPF/CNPJ do favorecido e campos neutros; endereço, vencimento, valores auxiliares e múltiplos B não fazem parte desse contrato. A TED convencional pela câmara `018` só recebe B com essa opção.
+
+**Retenções no segmento C.** Envolva o `AccountPayment` em `BBRetentionPayment` e passe uma tupla não vazia de `Cnab240Retention`. Cada retenção gera um C após A/B, com IR, ISS, IOF, deduções, acréscimos, conta substituta e INSS; as posições 128–240 ficam em branco no leiaute BB. C conta como registro físico, mas o total financeiro permanece somente em A. `payment_account` não é aceito nessa variante. Pix, boleto, guia e cancelamento não aceitam esse wrapper.
+
+```python
+from decimal import Decimal
+from pagfor import BBRetentionPayment, Cnab240Retention
+
+pagamento_com_retencao = BBRetentionPayment(
+    payment=pagamento_em_conta,
+    retentions=(Cnab240Retention(income_tax=Decimal("12.34"), social_security=Decimal("5.67")),),
+)
+```
 
 Para TED por ISPB, use um `AccountPayment` para banco de destino externo, com `transfer_method="TED"`, `clearing_house_code="988"`, finalidade de cinco dígitos em `transfer_code` e `ispb` de oito dígitos. O gerador preserva o B específico com ISPB. Não combine `bb_conventional_b=True` e `ispb` no mesmo pagamento. O B adicional conta como linha física, mas o valor continua contado uma vez; o lote aceita no máximo 99.999 detalhes físicos. O ACBr incrementa o sequencial de B, embora o exemplo público do BB de 2019 deixe 9–13 em branco. Homologue o convênio antes de produção. [Manual BB, segmento B](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=11) · [Escritor BB no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancodoBrasil.GravarTxtRemessa.pas#L233-L330)
 
@@ -72,7 +84,7 @@ for lote in retorno.batches:
 
 `kind` identifica a fase pelo cabeçalho, inclusive quando o BB sobrescreve a posição 191 com `J`. Na prévia, `is_settled` é sempre falso. O indicador só confirma uma inclusão (`movement="000"`) no processamento com data de pagamento válida, valor positivo e ocorrências de efetivação `00` ou `03` no O. A identificação de produção exige dois espaços nas posições 51–52 dos cabeçalhos de arquivo e de lote. Qualquer outro indicador permite a leitura, mas bloqueia a baixa automática. Ocorrências adicionais diferentes dessas no O, no lote ou no Z impedem a confirmação automática. W fica disponível em `raw_w_complements`; em W19/01, `fgts_w1_complements` também entrega sequência, receita, contribuinte, identificador FGTS, lacre, DV e ocorrências. Todo W continua bloqueando a baixa: a semântica financeira do FGTS depende de retorno homologado. Para conciliar uma exclusão, consulte o movimento `999` e a ocorrência `BF` (exclusão efetuada). A leitura mantém os zeros à esquerda nas referências e os códigos de ocorrência em pares. Datas ou valores inválidos na guia retornada ficam como `None`, permitindo consultar o motivo da rejeição. O arquivo deve conter ao menos um lote e cada lote deve conter ao menos um O. Arquivos sem pagamentos geram `ValueError`. Testes usam retornos sintéticos. [Identificação do retorno](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=4) · [Ocorrências do BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=30)
 
-Para conciliar pagamentos em conta de fornecedores, use `parse_bb_account_return` com o arquivo completo. A função lê lotes C/20 nas formas 01, 03, 05, 41 e 43. Cada A traz as referências da empresa e do banco, o favorecido, a conta, a câmara, o movimento e as ocorrências. Os complementos opcionais B, C e Z acrescentam a inscrição e o ISPB, a conta de pagamento creditada e a autenticação, respectivamente. Um arquivo com estrutura incompatível gera `ValueError`. [Manual do BB, páginas 5 e 9–12](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=9)
+Para conciliar pagamentos em conta de fornecedores, use `parse_bb_account_return` com o arquivo completo. A função lê lotes C/20 nas formas 01, 03, 05, 41 e 43. Cada A traz as referências da empresa e do banco, o favorecido, a conta, a câmara, o movimento e as ocorrências. B acrescenta inscrição e ISPB; C legado preserva a conta de pagamento creditada e C estruturado fica em `payment.retentions`; Z traz a autenticação. O leitor aceita C com sequencial físico, em branco ou repetido pelo ACBr. Um C estruturado mantém `is_settled=False` até retorno real homologado. Um arquivo com estrutura incompatível gera `ValueError`. [Manual do BB, páginas 5 e 9–12](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=9)
 
 ```python
 from pathlib import Path

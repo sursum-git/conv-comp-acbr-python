@@ -4,13 +4,14 @@ from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
+from ._acbr_account_return import AcbrAccountReturnRetention, _retention
 from ._bb_return import _read_batches
 from ._cnab240_return import _occurrences, _read_amount, _read_date
 from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
 from .models import BankAccount
 
 
-_COMPLEMENTS_AFTER = {"A": ("B", "C", "Z"), "B": ("C", "Z"), "C": ("Z",)}
+_COMPLEMENTS_AFTER = {"A": ("B", "C", "Z"), "B": ("C", "Z"), "C": ("C", "Z")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,7 @@ class BBAccountReturnPayment:
     ispb: str | None = None
     credited_payment_account: str | None = None
     authentication: BBReturnAuthentication | None = None
+    retentions: tuple[AcbrAccountReturnRetention, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +75,17 @@ def _complement(payment: BBAccountReturnPayment, segment: str, row: str) -> BBAc
         return replace(payment, registration_type=row[17].rstrip(" "), registration_number=row[18:32].rstrip(" "),
                        ispb=row[232:240].rstrip(" "))
     if segment == "C":
-        return replace(payment, credited_payment_account=row[127:147].rstrip(" "))
+        codes = _occurrences(row)
+        credited_payment_account = row[127:147].rstrip(" ")
+        if row[17:127].strip():
+            return replace(
+                payment, credited_payment_account=credited_payment_account,
+                retentions=(*payment.retentions, _retention(row)), is_settled=False,
+            )
+        return replace(
+            payment, credited_payment_account=credited_payment_account,
+            is_settled=payment.is_settled and set(codes) <= _CONFIRMED,
+        )
     codes = _occurrences(row)
     auth = BBReturnAuthentication(row[14:78].rstrip(" "), row[78:103].rstrip(" "), codes)
     return replace(payment, authentication=auth, is_settled=payment.is_settled and set(codes) <= _CONFIRMED)
@@ -90,17 +102,32 @@ def _parse_batch(number: int, records: list[str], processing: bool) -> BBAccount
     may_settle = processing and header[50:52] == "  " and set(header_codes + trailer_codes) <= _CONFIRMED
     payments = []
     previous_segment = ""
-    for sequence, row in enumerate(records[1:-1], 1):
+    expected_sequence = 1
+    previous_sequence: int | None = None
+    for physical_sequence, row in enumerate(records[1:-1], 1):
         segment = row[13]
-        blank_sequence = segment in ("B", "C") and row[8:13] == "     "
-        if row[7] != "3" or (not blank_sequence and row[8:13] != f"{sequence:05d}"):
-            raise ValueError(f"Lote {number}: esperado detalhe com sequencial {sequence}.")
+        raw_sequence = row[8:13]
+        blank_sequence = segment in ("B", "C") and raw_sequence == "     "
+        repeated_c_sequence = (
+            segment == "C" and previous_sequence is not None and raw_sequence == f"{previous_sequence:05d}"
+        )
+        if row[7] != "3" or (
+            not blank_sequence and not repeated_c_sequence and raw_sequence != f"{expected_sequence:05d}"
+        ):
+            raise ValueError(f"Lote {number}: esperado detalhe com sequencial {expected_sequence}.")
+        if blank_sequence:
+            expected_sequence += 1
+        elif not repeated_c_sequence:
+            previous_sequence = int(raw_sequence)
+            expected_sequence += 1
         if segment == "A":
-            payments.append(_payment(row, sequence, may_settle))
+            payments.append(_payment(row, int(raw_sequence), may_settle))
         elif segment in _COMPLEMENTS_AFTER.get(previous_segment, ()):
             payments[-1] = _complement(payments[-1], segment, row)
         else:
-            raise ValueError(f"Lote {number}, detalhe {sequence}: esperado A com complementos opcionais B/C/Z em ordem.")
+            raise ValueError(
+                f"Lote {number}, detalhe {physical_sequence}: esperado A com complementos opcionais B/C/Z em ordem."
+            )
         previous_segment = segment
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento no segmento A.")
