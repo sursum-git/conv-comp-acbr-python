@@ -745,7 +745,7 @@ def test_santander_pix_banking_data_writes_b05_savings_account(remittance):
 
 
 @pytest.mark.parametrize("changes,field", [
-    ({"account_type": "02"}, "account_type"),
+    ({"account_type": "04"}, "account_type"),
     ({"bank_code": "000"}, "bank_code"),
     ({"ispb": "12345678"}, "ispb"),
     ({"pix_txid": "txid"}, "pix_txid"),
@@ -812,7 +812,7 @@ def test_santander_pix_transfer_rejects_invalid_second_payment(remittance, chang
     assert [(e.field, e.reference) for e in result.errors] == [(field, "invalido")]
 
 
-def test_santander_pix_transfer_rejects_payment_account_and_mixed_batch(remittance, boleto):
+def test_santander_pix_by_key_rejects_payment_account_and_mixed_batch(remittance, boleto):
     first = pix_transfer(remittance)
     account = replace(first.beneficiary.bank_account, account_type="02")
     payee = replace(first.beneficiary, bank_account=account)
@@ -822,6 +822,85 @@ def test_santander_pix_transfer_rejects_payment_account_and_mixed_batch(remittan
         for pair in ((first, other), (other, first)):
             result = generate(replace(remittance, payments=pair))
             assert result.content is None and result.errors[0].field == "payments"
+
+
+def pix_payment_account(remittance):
+    account = BankAccount(
+        "001", "", "", "", "", account_type="02", payment_account_number="00000000000000004567",
+    )
+    beneficiary = Beneficiary("Conta Pix", "01234567890", account)
+    return replace(pix_transfer(remittance, None), beneficiary=beneficiary, reference="PIX-CONTA-01", message="Pix conta")
+
+
+def test_santander_pix_payment_account_writes_b05_abc_in_c20(remittance):
+    payment = pix_payment_account(remittance)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, a, b, c, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, a, b, c, subtotal, trailer))
+    assert batch[:17] == "03300011C2045031 "
+    assert a[:23] == "0330001300001A000009001"
+    assert a[23:43] == "00000 " + "0" * 12 + "  "
+    assert a[224:226] == "  "
+    assert b[:32] == "0330001300002B05 100001234567890"
+    assert b[32:127] == " " * 35 + "Pix conta".ljust(60)
+    assert b[127:232] == "02" + " " * 103 and b[232:] == "0" * 8
+    assert c[:17] == "0330001300003C   "
+    assert c[17:127] == "0" * 110
+    assert c[127:147] == "00000000000000004567" and c[147:] == " " * 93
+    assert subtotal[17:41] == "000005000000000000002513"
+    assert trailer[17:29] == "000001000007"
+
+
+def test_santander_pix_payment_account_and_regular_pix_share_c20_with_physical_sequences(remittance):
+    regular = replace(pix_transfer(remittance, None), amount=Decimal("0.01"), reference="PIX-COMUM-01")
+    account = pix_payment_account(remittance)
+
+    result = generate(replace(remittance, payments=(regular, account)))
+
+    assert result.errors == ()
+    _, batch, *details, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and batch[:17] == "03300011C2045031 "
+    assert [row[8:13] for row in details] == ["00001", "00002", "00003", "00004", "00005"]
+    assert "".join(row[13] for row in details) == "ABABC"
+    assert subtotal[17:41] == "000007000000000000002514"
+    assert trailer[17:29] == "000001000009"
+
+
+@pytest.mark.parametrize("account_changes,payment_changes,field", [
+    ({"payment_account_number": None}, {}, "payment_account_number"),
+    ({"payment_account_number": "1" * 19}, {}, "payment_account_number"),
+    ({"payment_account_number": "A" * 20}, {}, "payment_account_number"),
+    ({"bank_code": "000"}, {}, "bank_code"),
+    ({}, {"ispb": "12345678"}, "ispb"),
+    ({}, {"pix_txid": "txid"}, "pix_txid"),
+])
+def test_santander_pix_payment_account_rejects_invalid_second_transfer_atomically(
+        remittance, account_changes, payment_changes, field):
+    first = pix_transfer(remittance, None)
+    invalid = pix_payment_account(remittance)
+    account = replace(invalid.beneficiary.bank_account, **account_changes)
+    invalid = replace(
+        invalid, beneficiary=replace(invalid.beneficiary, bank_account=account), reference="PIX-CONTA-INVALID",
+        **payment_changes,
+    )
+
+    result = generate(replace(remittance, payments=(first, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "PIX-CONTA-INVALID")]
+
+
+def test_santander_pix_payment_account_rejects_more_than_33333_transfers(remittance):
+    payment = pix_payment_account(remittance)
+
+    result = generate(replace(remittance, payments=(payment,) * 33334))
+
+    assert result.content is None
+    assert result.errors[0].field == "payments"
+    assert "33333" in result.errors[0].message
 
 
 @pytest.fixture

@@ -77,10 +77,20 @@ def _company_fields(company: Company, *, pix_transfer: bool = False) -> str:
 def _validate_pix_banking_account(account: BankAccount) -> None:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
-    if account.account_type == "02":
-        raise _InvalidField("account_type", "A conta de pagamento Pix exige o segmento C Santander.")
-    if account.account_type not in (None, "01", "03"):
-        raise _InvalidField("account_type", "Informe conta corrente (01) ou poupança (03) no Pix por dados bancários Santander.")
+    if account.account_type not in (None, "01", "02", "03"):
+        raise _InvalidField(
+            "account_type", "Informe conta corrente (01), de pagamento (02) ou poupança (03) no Pix Santander.",
+        )
+
+
+def _uses_payment_account_segment_c(payment: object) -> bool:
+    if not isinstance(payment, (AccountPayment, PixTransferPayment)):
+        return False
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary) or not isinstance(beneficiary.bank_account, BankAccount):
+        return False
+    return (beneficiary.bank_account.account_type == "02"
+            and (not isinstance(payment, PixTransferPayment) or payment.pix_key is None))
 
 
 def _pix_banking_data_b_fields(payment: PixTransferPayment, beneficiary: Beneficiary) -> str:
@@ -89,7 +99,7 @@ def _pix_banking_data_b_fields(payment: PixTransferPayment, beneficiary: Benefic
     if payment.pix_txid not in (None, ""):
         raise _InvalidField("pix_txid", "Deixe o TXID em branco no Pix por dados bancários Santander.")
     message = " " * 60 if payment.message == "" else _identifier(payment.message, 60, "message")
-    account_type = "03" if beneficiary.bank_account.account_type == "03" else "  "
+    account_type = {"02": "02", "03": "03"}.get(beneficiary.bank_account.account_type, "  ")
     return "B05 " + _pix_registration(beneficiary.tax_id) + " " * 35 + message + account_type + " " * 97
 
 
@@ -106,7 +116,7 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
     pix_banking_data = pix and payment.pix_key is None
     if pix_banking_data:
         _validate_pix_banking_account(beneficiary_account)
-    payment_account = not pix and beneficiary_account.account_type == "02"
+    payment_account = _uses_payment_account_segment_c(payment)
     if payment_account:
         account = "00000 " + "0" * 12 + "  "
         payment_account_number = _digits(
@@ -168,7 +178,7 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
     if payment_account:
         records += (_record("03300013", f"{sequence + 2:05d}", "C", " " * 3, "0" * 110,
                             payment_account_number, " " * 93),)
-    return records, cents, form, "23" if payment_account else "20"
+    return records, cents, form, "20" if pix else "23" if payment_account else "20"
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]:
@@ -305,9 +315,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
     federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment, DarfSimplesPayment))
-    payment_account_batch = (isinstance(first, AccountPayment) and isinstance(first.beneficiary, Beneficiary)
-                             and isinstance(first.beneficiary.bank_account, BankAccount)
-                             and first.beneficiary.bank_account.account_type == "02")
+    payment_account_batch = _uses_payment_account_segment_c(first)
     ipva_batch = isinstance(first, IpvaPayment)
     dpvat_batch = isinstance(first, DpvatPayment)
     licensing_batch = isinstance(first, LicensingPayment)
@@ -350,6 +358,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 payment_type = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
                 if not isinstance(first, payment_type):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
+                physical_details = 3 if _uses_payment_account_segment_c(payment) else 2
+                if len(details) + physical_details > 99999:
+                    raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
                 records, cents, form, entry_service = _segments(payment, len(details) + 1)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
