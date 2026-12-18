@@ -1,4 +1,4 @@
-"""Retorno Caixa CNAB 240 de DARF normal (N2) e GPS (N1)."""
+"""Retorno Caixa CNAB 240 de DARF/GPS e GARE-SP N4 estrutural."""
 
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -18,6 +18,8 @@ from .caixa_account_return import (
 
 
 _NO_OCCURRENCES = _RAW_OCCURRENCES_BLANK
+_FEDERAL_FORMS = ("16", "17")
+_GARE_FORMS = ("22", "23", "24")
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +47,7 @@ class CaixaTaxReturnPayment:
     taxpayer_name: str
     payment_date: date | None
     payment_amount: Decimal | None
-    guide: CaixaTaxReturnGuide
+    guide: CaixaTaxReturnGuide | None
     raw_guide: str
     occurrences: tuple[str, ...]
     authentication: CaixaReturnAuthentication | None
@@ -77,7 +79,9 @@ class CaixaTaxReturn:
     batches: tuple[CaixaTaxReturnBatch, ...]
 
 
-def _guide(row: str, form: str) -> CaixaTaxReturnGuide:
+def _guide(row: str, form: str) -> CaixaTaxReturnGuide | None:
+    if form in _GARE_FORMS:
+        return None
     identity = (row[110:116], row[116:118], row[118:132], row[132:134])
     if form == "17":
         return CaixaTaxReturnGuide(*identity, row[134:140], _read_amount(row[140:155]),
@@ -114,7 +118,7 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     day, amount = _read_date(row[87:95]), _read_amount(row[95:110])
     guide, codes = _guide(row, form), _occurrences(row)
     raw_occurrences = row[230:]
-    settled = (candidate and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
+    settled = (candidate and guide is not None and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
                and _positive(payer_reference) and not our_number and identifiable_text(taxpayer_name)
                and day is not None and generated_on is not None and FIRST_BRL_DAY <= day <= generated_on
                and amount is not None and amount > 0 and _guide_matches(row, guide, form, day, amount)
@@ -128,9 +132,10 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
            file_header: str) -> CaixaTaxReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
-    if (len(rows) < 3 or header[7:11] != "1C22" or form not in ("16", "17") or header[13:16] != "041"
+    manual_gare = form in _GARE_FORMS
+    if (len(rows) < 3 or header[7:11] != "1C22" or form not in _FEDERAL_FORMS + _GARE_FORMS or header[13:16] != "041"
             or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Caixa C/22 de tributos 16/17, versão 041.")
+        raise ValueError(f"Lote {number}: esperado retorno Caixa C/22 de tributos 16/17 ou GARE-SP N4, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
     raw_header_occurrences, raw_trailer_occurrences = header[230:], trailer[230:]
     hour = file_header[151:157]
@@ -139,8 +144,10 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
                  and _raw_occurrences_are_blank_or_confirmed(raw_trailer_occurrences)
                  and _digits(hour) and hour[:2] < "24" and hour[2:4] < "60" and hour[4:6] < "60"
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
-    payments = tuple(_payment(group, form, candidate, generated_on)
-                     for group in _physical_groups(number, rows[1:-1], "NZ"))
+    groups = tuple(_physical_groups(number, rows[1:-1], "N" if manual_gare else "NZ"))
+    if manual_gare and any(group[0][132:134] != form for group in groups):
+        raise ValueError(f"Lote {number}: esperado N4 GARE-SP da mesma forma do lote Caixa.")
+    payments = tuple(_payment(group, form, candidate and not manual_gare, generated_on) for group in groups)
     total = _read_amount(trailer[23:41])
     amounts = [payment.payment_amount for payment in payments if payment.movement == "000"]
     if None in amounts or total != sum(amounts) or any(payment.movement not in ("000", "900") for payment in payments):
@@ -156,6 +163,8 @@ def _reference_key(batch: CaixaTaxReturnBatch, payment: CaixaTaxReturnPayment) -
 
 def _fiscal_key(payment: CaixaTaxReturnPayment) -> tuple[str, str, str, str, str, str | None] | None:
     guide = payment.guide
+    if guide is None:
+        return None
     revenue = guide.revenue_code.strip(" ")
     if not _positive(revenue):
         return None
@@ -169,7 +178,7 @@ def _fiscal_key(payment: CaixaTaxReturnPayment) -> tuple[str, str, str, str, str
 
 
 def parse_caixa_tax_return(content: bytes, *, production: bool = False) -> CaixaTaxReturn:
-    """Lê N/Z Caixa 080/041. Informe production=True para arquivos de produção confirmados."""
+    """Lê N/Z Caixa 080/041 e N4 GARE-SP estrutural para conferência."""
     version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
         content, production, _batch, "Esperado ao menos um lote Caixa de tributos sem código de barras.",
     )

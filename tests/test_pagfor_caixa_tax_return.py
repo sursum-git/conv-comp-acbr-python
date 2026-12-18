@@ -23,6 +23,16 @@ def n(sequence=1, lot=1, form="16", **changes):
     return record(*fields.items())
 
 
+def n4(sequence=1, lot=1, form="22", **changes):
+    fields = {
+        1: f"104{lot:04d}3{sequence:05d}N000", 18: REFERENCE, 58: "Comércio Sul",
+        88: "15122026", 96: "000000000012345",
+        111: f"N4-CAIXA-RETORNO-{form}-SEM-CONTRATO".ljust(120), 133: form, 231: "00",
+    }
+    fields.update((int(key[1:]), value) for key, value in changes.items())
+    return record(*fields.items())
+
+
 def file(*details, form="16", total=12345, **options):
     return content(batch(*details, form=form, total=total), **options)
 
@@ -52,6 +62,52 @@ def test_caixa_tax_return_preserves_both_guides_and_their_receipts(form):
     assert payment.authentication.protocol == PROTOCOL and payment.authentication.sequence == 2
     assert payment.is_settled
     assert not pagfor.parse_caixa_tax_return(payload).batches[0].payments[0].is_settled
+
+
+@pytest.mark.parametrize("form", ["22", "23", "24"])
+def test_caixa_gare_sp_return_keeps_n4_structural_only_even_in_production(form):
+    detail = n4(form=form)
+    result = pagfor.parse_caixa_tax_return(file(detail, form=form), production=True)
+
+    group, = result.batches
+    payment, = group.payments
+    assert (group.form, group.total_amount) == (form, Decimal("123.45"))
+    assert (payment.sequence, payment.movement, payment.payer_reference, payment.our_number) == (
+        1, "000", REFERENCE, "",
+    )
+    assert (payment.taxpayer_name, payment.payment_date, payment.payment_amount) == (
+        "Comércio Sul", date(2026, 12, 15), Decimal("123.45"),
+    )
+    assert payment.guide is None
+    assert payment.raw_guide == detail[110:230].decode("latin-1")
+    assert payment.authentication is None and not payment.is_settled
+
+
+@pytest.mark.parametrize("kind", ["B", "W", "Z"])
+def test_caixa_gare_sp_return_requires_matching_n4_form_and_no_unconfirmed_complements(kind):
+    with pytest.raises(ValueError, match="N4"):
+        pagfor.parse_caixa_tax_return(file(n4(p133="24"), form="22"), production=True)
+
+    complement = z() if kind == "Z" else record((1, f"1040001300002{kind}"))
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_tax_return(file(n4(), complement, form="22"), production=True)
+
+    with pytest.raises(ValueError, match="detalhe 1"):
+        pagfor.parse_caixa_tax_return(file(n4(sequence=2), form="22"), production=True)
+
+
+def test_caixa_gare_sp_return_preserves_each_physical_n4_without_reconciliation():
+    first = n4(p18="28")
+    second = n4(sequence=2, p18="29", p96="000000000000100", p111="SEGUNDO-N4".ljust(120))
+    result = pagfor.parse_caixa_tax_return(file(first, second, form="22", total=12445), production=True)
+
+    group, = result.batches
+    assert group.total_amount == Decimal("124.45")
+    assert [payment.payer_reference for payment in group.payments] == ["28", "29"]
+    assert [payment.raw_guide for payment in group.payments] == [
+        first[110:230].decode("latin-1"), second[110:230].decode("latin-1"),
+    ]
+    assert all(payment.guide is None and not payment.is_settled for payment in group.payments)
 
 
 def test_caixa_darf_accepts_numeric_cpf_and_unassigned_tax_reference():
