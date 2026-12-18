@@ -63,3 +63,23 @@ def test_banrisul_example_cancels_a_concession(tmp_path):
     assert detail[142:162] == b"NOSSO-100".ljust(20)
     assert subtotal[17:41] == b"000003000000000000001995"
     assert trailer[17:29] == b"000001000005"
+
+
+def test_banrisul_example_cancels_a_transfer(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    output = tmp_path / "exclusao-transferencia.rem"
+
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"),
+         "--cancelar-transferencia", str(output)],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    header, batch, a, b, subtotal, trailer = output.read_bytes().splitlines()
+    assert header[157:166] == b"000002107"
+    assert batch[:17] == b"04100011C2001107 "
+    assert a[:17] == b"0410001300001A999"
+    assert b[:17] == b"0410001300002B   "
+    assert subtotal[17:41] == b"000004000000000000001995"
+    assert trailer[17:29] == b"000001000006"

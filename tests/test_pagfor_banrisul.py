@@ -29,6 +29,12 @@ def cancel_concession(remittance, *, agreement="0042", last_sequence=77):
     )
 
 
+def cancel_transfer(remittance, *, agreement="0042", last_sequence=77):
+    return pagfor.BanrisulPagForGenerator().generate_transfer_cancellation(
+        remittance, original_agreement_code=agreement, last_file_sequence=last_sequence,
+    )
+
+
 @pytest.fixture
 def order_payment():
     return pagfor.BanrisulOrderPayment(
@@ -407,6 +413,97 @@ def test_concession_cancellation_rebuilds_sequences_and_total_for_selected_guide
     assert last[122:162] == "Ref-124".ljust(20) + " " * 20
     assert subtotal[17:41] == "000004000000000000002025"
     assert trailer[17:29] == "000001000006"
+
+
+def test_transfer_cancellation_preserves_original_a_b_and_advances_nsa(remittance):
+    """A exclusão BanriPag reapresenta A/B e muda somente o comando de A."""
+    original = generate(remittance)
+
+    result = cancel_transfer(remittance)
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    original_a, original_b = original.content.decode("ascii").splitlines()[2:4]
+    assert header[157:166] == "000078107"
+    assert batch[:17] == "04100011C2001107 "
+    assert a[:17] == "0410001300001A999"
+    assert a[17:] == original_a[17:]
+    assert b == original_b
+    assert subtotal[17:41] == "000004000000000000001995"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_transfer_cancellation_preserves_ted_a_b(remittance):
+    payment = external(remittance.payments[0], "TED", "018", "00010")
+    original = generate(replace(remittance, payments=(payment,)))
+
+    result = cancel_transfer(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, batch, a, b, *_ = result.content.decode("ascii").splitlines()
+    original_a, original_b = original.content.decode("ascii").splitlines()[2:4]
+    assert batch[:17] == "04100011C2003107 "
+    assert a[:17] == "0410001300001A999"
+    assert a[17:] == original_a[17:]
+    assert b == original_b
+
+
+@pytest.mark.parametrize("fixture_name", ["pix", "pix_by_account"])
+def test_transfer_cancellation_preserves_pix_a_b(remittance, request, fixture_name):
+    payment = request.getfixturevalue(fixture_name)
+    original = generate(replace(remittance, payments=(payment,)))
+
+    result = cancel_transfer(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, batch, a, b, *_ = result.content.decode("ascii").splitlines()
+    original_a, original_b = original.content.decode("ascii").splitlines()[2:4]
+    assert batch[:17] == "04100011C2045107 "
+    assert a[:17] == "0410001300001A999"
+    assert a[17:] == original_a[17:]
+    assert b == original_b
+
+
+def test_transfer_cancellation_requires_original_agreement_and_next_nsa(remittance):
+    assert cancel_transfer(remittance, agreement="0043").errors[0].field == "original_agreement_code"
+    assert cancel_transfer(remittance, last_sequence=78).errors[0].field == "sequence"
+    assert cancel_transfer(remittance, last_sequence=0).errors[0].field == "last_file_sequence"
+
+
+def test_transfer_cancellation_rejects_mixed_batches_atomically(remittance, concession):
+    account, = remittance.payments
+
+    result = cancel_transfer(replace(remittance, payments=(account, concession)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [
+        ("payments", concession.payer_reference),
+    ]
+
+
+def test_transfer_cancellation_rejects_pix_and_account_mixing_atomically(remittance, pix):
+    account, = remittance.payments
+
+    result = cancel_transfer(replace(remittance, payments=(account, pix)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", pix.reference)]
+
+
+def test_transfer_cancellation_rebuilds_sequences_and_total_for_selected_payments(remittance):
+    first, = remittance.payments
+    second = replace(first, reference="NF-22", amount=Decimal("0.07"))
+
+    result = cancel_transfer(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _, _, a, b, a2, b2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert (a[:17], b[:17], a2[:17], b2[:17]) == (
+        "0410001300001A999", "0410001300002B   ", "0410001300003A999", "0410001300004B   ",
+    )
+    assert a2[73:93] == "NF-22".ljust(20)
+    assert subtotal[17:41] == "000006000000000000002002"
+    assert trailer[17:29] == "000001000008"
 
 
 def test_concession_batch_limits_and_diagnostics(remittance, concession, boleto):

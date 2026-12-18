@@ -21,6 +21,7 @@ def main() -> None:
     modes.add_argument("--pix-qr", action="store_true", help="Gerar uma cobrança Pix por QR Code.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
     modes.add_argument("--cancelar-concessionaria", action="store_true", help="Gerar a exclusão de uma conta agendada.")
+    modes.add_argument("--cancelar-transferencia", action="store_true", help="Gerar a exclusão de crédito ou Pix agendado.")
     modes.add_argument("--gps", action="store_true", help="Gerar uma GPS sem código de barras.")
     modes.add_argument("--darf", action="store_true", help="Gerar um DARF normal sem código de barras.")
     modes.add_argument("--darf-simples", action="store_true", help="Gerar um DARF Simples sem código de barras.")
@@ -76,10 +77,17 @@ def main() -> None:
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("041", "4321", "0", "321", "5"))
         payment = AccountPayment(beneficiary, day, Decimal("19.95"), "NF-100", "000")
-    remittance = PaymentRemittance(company, 2 if args.cancelar_concessionaria else 1, datetime(2026, 12, 14, 10, 0), (payment,))
+    remittance = PaymentRemittance(
+        company, 2 if args.cancelar_concessionaria or args.cancelar_transferencia else 1,
+        datetime(2026, 12, 14, 10, 0), (payment,),
+    )
     generator = BanrisulPagForGenerator()
     if args.cancelar_concessionaria:
         result = generator.generate_concession_cancellation(
+            remittance, original_agreement_code=company.agreement_code, last_file_sequence=1,
+        )
+    elif args.cancelar_transferencia:
+        result = generator.generate_transfer_cancellation(
             remittance, original_agreement_code=company.agreement_code, last_file_sequence=1,
         )
     else:

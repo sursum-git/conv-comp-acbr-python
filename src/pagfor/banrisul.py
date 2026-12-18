@@ -42,9 +42,9 @@ def _company_fields(company: Company) -> str:
 
 def _detail_a(payment: AccountPayment | BanrisulOrderPayment | PixTransferPayment, sequence: int, chamber: str,
               destination: str,
-              name: str, cents: int, doc: str = "  ", ted: str = "     ") -> str:
+              name: str, cents: int, doc: str = "  ", ted: str = "     ", movement: str = "000") -> str:
     return _record(
-        _BANK, "00013", f"{sequence:05d}", "A000", chamber, destination, name,
+        _BANK, "00013", f"{sequence:05d}", "A" + movement, chamber, destination, name,
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
         "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
     )
@@ -57,7 +57,7 @@ def _beneficiary_account(account: BankAccount) -> str:
     return _account(account, combined_digit, allow_blank_branch_digit=True)
 
 
-def _pix_banking_segments(payment: PixTransferPayment, sequence: int) -> tuple[str, str, str, int]:
+def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movement: str = "000") -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido com conta bancária.")
@@ -83,7 +83,7 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int) -> tuple[s
         raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")
     name = _text(beneficiary.name, 30, "name")
     cents = _cents(payment.amount)
-    detail = _detail_a(payment, sequence, "009", destination, name, cents)
+    detail = _detail_a(payment, sequence, "009", destination, name, cents, movement=movement)
     txid = " " * 35 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 35, "pix_txid")
     identification = _record(
         _BANK, "00013", f"{sequence + 1:05d}", "B05 ", registration, txid, account.account_type,
@@ -92,7 +92,8 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int) -> tuple[s
     return detail, identification, "45", cents
 
 
-def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date: date) -> tuple[str, str, str, int]:
+def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date: date,
+                  movement: str = "000") -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, (Beneficiary, IdentifiedParty)):
         raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
@@ -102,7 +103,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     if not isinstance(payment_date, date) or payment_date < generated_date:
         raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
     if payment.pix_key is None:
-        return _pix_banking_segments(payment, sequence)
+        return _pix_banking_segments(payment, sequence, movement=movement)
     chamber, ispb = "009", " " * 8
     if payment.ispb is not None:
         chamber, ispb = "888", _digits(payment.ispb, 8, "ispb", exact=True)
@@ -110,7 +111,9 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
             raise _InvalidField("ispb", "Para o Banco do Brasil, omita o ISPB e use a câmara 009.")
     name = " " * 30 if beneficiary.name == "" else _text(beneficiary.name, 30, "name")
     cents = _cents(payment.amount)
-    detail = _detail_a(payment, sequence, chamber, "0" * 8 + " " + "0" * 12 + "  ", name, cents)
+    detail = _detail_a(
+        payment, sequence, chamber, "0" * 8 + " " + "0" * 12 + "  ", name, cents, movement=movement,
+    )
     registration = "0" * 15 if beneficiary.tax_id in (None, "") else _registration(beneficiary.tax_id)
     fields = _transfer_b_fields(payment, registration, static_keys=_INTERNATIONAL_STATIC_KEY,
                                 reserved_width=35, message_width=60, key_width=99, allow_txid=True,
@@ -119,7 +122,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     return detail, identification, "45", cents
 
 
-def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, int]:
+def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000") -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -135,7 +138,7 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
         raise _InvalidField("amount", "O valor do DOC deve ser inferior a R$ 5.000,00.")
     destination += _beneficiary_account(account)
     detail = _detail_a(payment, sequence, payment.clearing_house_code, destination,
-                       _text(beneficiary.name, 30, "name"), cents, doc, ted)
+                       _text(beneficiary.name, 30, "name"), cents, doc, ted, movement)
     identification = _record(
         _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
         " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 83, " " * 15, "0", " " * 14,
@@ -280,8 +283,8 @@ def _tax_batch_details(payments) -> tuple[list[str], str, int]:
     )
 
 
-def _validate_concession_cancellation(remittance: PaymentRemittance, original_agreement_code: str | None,
-                                      last_file_sequence: int | None) -> None:
+def _validate_scheduled_cancellation(remittance: PaymentRemittance, original_agreement_code: str | None,
+                                     last_file_sequence: int | None) -> None:
     agreement = _digits(original_agreement_code, 6, "original_agreement_code")
     if not isinstance(remittance.company, Company):
         raise _InvalidField("company", "Informe a empresa.")
@@ -312,7 +315,38 @@ def _concession_cancellation_details(payments: tuple[object, ...]) -> tuple[list
     return details, total
 
 
+def _transfer_cancellation_details(payments: tuple[object, ...], *, generated_date: date) -> tuple[list[str], str, int]:
+    details: list[str] = []
+    total = 0
+    first: AccountPayment | PixTransferPayment | None = None
+    for payment in payments:
+        reference = getattr(payment, "reference", getattr(payment, "payer_reference", None))
+        if not isinstance(payment, (AccountPayment, PixTransferPayment)):
+            error = _InvalidField("payments", "A exclusão BanriPag aceita apenas crédito em conta, TED, DOC ou Pix.")
+            error.reference = reference
+            raise error
+        try:
+            if first is not None and type(payment) is not type(first):
+                raise _InvalidField("payments", "Separe crédito em conta, TED, DOC e Pix em lotes distintos.")
+            if isinstance(payment, AccountPayment) and first is not None and payment.transfer_method != first.transfer_method:
+                raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+            if isinstance(payment, AccountPayment):
+                detail, identification, form, cents = _segments(payment, len(details) + 1, movement="999")
+            else:
+                detail, identification, form, cents = _pix_segments(
+                    payment, len(details) + 1, generated_date=generated_date, movement="999",
+                )
+        except _InvalidField as error:
+            error.reference = payment.reference
+            raise
+        details.extend((detail, identification))
+        total += cents
+        first = payment
+    return details, form, total
+
+
 def _build(remittance: PaymentRemittance | None, *, concession_cancellation: bool = False,
+           transfer_cancellation: bool = False,
            original_agreement_code: str | None = None, last_file_sequence: int | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -326,8 +360,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
-    if concession_cancellation:
-        _validate_concession_cancellation(remittance, original_agreement_code, last_file_sequence)
+    if concession_cancellation or transfer_cancellation:
+        _validate_scheduled_cancellation(remittance, original_agreement_code, last_file_sequence)
     order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
     if order_payment is not None and not all(isinstance(payment, BanrisulOrderPayment) for payment in payments):
         invalid = (
@@ -350,6 +384,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     if concession_cancellation:
         details, total = _concession_cancellation_details(payments)
         batch_form = "11"
+    elif transfer_cancellation:
+        details, batch_form, total = _transfer_cancellation_details(payments, generated_date=generated.date())
     elif order_payment is not None:
         details, batch_form, total = _order_payment_batch_details(payments, generated_date=generated.date())
     elif tax_batch:
@@ -390,6 +426,19 @@ class BanrisulPagForGenerator:
         try:
             return GenerationResult(content=_build(
                 remittance, concession_cancellation=True, original_agreement_code=original_agreement_code,
+                last_file_sequence=last_file_sequence,
+            ))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_transfer_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                       last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões BanriPag A/B de crédito em conta, TED, DOC ou Pix."""
+        try:
+            return GenerationResult(content=_build(
+                remittance, transfer_cancellation=True, original_agreement_code=original_agreement_code,
                 last_file_sequence=last_file_sequence,
             ))
         except _InvalidField as error:
