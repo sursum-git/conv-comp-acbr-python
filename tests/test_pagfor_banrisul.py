@@ -23,6 +23,12 @@ def generate(remittance):
     return pagfor.BanrisulPagForGenerator().generate(remittance)
 
 
+def cancel_concession(remittance, *, agreement="0042", last_sequence=77):
+    return pagfor.BanrisulPagForGenerator().generate_concession_cancellation(
+        remittance, original_agreement_code=agreement, last_file_sequence=last_sequence,
+    )
+
+
 @pytest.fixture
 def order_payment():
     return pagfor.BanrisulOrderPayment(
@@ -352,6 +358,53 @@ def test_concession_segment_and_physical_totals(remittance, concession):
         + "b-42".ljust(20) + " " * 78
     )
     assert last[8:14] == "00002O" and last[142:162] == " " * 20
+    assert subtotal[17:41] == "000004000000000000002025"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_concession_cancellation_preserves_the_original_o_and_advances_nsa(remittance, concession):
+    """Catches a BanriPag exclusion with wrong movement, NSA, total, or O identity."""
+    original = generate(replace(remittance, payments=(concession,)))
+
+    result = cancel_concession(replace(remittance, payments=(concession,)))
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    original_detail = original.content.decode("ascii").splitlines()[2]
+    assert header[157:166] == "000078107"
+    assert batch[:17] == "04100011C2211107 "
+    assert detail[:17] == "0410001300001O999"
+    assert detail[17:] == original_detail[17:]
+    assert subtotal[17:41] == "000003000000000000001250"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_concession_cancellation_requires_the_original_agreement_and_next_nsa(remittance, concession):
+    remittance = replace(remittance, payments=(concession,))
+
+    assert cancel_concession(remittance, agreement="0043").errors[0].field == "original_agreement_code"
+    assert cancel_concession(remittance, last_sequence=78).errors[0].field == "sequence"
+    assert cancel_concession(remittance, last_sequence=0).errors[0].field == "last_file_sequence"
+
+
+def test_concession_cancellation_rejects_mixed_batches_atomically(remittance, concession):
+    account, = remittance.payments
+
+    result = cancel_concession(replace(remittance, payments=(concession, account)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", account.reference)]
+
+
+def test_concession_cancellation_rebuilds_sequences_and_total_for_selected_guides(remittance, concession):
+    second = replace(concession, payer_reference="Ref-124", our_number="", payment_amount=Decimal("7.75"))
+
+    result = cancel_concession(replace(remittance, payments=(concession, second)))
+
+    assert result.errors == ()
+    _, _, first, last, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert (first[:17], last[:17]) == ("0410001300001O999", "0410001300002O999")
+    assert last[122:162] == "Ref-124".ljust(20) + " " * 20
     assert subtotal[17:41] == "000004000000000000002025"
     assert trailer[17:29] == "000001000006"
 

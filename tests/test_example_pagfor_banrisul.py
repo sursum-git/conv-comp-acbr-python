@@ -43,3 +43,23 @@ def test_banrisul_example_writes_remittance(tmp_path, args, filename, service, f
     assert records[1][:17] == b"04100011C" + service + form + version + b" "
     for index, segment in enumerate(segments, start=1):
         assert records[index + 1][8:14] == f"{index:05}".encode() + segment
+
+
+def test_banrisul_example_cancels_a_concession(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    output = tmp_path / "exclusao.rem"
+
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"),
+         "--cancelar-concessionaria", str(output)],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    header, batch, detail, subtotal, trailer = output.read_bytes().splitlines()
+    assert header[157:166] == b"000002107"
+    assert batch[:17] == b"04100011C2211107 "
+    assert detail[:17] == b"0410001300001O999"
+    assert detail[142:162] == b"NOSSO-100".ljust(20)
+    assert subtotal[17:41] == b"000003000000000000001995"
+    assert trailer[17:29] == b"000001000005"

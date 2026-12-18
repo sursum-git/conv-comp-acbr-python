@@ -20,6 +20,7 @@ def main() -> None:
     modes.add_argument("--op", action="store_true", help="Gerar uma Ordem de Pagamento à disposição.")
     modes.add_argument("--pix-qr", action="store_true", help="Gerar uma cobrança Pix por QR Code.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
+    modes.add_argument("--cancelar-concessionaria", action="store_true", help="Gerar a exclusão de uma conta agendada.")
     modes.add_argument("--gps", action="store_true", help="Gerar uma GPS sem código de barras.")
     modes.add_argument("--darf", action="store_true", help="Gerar um DARF normal sem código de barras.")
     modes.add_argument("--darf-simples", action="store_true", help="Gerar um DARF Simples sem código de barras.")
@@ -67,15 +68,22 @@ def main() -> None:
             company.tax_id, company.name, date(2026, 11, 30), Decimal("1000.00"), Decimal("6.00"),
             Decimal("60.00"), Decimal("0"), Decimal("0"), day, "DAS-100", "",
         )
-    elif args.concessionaria:
+    elif args.concessionaria or args.cancelar_concessionaria:
         payment = ConcessionPayment(
             "8263" + "00000001995" + "0" * 29, "Companhia de Água", day, day, Decimal("19.95"), "AGUA-100",
+            "NOSSO-100" if args.cancelar_concessionaria else "",
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("041", "4321", "0", "321", "5"))
         payment = AccountPayment(beneficiary, day, Decimal("19.95"), "NF-100", "000")
-    remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = BanrisulPagForGenerator().generate(remittance)
+    remittance = PaymentRemittance(company, 2 if args.cancelar_concessionaria else 1, datetime(2026, 12, 14, 10, 0), (payment,))
+    generator = BanrisulPagForGenerator()
+    if args.cancelar_concessionaria:
+        result = generator.generate_concession_cancellation(
+            remittance, original_agreement_code=company.agreement_code, last_file_sequence=1,
+        )
+    else:
+        result = generator.generate(remittance)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

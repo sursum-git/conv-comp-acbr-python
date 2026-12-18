@@ -9,6 +9,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
+from ._cnab240_supplier import _concession_segment
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -279,7 +280,40 @@ def _tax_batch_details(payments) -> tuple[list[str], str, int]:
     )
 
 
-def _build(remittance: PaymentRemittance | None) -> bytes:
+def _validate_concession_cancellation(remittance: PaymentRemittance, original_agreement_code: str | None,
+                                      last_file_sequence: int | None) -> None:
+    agreement = _digits(original_agreement_code, 6, "original_agreement_code")
+    if not isinstance(remittance.company, Company):
+        raise _InvalidField("company", "Informe a empresa.")
+    if agreement != _digits(remittance.company.agreement_code, 6, "agreement_code"):
+        raise _InvalidField("original_agreement_code", "Use o mesmo convênio da inclusão original.")
+    if type(last_file_sequence) is not int or not 1 <= last_file_sequence < 999999:
+        raise _InvalidField("last_file_sequence", "Informe o último NSA BanriPag, de 1 a 999998.")
+    if remittance.sequence != last_file_sequence + 1:
+        raise _InvalidField("sequence", "Use o NSA imediatamente posterior ao último enviado ao Banrisul.")
+
+
+def _concession_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str], int]:
+    details: list[str] = []
+    total = 0
+    for payment in payments:
+        reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+        if not isinstance(payment, ConcessionPayment):
+            error = _InvalidField("payments", "A exclusão BanriPag aceita apenas contas de arrecadação.")
+            error.reference = reference
+            raise error
+        try:
+            detail, cents = _concession_segment(payment, len(details) + 1, _BANK, movement="999")
+        except _InvalidField as error:
+            error.reference = payment.payer_reference
+            raise
+        details.append(detail)
+        total += cents
+    return details, total
+
+
+def _build(remittance: PaymentRemittance | None, *, concession_cancellation: bool = False,
+           original_agreement_code: str | None = None, last_file_sequence: int | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -292,6 +326,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    if concession_cancellation:
+        _validate_concession_cancellation(remittance, original_agreement_code, last_file_sequence)
     order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
     if order_payment is not None and not all(isinstance(payment, BanrisulOrderPayment) for payment in payments):
         invalid = (
@@ -311,7 +347,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "10701600", " " * 69,
     )
-    if order_payment is not None:
+    if concession_cancellation:
+        details, total = _concession_cancellation_details(payments)
+        batch_form = "11"
+    elif order_payment is not None:
         details, batch_form, total = _order_payment_batch_details(payments, generated_date=generated.date())
     elif tax_batch:
         details, batch_form, total = _tax_batch_details(payments)
@@ -340,6 +379,19 @@ class BanrisulPagForGenerator:
     def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
         try:
             return GenerationResult(content=_build(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_concession_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                         last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões BanriPag O com movimento 9 e instrução 99."""
+        try:
+            return GenerationResult(content=_build(
+                remittance, concession_cancellation=True, original_agreement_code=original_agreement_code,
+                last_file_sequence=last_file_sequence,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
