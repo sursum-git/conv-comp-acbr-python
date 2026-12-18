@@ -85,6 +85,9 @@ from .caixa_account_return import (
     CaixaAccountReturn, CaixaAccountReturnBatch, CaixaAccountReturnPayment, CaixaReturnAuthentication,
     parse_caixa_account_return,
 )
+from .caixa_order_return import (
+    CaixaOrderReturn, CaixaOrderReturnBatch, CaixaOrderReturnPayment, parse_caixa_order_return,
+)
 from .caixa_boleto_return import (
     CaixaBoletoReturn, CaixaBoletoReturnBatch, CaixaBoletoReturnJ52, CaixaBoletoReturnParty,
     CaixaBoletoReturnPayment, CaixaBoletoReturnPixJ52, parse_caixa_boleto_return,
@@ -396,6 +399,9 @@ __all__ = [
     "CaixaAccountReturn",
     "CaixaAccountReturnBatch",
     "CaixaAccountReturnPayment",
+    "CaixaOrderReturn",
+    "CaixaOrderReturnBatch",
+    "CaixaOrderReturnPayment",
     "CecredPagForGenerator",
     "parse_cecred_boleto_return",
     "parse_cecred_account_return",
@@ -406,6 +412,7 @@ __all__ = [
     "Cnab240Retention",
     "CaixaReturnAuthentication",
     "parse_caixa_account_return",
+    "parse_caixa_order_return",
     "ConcessionPayment",
     "CresolPagForGenerator",
     "parse_cresol_boleto_return",
