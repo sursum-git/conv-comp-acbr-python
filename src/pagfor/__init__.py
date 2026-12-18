@@ -111,6 +111,10 @@ from .inter_account_return import (
 from .inter_concession_return import (
     InterConcessionReturn, InterConcessionReturnBatch, InterConcessionReturnPayment, parse_inter_concession_return,
 )
+from .inter_boleto_return import (
+    InterBoletoReturn, InterBoletoReturnBatch, InterBoletoReturnJ52, InterBoletoReturnParty,
+    InterBoletoReturnPayment, InterBoletoReturnPixJ52, parse_inter_boleto_return,
+)
 from .itau import ItauPagForGenerator
 from .itau_concession_return import (
     ItauConcessionReturn, ItauConcessionReturnBatch, ItauConcessionReturnPayment, parse_itau_concession_return,
@@ -433,6 +437,13 @@ __all__ = [
     "InterConcessionReturnBatch",
     "InterConcessionReturnPayment",
     "parse_inter_concession_return",
+    "InterBoletoReturn",
+    "InterBoletoReturnBatch",
+    "InterBoletoReturnJ52",
+    "InterBoletoReturnParty",
+    "InterBoletoReturnPayment",
+    "InterBoletoReturnPixJ52",
+    "parse_inter_boleto_return",
     "IpvaPayment",
     "ItauInvoice",
     "ItauInvoicePayment",
