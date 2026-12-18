@@ -30,7 +30,7 @@ from ._acbr_federal_tax_return import (
 from ._acbr_boleto_return import (
     AcbrBoletoReturn, AcbrBoletoReturnAuthentication, AcbrBoletoReturnBatch,
     AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnParty,
-    AcbrBoletoReturnPayment,
+    AcbrBoletoReturnPayment, AcbrBoletoReturnPixJ52,
     parse_cecred_boleto_return, parse_cresol_boleto_return, parse_hsbc_boleto_return,
     parse_safra_boleto_return, parse_unicred_boleto_return,
 )
@@ -245,6 +245,7 @@ __all__ = [
     "AcbrBoletoReturnJ53",
     "AcbrBoletoReturnParty",
     "AcbrBoletoReturnPayment",
+    "AcbrBoletoReturnPixJ52",
     "AcbrAccountReturn",
     "AcbrAccountReturnAuthentication",
     "AcbrAccountReturnBatch",

@@ -47,6 +47,21 @@ class AcbrBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
+class AcbrBoletoReturnPixJ52:
+    """J52 Pix retornado na forma 47 dos perfis ACBr.
+
+    O TXID ocupa o fim do registro e não é interpretado como ocorrência.
+    """
+
+    sequence: int
+    movement: str
+    payer: AcbrBoletoReturnParty
+    beneficiary: AcbrBoletoReturnParty
+    pix_key: str
+    pix_txid: str
+
+
+@dataclass(frozen=True, slots=True)
 class AcbrBoletoReturnJ53:
     sequence: int
     movement: str
@@ -90,6 +105,7 @@ class AcbrBoletoReturnPayment:
     authentications: tuple[AcbrBoletoReturnAuthentication, ...]
     complements: tuple[AcbrBoletoReturnComplement, ...]
     is_settled: bool
+    pix_j52s: tuple[AcbrBoletoReturnPixJ52, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +153,7 @@ def _read_hsbc_j(row: str) -> BoletoReturnPaymentFields:
 _CECRED = _Profile("085", "CECRED/Ailos", "088", (("30", "045"), ("31", "045")), BoletoFields.read)
 _CRESOL = _Profile("133", "Cresol", "087", (("30", "000"), ("31", "040")), BoletoFields.read)
 _HSBC = _Profile("269", "HSBC", "020", (("30", "020"), ("31", "020")), _read_hsbc_j)
-_SAFRA = _Profile("422", "Safra", "103", (("30", "000"), ("31", "000")), BoletoFields.read)
+_SAFRA = _Profile("422", "Safra", "103", (("30", "000"), ("31", "000"), ("47", "000")), BoletoFields.read)
 _UNICRED = _Profile("136", "Unicred Cooperativa", "103", (("30", "042"), ("31", "042")), BoletoFields.read)
 _COMPLEMENTS = frozenset(("J52", "J53", "J99", "B", "C", "D", "5", "Z"))
 
@@ -171,6 +187,13 @@ def _j52(row: str) -> AcbrBoletoReturnJ52:
     )
 
 
+def _pix_j52(row: str) -> AcbrBoletoReturnPixJ52:
+    return AcbrBoletoReturnPixJ52(
+        int(row[8:13]), row[15:17], AcbrBoletoReturnParty._read(row[19:75]),
+        AcbrBoletoReturnParty._read(row[75:131]), row[131:210].rstrip(" "), row[210:240].rstrip(" "),
+    )
+
+
 def _j53(row: str) -> AcbrBoletoReturnJ53:
     return AcbrBoletoReturnJ53(
         int(row[8:13]), row[15:17], AcbrBoletoReturnParty._read(row[19:75]), AcbrBoletoReturnParty._read(row[75:131]),
@@ -185,7 +208,7 @@ def _authentication(row: str) -> AcbrBoletoReturnAuthentication:
     )
 
 
-def _payment(group: list[str], profile: _Profile) -> AcbrBoletoReturnPayment:
+def _payment(group: list[str], profile: _Profile, form: str) -> AcbrBoletoReturnPayment:
     row, *detail_rows = group
     fields = profile.read_j(row)
     complements = tuple(
@@ -194,14 +217,23 @@ def _payment(group: list[str], profile: _Profile) -> AcbrBoletoReturnPayment:
         )
         for detail in detail_rows
     )
-    j52s = tuple(_j52(detail) for detail in detail_rows if _boleto_segment(detail) == "J52")
+    j52_rows = tuple(detail for detail in detail_rows if _boleto_segment(detail) == "J52")
+    if form == "47":
+        if (len(j52_rows) != 2
+                or tuple(_boleto_segment(detail) for detail in detail_rows[:2]) != ("J52", "J52")):
+            raise ValueError("Esperado exatamente dois J52, convencional e Pix, na forma 47 do retorno Safra.")
+        j52s = (_j52(j52_rows[0]),)
+        pix_j52s = (_pix_j52(j52_rows[1]),)
+    else:
+        j52s = tuple(_j52(detail) for detail in j52_rows)
+        pix_j52s = ()
     j53s = tuple(_j53(detail) for detail in detail_rows if _boleto_segment(detail) == "J53")
     authentications = tuple(_authentication(detail) for detail in detail_rows if _boleto_segment(detail) == "Z")
     return AcbrBoletoReturnPayment(
         fields.sequence, fields.movement, fields.barcode, fields.beneficiary_name, fields.due_date,
         fields.title_amount, fields.discount, fields.addition, fields.payment_date, fields.payment_amount,
         fields.payer_reference, fields.our_number, fields.currency_code, fields.occurrences, row[17:230], row[230:],
-        j52s, j53s, authentications, complements, False,
+        j52s, j53s, authentications, complements, False, pix_j52s,
     )
 
 
@@ -218,10 +250,10 @@ def _batch(number: int, rows: list[str], _processing: bool, *, profile: _Profile
         or trailer[17:23] != f"{len(rows):06d}"
     ):
         raise ValueError(
-            f"Lote {number}: esperado retorno {profile.bank_name} C/20 de boleto convencional "
+            f"Lote {number}: esperado retorno {profile.bank_name} C/20 "
             "nas formas e versões compatíveis."
         )
-    payments = tuple(_payment(group, profile) for group in _groups(number, rows[1:-1]))
+    payments = tuple(_payment(group, profile, form) for group in _groups(number, rows[1:-1]))
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um segmento J de boleto.")
     return AcbrBoletoReturnBatch(
@@ -279,7 +311,7 @@ def parse_hsbc_boleto_return(content: bytes) -> AcbrBoletoReturn:
 
 
 def parse_safra_boleto_return(content: bytes) -> AcbrBoletoReturn:
-    """Lê J/J52/J53 Safra 103 apenas para conferência."""
+    """Lê J/J52/J53 e QR Pix Safra 103 apenas para conferência."""
     return _parse(content, _SAFRA)
 
 

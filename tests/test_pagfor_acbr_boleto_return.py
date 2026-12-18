@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 
 from pagfor import (
-    AcbrBoletoReturn,
+    AcbrBoletoReturn, AcbrBoletoReturnPixJ52,
     AcbrBoletoReturnParty,
     parse_cecred_boleto_return,
     parse_cresol_boleto_return,
@@ -62,6 +62,16 @@ def j52(*changes, bank="085", lot=1, sequence=2, codes="00"):
         (1, f"{bank}{lot:04d}3{sequence:05d}J 0152"),
         (20, PAYER), (76, BENEFICIARY), (132, GUARANTOR), (231, codes), *changes,
     )
+
+
+def pix_j52(*changes, bank="085", lot=1, sequence=3, codes=None):
+    fields = [
+        (1, f"{bank}{lot:04d}3{sequence:05d}J 0152"),
+        (20, PAYER), (76, BENEFICIARY), (132, "pix.exemplo.com/cobranca/123"), (211, "TXID-SAFRA-123"),
+    ]
+    if codes is not None:
+        fields.append((231, codes))
+    return record(*fields, *changes)
 
 
 def j53(*changes, bank="085", lot=1, sequence=3, codes="00"):
@@ -136,6 +146,7 @@ def test_reads_each_acbr_conventional_boleto_profile(parser, bank, file_version,
         date(2026, 12, 15), Decimal("122.67"), "REF-0001",
     )
     assert payment.our_number == ("" if bank == "269" else "NOSSO-0001")
+    assert payment.pix_j52s == ()
     assert not payment.is_settled
 
 
@@ -161,6 +172,53 @@ def test_reads_j52_j53_z_and_keeps_all_physical_complements_including_j99():
         ("J52", 2), ("J53", 3), ("J99", 4), ("B", 5), ("Z", 6), ("Z", 7),
     ]
     assert not payment.is_settled
+
+
+def test_reads_safra_qr_pix_with_conventional_and_pix_j52_for_manual_conference():
+    returned = parse_safra_boleto_return(content(
+        batch(j(bank="422"), j52(bank="422"), pix_j52(bank="422"), bank="422", form="47", version="000"),
+        bank="422", version="103",
+    ))
+
+    payment, = returned.batches[0].payments
+    assert returned.batches[0].form == "47"
+    assert len(payment.j52s) == 1
+    assert isinstance(payment.pix_j52s[0], AcbrBoletoReturnPixJ52)
+    pix = payment.pix_j52s[0]
+    assert pix.sequence == 3 and pix.movement == "01"
+    assert pix.payer.name == "EMPRESA" and pix.beneficiary.name == "LOJA"
+    assert pix.pix_key == "pix.exemplo.com/cobranca/123" and pix.pix_txid == "TXID-SAFRA-123"
+    assert not payment.is_settled
+
+
+def test_safra_qr_pix_preserves_all_30_txid_positions_including_zeros_at_the_end():
+    txid = "SAFRA-QR-PIX-TXID-000000000000"
+    returned = parse_safra_boleto_return(content(
+        batch(
+            j(bank="422"), j52(bank="422"), pix_j52((211, txid), bank="422"),
+            bank="422", form="47", version="000",
+        ),
+        bank="422", version="103",
+    ))
+
+    payment, = returned.batches[0].payments
+    assert payment.pix_j52s[0].pix_txid == txid
+
+
+def test_safra_qr_pix_keeps_an_empty_optional_txid_and_rejects_missing_j52_pair():
+    returned = parse_safra_boleto_return(content(
+        batch(j(bank="422"), j52(bank="422"), pix_j52((211, " " * 30), bank="422"),
+              bank="422", form="47", version="000"),
+        bank="422", version="103",
+    ))
+    payment, = returned.batches[0].payments
+    assert payment.pix_j52s[0].pix_txid == "" and not payment.is_settled
+
+    with pytest.raises(ValueError, match="dois J52"):
+        parse_safra_boleto_return(content(
+            batch(j(bank="422"), j52(bank="422"), bank="422", form="47", version="000"),
+            bank="422", version="103",
+        ))
 
 
 def test_j53_is_a_complement_not_a_spurious_second_title():
