@@ -189,7 +189,7 @@ def _batch(number: int, rows: list[str], production: bool, *, file_header: str, 
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     if (len(rows) < 3 or header[7:11] != "1C20" or header[13:16] != "045"
-            or form not in ("01", "03", "05", "41", "43", "45")
+            or form not in ("01", "03", "05", "10", "41", "43", "45")
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Multipag C/20 em conta, versão 045.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)

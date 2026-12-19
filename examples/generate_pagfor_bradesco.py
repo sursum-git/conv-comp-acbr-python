@@ -10,6 +10,7 @@ from pagfor import (
     BankAccount,
     Beneficiary,
     BoletoPayment,
+    BradescoOrderPayment,
     BradescoRetentionPayment,
     BradescoPagForGenerator,
     Cnab240Retention,
@@ -21,6 +22,7 @@ from pagfor import (
     GareSpPayment,
     IdentifiedParty,
     PaymentRemittance,
+    PostalAddress,
 )
 
 
@@ -33,6 +35,7 @@ def main() -> None:
     modalidade.add_argument("--fgts", action="store_true", help="gera uma guia FGTS com O e W1")
     modalidade.add_argument("--gare-sp", action="store_true", help="gera uma GARE-SP ICMS no segmento N4")
     modalidade.add_argument("--darf-simples", action="store_true", help="gera uma DARF Simples no segmento N3")
+    modalidade.add_argument("--op", action="store_true", help="gera uma Ordem de Pagamento à disposição")
     modalidade.add_argument("--darj-acbr", action="store_true", help="gera DARJ N8 no perfil compatível com ACBr")
     modalidade.add_argument("--retencoes", action="store_true", help="gera crédito em conta com retenções no segmento C")
     parser.add_argument(
@@ -67,7 +70,21 @@ def main() -> None:
             account_digit="4",
         ),
     )
-    if args.boleto or args.pix:
+    if args.op:
+        payment = BradescoOrderPayment(
+            beneficiary=IdentifiedParty("Favorecido OP", "52998224725"),
+            destination_account=BankAccount(
+                bank_code="237", branch_number="9876", branch_digit="5",
+                account_number="654321", account_digit="4",
+            ),
+            clearing_house_code="000",
+            payment_date=date(2026, 12, 18), amount=Decimal("123.45"), reference="OP-001",
+            receipt_message="RETIRE COM DOCUMENTO",
+            address=PostalAddress("Rua Exemplo", "42", "Fortaleza", "60000000", "CE"),
+            due_date=date(2026, 12, 20), document_amount=Decimal("123.45"),
+            beneficiary_document="OP-FAV-001",
+        )
+    elif args.boleto or args.pix:
         payment = BoletoPayment(
             barcode="2379" + "1" * 40, beneficiary_name=beneficiary.name, due_date=date(2026, 12, 18),
             title_amount=Decimal("123.45"), discount=Decimal("0"), addition=Decimal("0"),

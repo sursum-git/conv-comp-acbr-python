@@ -107,6 +107,33 @@ class PostalAddress:
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoOrderPayment:
+    """OP Bradesco com os campos contratuais A e complementos do segmento B.
+
+    ``destination_account`` e ``clearing_house_code`` ocupam o segmento A tal
+    como foram informados. Em OP eles dependem do convênio e não representam
+    necessariamente uma conta de crédito do favorecido.
+    """
+
+    beneficiary: IdentifiedParty
+    destination_account: BankAccount
+    clearing_house_code: str
+    payment_date: date
+    amount: Decimal
+    reference: str
+    receipt_message: str = ""
+    address: PostalAddress | None = None
+    due_date: date | None = None
+    document_amount: Decimal = Decimal("0")
+    abatement: Decimal = Decimal("0")
+    discount: Decimal = Decimal("0")
+    interest: Decimal = Decimal("0")
+    penalty: Decimal = Decimal("0")
+    beneficiary_document: str = ""
+    notice: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class SafraPayrollPayment:
     """Crédito de folha Safra com os dados adicionais do segmento B."""
 
@@ -653,6 +680,7 @@ class PaymentRemittance:
         | PixTransferPayment
         | SafraPayrollPayment
         | BoletoPayment
+        | BradescoOrderPayment
         | BradescoScheduleInstruction
         | BradescoRetentionPayment
         | BradescoSegment5Payment

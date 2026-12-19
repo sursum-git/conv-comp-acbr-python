@@ -139,6 +139,22 @@ def test_pix_and_converted_credit_preserve_evidence_without_automatic_settlement
     assert not item.is_settled and item.authentication.conversion_indicator == "PIX"
 
 
+@pytest.mark.parametrize("occurrence", ["00", "5I", "5J"])
+def test_order_payment_return_is_available_for_reconciliation_without_automatic_settlement(occurrence):
+    order = change(change(a(), 178, "RETIRE COM DOCUMENTO"), 231, occurrence)
+    debit = complement("5", 3, (18, "123456789"), (231, occurrence))
+    result = parse_bradesco_account_return(content(batch(order, b(), debit, z(4), form="10")), production=True)
+
+    batch_result, = result.batches
+    payment, = batch_result.payments
+    assert batch_result.form == "10"
+    assert payment.information == "RETIRE COM DOCUMENTO".ljust(40)
+    assert payment.debit_list is not None and payment.debit_list.occurrences == (occurrence,)
+    assert payment.authentication is not None and payment.authentication.sequence == 4
+    assert occurrence in payment.occurrences
+    assert not payment.is_settled
+
+
 def test_production_identity_duplicate_numbers_and_control_totals():
     assert not parse_bradesco_account_return(content(batch(a()))).batches[0].payments[0].is_settled
     assert not read(a(), total=12346).is_settled

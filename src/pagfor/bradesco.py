@@ -22,7 +22,8 @@ from ._pix import (
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoRetentionPayment, BradescoScheduleInstruction,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoOrderPayment, BradescoRetentionPayment,
+    BradescoScheduleInstruction,
     BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
     Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment,
     GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress,
@@ -397,6 +398,100 @@ def _segments(
     return detail, identification, cents, method
 
 
+def _bradesco_order_notice(value: int) -> str:
+    if type(value) is not int or value not in (0, 2, 5, 6, 7):
+        raise _InvalidField("notice", "Informe 0, 2, 5, 6 ou 7 para o aviso ao favorecido.")
+    return str(value)
+
+
+def _bradesco_order_payment_segments(payment: BradescoOrderPayment, sequence: int) -> tuple[str, str, int]:
+    """Gera A/B da OP sem inventar os campos contratuais do segmento A."""
+    if not isinstance(payment, BradescoOrderPayment):
+        raise _InvalidField("payments", "Informe uma Ordem de Pagamento Bradesco.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, IdentifiedParty):
+        raise _InvalidField("beneficiary", "Informe o favorecido da Ordem de Pagamento Bradesco.")
+    tax_id = _tax_id(beneficiary.tax_id, "tax_id")
+    cpf = len(beneficiary.tax_id) == 11
+    if not valid_numeric_registration(tax_id, cpf=cpf):
+        raise _InvalidField("tax_id", "Informe um CPF ou CNPJ válido para a Ordem de Pagamento Bradesco.")
+    account = payment.destination_account
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("destination_account", "Informe os dados contratuais de destino da Ordem de Pagamento.")
+    bank_code = _digits(account.bank_code, 3, "bank_code", exact=True)
+    account_fields = _account(
+        account, account.branch_account_digit, allow_blank_branch_digit=True, allow_blank_account_digit=True,
+    )
+    chamber = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)
+    address = payment.address if payment.address is not None else PostalAddress("", "", "", "", "")
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe o endereço opcional do favorecido da Ordem de Pagamento.")
+    street, number, complement, neighborhood, city, postal_code, state = _tax_segment_b_address(address)
+    due_date = "0" * 8 if payment.due_date is None else _date_field(payment.due_date, "due_date")
+    receipt_message = " " * 40 if payment.receipt_message == "" else _text(
+        payment.receipt_message, 40, "receipt_message",
+    )
+    notice = _bradesco_order_notice(payment.notice)
+    cents = _cents(payment.amount)
+    detail = _record(
+        "23700013", f"{sequence:05d}", "A000", chamber, bank_code, account_fields,
+        _text(beneficiary.name, 30, "beneficiary.name"), _identifier(payment.reference, 20, "reference"),
+        _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+        " " * 20, "0" * 23, receipt_message, " " * 2, " " * 5, " " * 2, " " * 3, notice, " " * 10,
+    )
+    registration = ("1" if cpf else "2") + tax_id
+    identification = _record(
+        "23700013", f"{sequence + 1:05d}", "B", " " * 3, registration,
+        street, number, complement, neighborhood, city, postal_code, state, due_date,
+        _tax_segment_b_amount(payment.document_amount, "document_amount"),
+        _tax_segment_b_amount(payment.abatement, "abatement"),
+        _tax_segment_b_amount(payment.discount, "discount"),
+        _tax_segment_b_amount(payment.interest, "interest"),
+        _tax_segment_b_amount(payment.penalty, "penalty"),
+        _optional_identifier(payment.beneficiary_document, 15, "beneficiary_document"), notice, "0" * 6, " " * 8,
+    )
+    return detail, identification, cents
+
+
+def _bradesco_payment_header(remittance: PaymentRemittance, company: str, *, pix: bool = False) -> str:
+    return _record(
+        "23700000", " " * 9, company, "BANCO BRADESCO S.A".ljust(30), " " * 10,
+        "1", _date_field(remittance.generated_at, "generated_at"), remittance.generated_at.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "089", "01600", "PIX" if pix else "   ", " " * 66,
+    )
+
+
+def _bradesco_payment_batch(
+    company: str, service: str, form: str, layout: str, *, payment_indicator: bool,
+) -> str:
+    return _record(
+        "23700011C", service, form, layout, " ", company, " " * 70, "00000", " " * 35,
+        "0" * 8, " " * 2, "01" if payment_indicator else "  ", " " * 16,
+    )
+
+
+def _build_bradesco_order_payments(
+    remittance: PaymentRemittance, payments: tuple[BradescoOrderPayment, ...],
+) -> bytes:
+    if len(payments) > 49999:
+        raise _InvalidField("payments", "O lote comporta até 49999 Ordens de Pagamento Bradesco.")
+    company = _company_fields(remittance.company)
+    details: list[str] = []
+    total = 0
+    for payment in payments:
+        reference = payment.reference if isinstance(payment, BradescoOrderPayment) else None
+        try:
+            a, b, cents = _bradesco_order_payment_segments(payment, len(details) + 1)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((a, b))
+        total += cents
+    header = _bradesco_payment_header(remittance, company)
+    batch = _bradesco_payment_batch(company, "20", "10", "045", payment_indicator=True)
+    return _finish_transfer_file("237", header, batch, details, total)
+
+
 def _our_number(value: str, width: int, field: str) -> str:
     return " " * width if value == "" else _identifier(value, width, field)
 
@@ -558,6 +653,18 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com pelo menos um pagamento.")
+    if any(isinstance(payment, BradescoOrderPayment) for payment in payments):
+        if not all(isinstance(payment, BradescoOrderPayment) for payment in payments):
+            invalid = (
+                next(payment for payment in payments if not isinstance(payment, BradescoOrderPayment))
+                if isinstance(payments[0], BradescoOrderPayment)
+                else next(payment for payment in payments if isinstance(payment, BradescoOrderPayment))
+            )
+            error = _InvalidField("payments", "Separe os pagamentos por modalidade em lotes distintos.")
+            error.reference = _payment_reference(invalid)
+            raise error
+        _preflight_dda(payments, dda)
+        return _build_bradesco_order_payments(remittance, payments)
     maintenance = isinstance(payments[0], BradescoScheduleInstruction)
     prepared = () if maintenance else tuple(_unpack_bradesco_entry(entry) for entry in payments)
     first = payments[0].original_payment if maintenance else prepared[0][0]
@@ -731,14 +838,9 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
         service, layout = "22", "012"
     else:
         service, layout = "20", "045" if account_batch else "040"
-    header = _record(
-        "23700000", " " * 9, company, "BANCO BRADESCO S.A".ljust(30), " " * 10,
-        "1", _date_field(remittance.generated_at, "generated_at"), remittance.generated_at.strftime("%H%M%S"),
-        f"{remittance.sequence:06d}", "089", "01600", "PIX" if pix else "   ", " " * 66,
-    )
-    batch = _record(
-        "23700011C", service, batch_method, layout, " ", company, " " * 70, "00000", " " * 35,
-        "0" * 8, " " * 2, "01" if pix or account_batch or collection_batch else "  ", " " * 16,
+    header = _bradesco_payment_header(remittance, company, pix=pix)
+    batch = _bradesco_payment_batch(
+        company, service, batch_method, layout, payment_indicator=pix or account_batch or collection_batch,
     )
     return _finish_transfer_file("237", header, batch, details, total)
 

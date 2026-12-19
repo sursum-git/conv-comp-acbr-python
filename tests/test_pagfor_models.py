@@ -360,6 +360,22 @@ def test_santander_order_payment_is_public_and_accepted_in_remittance_type(remit
         payment.reference = "OUTRA"
 
 
+def test_bradesco_order_payment_is_public_and_accepted_in_remittance_type(remittance):
+    payment = pagfor.BradescoOrderPayment(
+        pagfor.IdentifiedParty("Maria", "52998224725"),
+        pagfor.BankAccount("237", "1234", "5", "318", "9"),
+        "000", date(2026, 12, 18), Decimal("10.00"), "OP-BRAD-MODEL",
+    )
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert "BradescoOrderPayment" in pagfor.__all__
+    assert pagfor.BradescoOrderPayment in get_args(payment_types)
+    assert replace(remittance, payments=(payment,)).payments == (payment,)
+    assert not hasattr(payment, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        payment.reference = "OUTRA"
+
+
 def test_public_gare_sp_payment_model_is_accepted_in_remittance(remittance):
     assert "GareSpPayment" in pagfor.__all__
     payment = pagfor.GareSpPayment(
