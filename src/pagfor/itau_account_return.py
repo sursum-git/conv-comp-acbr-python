@@ -101,6 +101,7 @@ class ItauAccountReturn:
 
 _INTERNAL = {"01", "05", "06"}
 _EXTERNAL = {"03", "07", "41", "43"}
+_ORDER_PAYMENT = {"10", "11"}
 _INCLUSIONS = {"000", "001", "002", "003"}
 
 
@@ -154,7 +155,8 @@ def _payment(sequence: int, rows: list[str], form: str, production: bool,
     identity_check = (movement == "000" or (movement in _INCLUSIONS and form in _INTERNAL and _positive(row[203:217])
                       and (movement != "001" or row[203:206] == "000")
                       and (movement != "003" or row[211:217] == "000000")))
-    settled = (production and identity_check and set(codes) == {"00"} and row[101:104] in ("REA", "009")
+    settled = (production and form not in _ORDER_PAYMENT and identity_check and set(codes) == {"00"}
+               and row[101:104] in ("REA", "009")
                and bool(ours.strip(" 0")) and _matches_account(row, form) and scheduled is not None
                and effective is not None and generated_on is not None and scheduled <= effective <= generated_on
                and amount is not None and amount > 0 and amount == paid)
@@ -217,7 +219,7 @@ def _logical_groups(number: int, rows: list[str]):
 def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None) -> ItauAccountReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
-    if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL or header[13:16] != "040"
+    if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT or header[13:16] != "040"
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: cabeçalho, forma ou trailer incompatível com o retorno em conta SISPAG.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)

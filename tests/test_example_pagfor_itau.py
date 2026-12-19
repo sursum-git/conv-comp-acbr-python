@@ -17,6 +17,7 @@ import pytest
     (["--ipva", "ipva.rem"], "ipva.rem", b"25030", b"N"),
     (["--fgts", "fgts.rem"], "fgts.rem", b"35030", b"N"),
     (["--cartao-salario", "salario.rem"], "salario.rem", b"60040", b"A"),
+    (["--ordem-pagamento", "op.rem"], "op.rem", b"10040", b"A"),
     (["--alterar-valor", "alterar-valor.rem"], "alterar-valor.rem", b"01040", b"A"),
 ])
 def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename, form, segments):

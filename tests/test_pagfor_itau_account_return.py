@@ -113,6 +113,29 @@ def test_verified_document_movements_require_internal_account():
     assert not parse_itau_account_return(file(other), production=True).batches[0].payments[0].is_settled
 
 
+@pytest.mark.parametrize(("form", "occurrence"), [("10", "00"), ("10", "EM"), ("11", "EX")])
+def test_order_payment_return_forms_are_available_only_for_manual_reconciliation(form, occurrence):
+    line = change(a(codes=occurrence), 30, "0" * 12)
+
+    payment = parse_itau_account_return(file(lot(line, form=form)), production=True).batches[0].payments[0]
+
+    assert payment.destination_account == "01234 " + "0" * 12 + " 0"
+    assert payment.occurrences == (occurrence,)
+    assert not payment.is_settled
+
+
+def test_order_payment_return_preserves_optional_b_c_z_without_automatic_settlement():
+    line = change(a(), 30, "0" * 12)
+    payment = parse_itau_account_return(
+        file(lot(line, b(), c("NF-OP", 12345), z(), form="10")), production=True,
+    ).batches[0].payments[0]
+
+    assert payment.beneficiary_information.email == "Caixa@empresa.com"
+    assert [(invoice.reference, invoice.nominal_amount) for invoice in payment.invoices] == [("NF-OP", Decimal("123.45"))]
+    assert payment.authentication.our_number == "000BancoNumero1"
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize("details,refs,has_authentication", [
     ((c("NF001", 12345),), ["NF001"], False),
     ((c("NF001", 12000), c("NF002", 345), z()), ["NF001", "NF002"], True),

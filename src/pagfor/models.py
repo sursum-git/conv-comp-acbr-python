@@ -617,6 +617,17 @@ class ItauPayrollPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauOrderPayment:
+    """Ordem de Pagamento Itaú à disposição do favorecido em agência de saque."""
+
+    beneficiary: IdentifiedParty
+    withdrawal_branch: str
+    payment_date: date
+    amount: Decimal
+    reference: str
+
+
+@dataclass(frozen=True, slots=True)
 class ItauInvoice:
     """Fatura e retenções complementares do segmento C SISPAG."""
 
@@ -706,6 +717,7 @@ class PaymentRemittance:
         | GnrePayment
         | IpvaPayment
         | ItauInvoicePayment
+        | ItauOrderPayment
         | ItauPayrollPayment
         | ItauSalaryCardPayment
         | ItauTaxSegmentBPayment

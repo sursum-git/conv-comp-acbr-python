@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     FGTSPayment, GnrePayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, ItauScheduleInstruction,
-    ItauInvoice, ItauInvoicePayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance,
+    ItauInvoice, ItauInvoicePayment, ItauOrderPayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance,
 )
 
 
@@ -26,6 +26,7 @@ def main() -> None:
     operation.add_argument("--folha", action="store_true", help="Gerar folha convencional Itaú")
     operation.add_argument("--cartao-salario", action="store_true", help="Gerar folha Itaú por Cartão Salário")
     operation.add_argument("--faturas", action="store_true", help="Gerar pagamento com demonstrativo de faturas")
+    operation.add_argument("--ordem-pagamento", action="store_true", help="Gerar Ordem de Pagamento à disposição")
     operation.add_argument("--alterar-valor", action="store_true", help="Alterar o valor de um agendamento")
     args = parser.parse_args()
     company = Company(
@@ -83,6 +84,10 @@ def main() -> None:
         payment = ItauInvoicePayment(
             AccountPayment(beneficiary, day, Decimal("123.45"), "NF-42", "000"),
             (ItauInvoice("FAT-42", day, Decimal("123.45"), csll=Decimal("1.23"), pis=Decimal("0.80")),),
+        )
+    elif args.ordem_pagamento:
+        payment = ItauOrderPayment(
+            IdentifiedParty("Favorecido da OP", "01234567890"), "4321", day, Decimal("123.45"), "op-42",
         )
     elif args.folha:
         payment = ItauPayrollPayment(AccountPayment(beneficiary, day, Decimal("123.45"), "folha-42", "000"))
