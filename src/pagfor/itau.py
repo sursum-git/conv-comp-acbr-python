@@ -17,7 +17,7 @@ from ._itau_manutencao import _schedule_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     GnrePayment, IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction, MunicipalTaxPayment,
-    ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
+    ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -141,7 +141,9 @@ def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str
     return destination, account, registration, transfer_identifier, fields
 
 
-def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_tax_id: str) -> tuple[str, str, str, int]:
+def _segments(
+    payment: AccountPayment | PixTransferPayment, index: int, company_tax_id: str, *, same_holder: bool | None = None,
+) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
     pix_banking_data = pix and payment.pix_key is None
@@ -170,7 +172,7 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_
     else:
         form, doc, ted = _transfer_fields(
             payment, destination, beneficiary.bank_account,
-            same_holder=registration == _registration(company_tax_id),
+            same_holder=registration == _registration(company_tax_id) if same_holder is None else same_holder,
         )
         chamber, transfer_identification = payment.clearing_house_code, "0" * 15
         identification = _record(prefix, "B   ", registration, " " * 30, "00000", " " * 50,
@@ -198,35 +200,62 @@ def _invoice_payment(payment: AccountPayment | ItauInvoicePayment) -> tuple[Acco
     return payment.payment, invoices
 
 
-def _salary_card_payment(payment: ItauSalaryCardPayment) -> AccountPayment:
-    """Restringe a forma 60 ao A estruturado que o escritor Itaú do ACBr produz."""
-    account_payment = payment.payment
+def _salary_account_payment(
+    account_payment: object, *, label: str, allowed_account_types: tuple[str | None, ...],
+) -> AccountPayment:
     if not isinstance(account_payment, AccountPayment):
-        raise _InvalidField("payment", "Informe um pagamento em conta para o Cartão Salário Itaú.")
+        raise _InvalidField("payment", f"Informe um pagamento em conta para {label}.")
     beneficiary = account_payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
-        raise _InvalidField("beneficiary", "Informe o favorecido com conta Itaú para o Cartão Salário.")
+        raise _InvalidField("beneficiary", f"Informe o favorecido com conta Itaú para {label}.")
     if not isinstance(beneficiary.bank_account, BankAccount) or beneficiary.bank_account.bank_code != "341":
-        raise _InvalidField("bank_code", "O Cartão Salário Itaú exige conta do favorecido no banco 341.")
-    if beneficiary.bank_account.account_type is not None:
-        raise _InvalidField("account_type", "O Cartão Salário Itaú usa somente agência e conta estruturadas.")
+        raise _InvalidField("bank_code", f"{label} exige conta do favorecido no banco 341.")
+    if beneficiary.bank_account.account_type not in allowed_account_types:
+        raise _InvalidField("account_type", f"{label} exige conta corrente Itaú estruturada.")
     if beneficiary.bank_account.payment_account_number is not None:
         raise _InvalidField(
-            "payment_account_number", "O Cartão Salário Itaú não aceita número bruto de cartão ou conta de pagamento.",
+            "payment_account_number", f"{label} não aceita número bruto de cartão ou conta de pagamento.",
         )
     if account_payment.ispb is not None:
-        raise _InvalidField("ispb", "O Cartão Salário Itaú não aceita ISPB.")
+        raise _InvalidField("ispb", f"{label} não aceita ISPB.")
     if account_payment.bb_conventional_b:
-        raise _InvalidField("bb_conventional_b", "O Cartão Salário Itaú não aceita complemento B do Banco do Brasil.")
+        raise _InvalidField("bb_conventional_b", f"{label} não aceita complemento B do Banco do Brasil.")
     return account_payment
+
+
+def _salary_card_payment(payment: ItauSalaryCardPayment) -> AccountPayment:
+    """Restringe a forma 60 ao A estruturado que o escritor Itaú do ACBr produz."""
+    if not isinstance(payment, ItauSalaryCardPayment):
+        raise _InvalidField("payments", "Informe um Cartão Salário Itaú.")
+    return _salary_account_payment(payment.payment, label="o Cartão Salário Itaú", allowed_account_types=(None,))
+
+
+def _payroll_payment(payment: ItauPayrollPayment) -> AccountPayment:
+    if not isinstance(payment, ItauPayrollPayment):
+        raise _InvalidField("payments", "Informe uma folha convencional Itaú.")
+    return _salary_account_payment(
+        payment.payment, label="a folha convencional Itaú", allowed_account_types=(None, "01"),
+    )
+
+
+def _salary_segment(
+    account_payment: AccountPayment, index: int, company_tax_id: str, *, force_form_01: bool,
+) -> tuple[str, int]:
+    detail, _ignored_b, form, cents = _segments(
+        account_payment, index, company_tax_id, same_holder=False if force_form_01 else None,
+    )
+    if form != "01":
+        raise _InvalidField("bank_code", "A folha Itaú exige crédito interno em conta corrente.")
+    return detail, cents
 
 
 def _salary_card_segment(payment: ItauSalaryCardPayment, index: int, company_tax_id: str) -> tuple[str, int]:
     account_payment = _salary_card_payment(payment)
-    detail, _ignored_b, form, cents = _segments(account_payment, index, company_tax_id)
-    if form != "01":  # Protege o contrato de salário contra qualquer destino externo futuro.
-        raise _InvalidField("bank_code", "O Cartão Salário Itaú exige crédito interno.")
-    return detail, cents
+    return _salary_segment(account_payment, index, company_tax_id, force_form_01=False)
+
+
+def _payroll_segment(payment: ItauPayrollPayment, index: int, company_tax_id: str) -> tuple[str, int]:
+    return _salary_segment(_payroll_payment(payment), index, company_tax_id, force_form_01=True)
 
 
 def _invoice_segment(invoice: ItauInvoice, index: int) -> str:
@@ -258,6 +287,8 @@ def _payment_reference(payment: object) -> str | None:
         return payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
     if isinstance(payment, ItauSalaryCardPayment):
         return payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
+    if isinstance(payment, ItauPayrollPayment):
+        return payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
     if isinstance(payment, (AccountPayment, PixTransferPayment)):
         return payment.reference
     return getattr(payment, "payer_reference", None)
@@ -268,6 +299,8 @@ def _payment_group(payment: object) -> str | type[object]:
         return "account"
     if isinstance(payment, ItauSalaryCardPayment):
         return "salary_card"
+    if isinstance(payment, ItauPayrollPayment):
+        return "payroll"
     if isinstance(payment, PixTransferPayment):
         return "pix"
     return type(payment)
@@ -439,7 +472,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     for index, payment in enumerate(payments, start=1):
         if not isinstance(payment, (
             AccountPayment, ItauInvoicePayment, PixTransferPayment, BoletoPayment, ConcessionPayment, GnrePayment,
-            ItauSalaryCardPayment, MunicipalTaxPayment,
+            ItauPayrollPayment, ItauSalaryCardPayment, MunicipalTaxPayment,
         )):
             error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
             error.reference = _payment_reference(payment)
@@ -452,6 +485,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 detail, cents = _salary_card_segment(payment, index, remittance.company.tax_id)
                 records = (detail,)
                 form = "60"
+            elif isinstance(payment, ItauPayrollPayment):
+                detail, cents = _payroll_segment(payment, index, remittance.company.tax_id)
+                records = (detail,)
+                form = "01"
             elif isinstance(payment, (AccountPayment, ItauInvoicePayment)):
                 account_payment, invoices = _invoice_payment(payment)
                 a, b, form, cents = _segments(account_payment, index, remittance.company.tax_id)
@@ -479,10 +516,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         total += cents
         batch_form = form
     group = _payment_group(payments[0])
-    version = "040" if group in ("account", "pix", "salary_card") else "030"
-    service = "30" if group == "salary_card" else "22" if batch_form in ("19", "91") else "20"
+    version = "040" if group in ("account", "pix", "salary_card", "payroll") else "030"
+    service = "30" if group in ("salary_card", "payroll") else "22" if batch_form in ("19", "91") else "20"
     batch = _batch_header(company, service, batch_form, version)
-    if group == "salary_card":
+    if group in ("salary_card", "payroll"):
         return _finish_salary_file(header, batch, details, total)
     reserved = "0" * 15 + " " * 184 if batch_form in ("13", "19", "91") else "0" * 18 + " " * 181
     return _finish_transfer_file(

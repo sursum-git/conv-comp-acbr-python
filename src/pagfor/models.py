@@ -610,6 +610,13 @@ class ItauSalaryCardPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauPayrollPayment:
+    """Folha convencional Itaú tipo 30/forma 01, no perfil de remessa ACBr."""
+
+    payment: AccountPayment
+
+
+@dataclass(frozen=True, slots=True)
 class ItauInvoice:
     """Fatura e retenções complementares do segmento C SISPAG."""
 
@@ -699,6 +706,7 @@ class PaymentRemittance:
         | GnrePayment
         | IpvaPayment
         | ItauInvoicePayment
+        | ItauPayrollPayment
         | ItauSalaryCardPayment
         | ItauTaxSegmentBPayment
         | ItauScheduleInstruction

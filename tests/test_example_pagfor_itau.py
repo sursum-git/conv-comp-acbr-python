@@ -51,6 +51,20 @@ def test_itau_example_changes_a_scheduled_amount(tmp_path):
     assert records[3][17:] == b"000003" + b"0" * 36 + b" " * 181
 
 
+def test_itau_example_generates_conventional_payroll(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_itau.py"), "--folha", "folha.rem"],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    *records, end = (tmp_path / "folha.rem").read_bytes().split(b"\r\n")
+    assert end == b"" and [len(line) for line in records] == [240] * 5
+    assert records[1][:17] == b"34100011C3001040 "
+    assert records[2][13:14] == b"A"
+
+
 def test_itau_example_faturas_generates_invoice_complement(tmp_path):
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(

@@ -7,7 +7,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, GpsPayment,
-    IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, ItauPayrollPayment, PaymentRemittance, PixTransferPayment,
 )
 
 from pagfor._cnab240 import _assemble_batches, _record
@@ -253,6 +253,16 @@ def test_itau_generate_batches_preserves_each_non_pix_validated_lot():
 
 def test_itau_generate_batches_with_one_lot_is_the_existing_file():
     remittance = _itau_remittance((_itau_account(),))
+    generator = pagfor.ItauPagForGenerator()
+
+    result = generator.generate_batches((remittance,))
+
+    assert result.errors == ()
+    assert result.content == generator.generate(remittance).content
+
+
+def test_itau_generate_batches_with_one_conventional_payroll_lot_is_the_existing_file():
+    remittance = _itau_remittance((ItauPayrollPayment(_itau_account("FOLHA-ML-01")),))
     generator = pagfor.ItauPagForGenerator()
 
     result = generator.generate_batches((remittance,))
