@@ -787,6 +787,10 @@ O Nosso Número deve estar em branco nesses arquivos de remessa. Em O e N, o Seu
 
 `SicrediPagForGenerator().generate(remittance)` gera, por padrão, um lote legado de fornecedores do banco `748`, com um par de segmentos A e B por `AccountPayment`, nas versões `082/042` do ACBr. Informe o convênio fornecido pela cooperativa em `Company.agreement_code`. No perfil legado ele ocupa 20 posições, com espaços à direita. A referência do pagamento aceita até 16 caracteres ASCII.
 
+**Folha salarial.** Use `SicrediPagForGenerator().generate_payroll(remittance)` para gerar um lote exclusivo `748/082/C/30/01/042`. Cada `AccountPayment` cria A+B para um empregado com `Beneficiary`, CPF de 11 dígitos, conta `748`, câmara `"000"`, sem modalidade de transferência, finalidade, ISPB, conta de pagamento ou poupança. O convênio ocupa A/headers 33–39 e a referência é opcional; se informada, deve ter até 20 posições ASCII imprimíveis, ser identificável, alinhada à esquerda e única no arquivo. O lote comporta até 10.000 empregados. O modelo não identifica se a conta foi aberta como conta salário: confirme isso com a cooperativa na homologação.
+
+Para excluir pagamentos ainda não debitados, envie somente os empregados selecionados numa nova `PaymentRemittance`, com NSA e `generated_at` novos, a `generate_payroll_cancellation(remittance)`. A saída tem o mesmo perfil e muda A.15–17 de `000` para `999`; B, valores e totais são preservados. O retorno de folha `082/C/30/01/042` ainda não é lido por `parse_sicredi_account_return()`, que atende somente o perfil atual `089/C/20/*/045`. Homologue uma inclusão, exclusão e retorno reais antes de produção. [Manual de folha Sicredi v10.1](https://www.sicredi.com.br/media/produtos/filer_public/2025/03/06/manual_folha_de_pagamento_cnab_240_v10_1.pdf) · [Exemplo](examples/generate_pagfor_sicredi.py)
+
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
 | Crédito em conta Sicredi | `01` | Banco `748`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
@@ -848,6 +852,7 @@ Os demais complementos históricos aguardam um leiaute da cooperativa que resolv
 
 ```shell
 python examples/generate_pagfor_sicredi.py --boleto titulos.rem
+python examples/generate_pagfor_sicredi.py --folha folha.rem
 python examples/generate_pagfor_sicredi.py --pix qr.rem
 python examples/generate_pagfor_sicredi.py --concessionaria contas.rem
 python examples/generate_pagfor_sicredi.py --darj-historico darj.rem

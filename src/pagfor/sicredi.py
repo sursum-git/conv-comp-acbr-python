@@ -362,6 +362,112 @@ class _SicrediCurrentAccountBatch(_SicrediCurrentBatch):
         return details, "20", form, total
 
 
+@dataclass(frozen=True)
+class _SicrediPayrollBatch(_SicrediBatch):
+    """Perfil Sicredi de folha salarial 082/C/30/01/042."""
+
+    cancellation: bool = False
+
+    def _company_fields(self, company: Company) -> str:
+        fields = super()._company_fields(company)
+        agreement = _identifier(company.agreement_code, 7, "agreement_code")
+        for field, value in (
+            ("tax_id", fields[1:15].strip("0")),
+            ("agreement_code", aligned_identifier(agreement)),
+            ("branch_number", fields[35:40].strip("0")),
+            ("account_number", fields[41:53].strip("0")),
+            ("account_digit", fields[53].isdigit()),
+            ("name", aligned_identifier(fields[55:85])),
+        ):
+            if not value:
+                raise _InvalidField(field, "Informe dados de origem identificáveis para a folha Sicredi.")
+        return fields[:15] + agreement + " " * 13 + fields[35:]
+
+    @staticmethod
+    def _reference(value: str) -> str:
+        if value == "":
+            return " " * 20
+        reference = _identifier(value, 20, "reference")
+        if not aligned_identifier(reference):
+            raise _InvalidField("reference", "Informe uma referência identificável e alinhada à esquerda.")
+        return reference
+
+    def _records(self, payment: AccountPayment, sequence: int, reference: str) -> tuple[str, str, int]:
+        if not isinstance(payment, AccountPayment):
+            raise _InvalidField("payments", "A folha Sicredi aceita somente pagamentos em conta.")
+        beneficiary = payment.beneficiary
+        if not isinstance(beneficiary, Beneficiary):
+            raise _InvalidField("beneficiary", "Informe o empregado com conta Sicredi.")
+        account = beneficiary.bank_account
+        if not isinstance(account, BankAccount):
+            raise _InvalidField("bank_account", "Informe a conta salário do empregado.")
+        if payment.transfer_method is not None:
+            raise _InvalidField("transfer_method", "A folha Sicredi não aceita TED, DOC ou Ordem de Pagamento.")
+        if payment.clearing_house_code != "000":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para a folha Sicredi.")
+        if payment.transfer_code is not None:
+            raise _InvalidField("transfer_code", "A folha Sicredi não aceita finalidade de transferência.")
+        if payment.ispb is not None:
+            raise _InvalidField("ispb", "A folha Sicredi não aceita ISPB.")
+        if payment.bb_conventional_b:
+            raise _InvalidField("bb_conventional_b", "A folha Sicredi não aceita o segmento B convencional do Banco do Brasil.")
+        if account.account_type not in (None, "01"):
+            raise _InvalidField("account_type", "A folha Sicredi aceita somente conta corrente salário.")
+        if account.payment_account_number is not None:
+            raise _InvalidField("payment_account_number", "A folha Sicredi não aceita conta de pagamento.")
+
+        destination = _digits(account.bank_code, 3, "bank_code", exact=True)
+        if destination != self.bank_code:
+            raise _InvalidField("bank_code", "Informe uma conta salário Sicredi (748) do empregado.")
+        branch_number = _digits(account.branch_number, 5, "branch_number")
+        account_number = _digits(account.account_number, 12, "account_number")
+        for field, value in (("branch_number", branch_number), ("account_number", account_number)):
+            if not value.strip("0"):
+                raise _InvalidField(field, "Informe dados bancários identificáveis do empregado.")
+        cpf = _digits(beneficiary.tax_id, 11, "tax_id", exact=True)
+        if not cpf.strip("0"):
+            raise _InvalidField("tax_id", "Informe o CPF identificável do empregado.")
+        name = _text(beneficiary.name, 30, "name")
+        if not aligned_identifier(name):
+            raise _InvalidField("name", "Informe o nome identificável do empregado.")
+        combined_digit = None if account.branch_account_digit == " " else account.branch_account_digit
+        destination_fields = destination + _account(account, combined_digit, allow_blank_branch_digit=True)
+        cents = _cents(payment.amount)
+        command = "A999" if self.cancellation else "A000"
+        a = _record(
+            self.bank_code, "00013", f"{sequence:05d}", command, "000", destination_fields, name, reference,
+            _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+            " " * 20, "0" * 23, " " * 40, " " * 7, " " * 5, " ", " " * 10,
+        )
+        b = _record(
+            self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", "1" + cpf.zfill(14),
+            " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, " ",
+            "000000", "00000000",
+        )
+        return a, b, cents
+
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
+        details: list[str] = []
+        total = 0
+        references: set[str] = set()
+        for payment in remittance.payments:
+            try:
+                if not isinstance(payment, AccountPayment):
+                    raise _InvalidField("payments", "A folha Sicredi aceita somente pagamentos em conta.")
+                reference = self._reference(payment.reference)
+                if reference.strip():
+                    if reference in references:
+                        raise _InvalidField("reference", "A referência de folha não pode se repetir na mesma remessa.")
+                    references.add(reference)
+                a, b, cents = self._records(payment, len(details) + 1, reference)
+            except _InvalidField as error:
+                error.reference = getattr(payment, "reference", None)
+                raise
+            details.extend((a, b))
+            total += cents
+        return details, "30", "01", total
+
+
 _GENERATOR = _SicrediBatch(
     bank_code="748", bank_name="Sicredi", file_layout="082",
     boleto_segments=_boleto, boleto_service="03", boleto_limit=10000,
@@ -380,6 +486,11 @@ _CURRENT_ACCOUNT_GENERATOR_OPTIONS = dict(
 )
 _CURRENT_ACCOUNT_GENERATOR = _SicrediCurrentAccountBatch(**_CURRENT_ACCOUNT_GENERATOR_OPTIONS)
 _CURRENT_PIX_GENERATOR = _SicrediCurrentPixBatch(**_CURRENT_ACCOUNT_GENERATOR_OPTIONS)
+_PAYROLL_GENERATOR = _SicrediPayrollBatch(
+    bank_code="748", bank_name="Sicredi", file_layout="082", payment_limit=10000,
+    batch_layout="042", batch_reserved="0" * 18 + " " * 181,
+)
+_PAYROLL_CANCELLATION_GENERATOR = replace(_PAYROLL_GENERATOR, cancellation=True)
 _LEGACY_CONCESSION_LAYOUT = "legacy_082_042"
 _CURRENT_CONCESSION_LAYOUT = "current_089_012"
 _LEGACY_ACCOUNT_LAYOUT = "legacy_082_042"
@@ -424,6 +535,14 @@ class SicrediPagForGenerator:
             ),))
         generator = _HISTORICAL_GENERATOR if historical_taxes is True else _GENERATOR
         return generator.generate(remittance, dda=dda)
+
+    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera uma inclusão de folha Sicredi no perfil 082/C/30/01/042."""
+        return _PAYROLL_GENERATOR.generate(remittance)
+
+    def generate_payroll_cancellation(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera a exclusão de empregados de uma folha Sicredi ainda não debitada."""
+        return _PAYROLL_CANCELLATION_GENERATOR.generate(remittance)
 
     def generate_cancellation(self, original_content: bytes, *, payer_references: tuple[str, ...],
                               last_file_sequence: int, generated_at: datetime) -> GenerationResult:

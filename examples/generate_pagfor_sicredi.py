@@ -1,4 +1,4 @@
-"""Gera remessas Sicredi de exemplo para pagamentos, boletos, QR Pix e tributos."""
+"""Gera remessas Sicredi de exemplo para pagamentos, folha, boletos, QR Pix e tributos."""
 
 import argparse
 from datetime import date, datetime
@@ -17,6 +17,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     modes.add_argument("--pix", action="store_true", help="Gera uma cobrança Pix por QR dinâmico.")
     modes.add_argument("--gps", action="store_true", help="Gera uma GPS no segmento N.")
+    modes.add_argument("--folha", action="store_true", help="Gera uma folha salarial C/30/01/042.")
     modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta com código de barras no segmento O.")
     modes.add_argument("--darj-historico", action="store_true", help="Gera um DARJ N8 histórico para homologação.")
     parser.add_argument(
@@ -48,6 +49,11 @@ def main() -> None:
             other_entities_amount=Decimal("0"), monetary_update_amount=Decimal("0"),
             payment_date=date(2026, 12, 15), payer_reference="GPS-11", our_number="",
         )
+    elif args.folha:
+        payment = AccountPayment(
+            Beneficiary("Empregado Exemplo", "01234567890", BankAccount("748", "4321", "5", "321", "5", "X", "01")),
+            date(2026, 12, 15), Decimal("19.95"), "FOLHA-100", "000",
+        )
     elif args.darj_historico:
         payment = DarjPayment(
             revenue_code="59", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
@@ -62,10 +68,14 @@ def main() -> None:
     if args.leiaute_atual and not (args.gps or args.concessionaria):
         parser.error("--leiaute-atual exige --gps ou --concessionaria.")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = SicrediPagForGenerator().generate(
-        remittance, historical_taxes=args.darj_historico,
-        concession_layout="current_089_012" if args.leiaute_atual else "legacy_082_042",
-    )
+    generator = SicrediPagForGenerator()
+    if args.folha:
+        result = generator.generate_payroll(remittance)
+    else:
+        result = generator.generate(
+            remittance, historical_taxes=args.darj_historico,
+            concession_layout="current_089_012" if args.leiaute_atual else "legacy_082_042",
+        )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

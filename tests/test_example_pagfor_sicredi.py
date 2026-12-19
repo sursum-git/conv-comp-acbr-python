@@ -9,6 +9,7 @@ import pytest
 @pytest.mark.parametrize("args,filename,service_form,file_layout,batch_layout", [
     ([], "pagamentos_sicredi.rem", b"2001", b"082", b"042"),
     (["exemplo.rem"], "exemplo.rem", b"2001", b"082", b"042"),
+    (["--folha", "folha.rem"], "folha.rem", b"3001", b"082", b"042"),
     (["--boleto", "titulo.rem"], "titulo.rem", b"0331", b"082", b"042"),
     (["--pix", "qr.rem"], "qr.rem", b"0347", b"082", b"042"),
     (["--gps", "gps.rem"], "gps.rem", b"2217", b"082", b"042"),
@@ -29,7 +30,7 @@ def test_sicredi_example_writes_remittance(tmp_path, args, filename, service_for
     assert [len(line) for line in records] == [240] * (5 if service_form.startswith(b"22") else 6)
     assert records[0][163:166] == file_layout
     assert records[1][:17] == b"74800011C" + service_form + batch_layout + b" "
-    if service_form == b"2001":
+    if service_form in (b"2001", b"3001"):
         assert records[2][8:14] == b"00001A"
         assert records[3][8:14] == b"00002B"
     elif service_form == b"2211":
