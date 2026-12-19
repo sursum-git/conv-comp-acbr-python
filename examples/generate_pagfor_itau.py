@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     FGTSPayment, GnrePayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, ItauScheduleInstruction,
-    ItauInvoice, ItauInvoicePayment, PaymentRemittance,
+    ItauInvoice, ItauInvoicePayment, ItauSalaryCardPayment, PaymentRemittance,
 )
 
 
@@ -23,6 +23,7 @@ def main() -> None:
     operation.add_argument("--gps", action="store_true", help="Gerar guia de Previdência Social em um segmento N")
     operation.add_argument("--ipva", action="store_true", help="Gerar guia de IPVA paulista com desconto")
     operation.add_argument("--fgts", action="store_true", help="Gerar remessa de FGTS com código de barras")
+    operation.add_argument("--cartao-salario", action="store_true", help="Gerar folha Itaú por Cartão Salário")
     operation.add_argument("--faturas", action="store_true", help="Gerar pagamento com demonstrativo de faturas")
     operation.add_argument("--alterar-valor", action="store_true", help="Alterar o valor de um agendamento")
     args = parser.parse_args()
@@ -82,6 +83,8 @@ def main() -> None:
             AccountPayment(beneficiary, day, Decimal("123.45"), "NF-42", "000"),
             (ItauInvoice("FAT-42", day, Decimal("123.45"), csll=Decimal("1.23"), pis=Decimal("0.80")),),
         )
+    elif args.cartao_salario:
+        payment = ItauSalaryCardPayment(AccountPayment(beneficiary, day, Decimal("123.45"), "salario-42", "000"))
     else:
         payment = AccountPayment(beneficiary, day, Decimal("123.45"), "NF-42", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 17, 9, 30), (payment,))

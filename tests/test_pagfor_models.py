@@ -17,6 +17,7 @@ from pagfor import (
     IdentifiedParty,
     ItauInvoice,
     ItauInvoicePayment,
+    ItauSalaryCardPayment,
     PaymentRemittance,
 )
 
@@ -478,3 +479,15 @@ def test_itau_invoice_models_are_public_frozen_and_accepted_in_remittance(remitt
         invoice.nominal_amount = Decimal("90.00")
     with pytest.raises(FrozenInstanceError):
         payment.invoices = ()
+
+
+def test_itau_salary_card_model_is_public_frozen_and_accepted_in_remittance(remittance):
+    payment = ItauSalaryCardPayment(remittance.payments[0])
+
+    payment_types, _ = get_args(get_type_hints(PaymentRemittance)["payments"])
+    assert "ItauSalaryCardPayment" in pagfor.__all__
+    assert ItauSalaryCardPayment in get_args(payment_types)
+    assert payment.payment is remittance.payments[0]
+    assert not hasattr(payment, "__dict__")
+    with pytest.raises(FrozenInstanceError):
+        payment.payment = remittance.payments[1]

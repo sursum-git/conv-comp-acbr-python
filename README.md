@@ -510,6 +510,8 @@ Para transferir por chave Pix (forma `45`), use um arquivo exclusivo com objetos
 
 Na transferência, e-mail e chave aleatória são gravados em minúsculas. Para conferir uma conta externa cujo DAC tem dois caracteres, informe ambos, inclusive o zero. Por exemplo, `branch_digit="7"` e `account_digit="0"` geram `70` nas posições 42–43 de A. Para um DAC simples, use espaço em `branch_digit`.
 
+**Folha por Cartão Salário.** Use `ItauSalaryCardPayment(AccountPayment(...))` em uma remessa exclusiva para gerar o lote `C/30/60/040`. O favorecido deve ser `Beneficiary` com `BankAccount` do Itaú (`341`), agência, conta e DVs estruturados. Embora A.24–43 tenha 20 posições físicas, o escritor atual do ACBr preenche agência, espaço, conta e DVs; portanto a API não aceita nem inventa um número bruto de cartão de 20 dígitos. Cada funcionário gera somente A, sem B/C/D/E/F. O trailer salarial traz o total em 14 posições e os três acumuladores seguintes zerados. Não há holerite/histórico variável, manutenção, retorno ou baixa automática nesta rota. A aceitação exige contrato e homologação do convênio Itaú. Gere um arquivo fictício com `python examples/generate_pagfor_itau.py --cartao-salario folha_itau.rem`. [Manual SISPAG v086, tipo 30 e forma 60](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=51) · [Escritor ACBr](https://svn.code.sf.net/p/acbr/code/trunk2/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas)
+
 ```python
 from datetime import date
 from decimal import Decimal

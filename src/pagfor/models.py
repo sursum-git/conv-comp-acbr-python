@@ -565,6 +565,13 @@ class AcbrSupplierSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauSalaryCardPayment:
+    """Folha Itaú tipo 30/forma 60, baseada na conta estruturada do favorecido."""
+
+    payment: AccountPayment
+
+
+@dataclass(frozen=True, slots=True)
 class ItauInvoice:
     """Fatura e retenções complementares do segmento C SISPAG."""
 
@@ -652,6 +659,7 @@ class PaymentRemittance:
         | GnrePayment
         | IpvaPayment
         | ItauInvoicePayment
+        | ItauSalaryCardPayment
         | ItauTaxSegmentBPayment
         | ItauScheduleInstruction
         | MunicipalTaxPayment

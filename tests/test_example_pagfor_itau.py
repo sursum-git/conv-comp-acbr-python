@@ -16,6 +16,7 @@ import pytest
     (["--gps", "gps.rem"], "gps.rem", b"17030", b"N"),
     (["--ipva", "ipva.rem"], "ipva.rem", b"25030", b"N"),
     (["--fgts", "fgts.rem"], "fgts.rem", b"35030", b"N"),
+    (["--cartao-salario", "salario.rem"], "salario.rem", b"60040", b"A"),
     (["--alterar-valor", "alterar-valor.rem"], "alterar-valor.rem", b"01040", b"A"),
 ])
 def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename, form, segments):
@@ -29,7 +30,7 @@ def test_itau_example_generates_a_supplier_payment(tmp_path, args, filename, for
     assert end == b""
     assert [len(line) for line in records] == [240] * (4 + len(segments))
     assert records[0][:17] == b"34100000      081"
-    service = b"22" if form[:2] in (b"17", b"25", b"35", b"91") else b"20"
+    service = b"30" if form == b"60040" else b"22" if form[:2] in (b"17", b"25", b"35", b"91") else b"20"
     assert records[1][:17] == b"34100011C" + service + form + b" "
     assert b"".join(line[13:14] for line in records[2:-2]) == segments
     assert all(line[8:13] == b"00001" for line in records[2:-2])

@@ -8,7 +8,7 @@ import pagfor.itau as itau
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauPagForGenerator, MunicipalTaxPayment,
+    IdentifiedParty, ItauInvoice, ItauInvoicePayment, ItauPagForGenerator, ItauSalaryCardPayment, MunicipalTaxPayment,
     PaymentRemittance, PixTransferPayment,
 )
 
@@ -23,6 +23,131 @@ def remittance():
 
 def generate(remittance):
     return ItauPagForGenerator().generate(remittance)
+
+
+def test_itau_salary_card_payment_is_public():
+    assert hasattr(pagfor, "ItauSalaryCardPayment")
+
+
+@pytest.fixture
+def salary_card_payment(remittance):
+    payment, = remittance.payments
+    return ItauSalaryCardPayment(payment)
+
+
+def test_itau_salary_card_writes_a_only_salary_batch(remittance, salary_card_payment):
+    result = generate(replace(remittance, payments=(salary_card_payment,)))
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(record) == 240 for record in (header, batch, detail, subtotal, trailer))
+    assert batch[:17] == "34100011C3060040 "
+    assert batch[32:52] == " " * 20
+    assert detail[:43] == "3410001300001A000" + "000341" + "04321 000000112233 7"
+    assert detail[43:104] == "JOSE".ljust(30) + "nf-32".ljust(20) + "18122026REA"
+    assert detail[104:119] == "0" * 15
+    assert detail[119:134] == f"{15009:015d}"
+    assert detail[134:154] == " " * 20
+    assert detail[154:177] == "0" * 23
+    assert detail[177:197] == " " * 20
+    assert detail[197:230] == "000000" + "01234567890".zfill(14) + " " * 12 + "0"
+    assert detail[230:] == " " * 10
+    assert subtotal == "34100015" + " " * 9 + "000003" + f"{15009:014d}" + "0" * 42 + " " * 161
+    assert trailer[17:29] == "000001000005"
+
+
+def test_itau_salary_card_counts_a_details_and_sums_the_salary_trailer(remittance, salary_card_payment):
+    first = salary_card_payment
+    second = ItauSalaryCardPayment(replace(first.payment, reference="salario-33", amount=Decimal("0.01")))
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _, batch, first_detail, second_detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "34100011C3060040 "
+    assert (first_detail[8:14], second_detail[8:14]) == ("00001A", "00002A")
+    assert second_detail[73:93] == "salario-33".ljust(20)
+    assert subtotal[17:23] == "000004"
+    assert subtotal[23:37] == f"{15010:014d}"
+    assert subtotal[37:79] == "0" * 42
+    assert trailer[17:29] == "000001000006"
+
+
+def test_itau_salary_card_can_be_the_only_batch_in_a_multilot_file(remittance, salary_card_payment):
+    salary_remittance = replace(remittance, payments=(salary_card_payment,))
+    generator = ItauPagForGenerator()
+
+    single = generator.generate(salary_remittance)
+    multilot = generator.generate_batches((salary_remittance,))
+
+    assert single.errors == multilot.errors == ()
+    assert multilot.content == single.content
+
+
+@pytest.mark.parametrize(("change", "field"), [
+    (lambda payment: None, "payment"),
+    (lambda payment: replace(payment, beneficiary=None), "beneficiary"),
+    (lambda payment: replace(payment, reference=""), "reference"),
+    (lambda payment: replace(payment, payment_date=None), "payment_date"),
+    (lambda payment: replace(payment, amount=Decimal("0")), "amount"),
+    (lambda payment: replace(payment, clearing_house_code="018"), "clearing_house_code"),
+    (lambda payment: replace(payment, transfer_method="TED", transfer_code="00001"), "transfer_method"),
+    (lambda payment: replace(payment, ispb="12345678"), "ispb"),
+    (lambda payment: replace(payment, bb_conventional_b=True), "bb_conventional_b"),
+    (lambda payment: replace(
+        payment,
+        beneficiary=replace(payment.beneficiary, bank_account=BankAccount("001", "4321", " ", "112233", "7")),
+    ), "bank_code"),
+    (lambda payment: replace(
+        payment,
+        beneficiary=replace(payment.beneficiary, bank_account=BankAccount("341", "4321", " ", "ABCDE", "7")),
+    ), "account_number"),
+    (lambda payment: replace(
+        payment,
+        beneficiary=replace(
+            payment.beneficiary,
+            bank_account=replace(
+                payment.beneficiary.bank_account,
+                account_type="02",
+                payment_account_number="00000000000000112233",
+            ),
+        ),
+    ), "account_type"),
+    (lambda payment: replace(
+        payment,
+        beneficiary=replace(
+            payment.beneficiary,
+            bank_account=replace(payment.beneficiary.bank_account, payment_account_number="00000000000000112233"),
+        ),
+    ), "payment_account_number"),
+])
+def test_itau_salary_card_rejects_invalid_account_payment_atomically(remittance, salary_card_payment, change, field):
+    original = salary_card_payment.payment
+    changed = change(original)
+    result = generate(replace(remittance, payments=(ItauSalaryCardPayment(changed),)))
+
+    assert result.content is None
+    assert result.errors[0].field == field
+    assert result.errors[0].reference == (changed.reference if isinstance(changed, AccountPayment) else None)
+
+
+def test_itau_salary_card_rejects_a_total_that_does_not_fit_its_trailer(remittance, salary_card_payment):
+    excessive = ItauSalaryCardPayment(replace(salary_card_payment.payment, amount=Decimal("1000000000000.00")))
+
+    result = generate(replace(remittance, payments=(excessive,)))
+
+    assert result.content is None
+    assert result.errors[0].field == "total"
+
+
+def test_itau_salary_card_rejects_mixed_payment_types_atomically(remittance, salary_card_payment):
+    account, = remittance.payments
+    salary = salary_card_payment
+    for first, second, reference in ((salary, account, account.reference), (account, salary, salary.payment.reference)):
+        result = generate(replace(remittance, payments=(first, second)))
+
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == ("payments", reference)
 
 
 @pytest.fixture
