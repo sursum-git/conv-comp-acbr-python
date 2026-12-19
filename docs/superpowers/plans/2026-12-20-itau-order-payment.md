@@ -15,7 +15,7 @@ automática. A manutenção reutiliza o layout A já existente.
 - [x] Implementar a serialização exclusiva `C/20/10/040` e atualizar exemplo/documentação/matriz.
 - [x] Aceitar retorno A/B/C/Z da forma 10, mantendo `is_settled=False`.
 - [x] Habilitar forma 10 para manutenção 517/519/999 e testar.
-- [ ] Executar testes focados e a suíte completa; revisar, integrar em `master` e publicar.
+- [x] Executar testes focados e a suíte completa; revisar, integrar em `master` e publicar.
 
 ## Critérios de aceitação
 
