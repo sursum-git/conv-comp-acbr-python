@@ -124,7 +124,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     codes = _occurrences(row)
-    settled = (candidate and row[14:17] == "000" and set(codes) == {"00"} and _destination(row, form)
+    settled = (form != "71" and candidate and row[14:17] == "000" and set(codes) == {"00"} and _destination(row, form)
                and _positive(row[73:79]) and row[79:92] == " " * 13 and row[101:119] == "BRL" + "0" * 15
                and row[134:146] == " " * 12 and row[146:150] == "01N1" and row[152:154] == "00"
                and scheduled is not None and effective is not None and generated_on is not None
@@ -144,7 +144,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None, file_header: str):
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
-    if (len(rows) < 3 or header[7:11] != "1C20" or header[13:16] != "041" or form not in ("01", "03", "05", "41")
+    if (len(rows) < 3 or header[7:11] != "1C20" or header[13:16] != "041" or form not in ("01", "03", "05", "41", "71")
             or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/20 de fornecedores em conta, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)

@@ -5,7 +5,8 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
+    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _text, _transfer,
+    _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
@@ -15,7 +16,6 @@ from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, BanrisulOrderPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
-    PostalAddress,
 )
 
 
@@ -146,36 +146,12 @@ def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000") 
     return detail, identification, form, cents
 
 
-def _optional_text(value: str, width: int, field: str) -> str:
-    return " " * width if value == "" else _text(value, width, field)
-
-
 def _order_payment_date(value: date, field: str) -> date:
     if isinstance(value, datetime):
         return value.date()
     if not isinstance(value, date):
         raise _InvalidField(field, "Informe uma data válida.")
     return value
-
-
-def _order_payment_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str]:
-    if not isinstance(address, PostalAddress):
-        raise _InvalidField("address", "Informe o endereço do favorecido.")
-    postal_code = _digits(address.postal_code, 8, "postal_code", exact=True)
-    if not postal_code.strip("0"):
-        raise _InvalidField("postal_code", "Informe o CEP do favorecido.")
-    state = _text(address.state, 2, "state").rstrip()
-    if len(state) != 2 or not state.isalpha():
-        raise _InvalidField("state", "Informe a UF com duas letras.")
-    return (
-        _text(address.street, 30, "street"),
-        _text(address.number, 5, "number"),
-        _optional_text(address.complement, 15, "complement"),
-        _optional_text(address.neighborhood, 15, "neighborhood"),
-        _text(address.city, 20, "city"),
-        postal_code,
-        state,
-    )
 
 
 def _order_payment_segments(
@@ -195,7 +171,7 @@ def _order_payment_segments(
     if payment_date < generated_date:
         raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
     due_date = _order_payment_date(payment.due_date, "due_date")
-    street, number, complement, neighborhood, city, postal_code, state = _order_payment_address(payment.address)
+    street, number, complement, neighborhood, city, postal_code, state = _required_postal_address(payment.address)
     name = _text(beneficiary.name, 30, "beneficiary.name")
     registration = _registration(beneficiary.tax_id)
     payment_cents = _cents(payment.payment_amount, "payment_amount")

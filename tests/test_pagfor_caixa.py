@@ -4,6 +4,8 @@ from decimal import Decimal, localcontext
 
 import pytest
 
+import pagfor
+
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
     CaixaLinkedFundsPayment, CaixaOrderPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
@@ -48,6 +50,21 @@ def order_payment(remittance):
     payment, = remittance.payments
     return CaixaOrderPayment(
         replace(payment, transfer_method="OP", clearing_house_code="700"), "CODIGO-FAV-0001", "0",
+    )
+
+
+@pytest.fixture
+def judicial_deposit():
+    return pagfor.CaixaJudicialDepositPayment(
+        beneficiary=IdentifiedParty("Juizo Federal", "01234567890"),
+        address=pagfor.PostalAddress(
+            street="Rua do Foro", number="123", complement="Sala 5", neighborhood="Asa Sul",
+            city="Brasilia", postal_code="70000000", state="DF",
+        ),
+        payment_date=date(2026, 12, 15),
+        amount=Decimal("123.45"),
+        reference="28",
+        judicial_identifier="031234567890123456",
     )
 
 
@@ -1286,3 +1303,103 @@ def test_caixa_fgts_limit_is_49999_guides_and_cancellation_is_refused(remittance
         replace(remittance, payments=(fgts,)), original_agreement_code="001234010098", last_file_sequence=6,
     )
     assert [(error.field, error.reference) for error in result.errors] == [("payments", fgts.payer_reference)]
+
+
+def test_caixa_judicial_deposit_writes_form_71_with_caixa_identifier(remittance, judicial_deposit):
+    """Catches a judicial guide emitted as an ordinary bank-account credit."""
+    result = generate(replace(remittance, payments=(judicial_deposit,)))
+
+    assert result.errors == ()
+    header, batch, detail_a, detail_b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(row) for row in (header, batch, detail_a, detail_b, subtotal, trailer)] == [240] * 6
+    assert batch[:17] == "10400011C2071041 "
+    assert detail_a[:43] == "1040001300001A000" + "000" + "000" + "00000" + " " + "0" * 12 + "  "
+    assert detail_a[43:104] == "JUIZO FEDERAL".ljust(30) + "000028" + " " * 13 + "0" + "15122026BRL"
+    assert detail_a[104:177] == "0" * 15 + "000000000012345" + " " * 12 + "01N1" + "15" + "00" + "0" * 23
+    assert detail_a[177:217] == " " * 20 + "031234567890123456" + " " * 2
+    assert detail_a[217:] == "00" + " " * 10 + "0" + " " * 10
+    assert detail_b[:32] == "1040001300002B   100001234567890"
+    assert detail_b[32:] == (
+        "RUA DO FORO".ljust(30) + "123".ljust(5) + "SALA 5".ljust(15) + "ASA SUL".ljust(15)
+        + "BRASILIA".ljust(20) + "70000" + "000" + "DF" + "15122026" + "0" * 75 + " " * 30
+    )
+    assert subtotal[17:41] == "000004000000000000012345"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_caixa_judicial_deposits_keep_physical_sequences_and_financial_total(remittance, judicial_deposit):
+    second = replace(
+        judicial_deposit, reference="29", amount=Decimal("1.01"), judicial_identifier="041234567890123456",
+    )
+
+    result = generate(replace(remittance, payments=(judicial_deposit, second)))
+
+    assert result.errors == ()
+    header, batch, a1, b1, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [len(row) for row in (header, batch, a1, b1, a2, b2, subtotal, trailer)] == [240] * 8
+    assert [row[8:14] for row in (a1, b1, a2, b2)] == ["00001A", "00002B", "00003A", "00004B"]
+    assert [row[73:79] for row in (a1, a2)] == ["000028", "000029"]
+    assert a2[197:215] == second.judicial_identifier
+    assert subtotal[17:41] == "000006000000000000012446"
+    assert trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("prefix", ["03", "04", "05", "07", "12"])
+def test_caixa_judicial_deposit_accepts_each_documented_identifier_prefix(remittance, judicial_deposit, prefix):
+    payment = replace(judicial_deposit, judicial_identifier=prefix + "1234567890123456")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    assert result.content.decode("ascii").split("\r\n")[2][197:215] == payment.judicial_identifier
+
+
+def test_caixa_judicial_deposit_limit_is_49999_guides(remittance, judicial_deposit):
+    within_limit = (replace(judicial_deposit, amount=Decimal("0")),) + (judicial_deposit,) * 49998
+    result = generate(replace(remittance, payments=within_limit))
+    assert [(error.field, error.reference) for error in result.errors] == [("amount", judicial_deposit.reference)]
+
+    result = generate(replace(remittance, payments=(judicial_deposit,) * 50000))
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"judicial_identifier": "03123456789012345"}, "judicial_identifier"),
+    ({"judicial_identifier": "0312345678901234567"}, "judicial_identifier"),
+    ({"judicial_identifier": "03ABCDEFGHIJKLMNO1"}, "judicial_identifier"),
+    ({"judicial_identifier": "991234567890123456"}, "judicial_identifier"),
+    ({"beneficiary": object()}, "beneficiary"),
+    ({"beneficiary": IdentifiedParty("Juizo Federal", "123")}, "tax_id"),
+    ({"address": None}, "address"),
+    ({"address": pagfor.PostalAddress("Rua", "1", "Brasilia", "00000000", "DF")}, "postal_code"),
+    ({"address": pagfor.PostalAddress("Rua", "1", "Brasilia", "70000000", "D1")}, "state"),
+    ({"address": pagfor.PostalAddress("", "1", "Brasilia", "70000000", "DF")}, "street"),
+    ({"payment_date": None}, "payment_date"),
+    ({"amount": Decimal("0")}, "amount"),
+    ({"amount": Decimal("1.001")}, "amount"),
+    ({"reference": "0"}, "reference"),
+    ({"reference": "1000000"}, "reference"),
+    ({"reference": "ABC"}, "reference"),
+])
+def test_caixa_judicial_deposit_rejects_invalid_data_atomically(remittance, judicial_deposit, changes, field):
+    invalid = replace(judicial_deposit, **{"reference": "29", **changes})
+
+    result = generate(replace(remittance, payments=(judicial_deposit, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.reference)]
+
+
+def test_caixa_judicial_deposit_requires_an_exclusive_batch_and_refuses_all_cancellations(remittance, judicial_deposit):
+    account, = remittance.payments
+    judicial = replace(judicial_deposit, reference="29")
+    for payments, expected_reference in (((judicial, account), account.reference), ((account, judicial), judicial.reference)):
+        result = generate(replace(remittance, payments=payments))
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [("payments", expected_reference)]
+
+    remittance = replace(remittance, payments=(judicial_deposit,))
+    for cancellation in (cancel_account, cancel_boleto, cancel_concession, cancel_tax):
+        result = cancellation(remittance)
+        assert result.content is None
+        assert [error.field for error in result.errors] == ["payments"]

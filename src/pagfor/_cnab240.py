@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from unicodedata import combining, normalize
 
-from .models import AccountPayment, BankAccount, DarfPayment, DarfSimplesPayment, PaymentRemittance
+from .models import AccountPayment, BankAccount, DarfPayment, DarfSimplesPayment, PaymentRemittance, PostalAddress
 
 
 _MAX_DETAIL_RECORDS = 999_995
@@ -81,6 +81,27 @@ def _tax_id(value: str, field: str = "tax_id") -> str:
 def _registration(tax_id: str) -> str:
     number = _tax_id(tax_id)
     return ("1" if len(tax_id) == 11 else "2") + number
+
+
+def _required_postal_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str]:
+    """Normaliza o endereço obrigatório compartilhado por segmentos B CNAB."""
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe o endereço do favorecido.")
+    postal_code = _digits(address.postal_code, 8, "postal_code", exact=True)
+    if not postal_code.strip("0"):
+        raise _InvalidField("postal_code", "Informe o CEP do favorecido.")
+    state = _text(address.state, 2, "state").rstrip()
+    if len(state) != 2 or not state.isalpha():
+        raise _InvalidField("state", "Informe a UF com duas letras.")
+    return (
+        _text(address.street, 30, "street"),
+        _text(address.number, 5, "number"),
+        " " * 15 if address.complement == "" else _text(address.complement, 15, "complement"),
+        " " * 15 if address.neighborhood == "" else _text(address.neighborhood, 15, "neighborhood"),
+        _text(address.city, 20, "city"),
+        postal_code,
+        state,
+    )
 
 
 def _check_digit(value: str, field: str, *, allow_blank: bool = False) -> str:

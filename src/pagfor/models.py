@@ -107,6 +107,18 @@ class PostalAddress:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaJudicialDepositPayment:
+    """Guia de depósito judicial emitida pela Caixa, identificada no segmento A."""
+
+    beneficiary: IdentifiedParty
+    address: PostalAddress
+    payment_date: date
+    amount: Decimal
+    reference: str
+    judicial_identifier: str
+
+
+@dataclass(frozen=True, slots=True)
 class BanrisulOrderPayment:
     """Ordem de Pagamento Banrisul à disposição do favorecido."""
 
@@ -626,6 +638,7 @@ class PaymentRemittance:
         | BradescoRetentionPayment
         | BradescoSegment5Payment
         | BradescoTaxSegmentBPayment
+        | CaixaJudicialDepositPayment
         | CaixaLinkedFundsPayment
         | CaixaOrderPayment
         | ConcessionPayment

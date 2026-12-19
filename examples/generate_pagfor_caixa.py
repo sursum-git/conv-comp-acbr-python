@@ -1,4 +1,4 @@
-"""Gera uma remessa Caixa de teste para conta, OP, boleto, concessionária, FGTS ou GARE-SP."""
+"""Gera uma remessa Caixa de teste para conta, depósito judicial, OP, boleto, concessionária, FGTS ou GARE-SP."""
 
 import argparse
 from datetime import date, datetime
@@ -6,8 +6,9 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, GareSpPayment, IdentifiedParty, PaymentRemittance,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaPagForConfig,
+    CaixaPagForGenerator, CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, GareSpPayment,
+    IdentifiedParty, PaymentRemittance, PostalAddress,
 )
 
 
@@ -19,6 +20,7 @@ def main() -> None:
     modes.add_argument("--fgts", action="store_true", help="Gerar guia FGTS Caixa com O/W1.")
     modes.add_argument("--gare-sp", action="store_true", help="Gerar GARE-SP ICMS no segmento N4 do ACBr.")
     modes.add_argument("--ordem-pagamento", action="store_true", help="Gerar OP Caixa à disposição com A/B.")
+    modes.add_argument("--deposito-judicial", action="store_true", help="Gerar guia judicial Caixa com A/B, forma 71.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_caixa.rem"))
     args = parser.parse_args()
 
@@ -62,6 +64,16 @@ def main() -> None:
             reference="122026", installment_number="1", revenue_amount=Decimal("123.45"),
             penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 18),
             payer_reference="1", our_number="GARE-100",
+        )
+    elif args.deposito_judicial:
+        payment = CaixaJudicialDepositPayment(
+            beneficiary=IdentifiedParty("Juizo Federal Exemplo", "01234567890"),
+            address=PostalAddress(
+                street="Rua do Foro", number="123", complement="Sala 5", neighborhood="Centro",
+                city="Brasilia", postal_code="70000000", state="DF",
+            ),
+            payment_date=date(2026, 12, 18), amount=Decimal("123.45"), reference="1",
+            judicial_identifier="031234567890123456",
         )
     elif args.ordem_pagamento:
         payment = CaixaOrderPayment(

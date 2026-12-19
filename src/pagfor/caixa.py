@@ -5,7 +5,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _federal_tax_segment
@@ -16,7 +16,8 @@ from ._pix import _is_cobv_location
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaLinkedFundsPayment, CaixaOrderPayment, Company, ConcessionPayment, DarfPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
+    CaixaOrderPayment, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
 )
 
@@ -25,6 +26,9 @@ _CAIXA_GARE_SP_FORMS = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 
 
 _CAIXA_FGTS_REVENUE_CODES = frozenset(("0418", "0604"))
+
+
+_CAIXA_JUDICIAL_IDENTIFIER_PREFIXES = frozenset(("03", "04", "05", "07", "12"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +190,35 @@ def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: s
         payment, sequence, document, purpose="  ",
         account_type=order.destination_account_type, beneficiary_document=beneficiary_document,
     )
+
+
+def _judicial_deposit_segments(payment: CaixaJudicialDepositPayment, sequence: int, document: str) -> tuple[str, str, int]:
+    """Monta A/B da guia judicial Caixa, cuja conta de destino é deliberadamente zerada."""
+    if not isinstance(payment, CaixaJudicialDepositPayment):
+        raise _InvalidField("payment", "Informe uma guia de depósito judicial Caixa.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, IdentifiedParty):
+        raise _InvalidField("beneficiary", "Informe o favorecido da guia de depósito judicial.")
+    identifier = _digits(payment.judicial_identifier, 18, "judicial_identifier", exact=True)
+    if identifier[:2] not in _CAIXA_JUDICIAL_IDENTIFIER_PREFIXES:
+        raise _InvalidField("judicial_identifier", "Informe um identificador Caixa iniciado em 03, 04, 05, 07 ou 12.")
+    name = _text(beneficiary.name, 30, "beneficiary.name")
+    registration = _registration(beneficiary.tax_id)
+    street, number, complement, neighborhood, city, postal_code, state = _required_postal_address(payment.address)
+    payment_date = _date_field(payment.payment_date, "payment_date")
+    cents = _cents(payment.amount)
+    detail = _record(
+        "10400013", f"{sequence:05d}", "A000", "000", "000", "00000", " ", "0" * 12, "  ",
+        name, document, " " * 13, "0", payment_date, "BRL", "0" * 15, f"{cents:015d}",
+        " " * 12, "01N1", payment_date[:2], "00", "0" * 23,
+        " " * 20, identifier, " " * 2, "00", " " * 10, "0", " " * 10,
+    )
+    identification = _record(
+        "10400013", f"{sequence + 1:05d}", "B   ", registration,
+        street, number, complement, neighborhood, city, postal_code[:5], postal_code[5:], state,
+        payment_date, "0" * 75, " " * 30,
+    )
+    return detail, identification, cents
 
 
 def _boleto_reference(value: str, width: int, field: str) -> str:
@@ -362,7 +395,7 @@ def _with_linked_funds_beneficiary(detail: str, beneficiary_tax_id: str) -> str:
 def _diagnostic_reference(payment: object) -> str | None:
     """Obtém a referência também quando o pagamento está envolvido pela extensão Caixa."""
     original = payment.payment if isinstance(payment, (CaixaLinkedFundsPayment, CaixaOrderPayment)) else payment
-    if isinstance(original, AccountPayment):
+    if isinstance(original, (AccountPayment, CaixaJudicialDepositPayment)):
         return original.reference
     return getattr(original, "payer_reference", None)
 
@@ -386,7 +419,10 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     elif order_payment_batch:
         payment_types = (CaixaOrderPayment,)
     else:
-        payment_types = (AccountPayment, BoletoPayment, ConcessionPayment, DarfPayment, FGTSPayment, GareSpPayment, GpsPayment)
+        payment_types = (
+            AccountPayment, BoletoPayment, CaixaJudicialDepositPayment, ConcessionPayment, DarfPayment, FGTSPayment,
+            GareSpPayment, GpsPayment,
+        )
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
     fgts_batch = batch_type is FGTSPayment
     single_detail = linked_funds_batch or batch_type in (ConcessionPayment, DarfPayment, GareSpPayment, GpsPayment)
@@ -411,7 +447,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 error = _InvalidField("payments", "A remessa Caixa não aceita DARF Simples (N3).")
                 error.reference = payment.payer_reference
                 raise error
-            error = _InvalidField("payments", "Informe um pagamento em conta, Ordem de Pagamento Caixa, boleto, conta de arrecadação, FGTS, GPS, DARF ou GARE-SP.")
+            error = _InvalidField("payments", "Informe um pagamento em conta, Ordem de Pagamento Caixa, guia judicial, boleto, conta de arrecadação, FGTS, GPS, DARF ou GARE-SP.")
             error.reference = _diagnostic_reference(payment)
             raise error
         linked_funds = payment if isinstance(payment, CaixaLinkedFundsPayment) else None
@@ -420,7 +456,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
             raise _InvalidField("payment", "Informe um AccountPayment para a Ordem de Pagamento Caixa.")
         original = linked_funds.payment if linked_funds is not None else order_payment.payment if order_payment is not None else payment
         reference = _diagnostic_reference(original)
-        field = "reference" if isinstance(original, AccountPayment) else "payer_reference"
+        field = "reference" if isinstance(original, (AccountPayment, CaixaJudicialDepositPayment)) else "payer_reference"
         try:
             if not isinstance(payment, batch_type):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
@@ -478,6 +514,9 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
             elif order_payment is not None:
                 a, b, cents = _order_payment_segments(order_payment, sequence, document)
                 records, form = (a, b), "10"
+            elif isinstance(original, CaixaJudicialDepositPayment):
+                a, b, cents = _judicial_deposit_segments(original, sequence, document)
+                records, form = (a, b), "71"
             else:
                 a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000")
                 if cancellation is not None and form == "05":
@@ -498,7 +537,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
 
 
 class CaixaPagForGenerator:
-    """Gera um lote Caixa de pagamentos em conta, boletos, arrecadação, FGTS ou tributos."""
+    """Gera um lote Caixa de pagamentos em conta, guias judiciais, boletos, arrecadação, FGTS ou tributos."""
 
     def __init__(self, config: CaixaPagForConfig):
         self.config = config

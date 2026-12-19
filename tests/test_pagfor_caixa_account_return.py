@@ -140,6 +140,30 @@ def test_preview_test_environment_totals_and_duplicate_identity_require_review()
     assert [group.payments[0].is_settled for group in result.batches] == [False, False, True]
 
 
+def test_judicial_deposit_return_is_available_only_for_conference():
+    """Catches form 71 being rejected instead of retaining the judicial identifier."""
+    identifier = "031234567890123456"
+    judicial_a = change(a(), 18, "000" + "000" + "00000" + " " + "0" * 12 + "  ")
+    judicial_a = change(judicial_a, 93, "0")
+    judicial_a = change(judicial_a, 178, " " * 20 + identifier + " " * 2)
+
+    result = pagfor.parse_caixa_account_return(content(batch(judicial_a, b(), form="71")), production=True)
+
+    batch_result, = result.batches
+    item, = batch_result.payments
+    assert batch_result.form == "71"
+    assert item.beneficiary_bank == "000" and item.beneficiary_account == "00000 " + "0" * 12 + "  "
+    assert item.information == " " * 20 + identifier + " " * 2
+    assert not item.is_settled
+
+
+def test_judicial_deposit_return_never_settles_even_if_it_mimics_an_account_credit():
+    """Form 71 is read for conference only, independently of fields copied from form 01."""
+    item = pagfor.parse_caixa_account_return(content(batch(a(), b(), form="71")), production=True).batches[0].payments[0]
+
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("payload", [
     content(batch(a(), b()), version="081"), content(batch(a(), b()), flow="1"), content(), content(batch()),
     content(batch(b(sequence=1), a(sequence=2))), content(batch(a(), b(sequence=3))),
