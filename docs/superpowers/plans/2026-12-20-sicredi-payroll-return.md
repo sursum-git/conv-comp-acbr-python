@@ -14,7 +14,7 @@ Novo parser somente para leitura e conciliação manual de retornos
 - [x] Atualizar documentação e cobertura.
 - [x] Executar testes focados e suíte completa.
 - [x] Fazer revisão independente.
-- [ ] Commit, merge, push e conferir remoto.
+- [x] Commit, merge, push e conferir remoto.
 
 ## Critérios de aceite
 
