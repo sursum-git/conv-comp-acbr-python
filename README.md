@@ -1169,6 +1169,8 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.
 
 Para crédito interno, o segmento B grava `AccountPayment.ispb` nas posições 233–240, completando o campo com zeros à esquerda. O valor padrão é `00000000`. Para TED e DOC, o campo fica em branco conforme o ACBr. Use uma modalidade por arquivo e `test_mode=False`. A homologação com o Safra está pendente. [Leiautes publicados pelo banco](https://www.safra.com.br/servicos/pessoa-juridica/cash-management.htm)
 
+**Folha Produto 590.** `SafraPagForGenerator().generate_payroll(remittance)` emite somente inclusão de folha `422/103`, lote `C/30/01/046`, com A+B por empregado e fim obrigatório `CRLF + SUB`. Passe uma tupla exclusiva de `SafraPayrollPayment(AccountPayment(...), PostalAddress(...), employee_registration="", email="", mobile_phone="")`. Empresa e empregado devem ter conta `422`, câmara `"000"`, dígito de agência e dígito combinado em branco; a conta do empregado precisa ser a conta-salário habilitada no convênio. O endereço completo do empregado é obrigatório, inclusive complemento e bairro; o número usa até cinco dígitos. Matrícula, e-mail e celular de 11 dígitos são opcionais. A `reference` precisa ser única para a mesma data de pagamento. TED, DOC, ISPB, complemento exclusivo do BB, DDA, Pix, boletos, tributos e mistura com fornecedor são rejeitados. Há no máximo 49.999 empregados por lote. Não há retorno, baixa, cancelamento, manutenção, ambiente de teste codificado ou confirmação de aceite; homologue uma remessa real antes de produção. [Manual Safra Produto 590](https://www.safra.com.br/data/files/B0/45/B8/C1/8BC12810A19612F7E42EF9C2/Layout_de_Arquivo_Folha_CNAB_240_Safra_V202207_visaocliente.pdf#page=4)
+
 **Segmento B rico de compatibilidade ACBr.** Use a mesma classe `AcbrSupplierSegmentBPayment` documentada na seção Cresol. Para Safra, cada B rico preserva o corpo posicional comum até B.225; B.226 é branco, B.227–232 usa `government_unit_code` e B.233–240 usa `AcbrSupplierSegmentB.ispb`. Em TED e DOC (forma `03`), o ISPB é sempre branco. `beneficiary_notice` não é aceito neste perfil. A lista explícita permite zero, um ou vários B, mas a soma do lote continua sendo apenas a dos A. O perfil reproduz o writer ACBr e exige homologação Safra.
 
 `parse_safra_account_return` converte A/B/C/D/5/Z pela base do ACBr, somente para conferência dos envelopes `422/103/C/20/<01|03>/000`. O contrato real de retorno para o serviço `20` continua pendente: o leitor não recebe `production`, não interpreta B Pix/D/5 e nunca dá baixa automática. [Evidências do retorno Safra](docs/pagfor-cobertura.md#retorno-em-conta-no-safra)
@@ -1187,6 +1189,7 @@ No QR estático, informe até 25 letras ASCII ou dígitos em `pix_txid`. O gerad
 
 ```text
 python examples/generate_pagfor_safra.py pagamentos_safra.rem
+python examples/generate_pagfor_safra.py folha_safra.rem --folha
 python examples/generate_pagfor_safra.py boletos_safra.rem --boleto
 python examples/generate_pagfor_safra.py pix_safra.rem --pix
 python examples/generate_pagfor_safra.py contas_safra.rem --concessionaria

@@ -107,6 +107,17 @@ class PostalAddress:
 
 
 @dataclass(frozen=True, slots=True)
+class SafraPayrollPayment:
+    """Crédito de folha Safra com os dados adicionais do segmento B."""
+
+    payment: AccountPayment
+    address: PostalAddress
+    employee_registration: str = ""
+    email: str = ""
+    mobile_phone: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class CaixaJudicialDepositPayment:
     """Guia de depósito judicial emitida pela Caixa, identificada no segmento A."""
 
@@ -640,6 +651,7 @@ class PaymentRemittance:
         | BBAccountScheduleCancellation
         | BBRetentionPayment
         | PixTransferPayment
+        | SafraPayrollPayment
         | BoletoPayment
         | BradescoScheduleInstruction
         | BradescoRetentionPayment

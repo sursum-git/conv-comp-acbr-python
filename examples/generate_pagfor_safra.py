@@ -1,4 +1,4 @@
-"""Gera uma remessa Safra de crédito em conta, boleto ou QR Pix com dados fictícios."""
+"""Gera uma remessa Safra de fornecedor, folha, boleto ou QR Pix com dados fictícios."""
 
 import argparse
 from datetime import date, datetime
@@ -6,7 +6,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-                    IdentifiedParty, PaymentRemittance, SafraPagForGenerator)
+                    IdentifiedParty, PaymentRemittance, PostalAddress, SafraPagForGenerator, SafraPayrollPayment)
 from _pagfor_federal_tax import federal_tax_payment
 
 
@@ -16,6 +16,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--boleto", action="store_true", help="Gerar boleto emitido pelo Safra.")
     mode.add_argument("--pix", action="store_true", help="Gerar cobrança Pix por QR Code.")
+    mode.add_argument("--folha", action="store_true", help="Gerar inclusão de folha Produto 590.")
     mode.add_argument("--concessionaria", action="store_true", help="Gerar O no perfil de compatibilidade ACBr.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
     parser.add_argument("--servico", default="22", help="Código de serviço ACBr para --concessionaria.")
@@ -28,6 +29,13 @@ def main() -> None:
     if args.tributo:
         payment = federal_tax_payment(args.tributo, company, payment_date)
         options = {"tax_profile": "acbr_compatibility"}
+    elif args.folha:
+        employee = Beneficiary("Empregado Exemplo", "01234567890", BankAccount("422", "12", " ", "9876", "3"))
+        payment = SafraPayrollPayment(
+            AccountPayment(employee, payment_date, amount, "Folha-100", "000"),
+            PostalAddress("Rua Exemplo", "1", "São Paulo", "01001001", "SP", "Sala 1", "Centro"),
+            "MAT-100", "empregado@example.com", "11987654321",
+        )
     elif args.boleto or args.pix:
         supplier = IdentifiedParty("Fornecedor Exemplo", "01234567890")
         payment = BoletoPayment(
@@ -51,7 +59,8 @@ def main() -> None:
         supplier = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("422", "12", "9", "9876", "3"))
         payment = AccountPayment(supplier, payment_date, amount, "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = SafraPagForGenerator().generate(remittance, **options)
+    generator = SafraPagForGenerator()
+    result = generator.generate_payroll(remittance) if args.folha else generator.generate(remittance, **options)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

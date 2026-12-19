@@ -83,7 +83,7 @@ O retorno Caixa J/J52/Z lê boletos 30, 31 e 47 do serviço 20, compromisso 01, 
 | [237 Bradesco](../tests/test_pagfor_bradesco.py) | I conta 01/03/05 · I TED mesma titularidade 43 A/B; C genérico de retenções em 01/03, com 519/999/510/511 somente sem C · I segmento 5 em conta 01/03 · I Pix por chave 01/02/03/04 ou dados bancários 05, com conta e ISPB · H homologação 43, B03, C e Pix sem conta | I inclusão e 519/999/510/511 em 30/31 · I segmento 5 em boleto externo 31 | I na inclusão de boletos | I estático/dinâmico, 47 | I 22/11 |
 | [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
 | [341 Itaú](../tests/test_pagfor_itau.py) | I conta, incluindo Segmento C de faturas nas formas 01/03/41; I folha Cartão Salário A-only `C/30/60/040`; I Pix por chave 45 e B05 por dados bancários com `pix_key=None`, `Beneficiary`, conta corrente `01`, conta de pagamento `02`/`PG` (20 dígitos) ou poupança `03` · H homologação/contrato; rejeita ISPB e favorecido sem conta | I | — | I estático/dinâmico, 47 | I 20/13 · I 22/19, inclusão e 519/999 · I 22/91, inclusão e 517/519/999 |
-| [422 Safra](../tests/test_pagfor_safra.py) | I A/B; I B rico opt-in 0..n `acbr_compatibility` | I | I na inclusão de boletos | I estático/dinâmico, 47 | I O simples `acbr_compatibility`; H aceite bancário |
+| [422 Safra](../tests/test_pagfor_safra.py) | I A/B fornecedor; I folha Produto 590 `C/30/01/046`; I B rico opt-in 0..n `acbr_compatibility`; H homologação | I | I na inclusão de boletos | I estático/dinâmico, 47 | I O simples `acbr_compatibility`; H aceite bancário |
 | [748 Sicredi](../tests/test_pagfor_sicredi.py) | I atual conta 01, OP 10 e TED 41, cancelamento e retorno condicional · I Pix atual `089/C/20/45/045`, chaves 01–04 e dados bancários 05, cancelamento e retorno condicional B01–B05 · H homologação Pix | I | I na inclusão de boletos | I dinâmico, 47 | I inclusão/retorno/exclusão atual 22/11 · I inclusão/retorno/exclusão N1/N2/N3 atual 22/17\|16\|18/012 · H conversão do legado 082/042 |
 | [756 Sicoob](../tests/test_pagfor_sicoob.py) | I conta · I folha C/30/01/045 · I Pix 45 por chave 01–04 ou dados bancários 05, com conta e sem ISPB · H homologação | I | I na inclusão de boletos | — | I 22/11 · I FGTS O+W1 22/11 |
 
@@ -383,6 +383,21 @@ O leitor genérico interpreta A 135–154 como Nosso Número, 155–162 como dat
 O escritor ACBr usa banco `133`, arquivo `087` e lote `045` na remessa de crédito em conta e TED. O leitor `TArquivoR_Cresol` herda o CNAB 240 genérico. A tabela oficial confirma a importação PagFor e o registro de TED no Internet Banking. O manual posicional identificado é o de Cobrança Integrada, que usa serviço `01`, versões de arquivo/lote `084/042` e retorno T/U. [Escritor e cabeçalhos do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Cresol.GravarTxtRemessa.pas#L65-L151) · [Leitor Cresol do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Cresol.LerTxtRetorno.pas#L39-L53) · [Tarifário PagFor da Cresol](https://cresol.com.br/wp-content/uploads/2025/08/Tabelas-de-Tarifas-Cresol-Confederacao-Versao-2.0.pdf#page=6) · [Manual Cobrança Integrada, seção 5](https://pt.scribd.com/document/612682054/Padrao-Remessa-e-Retorno-CNAB240-Cresol-133)
 
 `parse_cresol_account_return` reproduz A/B/C/D/5/Z do leitor-base somente para conferência, nos envelopes `133/087/C/20/<01|03|41>/045`. A, B convencional, C e Z ganham campos posicionais; B Pix, D e 5 permanecem físicos e brutos. Mesmo com ocorrência `00` ou Z, `is_settled=False`. Para o PagFor real, ainda falta confirmar se o retorno mantém `087/045`, como identifica agendamento, efetivação e rejeição, e onde traz referências, data e valor efetivos. O manual do convênio ou retornos anonimizados com A e complementos também devem confirmar B/Z e os totais. [Testes posicionais](../tests/test_pagfor_acbr_account_return.py)
+
+### Folha de pagamento Safra Produto 590
+
+`SafraPagForGenerator.generate_payroll(remittance)` gera somente inclusão no
+arquivo `422/103`, lote `C/30/01/046`, usando A+B por
+`SafraPayrollPayment`. O wrapper combina `AccountPayment`, `PostalAddress`,
+matrícula, e-mail e celular; A totaliza somente o crédito e B leva
+CPF/CNPJ e endereço completo. Empresa e empregado usam conta Safra `422`,
+câmara `000`, agência sem DV e dígito combinado em branco. São recusados
+TED/DOC, ISPB, campos exclusivos do BB, DDA, Pix, boletos, tributos e
+mistura com fornecedores. O limite é de 49.999 empregados e o arquivo
+termina em `CRLF + SUB`; a referência deve ser única para a mesma data de
+pagamento. Não há retorno, baixa, cancelamento, manutenção,
+multilote nem homologação alegada; o parser de conta atual permanece restrito
+ao serviço `20`. [Manual Produto 590, A/B e trailers](https://www.safra.com.br/data/files/B0/45/B8/C1/8BC12810A19612F7E42EF9C2/Layout_de_Arquivo_Folha_CNAB_240_Safra_V202207_visaocliente.pdf#page=4) · [Testes posicionais](../tests/test_pagfor_safra.py)
 
 ### Retorno em conta no Safra
 

@@ -11,7 +11,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
-    PaymentRemittance,
+    PaymentRemittance, PostalAddress,
 )
 
 
@@ -32,6 +32,122 @@ def payment(method=None, **changes):
 
 def generate(value):
     return pagfor.SafraPagForGenerator().generate(value)
+
+
+def payroll_remittance(*payments):
+    origin = BankAccount("422", "112", " ", "45", "3")
+    return PaymentRemittance(Company("Indústria", "12345678000195", origin, "Folha-123"),
+                             8, datetime(2026, 12, 10, 9, 8, 7), payments)
+
+
+def payroll_payment(**changes):
+    account = BankAccount("422", "4567", " ", "987654321012", "8")
+    employee = Beneficiary("Ana", "01234567890", account)
+    account_payment = AccountPayment(
+        employee, date(2026, 12, 15), Decimal("19.95"), "FOLHA-1", "000",
+    )
+    value = pagfor.SafraPayrollPayment(
+        account_payment,
+        PostalAddress("Rua do Sol", "123", "São Paulo", "01001001", "SP", "Apto 4", "Centro"),
+        "MAT-1", "ana@example.com", "11987654321",
+    )
+    return replace(value, **changes)
+
+
+def generate_payroll(value):
+    return pagfor.SafraPagForGenerator().generate_payroll(value)
+
+
+def test_payroll_writes_a_b_trailers_and_final_sub():
+    """Catches a supplier-layout fallback or a missing Safra EOF marker."""
+    first = payroll_payment()
+    second = replace(
+        first,
+        payment=replace(first.payment, amount=Decimal("0.05"), reference="FOLHA-2"),
+        employee_registration="", email="", mobile_phone="",
+    )
+
+    result = generate_payroll(payroll_remittance(first, second))
+
+    assert result.errors == ()
+    assert result.content.endswith(b"\r\n\x1a")
+    lines = result.content[:-1].decode("ascii").splitlines()
+    assert [len(line) for line in lines] == [240] * 8
+    header, batch, a, b, a2, b2, subtotal, trailer = lines
+    assert header[:17] == "42200000" + " " * 9
+    assert header[17:72] == "212345678000195" + "Folha-123".ljust(20) + "00112 0000000000453 "
+    assert header[72:102] == "INDUSTRIA".ljust(30)
+    assert header[102:142] == "BANCO SAFRA S/A".ljust(30) + " " * 10
+    assert header[142:] == "11012202609080700000810300000" + " " * 69
+    assert batch[:17] == "42200011C3001046 "
+    assert batch[17:102] == header[17:102]
+    assert batch[102:106] == "HD01"
+    assert batch[106:222] == " " * 116
+    assert batch[222:224] == "01"
+    assert batch[224:] == " " * 16
+    assert a[:43] == "4220001300001A00000042204567 9876543210128 "
+    assert a[43:93] == "ANA".ljust(30) + "FOLHA-1".ljust(20)
+    assert a[93:134] == "15122026BRL" + "0" * 15 + "000000000001995"
+    assert a[134:] == (
+        " " * 20 + "0" * 8 + "0" * 15 + " " * 4 + " " * 30 + " " * 6 + " " * 2
+        + "0" * 5 + " " * 5 + "0" + " " * 10
+    )
+    assert b[:32] == "4220001300002B   100001234567890"
+    assert b[32:] == (
+        "RUA DO SOL".ljust(30) + "00123" + "APTO 4".ljust(15) + "CENTRO".ljust(15)
+        + "SAO PAULO".ljust(20) + "01001" + "001" + "SP" + "MAT-1".ljust(10)
+        + " " * 10 + "ana@example.com".ljust(50) + " " * 10 + "11987654321" + "0" * 14 + "0" * 8
+    )
+    assert a2[8:14] == "00003A" and b2[8:14] == "00004B"
+    assert b2[127:137] == " " * 10 and b2[147:197] == " " * 50 and b2[207:218] == " " * 11
+    assert subtotal == "42200015" + " " * 9 + "000006000000000000002000" + " " * 199
+    assert trailer == "42299999" + " " * 9 + "000001000008000000" + " " * 205
+
+
+@pytest.mark.parametrize("invalid,field,reference", [
+    (lambda first: replace(first, payment=replace(first.payment, clearing_house_code="018", reference="CAMARA")),
+     "clearing_house_code", "CAMARA"),
+    (lambda first: replace(first, payment=replace(first.payment, transfer_method="TED", reference="TED")),
+     "transfer_method", "TED"),
+    (lambda first: replace(first, payment=replace(first.payment, ispb="12345678", reference="ISPB")), "ispb", "ISPB"),
+    (lambda first: replace(first, payment=replace(first.payment, bb_conventional_b=True, reference="BB-B")),
+     "bb_conventional_b", "BB-B"),
+    (lambda first: replace(first, address=replace(first.address, number="12A")), "number", "FOLHA-2"),
+    (lambda first: replace(first, address=replace(first.address, complement="")), "complement", "FOLHA-2"),
+    (lambda first: replace(first, address=replace(first.address, neighborhood="")), "neighborhood", "FOLHA-2"),
+    (lambda first: replace(first, mobile_phone="1198765432"), "mobile_phone", "FOLHA-2"),
+])
+def test_payroll_rejects_unserializable_second_employee_atomically(invalid, field, reference):
+    first = payroll_payment()
+    second = replace(first, payment=replace(first.payment, reference="FOLHA-2"))
+    result = generate_payroll(payroll_remittance(first, invalid(second)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
+
+
+def test_payroll_rejects_non_wrapper_and_its_own_employee_limit():
+    first = payroll_payment()
+    raw = first.payment
+
+    result = generate_payroll(payroll_remittance(raw))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", "FOLHA-1")]
+    result = generate_payroll(payroll_remittance(*((first,) * 50000)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
+
+
+def test_payroll_rejects_duplicate_company_reference_on_the_same_payment_date():
+    """Catches the N-42 uniqueness rule for the company's payment reference."""
+    first = payroll_payment()
+    duplicate = replace(first, payment=replace(first.payment, amount=Decimal("0.05")))
+
+    result = generate_payroll(payroll_remittance(first, duplicate))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("reference", "FOLHA-1")]
 
 
 def test_header_and_batch_split_origin_but_keep_twelve_digit_destination():
@@ -200,20 +316,23 @@ def test_dynamic_pix_keeps_thirty_position_txid():
     assert result.content.splitlines()[4][210:240] == txid.encode("ascii")
 
 
-@pytest.mark.parametrize("args,service,form,count", [
-    ([], "20", "01", 6), (["--boleto"], "20", "30", 6), (["--pix"], "20", "47", 7),
-    (["--concessionaria"], "22", "11", 5),
-    (["--concessionaria", "--servico", "20", "--forma", "13"], "20", "13", 5),
+@pytest.mark.parametrize("args,service,form,version,count,sub", [
+    ([], "20", "01", "000", 6, False), (["--boleto"], "20", "30", "000", 6, False),
+    (["--pix"], "20", "47", "000", 7, False), (["--folha"], "30", "01", "046", 6, True),
+    (["--concessionaria"], "22", "11", "000", 5, False),
+    (["--concessionaria", "--servico", "20", "--forma", "13"], "20", "13", "000", 5, False),
 ])
-def test_example_writes_a_safra_remittance(tmp_path, args, service, form, count):
+def test_example_writes_a_safra_remittance(tmp_path, args, service, form, version, count, sub):
     root = Path(__file__).resolve().parents[1]
     output = tmp_path / "safra.rem"
     run = subprocess.run([sys.executable, str(root / "examples/generate_pagfor_safra.py"), str(output), *args],
                          cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True)
     assert run.returncode == 0, run.stderr
-    lines = output.read_bytes().splitlines()
+    content = output.read_bytes()
+    assert content.endswith(b"\r\n\x1a") is sub
+    lines = content[:-1].splitlines() if sub else content.splitlines()
     assert [len(line) for line in lines] == [240] * count
-    assert lines[1][:17] == ("42200011C" + service + form + "000 ").encode("ascii")
+    assert lines[1][:17] == ("42200011C" + service + form + version + " ").encode("ascii")
 
 
 @pytest.mark.parametrize("dda", [False, True])

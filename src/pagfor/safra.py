@@ -1,13 +1,20 @@
 """Remessa Safra CNAB 240, versões de arquivo 103 e lote 000."""
 
 from dataclasses import replace
+from datetime import datetime
 
-from ._cnab240 import _InvalidField, _digits
+from ._cnab240 import (
+    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
+    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _text,
+)
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
 from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_supplier_compatibility
+from .diagnostics import Diagnostic, GenerationResult
+from .models import (
+    AcbrSupplierSegmentB, AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance,
+    PostalAddress, SafraPayrollPayment,
+)
 from ._pix import _pix_address_kind, _static_txid
-from .diagnostics import GenerationResult
-from .models import AcbrSupplierSegmentB, AccountPayment, BankAccount, BoletoPayment, PaymentRemittance
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
@@ -61,6 +68,147 @@ _LAYOUT = _SafraBatch(
 )
 
 
+_BANK = "422"
+_PAYROLL_BANK_NAME = "BANCO SAFRA S/A"
+
+
+def _payroll_account(account: BankAccount) -> str:
+    """Conta Produto 590: agência e dígito combinado reservados em branco."""
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária.")
+    if account.bank_code != _BANK:
+        raise _InvalidField("bank_code", "Informe uma conta Safra (422).")
+    if account.branch_digit != " ":
+        raise _InvalidField("branch_digit", "A folha Safra exige o dígito da agência em branco.")
+    if account.branch_account_digit not in (None, " "):
+        raise _InvalidField("branch_account_digit", "A folha Safra exige o dígito combinado em branco.")
+    return _account(account, None, allow_blank_branch_digit=True)
+
+
+def _payroll_company_fields(company: Company) -> str:
+    if not isinstance(company, Company):
+        raise _InvalidField("company", "Informe a empresa.")
+    return "".join((
+        _registration(company.tax_id), _identifier(company.agreement_code, 20, "agreement_code"),
+        _payroll_account(company.bank_account), _text(company.name, 30, "name"),
+    ))
+
+
+def _payroll_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str, str]:
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe o endereço do empregado.")
+    if not isinstance(address.complement, str) or not address.complement.strip():
+        raise _InvalidField("complement", "Informe o complemento do endereço do empregado.")
+    if not isinstance(address.neighborhood, str) or not address.neighborhood.strip():
+        raise _InvalidField("neighborhood", "Informe o bairro do empregado.")
+    street, _number, complement, neighborhood, city, postal_code, state = _required_postal_address(address)
+    number = _digits(address.number, 5, "number")
+    return street, number, complement, neighborhood, city, postal_code[:5], postal_code[5:], state
+
+
+def _optional_identifier(value: str, width: int, field: str) -> str:
+    return " " * width if value == "" else _identifier(value, width, field)
+
+
+def _payroll_reference(entry: object) -> str | None:
+    payment = entry.payment if isinstance(entry, SafraPayrollPayment) else entry
+    return getattr(payment, "reference", getattr(payment, "payer_reference", None))
+
+
+def _payroll_segments(entry: object, sequence: int) -> tuple[str, str, int]:
+    if not isinstance(entry, SafraPayrollPayment):
+        raise _InvalidField("payments", "A folha Safra aceita somente SafraPayrollPayment.")
+    payment = entry.payment
+    if not isinstance(payment, AccountPayment):
+        raise _InvalidField("payment", "Informe o pagamento em conta do empregado.")
+    if payment.clearing_house_code != "000":
+        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+    if payment.transfer_method is not None:
+        raise _InvalidField("transfer_method", "A folha Safra não admite TED/DOC.")
+    if payment.transfer_code is not None:
+        raise _InvalidField("transfer_code", "A folha Safra não admite finalidade TED/DOC.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A folha Safra não admite ISPB.")
+    if payment.bb_conventional_b is not False:
+        raise _InvalidField("bb_conventional_b", "A folha Safra não admite o complemento exclusivo do BB.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o empregado favorecido.")
+    account = _payroll_account(beneficiary.bank_account)
+    street, number, complement, neighborhood, city, postal_code, postal_suffix, state = _payroll_address(entry.address)
+    cents = _cents(payment.amount)
+    segment_a = _record(
+        _BANK, "00013", f"{sequence:05d}", "A000", "000", _BANK, account,
+        _text(beneficiary.name, 30, "beneficiary.name"), _identifier(payment.reference, 20, "reference"),
+        _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+        " " * 20, "0" * 8, "0" * 15, " " * 4, " " * 30, " " * 6, " " * 2,
+        "0" * 5, " " * 5, "0", " " * 10,
+    )
+    mobile = " " * 11 if entry.mobile_phone == "" else _digits(entry.mobile_phone, 11, "mobile_phone", exact=True)
+    segment_b = _record(
+        _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+        street, number, complement, neighborhood, city, postal_code, postal_suffix, state,
+        _optional_identifier(entry.employee_registration, 10, "employee_registration"), " " * 10,
+        _optional_identifier(entry.email, 50, "email"), " " * 10, mobile,
+        "0" * 7, "0", "0" * 6, "0" * 8,
+    )
+    return segment_a, segment_b, cents
+
+
+def _payroll_details(payments: tuple[object, ...]) -> tuple[list[str], int]:
+    details: list[str] = []
+    total = 0
+    seen_references: set[tuple[object, str]] = set()
+    for entry in payments:
+        reference = _payroll_reference(entry)
+        try:
+            if isinstance(entry, SafraPayrollPayment) and isinstance(entry.payment, AccountPayment):
+                payment_date = entry.payment.payment_date
+                _date_field(payment_date, "payment_date")
+                company_reference = _identifier(entry.payment.reference, 20, "reference")
+                key = payment_date, company_reference
+                if key in seen_references:
+                    raise _InvalidField("reference", "O Seu Número deve ser único para a data de pagamento.")
+                seen_references.add(key)
+            segment_a, segment_b, cents = _payroll_segments(entry, len(details) + 1)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((segment_a, segment_b))
+        total += cents
+    return details, total
+
+
+def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O leiaute Safra não identifica o ambiente de teste.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pelo menos um empregado.")
+    if len(payments) > 49999:
+        raise _InvalidField("payments", "O lote de folha comporta até 49999 empregados.")
+    company = _payroll_company_fields(remittance.company)
+    header = _record(
+        _BANK, "00000", " " * 9, company, _PAYROLL_BANK_NAME.ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), f"{remittance.sequence:06d}",
+        "103", "00000", " " * 69,
+    )
+    details, total = _payroll_details(payments)
+    batch = _record(
+        _BANK, "00011C", "30", "01", "046", " ", company, "HD01", " " * 116, "01", " " * 16,
+    )
+    return _finish_transfer_file(
+        _BANK, header, batch, details, total, batch_reserved=" " * 199,
+    ) + b"\x1a"
+
+
 class SafraPagForGenerator:
     """Gera A/B, J/J52 Safra ou O de compatibilidade explícita do ACBr."""
 
@@ -75,3 +223,12 @@ class SafraPagForGenerator:
             concession_service=concession_service, concession_form=concession_form,
             concession_debit_indicator=concession_debit_indicator, tax_profile=tax_profile,
         )
+
+    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera a inclusão de folha Safra Produto 590 em ``C/30/01/046``."""
+        try:
+            return GenerationResult(content=_build_payroll(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
