@@ -25,5 +25,5 @@ dedicada e sem regressão nos pagamentos em conta.
 - [x] Ler o retorno OP A/B/C/5/Z para conferência, inclusive `00`, `5I` e `5J`,
   sem baixa automática.
 - [x] Adicionar exemplo `--op`, documentação de cobertura e README.
-- [ ] Executar testes direcionados, a suíte completa, revisão, commit, merge no
+- [x] Executar testes direcionados, a suíte completa, revisão, commit, merge no
   `master`, push e verificação do remoto.
