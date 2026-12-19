@@ -91,7 +91,7 @@ Expected: PASS.
 Verificar a identidade de `generate_batches((remessa,))` e explicar A-only,
 perfil ACBr, ausência de retorno/manutenção e necessidade de homologação.
 
-- [ ] **Step 2: Rodar regressões, revisar, commitar e publicar**
+- [x] **Step 2: Rodar regressões, revisar, commitar e publicar**
 
 Run: `python -m pytest -p no:cacheprovider`
 
