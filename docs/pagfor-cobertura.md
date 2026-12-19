@@ -395,7 +395,9 @@ câmara `000`, agência sem DV e dígito combinado em branco. São recusados
 TED/DOC, ISPB, campos exclusivos do BB, DDA, Pix, boletos, tributos e
 mistura com fornecedores. O limite é de 49.999 empregados e o arquivo
 termina em `CRLF + SUB`; a referência deve ser única para a mesma data de
-pagamento. Não há retorno, baixa, cancelamento, manutenção,
+pagamento. O gerador confere duplicatas apenas dentro da remessa; o chamador
+deve preservar essa unicidade entre arquivos e processos. Não há retorno,
+baixa, cancelamento, manutenção,
 multilote nem homologação alegada; o parser de conta atual permanece restrito
 ao serviço `20`. [Manual Produto 590, A/B e trailers](https://www.safra.com.br/data/files/B0/45/B8/C1/8BC12810A19612F7E42EF9C2/Layout_de_Arquivo_Folha_CNAB_240_Safra_V202207_visaocliente.pdf#page=4) · [Testes posicionais](../tests/test_pagfor_safra.py)
 

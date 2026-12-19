@@ -1,4 +1,4 @@
-"""Remessa Safra CNAB 240, versões de arquivo 103 e lote 000."""
+"""Remessas Safra CNAB 240: fornecedor 103/000 e folha Produto 590 103/046."""
 
 from dataclasses import replace
 from datetime import datetime
