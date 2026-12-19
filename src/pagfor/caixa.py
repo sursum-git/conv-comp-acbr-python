@@ -8,6 +8,7 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
+from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_supplier import _concession_segment
@@ -23,6 +24,9 @@ from .models import (
 
 
 _CAIXA_GARE_SP_FORMS = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
+
+
+_CAIXA_ACBR_VEHICLE_TAX_PROFILE = "acbr_compatibility"
 
 
 _CAIXA_FGTS_REVENUE_CODES = frozenset(("0418", "0604"))
@@ -99,7 +103,7 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
         f"{remittance.sequence:06d}", "08001600", "PIX" if form == "47" else "   ", " " * 51, "000", " " * 12,
     )
     batch = _record(
-        "10400011C", "22" if form in ("11", "16", "17", "22", "23", "24") else "20", form, "041 ", registration, agreement, parameter, " " * 6,
+        "10400011C", "22" if form in ("11", "16", "17", "22", "23", "24", "25", "26", "27") else "20", form, "041 ", registration, agreement, parameter, " " * 6,
         account, name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return header, batch
@@ -400,6 +404,62 @@ def _diagnostic_reference(payment: object) -> str | None:
     return getattr(original, "payer_reference", None)
 
 
+def _resolve_acbr_vehicle_tax_compatibility(tax_profile: str | None) -> Diagnostic | bool:
+    if tax_profile is None:
+        return False
+    if tax_profile != _CAIXA_ACBR_VEHICLE_TAX_PROFILE:
+        return Diagnostic("invalid_field", "Informe tax_profile como acbr_compatibility.", "tax_profile")
+    return True
+
+
+def _caixa_vehicle_tax_identifier(value: str, field: str) -> str:
+    if field == "our_number":
+        if value != "":
+            raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
+        return " " * 20
+    _digits(value, 20, field)
+    return value.ljust(20)
+
+
+def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaPagForConfig) -> bytes:
+    """Emite N5--N7 estrutural somente quando o chamador pede compatibilidade ACBr."""
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pagamentos.")
+    if len(payments) > 99999:
+        raise _InvalidField("payments", "O lote admite até 99999 pagamentos.")
+    payment_type = next((kind for kind in _VEHICLE_TAX_PAYMENTS if isinstance(payments[0], kind)), None)
+    if payment_type is None:
+        error = _InvalidField(
+            "payments", "O perfil de compatibilidade ACBr aceita somente IPVA, DPVAT ou licenciamento.",
+        )
+        error.reference = _diagnostic_reference(payments[0])
+        raise error
+    previous_document = None
+    for payment in payments:
+        reference = _diagnostic_reference(payment)
+        try:
+            if not isinstance(payment, payment_type):
+                raise _InvalidField("payments", "Separe os tipos de guia em lotes distintos.")
+            document = _digits(reference, 20, "payer_reference")
+            number = int(document)
+            if number == 0 or (previous_document is not None and number != previous_document + 1):
+                raise _InvalidField("payer_reference", "Use números de documento positivos e consecutivos no arquivo.")
+            _caixa_vehicle_tax_identifier(payment.our_number, "our_number")
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        previous_document = number
+    details, form, total = _acbr_vehicle_tax_batch_details(
+        payments, "104", _caixa_vehicle_tax_identifier,
+        mixed_message="Separe os tipos de guia em lotes distintos.",
+    )
+    header, batch = _headers(remittance, config, form)
+    return _finish_transfer_file("104", header, batch, details, total)
+
+
 def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
            cancellation: _Cancellation | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
@@ -440,7 +500,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 kind = {AccountPayment: "pagamentos em conta", BoletoPayment: "boletos",
                         ConcessionPayment: "contas de arrecadação"}.get(cancellation.payment_type, "tributos federais")
                 error = _InvalidField("payments", f"A exclusão Caixa aceita apenas {kind}.")
-                if isinstance(payment, (FGTSPayment, GareSpPayment)):
+                if isinstance(payment, (FGTSPayment, GareSpPayment) + _VEHICLE_TAX_PAYMENTS):
                     error.reference = payment.payer_reference
                 raise error
             if isinstance(payment, DarfSimplesPayment):
@@ -542,8 +602,12 @@ class CaixaPagForGenerator:
     def __init__(self, config: CaixaPagForConfig):
         self.config = config
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
-        return self._generate(remittance)
+    def generate(self, remittance: PaymentRemittance | None, *, tax_profile: str | None = None) -> GenerationResult:
+        """Gera a remessa padrão ou N5--N7 no perfil estrutural explícito do ACBr."""
+        tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        return self._generate(remittance, acbr_vehicle_tax=tax)
 
     def generate_account_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
                                       last_file_sequence: int) -> GenerationResult:
@@ -568,9 +632,11 @@ class CaixaPagForGenerator:
         return self._generate(remittance, cancellation=cancellation)
 
     def _generate(self, remittance: PaymentRemittance | None, *,
-                  cancellation: _Cancellation | None = None) -> GenerationResult:
+                  cancellation: _Cancellation | None = None, acbr_vehicle_tax: bool = False) -> GenerationResult:
         try:
-            return GenerationResult(content=_build(remittance, self.config, cancellation=cancellation))
+            content = (_build_acbr_vehicle_tax(remittance, self.config) if acbr_vehicle_tax
+                       else _build(remittance, self.config, cancellation=cancellation))
+            return GenerationResult(content=content)
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

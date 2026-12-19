@@ -222,6 +222,7 @@ def test_caixa_tax_detects_repeated_references_and_receipts_across_batches(first
     ((n(), z()), "11"), ((z(sequence=1), n(sequence=2)), "16"),
     ((n(), z(sequence=3)), "16"), ((n(), z(), z(sequence=3)), "16"),
     ((n(), record((1, "1040001300002B"))), "16"),
+    ((n(form="25"),), "25"), ((n(form="26"),), "26"), ((n(form="27"),), "27"),
 ])
 def test_caixa_tax_rejects_wrong_form_or_unbound_complement(details, form):
     with pytest.raises(ValueError):

@@ -9,7 +9,7 @@ import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
     CaixaLinkedFundsPayment, CaixaOrderPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
-    PaymentRemittance,
+    DpvatPayment, IpvaPayment, LicensingPayment, PaymentRemittance,
 )
 
 
@@ -24,9 +24,191 @@ def remittance():
     return PaymentRemittance(company, 7, datetime(2026, 12, 10, 9, 3, 2), (payment,), True)
 
 
-def generate(remittance, parameter="07", environment="T"):
+def generate(remittance, parameter="07", environment="T", *, tax_profile=None):
     config = CaixaPagForConfig(transmission_parameter=parameter, environment=environment)
-    return CaixaPagForGenerator(config).generate(remittance)
+    return CaixaPagForGenerator(config).generate(remittance, tax_profile=tax_profile)
+
+
+def vehicle_tax(kind):
+    if kind == "ipva":
+        return IpvaPayment(
+            "123456", "12345678000195", "Comércio Sul", "2026", "123456789", "CE", "12345", "ABC1234", "3",
+            "012345678901", Decimal("102.50"), date(2026, 12, 15), "28", "",
+        )
+    if kind == "dpvat":
+        return DpvatPayment(
+            "654321", "52998224725", "Comércio Sul", "2026", "987654321", "SP", "54321", "XYZ9876", "001234567890",
+            Decimal("59.75"), date(2026, 12, 15), "28", "",
+        )
+    return LicensingPayment(
+        "123456", "12345678000195", "Comércio Sul", "2026", "123456789", "CE", "12345", "ABC1234", "2",
+        "012345678901", Decimal("60.25"), date(2026, 12, 15), "28", "",
+    )
+
+
+@pytest.mark.parametrize(("kind", "form", "total", "complement"), [
+    (
+        "ipva", "25", 10250,
+        "1234560112345678000195252026123456789CE12345ABC12343012345678901" + " " * 56,
+    ),
+    (
+        "dpvat", "27", 5975,
+        "65432102" + "52998224725".zfill(14) + "272026987654321SP54321XYZ98765001234567890" + " " * 56,
+    ),
+    (
+        "licensing", "26", 6025,
+        "1234560112345678000195262026123456789CE12345ABC123452012345678901" + " " * 55,
+    ),
+])
+def test_caixa_acbr_vehicle_tax_profile_writes_240_byte_n567_records(remittance, kind, form, total, complement):
+    """Catches a missing opt-in N5/N6/N7 route or a shifted structural ACBr record."""
+    payment = vehicle_tax(kind)
+
+    result = generate(
+        replace(remittance, payments=(payment,)), tax_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, detail, subtotal, trailer))
+    assert header[163:166] == "080"
+    assert batch[:17] == f"10400011C22{form}041 "
+    assert detail[:17] == "1040001300001N000"
+    assert detail[17:57] == "28".ljust(20) + " " * 20
+    assert detail[57:87] == "COMERCIO SUL".ljust(30)
+    assert detail[87:110] == "15122026" + f"{total:015d}"
+    assert detail[110:230] == complement and detail[230:] == " " * 10
+    assert subtotal[17:41] == f"000003{total:018d}"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_caixa_acbr_vehicle_tax_profile_is_explicit_and_only_accepts_vehicle_guides(remittance):
+    """Catches a vehicle guide leaking into Caixa's documented N1/N2 path."""
+    vehicle = vehicle_tax("ipva")
+    missing = generate(replace(remittance, payments=(vehicle,)))
+    invalid = generate(replace(remittance, payments=(vehicle,)), tax_profile="manual")
+    regular = generate(remittance, tax_profile="acbr_compatibility")
+
+    assert missing.content is None and missing.errors[0].field == "payments"
+    assert invalid.content is None and invalid.errors[0].field == "tax_profile"
+    assert regular.content is None
+    assert [(error.field, error.reference) for error in regular.errors] == [("payments", "28")]
+
+
+def test_caixa_acbr_vehicle_tax_profile_sequences_homogeneous_guides_and_totals_them(remittance):
+    """Catches a second N5 without its own sequence or with a trailer that omits its value."""
+    first = vehicle_tax("ipva")
+    second = replace(first, payer_reference="29", amount=Decimal("1.01"))
+
+    result = generate(
+        replace(remittance, payments=(first, second)), tax_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    _header, _batch, n1, n2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and [row[8:17] for row in (n1, n2)] == ["00001N000", "00002N000"]
+    assert n2[17:37] == "29".ljust(20) and n2[95:110] == "000000000000101"
+    assert subtotal[17:41] == "000004000000000000010351"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_caixa_acbr_vehicle_tax_profile_is_atomic_for_a_late_invalid_guide(remittance):
+    """Catches a malformed second guide producing a partial N5 batch."""
+    first = vehicle_tax("ipva")
+    invalid = replace(first, payer_reference="29", payment_option="0")
+
+    result = generate(
+        replace(remittance, payments=(first, invalid)), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payment_option", "29")]
+
+
+@pytest.mark.parametrize(("second", "field"), [
+    (lambda: replace(vehicle_tax("dpvat"), payer_reference="29"), "payments"),
+    (lambda: replace(vehicle_tax("ipva"), payer_reference="29", our_number="BANCO-29"), "our_number"),
+    (lambda: replace(vehicle_tax("ipva"), payer_reference="30"), "payer_reference"),
+])
+def test_caixa_acbr_vehicle_tax_profile_preserves_caixa_batch_constraints(remittance, second, field):
+    """Catches a mixed form, Nosso Número, or nonconsecutive Seu Número accepted by the opt-in path."""
+    first = vehicle_tax("ipva")
+    result = generate(
+        replace(remittance, payments=(first, second())), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "29" if field != "payer_reference" else "30")]
+
+
+def test_caixa_acbr_vehicle_tax_profile_rejects_a_nonvehicle_guide_with_its_reference(remittance):
+    """Catches an account payment mixed after N5 losing its scheduling reference in diagnostics."""
+    vehicle = vehicle_tax("ipva")
+    account, = remittance.payments
+    account = replace(account, reference="29")
+
+    result = generate(
+        replace(remittance, payments=(vehicle, account)), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", "29")]
+
+
+@pytest.mark.parametrize("reference", ["0", "abc", "1" * 21])
+def test_caixa_acbr_vehicle_tax_profile_rejects_invalid_scheduling_references(remittance, reference):
+    """Catches N5 accepting a zero, textual, or oversized Seu Número."""
+    payment = replace(vehicle_tax("ipva"), payer_reference=reference)
+
+    result = generate(
+        replace(remittance, payments=(payment,)), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payer_reference", reference)]
+
+
+def test_caixa_acbr_vehicle_tax_profile_accepts_50000_single_detail_guides(remittance):
+    """Catches N5 incorrectly inheriting the 49,999-guide limit used by A/B or O/W1 batches."""
+    payment = vehicle_tax("ipva")
+    payments = tuple(replace(payment, payer_reference=str(number)) for number in range(1, 50001))
+
+    result = generate(
+        replace(remittance, payments=payments), tax_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    records = result.content.decode("ascii").splitlines()
+    assert len(records) == 50004
+    assert records[1][9:16] == "2225041"
+    assert records[2][8:17] == "00001N000" and records[-3][8:17] == "50000N000"
+    assert records[-2][17:41] == "050002000000000512500000"
+    assert records[-1][17:29] == "000001050004"
+
+
+def test_caixa_acbr_vehicle_tax_profile_preflights_its_99999_guide_limit(remittance):
+    """Catches vehicle N batches inheriting the 49,999 two-detail payment limit."""
+    payment = vehicle_tax("ipva")
+
+    result = generate(
+        replace(remittance, payments=(payment,) * 100000), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
+
+
+def test_caixa_vehicle_tax_is_not_accepted_by_the_documented_tax_cancellation(remittance):
+    """Catches an N5/N6/N7 opt-in silently becoming a cancellation contract."""
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+
+    result = generator.generate_tax_cancellation(
+        replace(remittance, payments=(vehicle_tax("ipva"),)),
+        original_agreement_code="001234010098", last_file_sequence=6,
+    )
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", "28")]
 
 
 def cancel_account(remittance, *, agreement="001234010098", last_sequence=6):

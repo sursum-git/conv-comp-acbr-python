@@ -1,4 +1,4 @@
-"""Gera uma remessa Caixa de teste para conta, depósito judicial, OP, boleto, concessionária, FGTS ou GARE-SP."""
+"""Gera uma remessa Caixa de teste, inclusive N5--N7 estruturais de compatibilidade ACBr."""
 
 import argparse
 from datetime import date, datetime
@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaPagForConfig,
     CaixaPagForGenerator, CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, GareSpPayment,
-    IdentifiedParty, PaymentRemittance, PostalAddress,
+    DpvatPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance, PostalAddress,
 )
 
 
@@ -19,6 +19,9 @@ def main() -> None:
     modes.add_argument("--concessionaria", action="store_true", help="Gerar conta de arrecadação com segmento O.")
     modes.add_argument("--fgts", action="store_true", help="Gerar guia FGTS Caixa com O/W1.")
     modes.add_argument("--gare-sp", action="store_true", help="Gerar GARE-SP ICMS no segmento N4 do ACBr.")
+    modes.add_argument("--ipva", action="store_true", help="Gerar N5 estrutural de compatibilidade ACBr.")
+    modes.add_argument("--dpvat", action="store_true", help="Gerar N6 estrutural de compatibilidade ACBr.")
+    modes.add_argument("--licenciamento", action="store_true", help="Gerar N7 estrutural de compatibilidade ACBr.")
     modes.add_argument("--ordem-pagamento", action="store_true", help="Gerar OP Caixa à disposição com A/B.")
     modes.add_argument("--deposito-judicial", action="store_true", help="Gerar guia judicial Caixa com A/B, forma 71.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_caixa.rem"))
@@ -35,6 +38,7 @@ def main() -> None:
         tax_id="01234567890",
         bank_account=BankAccount("104", "9876", "5", "000100000456", "4"),
     )
+    tax_profile = None
     if args.boleto:
         payment = BoletoPayment(
             barcode="3419" + "0" * 40, beneficiary_name=beneficiary.name, due_date=date(2026, 12, 18),
@@ -65,6 +69,30 @@ def main() -> None:
             penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 18),
             payer_reference="1", our_number="GARE-100",
         )
+    elif args.ipva:
+        payment = IpvaPayment(
+            revenue_code="123456", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            exercise="2026", renavam="123456789", state="CE", municipality="12345", plate="ABC1234",
+            payment_option="3", new_renavam="012345678901", amount=Decimal("102.50"),
+            payment_date=date(2026, 12, 18), payer_reference="1", our_number="",
+        )
+        tax_profile = "acbr_compatibility"
+    elif args.dpvat:
+        payment = DpvatPayment(
+            revenue_code="654321", taxpayer_tax_id="52998224725", taxpayer_name="Contribuinte Exemplo",
+            exercise="2026", renavam="987654321", state="SP", municipality="54321", plate="XYZ9876",
+            new_renavam="001234567890", amount=Decimal("59.75"), payment_date=date(2026, 12, 18),
+            payer_reference="1", our_number="",
+        )
+        tax_profile = "acbr_compatibility"
+    elif args.licenciamento:
+        payment = LicensingPayment(
+            revenue_code="123456", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            exercise="2026", renavam="123456789", state="CE", municipality="12345", plate="ABC1234",
+            withdrawal_option="2", new_renavam="012345678901", amount=Decimal("60.25"),
+            payment_date=date(2026, 12, 18), payer_reference="1", our_number="",
+        )
+        tax_profile = "acbr_compatibility"
     elif args.deposito_judicial:
         payment = CaixaJudicialDepositPayment(
             beneficiary=IdentifiedParty("Juizo Federal Exemplo", "01234567890"),
@@ -93,7 +121,7 @@ def main() -> None:
         payments=(payment,), test_mode=True,
     )
     config = CaixaPagForConfig(transmission_parameter="07", environment="T")
-    result = CaixaPagForGenerator(config).generate(remittance)
+    result = CaixaPagForGenerator(config).generate(remittance, tax_profile=tax_profile)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)
