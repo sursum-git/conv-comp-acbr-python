@@ -14,7 +14,7 @@ entrega independente.
 - [x] Atualizar exemplo, README e matriz de cobertura.
 - [x] Executar testes direcionados e a suíte completa.
 - [x] Fazer revisão independente.
-- [ ] Commit, merge em `master`, push e conferir remoto.
+- [x] Commit, merge em `master`, push e conferir remoto.
 
 ## Critérios de aceite
 
