@@ -25,6 +25,7 @@ PROFILES = (
     (parse_unicred_tax_return, "136", "103", "042"),
     (parse_inter_tax_return, "077", "103", "000"),
 )
+VEHICLE_PROFILES = PROFILES[:-1]
 
 
 def n(*changes, form="17", bank="085", lot=1, sequence=1, codes="00"):
@@ -32,6 +33,9 @@ def n(*changes, form="17", bank="085", lot=1, sequence=1, codes="00"):
         "17": "2100  01" + CNPJ + "17" + "112026" + f"{12345:015d}" + "0" * 30 + " " * 45,
         "16": "0561  01" + CNPJ + "16" + "01112026" + "00000000000000001" + f"{12000:015d}" + f"{234:015d}" + f"{111:015d}" + "10122026" + " " * 18,
         "18": "6106  01" + CNPJ + "18" + "01112026" + f"{999999:015d}" + f"{1234567:07d}" + f"{12000:015d}" + f"{234:015d}" + f"{111:015d}" + " " * 21,
+        "25": "12345601" + CNPJ + "25" + "2026" + "123456789" + "CE" + "12345" + "ABC1234" + "3" + "012345678901" + " " * 56,
+        "27": "65432102" + "52998224725".zfill(14) + "27" + "2026" + "987654321" + "SP" + "54321" + "XYZ9876" + "5" + "001234567890" + " " * 56,
+        "26": "12345601" + CNPJ + "26" + "2026" + "123456789" + "CE" + "12345" + "ABC1234" + "5" + "2" + "012345678901" + " " * 55,
     }
     return record(
         (1, f"{bank}{lot:04d}3{sequence:05d}N000"),
@@ -101,6 +105,39 @@ def test_reads_each_acbr_profile_and_federal_tax_form(parser, bank, file_version
         date(2026, 12, 10), Decimal("123.45"), ("00",),
     )
     assert (payment.guide.tax_code, payment.guide.revenue_code) == (form, {"17": "2100", "16": "0561", "18": "6106"}[form])
+
+
+@pytest.mark.parametrize(("parser", "bank", "file_version", "batch_version"), VEHICLE_PROFILES)
+@pytest.mark.parametrize(("form", "expected"), [
+    ("25", ("123456", "01", CNPJ, "2026", "123456789", "CE", "12345", "ABC1234", "3", None, "012345678901")),
+    ("27", ("654321", "02", "52998224725".zfill(14), "2026", "987654321", "SP", "54321", "XYZ9876", "5", None, "001234567890")),
+    ("26", ("123456", "01", CNPJ, "2026", "123456789", "CE", "12345", "ABC1234", "5", "2", "012345678901")),
+])
+def test_reads_each_acbr_profile_and_vehicle_tax_form(parser, bank, file_version, batch_version, form, expected):
+    returned = parser(content(
+        batch(n(form=form, bank=bank), bank=bank, form=form, version=batch_version),
+        bank=bank, version=file_version,
+    ))
+
+    group, = returned.batches
+    payment, = group.payments
+    vehicle = payment.guide.vehicle
+    assert (group.form, payment.guide.tax_code, payment.guide.period, payment.guide.principal) == (form, form, None, None)
+    assert (
+        payment.guide.revenue_code, payment.guide.registration_type, payment.guide.registration_number,
+        vehicle.exercise, vehicle.renavam, vehicle.state, vehicle.municipality, vehicle.plate,
+        vehicle.payment_option, vehicle.withdrawal_option, vehicle.new_renavam,
+    ) == expected
+    assert not payment.is_settled
+
+
+@pytest.mark.parametrize("form", ("25", "26", "27"))
+def test_inter_tax_return_keeps_vehicle_tax_forms_out_of_its_profile(form):
+    with pytest.raises(ValueError):
+        parse_inter_tax_return(content(
+            batch(n(form=form, bank="077"), bank="077", form=form, version="000"),
+            bank="077", version="103",
+        ))
 
 
 def test_reads_form_specific_guide_fields():

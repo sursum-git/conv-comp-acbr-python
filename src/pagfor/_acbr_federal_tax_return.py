@@ -15,7 +15,21 @@ from ._cnab240_return import (
     _read_lots,
     _read_rows,
 )
-from ._tax_return import read_federal_tax_guide
+from ._tax_return import read_acbr_vehicle_tax_guide, read_federal_tax_guide
+
+
+@dataclass(frozen=True, slots=True)
+class AcbrFederalTaxReturnVehicle:
+    """Dados do veículo nos complementos N5/N6/N7 de compatibilidade ACBr."""
+
+    exercise: str
+    renavam: str
+    state: str
+    municipality: str
+    plate: str
+    payment_option: str
+    withdrawal_option: str | None
+    new_renavam: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,7 +38,7 @@ class AcbrFederalTaxReturnGuide:
     registration_type: str
     registration_number: str
     tax_code: str
-    period: str
+    period: str | None
     principal: Decimal | None
     reference: str | None = None
     due_date: date | None = None
@@ -34,6 +48,7 @@ class AcbrFederalTaxReturnGuide:
     monetary_update: Decimal | None = None
     gross_revenue: Decimal | None = None
     percentage: Decimal | None = None
+    vehicle: AcbrFederalTaxReturnVehicle | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,15 +111,27 @@ class _Profile:
     bank_name: str
     file_version: str
     batch_version: str
+    forms: tuple[str, ...]
 
 
-_CECRED = _Profile("085", "CECRED/Ailos", "088", "045")
-_CRESOL = _Profile("133", "Cresol", "087", "012")
-_HSBC = _Profile("269", "HSBC", "020", "020")
-_SAFRA = _Profile("422", "Safra", "103", "000")
-_UNICRED = _Profile("136", "Unicred Cooperativa", "103", "042")
-_INTER = _Profile("077", "Inter", "103", "000")
-_FORMS = ("16", "17", "18")
+_FEDERAL_FORMS = ("16", "17", "18")
+_VEHICLE_FORMS = ("25", "26", "27")
+_FORMS = _FEDERAL_FORMS + _VEHICLE_FORMS
+
+_CECRED = _Profile("085", "CECRED/Ailos", "088", "045", _FORMS)
+_CRESOL = _Profile("133", "Cresol", "087", "012", _FORMS)
+_HSBC = _Profile("269", "HSBC", "020", "020", _FORMS)
+_SAFRA = _Profile("422", "Safra", "103", "000", _FORMS)
+_UNICRED = _Profile("136", "Unicred Cooperativa", "103", "042", _FORMS)
+_INTER = _Profile("077", "Inter", "103", "000", _FEDERAL_FORMS)
+
+
+def _guide(row: str, form: str) -> AcbrFederalTaxReturnGuide:
+    if form in _FEDERAL_FORMS:
+        return read_federal_tax_guide(row, form, AcbrFederalTaxReturnGuide)
+    return read_acbr_vehicle_tax_guide(
+        row, form, AcbrFederalTaxReturnGuide, AcbrFederalTaxReturnVehicle,
+    )
 
 
 def _payment(group: list[str], form: str) -> AcbrFederalTaxReturnPayment:
@@ -123,7 +150,7 @@ def _payment(group: list[str], form: str) -> AcbrFederalTaxReturnPayment:
     return AcbrFederalTaxReturnPayment(
         int(row[8:13]), row[14], row[15:17], payer_reference, our_number, taxpayer_name,
         _read_date(row[87:95]), _read_amount(row[95:110]),
-        read_federal_tax_guide(row, form, AcbrFederalTaxReturnGuide), row[110:230],
+        _guide(row, form), row[110:230],
         _occurrences(row), row[230:], complements, False,
     )
 
@@ -134,14 +161,14 @@ def _batch(number: int, rows: list[str], _processing: bool, *, profile: _Profile
     if (
         len(rows) < 3
         or header[7:11] != "1C22"
-        or form not in _FORMS
+        or form not in profile.forms
         or header[13:16] != profile.batch_version
         or trailer[7] != "5"
         or trailer[17:23] != f"{len(rows):06d}"
     ):
         raise ValueError(
             f"Lote {number}: esperado retorno {profile.bank_name} C/22 de tributos, "
-            f"formas 16/17/18, versão {profile.batch_version}."
+            f"formas {'/'.join(profile.forms)}, versão {profile.batch_version}."
         )
     payments = tuple(
         _payment(group, form)
@@ -189,27 +216,27 @@ def _parse(content: bytes, profile: _Profile) -> AcbrFederalTaxReturn:
 
 
 def parse_cecred_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3 CECRED/Ailos 088/045 apenas para conferência."""
+    """Lê N1/N2/N3/N5/N6/N7 CECRED/Ailos 088/045 apenas para conferência."""
     return _parse(content, _CECRED)
 
 
 def parse_cresol_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3 Cresol 087/012 apenas para conferência."""
+    """Lê N1/N2/N3/N5/N6/N7 Cresol 087/012 apenas para conferência."""
     return _parse(content, _CRESOL)
 
 
 def parse_hsbc_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3 HSBC 020/020 apenas para conferência."""
+    """Lê N1/N2/N3/N5/N6/N7 HSBC 020/020 apenas para conferência."""
     return _parse(content, _HSBC)
 
 
 def parse_safra_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3 Safra 103/000 apenas para conferência."""
+    """Lê N1/N2/N3/N5/N6/N7 Safra 103/000 apenas para conferência."""
     return _parse(content, _SAFRA)
 
 
 def parse_unicred_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3 Unicred Cooperativa 103/042 apenas para conferência."""
+    """Lê N1/N2/N3/N5/N6/N7 Unicred Cooperativa 103/042 apenas para conferência."""
     return _parse(content, _UNICRED)
 
 

@@ -43,3 +43,20 @@ def read_federal_tax_guide(row: str, form: str, factory: Callable[..., _Guide]) 
             due_date=_read_date(row[204:212]), penalty=_read_amount(row[174:189]), interest=_read_amount(row[189:204]),
         )
     raise ValueError(f"Forma tributária federal não suportada: {form!r}.")
+
+
+def read_acbr_vehicle_tax_guide(
+    row: str, form: str, factory: Callable[..., _Guide], vehicle_factory: Callable[..., object],
+) -> _Guide:
+    """Lê N5/N6/N7 do perfil de compatibilidade ACBr, sem assumir baixa."""
+    if form not in ("25", "26", "27"):
+        raise ValueError(f"Forma tributária veicular ACBr não suportada: {form!r}.")
+    withdrawal_option = row[162] if form == "26" else None
+    new_renavam_start = 163 if form == "26" else 162
+    vehicle = vehicle_factory(
+        row[134:138], row[138:147], row[147:149], row[149:154], row[154:161], row[161],
+        withdrawal_option, row[new_renavam_start:new_renavam_start + 12],
+    )
+    return factory(
+        row[110:116], row[116:118], row[118:132], form, None, None, vehicle=vehicle,
+    )

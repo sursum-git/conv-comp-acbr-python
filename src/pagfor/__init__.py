@@ -23,7 +23,7 @@ from .banrisul_concession_return import (
 )
 from ._acbr_federal_tax_return import (
     AcbrFederalTaxReturn, AcbrFederalTaxReturnBatch, AcbrFederalTaxReturnComplement,
-    AcbrFederalTaxReturnGuide, AcbrFederalTaxReturnPayment, parse_cecred_tax_return,
+    AcbrFederalTaxReturnGuide, AcbrFederalTaxReturnPayment, AcbrFederalTaxReturnVehicle, parse_cecred_tax_return,
     parse_cresol_tax_return, parse_hsbc_tax_return, parse_inter_tax_return, parse_safra_tax_return,
     parse_unicred_tax_return,
 )
@@ -278,6 +278,7 @@ __all__ = [
     "AcbrFederalTaxReturnComplement",
     "AcbrFederalTaxReturnGuide",
     "AcbrFederalTaxReturnPayment",
+    "AcbrFederalTaxReturnVehicle",
     "AccountPayment",
     "AcbrSupplierSegmentB",
     "AcbrSupplierSegmentBPayment",
