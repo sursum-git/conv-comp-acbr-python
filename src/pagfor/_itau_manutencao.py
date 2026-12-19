@@ -22,7 +22,7 @@ _COLLECTION = _ScheduleLayout("O", 137, 122, 15, ((96, 103), (107, 159), (163, 1
 _VEHICLE = _ScheduleLayout("N", 117, 95, 14, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
 _DARJ = _ScheduleLayout("N", 142, 120, 14, ((18, 24), (39, 62), (64, 155)))
 _LAYOUTS = {
-    **dict.fromkeys(("01", "03", "41", "45"), _ACCOUNT),
+    **dict.fromkeys(("01", "03", "05", "06", "41", "43", "45"), _ACCOUNT),
     **dict.fromkeys(("30", "31", "47"), _BOLETO),
     **dict.fromkeys(("13", "19", "91"), _COLLECTION),
     "17": _ScheduleLayout("N", 100, 86, 14, ((18, 107),)),  # GPS

@@ -266,6 +266,33 @@ def test_itau_segment_c_preserves_external_account_form(remittance, invoice, met
     assert c[:14] == "3410001300001C"
 
 
+@pytest.mark.parametrize("route,form", [("same_holder", "06"), ("same_holder_ted", "43")])
+def test_itau_segment_c_preserves_new_account_forms(remittance, invoice, route, form):
+    payment, = remittance.payments
+    if route == "same_holder":
+        payment = same_holder(payment, remittance.company)
+    else:
+        payment = same_holder(external(payment, "TED"), remittance.company)
+
+    result = generate(replace(remittance, payments=(ItauInvoicePayment(payment, (invoice,)),)))
+
+    assert result.errors == ()
+    _, batch, a, b, c, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "20" + form + "040"
+    assert (a[13], b[13], c[13]) == ("A", "B", "C")
+    assert (a[8:13], b[8:13], c[8:13]) == ("00001", "00001", "00001")
+
+
+def test_itau_segment_c_rejects_savings_account(remittance, invoice):
+    payment, = remittance.payments
+    wrapped = ItauInvoicePayment(itau_savings(payment), (invoice,))
+
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("invoices", payment.reference)]
+
+
 def test_itau_segment_c_checks_physical_limit_before_formatting(remittance, invoice, monkeypatch):
     payment, = remittance.payments
     wrapped = ItauInvoicePayment(payment, (invoice,))
@@ -285,6 +312,15 @@ def external(payment, method):
     beneficiary = replace(payment.beneficiary, bank_account=BankAccount("001", "321", "X", "1234567890", "1"))
     return replace(payment, beneficiary=beneficiary, transfer_method=method,
                    transfer_code="00005" if method == "TED" else "07")
+
+
+def itau_savings(payment):
+    account = replace(payment.beneficiary.bank_account, account_type="03")
+    return replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+
+
+def same_holder(payment, company):
+    return replace(payment, beneficiary=replace(payment.beneficiary, tax_id=company.tax_id))
 
 
 def pix_transfer(key, document="01234567890"):
@@ -533,6 +569,73 @@ def test_external_current_account_transfers(remittance, method, form, purpose):
     assert identification[8:14] == "00001B"
 
 
+def test_itau_savings_account_uses_form_05(remittance):
+    payment, = remittance.payments
+    result = generate(replace(remittance, payments=(itau_savings(payment),)))
+
+    assert result.errors == ()
+    _, batch, detail, identification, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "2005040"
+    assert detail[17:43] == "00034104321 000000112233 7"
+    assert identification[:17] == "3410001300001B   "
+
+
+def test_itau_same_holder_internal_current_account_uses_form_06(remittance):
+    payment, = remittance.payments
+    result = generate(replace(remittance, payments=(same_holder(payment, remittance.company),)))
+
+    assert result.errors == ()
+    _, batch, detail, identification, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "2006040"
+    assert detail[17:43] == "00034104321 000000112233 7"
+    assert identification[17:32] == "201234567000189"
+
+
+def test_itau_same_holder_external_ted_uses_form_43(remittance):
+    payment, = remittance.payments
+    item = same_holder(external(payment, "TED"), remittance.company)
+    result = generate(replace(remittance, payments=(item,)))
+
+    assert result.errors == ()
+    _, batch, detail, identification, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "2043040"
+    assert detail[17:43] == "00000100321 001234567890X1"
+    assert detail[217:224] == "  00005"
+    assert identification[17:32] == "201234567000189"
+
+
+@pytest.mark.parametrize("route,field", [
+    ("external_savings", "account_type"),
+    ("same_holder_without_compe", "bank_code"),
+    ("payment_account_number", "payment_account_number"),
+    ("payment_account", "account_type"),
+    ("ispb", "ispb"),
+])
+def test_itau_conventional_account_rejects_data_without_a_supported_route(remittance, route, field):
+    payment, = remittance.payments
+    if route == "external_savings":
+        payment = external(payment, "TED")
+        account = replace(payment.beneficiary.bank_account, account_type="03")
+        payment = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+    elif route == "same_holder_without_compe":
+        payment = same_holder(external(payment, "TED"), remittance.company)
+        account = replace(payment.beneficiary.bank_account, bank_code="000")
+        payment = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+    elif route == "payment_account_number":
+        account = replace(payment.beneficiary.bank_account, payment_account_number="12345678901234567890")
+        payment = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+    elif route == "payment_account":
+        account = replace(payment.beneficiary.bank_account, account_type="02")
+        payment = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+    else:
+        payment = replace(payment, ispb="12345678")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, payment.reference)]
+
+
 @pytest.mark.parametrize("method,changes,field", [
     (None, {"amount": Decimal("0.001")}, "amount"),
     (None, {"reference": "a" * 21}, "reference"),
@@ -617,12 +720,13 @@ def test_invalid_internal_account_returns_the_payment_reference(remittance, chan
     assert (result.errors[0].field, result.errors[0].reference) == (field, item.reference)
 
 
-def test_same_holder_payment_is_outside_the_supplier_batch(remittance):
+def test_itau_same_holder_doc_does_not_fall_back_to_supplier_doc(remittance):
     item = remittance.payments[0]
-    invalid = replace(item, beneficiary=replace(item.beneficiary, tax_id=remittance.company.tax_id))
+    invalid = same_holder(external(item, "DOC"), remittance.company)
     result = generate(replace(remittance, payments=(invalid,)))
+
     assert result.content is None
-    assert (result.errors[0].field, result.errors[0].reference) == ("tax_id", item.reference)
+    assert (result.errors[0].field, result.errors[0].reference) == ("transfer_method", item.reference)
 
 
 @pytest.fixture

@@ -57,7 +57,29 @@ def _company_fields(company: Company) -> str:
     return _registration(company.tax_id) + " " * 20 + account + _text(company.name, 30, "name")
 
 
-def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, str, str]:
+def _transfer_fields(
+    payment: AccountPayment, destination: str, account: BankAccount, *, same_holder: bool,
+) -> tuple[str, str, str]:
+    if account.account_type not in (None, "01", "03"):
+        raise _InvalidField(
+            "account_type", "Informe conta corrente (None ou 01) ou poupança Itaú (03).",
+        )
+    if account.payment_account_number is not None:
+        raise _InvalidField(
+            "payment_account_number", "A transferência convencional Itaú não aceita conta de pagamento.",
+        )
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A transferência convencional Itaú não aceita ISPB.")
+    if account.account_type == "03":
+        if destination != "341":
+            raise _InvalidField("account_type", "Conta poupança Itaú aceita somente crédito interno na forma 05.")
+        if payment.clearing_house_code != "000":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em poupança Itaú.")
+        if payment.transfer_method is not None:
+            raise _InvalidField("transfer_method", "Para crédito em poupança, omita a modalidade.")
+        if payment.transfer_code is not None:
+            raise _InvalidField("transfer_code", "Para crédito em poupança, omita a finalidade.")
+        return "05", "  ", "     "
     if payment.clearing_house_code != "000":
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para pagamento em conta corrente.")
     if destination == "341":
@@ -65,14 +87,18 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
             raise _InvalidField("transfer_method", "Para crédito interno, omita a modalidade.")
         if payment.transfer_code is not None:
             raise _InvalidField("transfer_code", "Para crédito interno, omita a finalidade.")
-        return "01", "  ", "     "
+        return ("06" if same_holder else "01"), "  ", "     "
+    if same_holder and payment.transfer_method == "DOC":
+        raise _InvalidField("transfer_method", "DOC de mesma titularidade Itaú não é suportado; use a forma contratada.")
     if payment.transfer_method == "DOC":
         purpose = _digits(payment.transfer_code, 2, "transfer_code", exact=True)
         if not ("01" <= purpose <= "13" or purpose == "99"):
             raise _InvalidField("transfer_code", "Informe uma finalidade DOC de 01 a 13 ou 99.")
         return "03", purpose, "     "
     if payment.transfer_method == "TED":
-        return "41", "  ", _digits(payment.transfer_code, 5, "transfer_code", exact=True)
+        if same_holder and destination == "000":
+            raise _InvalidField("bank_code", "A TED de mesma titularidade exige banco COMPE externo.")
+        return ("43" if same_holder else "41"), "  ", _digits(payment.transfer_code, 5, "transfer_code", exact=True)
     raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
 
 
@@ -125,8 +151,6 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_
         if not isinstance(beneficiary, Beneficiary) and not (pix and isinstance(beneficiary, IdentifiedParty)):
             raise _InvalidField("beneficiary", "Informe o favorecido.")
         registration = _registration(beneficiary.tax_id)
-        if not pix and beneficiary.tax_id == company_tax_id:
-            raise _InvalidField("tax_id", "Informe uma conta de fornecedor de outra titularidade.")
         if isinstance(beneficiary, Beneficiary):
             account = _account_fields(beneficiary.bank_account, pix_dict=pix)
             destination = beneficiary.bank_account.bank_code
@@ -144,7 +168,10 @@ def _segments(payment: AccountPayment | PixTransferPayment, index: int, company_
                                         reserved_width=30, message_width=65, key_width=100)
         identification = _record(prefix, fields, " " * 13)
     else:
-        form, doc, ted = _transfer_fields(payment, destination)
+        form, doc, ted = _transfer_fields(
+            payment, destination, beneficiary.bank_account,
+            same_holder=registration == _registration(company_tax_id),
+        )
         chamber, transfer_identification = payment.clearing_house_code, "0" * 15
         identification = _record(prefix, "B   ", registration, " " * 30, "00000", " " * 50,
                                  "0" * 8, " " * 115)
@@ -428,6 +455,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
             elif isinstance(payment, (AccountPayment, ItauInvoicePayment)):
                 account_payment, invoices = _invoice_payment(payment)
                 a, b, form, cents = _segments(account_payment, index, remittance.company.tax_id)
+                if invoices and form == "05":
+                    raise _InvalidField("invoices", "O segmento C não é suportado para crédito em conta-poupança Itaú.")
                 records = (a, b, *(_invoice_segment(invoice, index) for invoice in invoices))
             elif isinstance(payment, PixTransferPayment):
                 a, b, form, cents = _segments(payment, index, remittance.company.tax_id)

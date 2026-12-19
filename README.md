@@ -407,7 +407,7 @@ A baixa das formas 30/31 requer produção, ocorrência `00`, J52 convencional c
 Captura DDA é somente conferência: ela não cria pagamento, não recebe `production`, não marca `is_settled`, não baixa, não agenda e não deduplica títulos ou eventos repetidos. G, H e Y-03 são preservados em `raw_segments`; combinações fora de `G`, `G/H`, `G/Y-03` e `G/H/Y-03` são recusadas. Homologue o convênio com retorno real anonimizado antes de produção, sobretudo o alcance do DDA contratado e os totais do lote. [MO37270, varredura DDA](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=10) · [Header DDA deslocado](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=14) · [G, H e Y-03](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=46)
 
 
-A manutenção cobre as formas A `01/03/41/45`, J `30/31/47`, O `13/19` e N `16/17/18/21/22/25/26/27/35`. A instrução leva um único registro de detalhe. No `517`, o novo valor ocupa A.120–134, J.153–167, O.122–136; em N, GPS `17`.86–99, DARF `16` e DARF Simples `18`.106–119, DARJ `21`.120–133, GARE-SP ICMS `22`.125–138, IPVA `25`, licenciamento `26` e DPVAT `27`.95–108, e FGTS `35`.152–165. O Nosso Número ocupa 135–149 em A e 216–230 em J, N e O. DARJ e licenciamento seguem a compatibilidade do escritor ACBr para `517`/`519`/`999`, mas o manual SISPAG atual não confirma essas duas formas. Homologue qualquer manutenção Itaú — especialmente as formas Pix `45` e `47` — no convênio antes de produção. [Leiautes, totais e tributos do SISPAG v086](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=63)
+A manutenção cobre as formas A `01/03/05/06/41/43/45`, J `30/31/47`, O `13/19` e N `16/17/18/21/22/25/26/27/35`. A instrução leva um único registro de detalhe. No `517`, o novo valor ocupa A.120–134, J.153–167, O.122–136; em N, GPS `17`.86–99, DARF `16` e DARF Simples `18`.106–119, DARJ `21`.120–133, GARE-SP ICMS `22`.125–138, IPVA `25`, licenciamento `26` e DPVAT `27`.95–108, e FGTS `35`.152–165. O Nosso Número ocupa 135–149 em A e 216–230 em J, N e O. DARJ e licenciamento seguem a compatibilidade do escritor ACBr para `517`/`519`/`999`, mas o manual SISPAG atual não confirma essas duas formas. Homologue qualquer manutenção Itaú — especialmente as formas Pix `45` e `47` — no convênio antes de produção. [Leiautes, totais e tributos do SISPAG v086](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=63)
 
 Além dessas formas, a manutenção também cobre GNRE `91` em segmento O e serviço `22`: `517`, `519` e `999` usam os mesmos offsets O, Nosso Número e trailers zerados. Homologue a forma GNRE com o convênio antes de produção.
 
@@ -440,20 +440,27 @@ resultado = ItauPagForGenerator().generate(replace(remessa, payments=(pagamento,
 
 O valor financeiro dos trailers continua sendo `AccountPayment.amount`: a
 biblioteca não presume que a soma dos documentos ou das retenções deva ser
-igual ao valor pago. O invólucro serve às formas de conta `01`, `03` e `41`,
+igual ao valor pago. O invólucro serve às formas de conta `01`, `03`, `06`, `41` e `43`,
 pode coexistir com `AccountPayment` simples da mesma forma, e não serve para
-Pix, boletos, tributos ou outros bancos. A referência tem até 20 posições; os
+poupança `05`, Pix, boletos, tributos ou outros bancos. A referência tem até 20 posições; os
 valores são `Decimal` em centavos, com até 13 algarismos inteiros. O arquivo
 aceita no máximo 999.995 detalhes físicos. Homologue o segmento C com o
 convênio Itaú antes de produção. [Escritor Itaú ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas) · [Testes de remessa](tests/test_pagfor_itau.py)
 
+A poupança `05` rejeita `ItauInvoicePayment`: o manual SISPAG não lista
+Segmento C para essa modalidade. As formas de mesma titularidade `06` e `43`
+podem usar A/B/C, seguindo o mesmo sequencial lógico. [Segmento C SISPAG v086](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=22)
+
 | Modalidade | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
 | Crédito em conta corrente Itaú | `01` | Banco `341`. Omita `transfer_method` e `transfer_code`. |
+| Crédito em conta-poupança Itaú | `05` | Banco `341`, `BankAccount.account_type="03"`. Omita `transfer_method` e `transfer_code`. |
+| Crédito em conta corrente da própria empresa | `06` | Banco `341`, CPF/CNPJ do favorecido igual ao da empresa e conta corrente (`account_type=None` ou `"01"`). Omita `transfer_method` e `transfer_code`. |
 | TED para outro banco | `41` | `transfer_method="TED"` e finalidade de cinco dígitos em `transfer_code`. |
+| TED da própria empresa para outro banco | `43` | Banco externo, CPF/CNPJ do favorecido igual ao da empresa, `transfer_method="TED"`, conta corrente e finalidade TED de cinco dígitos. |
 | DOC C histórico | `03` | Outro banco, `transfer_method="DOC"` e finalidade de `01` a `13` ou `99` em `transfer_code`. |
 
-Use `clearing_house_code="000"` nas três modalidades e uma única modalidade por arquivo. Em contas Itaú, use espaço em `branch_digit` e informe o DAC em `account_digit`. Em contas externas com DAC de dois caracteres, o ACBr usa `branch_digit` para o primeiro e `account_digit` para o segundo quando ambos são diferentes de zero. Para o DAC simples, use espaço em `branch_digit`.
+Use `clearing_house_code="000"` em todas as modalidades da tabela e uma única modalidade por arquivo. O adaptador compara CPF/CNPJ já normalizados pelo CNAB para selecionar `06` e `43`; uma poupança interna usa sempre `05`. `account_type="02"`, `payment_account_number` e `ispb` não pertencem a essa rota convencional e são rejeitados. DOC de mesma titularidade (`07`), conta-investimento, folha e OP continuam fora do escopo. Em contas Itaú, use espaço em `branch_digit` e informe o DAC em `account_digit`. Em contas externas com DAC de dois caracteres, o ACBr usa `branch_digit` para o primeiro e `account_digit` para o segundo quando ambos são diferentes de zero. Para o DAC simples, use espaço em `branch_digit`.
 
 O campo de convênio fica em branco e as posições de sequência do arquivo recebem zeros. O modelo aceita `agreement_code=""` e uma `sequence` de 1 a 999999 para controle local. Use `test_mode=False` e selecione o ambiente de teste no canal de transmissão Itaú. O manual público consultado indica `080` no cabeçalho de arquivo. Confirme com o banco a aceitação da versão ACBr `081` para o convênio antes de transmitir em produção. [Manual SISPAG Itaú, seções 3 a 5](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf)
 
