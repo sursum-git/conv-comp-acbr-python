@@ -129,10 +129,14 @@ Run: `python -m pytest -p no:cacheprovider`
 
 Expected: PASS em toda a suíte.
 
-- [ ] **Step 3: Revisar, commitar e publicar**
+- [x] **Step 3: Revisar, commitar e publicar**
 
 Fazer revisão independente; corrigir achados relevantes por TDD; integrar em
 `master`, executar teste no `master`, fazer push e confirmar o remoto.
+
+Concluído em `a1cf33a`: duas revisões independentes, correção conservadora do
+Segmento C em `05`, 302 testes direcionados, 5.313 testes completos e recorte
+Itaú no `master` com 246 testes.
 
 ## Self-review
 
