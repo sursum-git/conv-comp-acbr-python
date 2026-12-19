@@ -184,6 +184,10 @@ from .sicredi_account_return import (
     SicrediAccountReturn, SicrediAccountReturnBatch, SicrediAccountReturnPayment,
     SicrediPixReturn, SicrediReturnAuthentication, parse_sicredi_account_return,
 )
+from .sicredi_payroll_return import (
+    SicrediPayrollReturn, SicrediPayrollReturnAuthentication, SicrediPayrollReturnBatch,
+    SicrediPayrollReturnPayment, parse_sicredi_payroll_return,
+)
 from .sicredi_concession_return import (
     SicrediConcessionReturn, SicrediConcessionReturnBatch, SicrediConcessionReturnPayment,
     parse_sicredi_concession_return,
@@ -579,6 +583,11 @@ __all__ = [
     "SicrediPixReturn",
     "SicrediReturnAuthentication",
     "parse_sicredi_account_return",
+    "SicrediPayrollReturn",
+    "SicrediPayrollReturnAuthentication",
+    "SicrediPayrollReturnBatch",
+    "SicrediPayrollReturnPayment",
+    "parse_sicredi_payroll_return",
     "SicrediConcessionReturn",
     "SicrediConcessionReturnBatch",
     "SicrediConcessionReturnPayment",
