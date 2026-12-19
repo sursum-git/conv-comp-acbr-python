@@ -527,6 +527,32 @@ class SantanderTaxScheduleInstruction:
 
 
 @dataclass(frozen=True, slots=True)
+class AcbrSupplierSegmentB:
+    """Segmento B rico da compatibilidade ACBr para fornecedores Safra e Cresol."""
+
+    tax_id: str
+    address: PostalAddress
+    due_date: date | None = None
+    amount: Decimal = Decimal("0")
+    abatement: Decimal = Decimal("0")
+    discount: Decimal = Decimal("0")
+    interest: Decimal = Decimal("0")
+    penalty: Decimal = Decimal("0")
+    document_code: str = ""
+    government_unit_code: int = 0
+    beneficiary_notice: str = "0"
+    ispb: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AcbrSupplierSegmentBPayment:
+    """Pagamento em conta com zero ou mais segmentos B ricos de compatibilidade ACBr."""
+
+    payment: AccountPayment
+    segments_b: tuple[AcbrSupplierSegmentB, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauInvoice:
     """Fatura e retenções complementares do segmento C SISPAG."""
 
@@ -591,6 +617,7 @@ class PaymentRemittance:
     generated_at: datetime
     payments: tuple[
         AccountPayment
+        | AcbrSupplierSegmentBPayment
         | BBAccountScheduleCancellation
         | BBRetentionPayment
         | PixTransferPayment

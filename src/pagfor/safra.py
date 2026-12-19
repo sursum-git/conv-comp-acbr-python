@@ -2,12 +2,12 @@
 
 from dataclasses import replace
 
-from ._cnab240 import _digits
+from ._cnab240 import _InvalidField, _digits
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
 from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_supplier_compatibility
 from ._pix import _pix_address_kind, _static_txid
 from .diagnostics import GenerationResult
-from .models import AccountPayment, BankAccount, BoletoPayment, PaymentRemittance
+from .models import AcbrSupplierSegmentB, AccountPayment, BankAccount, BoletoPayment, PaymentRemittance
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
@@ -40,10 +40,24 @@ class _SafraBatch(_SupplierBatch):
             ispb = _digits(payment.ispb, 8, "ispb")
         return " " + "000000" + ispb
 
+    @staticmethod
+    def acbr_supplier_segment_b_tail(
+        segment: AcbrSupplierSegmentB, form: str, government_unit: str,
+    ) -> str:
+        if segment.beneficiary_notice != "0":
+            raise _InvalidField("beneficiary_notice", "O segmento B Safra não usa aviso ao favorecido.")
+        if form == "03":
+            ispb = " " * 8
+        elif segment.ispb is None:
+            ispb = "0" * 8
+        else:
+            ispb = _digits(segment.ispb, 8, "ispb")
+        return " " + government_unit + ispb
+
 
 _LAYOUT = _SafraBatch(
     bank="422", name="Banco Safra S.A", file_version="103", batch_version="000", debit_indicator="  ", ted_form="03",
-    boleto_segments=_boleto, pix_detail_count=3,
+    boleto_segments=_boleto, pix_detail_count=3, acbr_supplier_segment_b=True,
 )
 
 

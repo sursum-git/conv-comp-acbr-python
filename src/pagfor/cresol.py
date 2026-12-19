@@ -2,13 +2,22 @@
 
 from functools import partial
 
+from ._cnab240 import _InvalidField, _digits
 from ._cnab240_boleto import _conventional_boleto
 from ._cnab240_supplier import _SupplierBatch, _generate_acbr_supplier_compatibility
 from .diagnostics import GenerationResult
-from .models import PaymentRemittance
+from .models import AcbrSupplierSegmentB, PaymentRemittance
 
 
 class _CresolBatch(_SupplierBatch):
+    @staticmethod
+    def acbr_supplier_segment_b_tail(
+        segment: AcbrSupplierSegmentB, form: str, government_unit: str,
+    ) -> str:
+        if segment.ispb is not None:
+            raise _InvalidField("ispb", "O segmento B Cresol não usa ISPB.")
+        return _digits(segment.beneficiary_notice, 1, "beneficiary_notice", exact=True) + government_unit + " " * 8
+
     def batch_fields(self, form: str) -> tuple[str, str]:
         if form in ("11", "16", "17", "18", "19", "21", "22", "23", "24", "25", "26", "27", "91"):
             return "012", self.debit_indicator
@@ -22,7 +31,7 @@ class _CresolBatch(_SupplierBatch):
 _LAYOUT = _CresolBatch(
     bank="133", name="Cresol", file_version="087", batch_version="045", debit_indicator="01", ted_form="41",
     boleto_segments=partial(_conventional_boleto, bank="133", j52_movement="00"),
-    compatibility_debit_indicators=("01", "02", "03"),
+    compatibility_debit_indicators=("01", "02", "03"), acbr_supplier_segment_b=True,
 )
 
 

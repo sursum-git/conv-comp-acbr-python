@@ -1035,6 +1035,8 @@ Os comandos geram, na ordem, crédito em conta, boleto convencional, boleto vinc
 
 Use uma modalidade por arquivo e `test_mode=False`. O DOC está disponível para reproduzir remessas históricas. A homologação com a Cresol está pendente.
 
+**Segmento B rico de compatibilidade ACBr.** Safra e Cresol também aceitam `AcbrSupplierSegmentBPayment(AccountPayment, segmentos_b)`. A tupla pode ser vazia (emite somente A) ou conter um ou mais `AcbrSupplierSegmentB`; cada B vem após A, recebe sequência física própria e não altera o total financeiro de A. O modelo contém CPF/CNPJ, `PostalAddress`, vencimento, valores de documento/abatimento/desconto/mora/multa, `document_code` e `government_unit_code` de até seis dígitos. Na Cresol, `beneficiary_notice` ocupa B.226 e o ISPB deve ficar ausente; na Safra, B.226 fica em branco, B.227–232 recebe a unidade gestora e B.233–240 recebe `ispb` (em branco para TED/DOC). Um `AccountPayment` sem wrapper continua gerando o B neutro anterior, byte a byte. Esta é compatibilidade posicional com o ACBr, não confirmação de aceite bancário: homologue o convênio antes de produção.
+
 Para boletos em reais, forneça um `BoletoPayment` por título, com o código de barras de 44 dígitos, pagador, beneficiário e sacador/avalista opcional. Cada título gera um J e um J52 convencional com movimento de inclusão `00`. O adaptador rejeita campos de QR Pix nesse J52.
 
 | Emissor do boleto | Forma | Versão de lote | Indicador nas posições 223–224 |
@@ -1159,6 +1161,8 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.
 | DOC histórico | `03` | `700` | Informe `transfer_method="DOC"`, a finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
 
 Para crédito interno, o segmento B grava `AccountPayment.ispb` nas posições 233–240, completando o campo com zeros à esquerda. O valor padrão é `00000000`. Para TED e DOC, o campo fica em branco conforme o ACBr. Use uma modalidade por arquivo e `test_mode=False`. A homologação com o Safra está pendente. [Leiautes publicados pelo banco](https://www.safra.com.br/servicos/pessoa-juridica/cash-management.htm)
+
+**Segmento B rico de compatibilidade ACBr.** Use a mesma classe `AcbrSupplierSegmentBPayment` documentada na seção Cresol. Para Safra, cada B rico preserva o corpo posicional comum até B.225; B.226 é branco, B.227–232 usa `government_unit_code` e B.233–240 usa `AcbrSupplierSegmentB.ispb`. Em TED e DOC (forma `03`), o ISPB é sempre branco. `beneficiary_notice` não é aceito neste perfil. A lista explícita permite zero, um ou vários B, mas a soma do lote continua sendo apenas a dos A. O perfil reproduz o writer ACBr e exige homologação Safra.
 
 `parse_safra_account_return` converte A/B/C/D/5/Z pela base do ACBr, somente para conferência dos envelopes `422/103/C/20/<01|03>/000`. O contrato real de retorno para o serviço `20` continua pendente: o leitor não recebe `production`, não interpreta B Pix/D/5 e nunca dá baixa automática. [Evidências do retorno Safra](docs/pagfor-cobertura.md#retorno-em-conta-no-safra)
 

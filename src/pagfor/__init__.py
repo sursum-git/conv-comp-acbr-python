@@ -194,6 +194,8 @@ from .sicredi_tax_return import (
 )
 from .models import (
     AccountPayment,
+    AcbrSupplierSegmentB,
+    AcbrSupplierSegmentBPayment,
     BBAccountScheduleCancellation,
     BBRetentionPayment,
     BankAccount,
@@ -276,6 +278,8 @@ __all__ = [
     "AcbrFederalTaxReturnGuide",
     "AcbrFederalTaxReturnPayment",
     "AccountPayment",
+    "AcbrSupplierSegmentB",
+    "AcbrSupplierSegmentBPayment",
     "BBAccountScheduleCancellation",
     "BBRetentionPayment",
     "BBAccountReturn",
