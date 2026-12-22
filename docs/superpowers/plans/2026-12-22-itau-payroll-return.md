@@ -145,5 +145,5 @@
 
 - [x] **Step 3: Request whole-branch review, fix Critical/Important findings, and rerun the full suite**
 
-- [ ] **Step 4: Mark the plan tasks complete, commit docs, merge into canonical `master`, push and verify remote synchronization**
+- [x] **Step 4: Mark the plan tasks complete, commit docs, merge into canonical `master`, push and verify remote synchronization**
 
