@@ -1,6 +1,7 @@
 """Leitura de retornos Caixa de folha salarial 080/C/30/01/041."""
 
-from ._cnab240_return import _occurrences, _physical_groups, _read_amount
+from ._account_return import identifiable_text
+from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
 from .caixa_account_return import (
     CaixaAccountReturn,
     CaixaAccountReturnBatch,
@@ -17,14 +18,28 @@ from .caixa_account_return import (
 _PAYROLL_COMMITMENTS = frozenset(("02", "06"))
 
 
+def _valid_time(value: str) -> bool:
+    return (
+        value.isascii()
+        and value.isdigit()
+        and value[:2] < "24"
+        and value[2:4] < "60"
+        and value[4:6] < "60"
+    )
+
+
 def _payroll_file_controls(header: str, trailer: str) -> bool:
     return (
         _file_matches_payment_profile(header)
         and _document(header[17:32])
         and _positive(header[32:38])
         and _digits(header[38:40])
+        and header[40] in ("P", "T")
         and _account(header[52:72])
-        and header[171:191] == " " * 20
+        and identifiable_text(header[72:102])
+        and _read_date(header[143:151]) is not None
+        and _valid_time(header[151:157])
+        and header[171:225] == " " * 54
         and trailer[8:17] == " " * 9
         and trailer[29:] == "000000" + " " * 205
     )
@@ -39,6 +54,12 @@ def _payroll_batch_controls(header: str, trailer: str, file_header: str) -> bool
         and header[44:46] == file_header[38:40]
         and header[46:52] == " " * 6
         and header[52:72] == file_header[52:72]
+        and header[72:102] == file_header[72:102]
+        and header[102:172] == " " * 70
+        and header[172:177] == "00000"
+        and header[177:212] == " " * 35
+        and header[212:220] == "0" * 8
+        and header[220:230] == " " * 10
         and trailer[8:17] == " " * 9
         and trailer[41:65] == "0" * 24
         and trailer[65:230] == " " * 165

@@ -49,7 +49,8 @@ def batch(*details, lot=1, commitment="02", form="01", version="041", total=1234
     agreement = f"001234{commitment}0098"
     return (
         record((1, f"104{lot:04d}1C30{form}{version}"), (18, ORIGIN + agreement[6:] + "07"),
-               (53, ACCOUNT), (231, occurrences)),
+               (53, ACCOUNT), (73, "EMPRESA EXEMPLO".ljust(30)), (173, "00000"),
+               (213, "0" * 8), (231, occurrences)),
         *(change(row, 4, f"{lot:04d}") for row in details),
         record((1, f"104{lot:04d}5"), (18, f"{len(details) + 2:06d}{total:018d}" + "0" * 24)),
     )
@@ -59,7 +60,7 @@ def content(*batches, environment="P", version="080", flow="2", count=None):
     details = [row for batch_rows in batches for row in batch_rows]
     return b"\r\n".join([
         record((1, "10400000"), (18, ORIGIN + "07" + environment), (46, "0000"), (53, ACCOUNT),
-               (103, "CAIXA".ljust(30)),
+               (73, "EMPRESA EXEMPLO".ljust(30)), (103, "CAIXA".ljust(30)),
                (143, flow + "16122026121500000022" + version + "01600"), (226, "000")),
         *details,
         record((1, "10499999"), (18, f"{len(batches):06d}{count or len(details) + 2:06d}000000")),
@@ -166,6 +167,7 @@ def test_caixa_payroll_return_rejects_non_numeric_matching_parameter():
     (18, 18, "000000000000000"),
     (33, 33, "000000"),
     (53, 53, "00000000000000000000"),
+    (73, 73, " " * 30),
 ])
 def test_caixa_payroll_return_rejects_invalid_matching_file_and_batch_identity(
     file_start, batch_start, value,
@@ -183,6 +185,36 @@ def test_caixa_payroll_return_rejects_populated_file_reserved_header():
 
     with pytest.raises(ValueError):
         pagfor.parse_caixa_payroll_return(payload)
+
+
+@pytest.mark.parametrize("start, value", [
+    (41, "X"),
+    (144, "32132026"),
+    (152, "256199"),
+    (172, "PIX"),
+    (192, "X" * 20),
+])
+def test_caixa_payroll_return_rejects_invalid_file_header_controls(start, value):
+    payload = change(content(batch(a(), b())), start, value)
+
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_payroll_return(payload)
+
+
+@pytest.mark.parametrize("start, value", [
+    (73, "EMPRESA DIVERGENTE".ljust(30)),
+    (103, "X" * 70),
+    (173, "99999"),
+    (178, "X" * 35),
+    (213, "1" * 8),
+    (221, "X" * 20),
+])
+def test_caixa_payroll_return_rejects_invalid_batch_header_controls(start, value):
+    rows = list(batch(a(), b()))
+    rows[0] = change(rows[0], start, value)
+
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_payroll_return(content(tuple(rows)))
 
 
 @pytest.mark.parametrize("production", (None, "yes", 1))
