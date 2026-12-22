@@ -97,7 +97,7 @@ Run: `python -m pytest -p no:cacheprovider`
 
 Expected: PASS em toda a suíte.
 
-- [ ] **Step 3: Integrar e publicar**
+- [x] **Step 3: Integrar e publicar**
 
 Integrar em `master`, repetir o recorte Santander, fazer push e confirmar o
 remoto.
