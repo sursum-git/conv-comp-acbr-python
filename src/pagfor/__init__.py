@@ -135,6 +135,10 @@ from .itau_dda_return import (
     parse_itau_dda_return,
 )
 from .safra import SafraPagForGenerator
+from .safra_payroll_return import (
+    SafraPayrollReturn, SafraPayrollReturnAuthentication, SafraPayrollReturnBatch,
+    SafraPayrollReturnEmployee, SafraPayrollReturnPayment, parse_safra_payroll_return,
+)
 from .santander import SantanderPagForGenerator
 from .santander_concession_return import (
     SantanderConcessionReturn, SantanderConcessionReturnBatch, SantanderConcessionReturnPayment,
@@ -513,9 +517,15 @@ __all__ = [
     "PostalAddress",
     "SafraPagForGenerator",
     "SafraPayrollPayment",
+    "SafraPayrollReturn",
+    "SafraPayrollReturnAuthentication",
+    "SafraPayrollReturnBatch",
+    "SafraPayrollReturnEmployee",
+    "SafraPayrollReturnPayment",
     "parse_safra_boleto_return",
     "parse_safra_account_return",
     "parse_safra_concession_return",
+    "parse_safra_payroll_return",
     "parse_safra_tax_return",
     "SantanderAccountReturn",
     "SantanderAccountReturnBatch",

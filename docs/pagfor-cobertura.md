@@ -93,7 +93,7 @@ O retorno Caixa J/J52/Z lê boletos 30, 31 e 47 do serviço 20, compromisso 01, 
 | [237 Bradesco](../tests/test_pagfor_bradesco.py) | I conta 01/03/05 · I OP à disposição 10 A/B `C/20/10/045`, retorno A/B/C/5/Z para conciliação · I TED mesma titularidade 43 A/B; C genérico de retenções em 01/03, com 519/999/510/511 somente sem C · I segmento 5 em conta 01/03 · I Pix por chave 01/02/03/04 ou dados bancários 05, com conta e ISPB · H homologação OP, 43, B03, C e Pix sem conta | I inclusão e 519/999/510/511 em 30/31 · I segmento 5 em boleto externo 31 | I na inclusão de boletos | I estático/dinâmico, 47 | I 22/11 |
 | [269 HSBC legado](../tests/test_pagfor_hsbc.py) | I | I | — | H | I 20/13 |
 | [341 Itaú](../tests/test_pagfor_itau.py) | I conta 01/03/05/06/41/43; I OP 10 A-only `C/20/10/040`, retorno 10/11 para conferência e manutenção 517/519/999; Segmento C de faturas em 01/03/06/41/43 (rejeita 05); I folha convencional A-only `C/30/01/040` (perfil ACBr) e Cartão Salário A-only `C/30/60/040`; I Pix por chave 45 e B05 por dados bancários com `pix_key=None`, `Beneficiary`, conta corrente `01`, conta de pagamento `02`/`PG` (20 dígitos) ou poupança `03` · H homologação/contrato; rejeita ISPB e favorecido sem conta | I | — | I estático/dinâmico, 47 | I 20/13 · I 22/19, inclusão e 519/999 · I 22/91, inclusão e 517/519/999 |
-| [422 Safra](../tests/test_pagfor_safra.py) | I A/B fornecedor; I folha Produto 590 `C/30/01/046`; I B rico opt-in 0..n `acbr_compatibility`; H homologação | I | I na inclusão de boletos | I estático/dinâmico, 47 | I O simples `acbr_compatibility`; H aceite bancário |
+| [422 Safra](../tests/test_pagfor_safra.py) | I A/B fornecedor; I folha Produto 590 `C/30/01/046`, retorno A/B/Z condicional; I B rico opt-in 0..n `acbr_compatibility`; H homologação | I | I na inclusão de boletos | I estático/dinâmico, 47 | I O simples `acbr_compatibility`; H aceite bancário |
 | [748 Sicredi](../tests/test_pagfor_sicredi.py) | I atual conta 01, OP 10 e TED 41, cancelamento e retorno condicional · I folha `082/C/30/01/042` A/B CPF, cancelamento e retorno para conferência; H homologação/baixa automática · I Pix atual `089/C/20/45/045`, chaves 01–04 e dados bancários 05, cancelamento e retorno condicional B01–B05 · H homologação Pix | I | I na inclusão de boletos | I dinâmico, 47 | I inclusão/retorno/exclusão atual 22/11 · I inclusão/retorno/exclusão N1/N2/N3 atual 22/17\|16\|18/012 · H conversão do legado 082/042 |
 | [756 Sicoob](../tests/test_pagfor_sicoob.py) | I conta 01/03/05/41/43 · I folha C/30/01/045 · I Pix 45 por chave 01–04 ou dados bancários 05, com conta e sem ISPB · H homologação | I | I na inclusão de boletos | — | I 22/11 · I FGTS O+W1 22/11 |
 
@@ -408,10 +408,20 @@ TED/DOC, ISPB, campos exclusivos do BB, DDA, Pix, boletos, tributos e
 mistura com fornecedores. O limite é de 49.999 empregados e o arquivo
 termina em `CRLF + SUB`; a referência deve ser única para a mesma data de
 pagamento. O gerador confere duplicatas apenas dentro da remessa; o chamador
-deve preservar essa unicidade entre arquivos e processos. Não há retorno,
-baixa, cancelamento, manutenção,
-multilote nem homologação alegada; o parser de conta atual permanece restrito
-ao serviço `20`. [Manual Produto 590, A/B e trailers](https://www.safra.com.br/data/files/B0/45/B8/C1/8BC12810A19612F7E42EF9C2/Layout_de_Arquivo_Folha_CNAB_240_Safra_V202207_visaocliente.pdf#page=4) · [Testes posicionais](../tests/test_pagfor_safra.py)
+deve preservar essa unicidade entre arquivos e processos. Não há cancelamento,
+manutenção, multilote nem homologação alegada; o parser de conta permanece
+restrito ao serviço `20`. [Manual Produto 590, A/B e trailers](https://www.safra.com.br/data/files/B0/45/B8/C1/8BC12810A19612F7E42EF9C2/Layout_de_Arquivo_Folha_CNAB_240_Safra_V202207_visaocliente.pdf#page=4) · [Testes posicionais](../tests/test_pagfor_safra.py)
+
+`parse_safra_payroll_return(content, production=False)` aceita somente o
+retorno `422/103/C/30/01/046`, encerrado em `CRLF + SUB`, com grupos físicos
+`A → B` ou `A → B → Z`. O B tem modelo próprio para não confundir documento,
+matrícula, e-mail e celular do empregado com o B convencional de fornecedor.
+O Z expõe autenticação/protocolo. A baixa é conservadora: requer produção
+explícita, `000` e ocorrência `00` em A, Nosso Número identificável, datas e
+valores efetivos coerentes, Z válido, portabilidade `NAO`, total do lote e
+identificadores únicos. Confirmação, devolução, portabilidade ou qualquer
+divergência ficam em conferência; um retorno real aceito pelo convênio ainda é
+necessário antes de produção. [Manual Produto 590, retorno A/B/Z](https://www.safra.com.br/data/files/B0/45/B8/C1/8BC12810A19612F7E42EF9C2/Layout_de_Arquivo_Folha_CNAB_240_Safra_V202207_visaocliente.pdf#page=8) · [Testes do retorno](../tests/test_pagfor_safra_payroll_return.py)
 
 ### Retorno em conta no Safra
 
