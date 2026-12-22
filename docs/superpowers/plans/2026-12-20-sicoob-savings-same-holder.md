@@ -91,8 +91,14 @@ Run: `python -m pytest -p no:cacheprovider`
 
 Expected: PASS em toda a suite.
 
-- [ ] **Step 3: Revisar e publicar**
+- [x] **Step 3: Revisar e publicar**
 
 Fazer revisao independente, corrigir achados relevantes com testes, integrar
 em `master`, testar o recorte Sicoob no `master`, fazer push e confirmar o
 remoto.
+
+Concluído em `a9e2c98`: a revisão independente encontrou e a implementação
+passou a rejeitar TED para banco COMPE `000`; os testes cobrem CPF, câmara de
+poupança e as duas ordens de mistura. A suíte completa passou com 5.408 testes,
+o recorte Sicoob no `master` passou com 295 testes e o remoto confirmou o SHA
+publicado.
