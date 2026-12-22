@@ -33,4 +33,4 @@ leitor Safra de fornecedores continua limitado a `C/20/000`.
 
 - [x] Atualizar README e matriz de cobertura com limites de homologação.
 - [x] Rodar suíte completa e revisão independente.
-- [ ] Integrar, publicar e confirmar `master` remoto.
+- [x] Integrar, publicar e confirmar `master` remoto.
