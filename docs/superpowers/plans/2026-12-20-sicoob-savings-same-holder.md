@@ -85,7 +85,7 @@ Expected: PASS.
 Acrescentar modos explicitos de poupanca e TED propria ao exemplo e registrar
 envelopes, dados exigidos, separacao de lote e necessidade de homologacao.
 
-- [ ] **Step 2: Executar regressao completa**
+- [x] **Step 2: Executar regressao completa**
 
 Run: `python -m pytest -p no:cacheprovider`
 

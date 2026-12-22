@@ -858,8 +858,62 @@ def test_sicoob_same_holder_ted_uses_form_43_and_preserves_a_b(remittance):
     assert trailer[17:29] == "000001000006"
 
 
-@pytest.mark.parametrize("kind", ("01_05", "41_43"))
-def test_sicoob_rejects_mixed_account_forms_atomically(remittance, kind):
+def test_sicoob_rejects_same_holder_ted_without_an_external_compe_bank(remittance):
+    """Catches form 43 being emitted with the invalid COMPE bank 000."""
+    first, = remittance.payments
+    ted = external(first, "TED", "018", "00010")
+    invalid = replace(
+        ted,
+        beneficiary=replace(
+            ted.beneficiary,
+            tax_id=remittance.company.tax_id,
+            bank_account=replace(ted.beneficiary.bank_account, bank_code="000"),
+        ),
+        reference="TED-SEM-BANCO",
+    )
+
+    result = generate(replace(remittance, payments=(invalid,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("bank_code", invalid.reference)]
+
+
+def test_sicoob_uses_form_43_for_same_holder_cpf_ted(remittance):
+    """Catches form 43 only recognizing company CNPJ values."""
+    company = replace(remittance.company, tax_id="01234567890")
+    ted = external(remittance.payments[0], "TED", "018", "00010")
+    own_ted = replace(ted, beneficiary=replace(ted.beneficiary, tax_id=company.tax_id))
+
+    result = generate(replace(remittance, company=company, payments=(own_ted,)))
+
+    assert result.errors == ()
+    _, batch, _, b, *_ = result.content.decode("ascii").splitlines()
+    assert batch[11:16] == "43045"
+    assert b[17:32] == "100001234567890"
+
+
+def test_sicoob_rejects_internal_savings_outside_internal_chamber(remittance):
+    """Catches savings form 05 accepting a TED clearing chamber."""
+    first, = remittance.payments
+    invalid = replace(
+        first,
+        beneficiary=replace(
+            first.beneficiary, bank_account=replace(first.beneficiary.bank_account, account_type="03"),
+        ),
+        clearing_house_code="018",
+        reference="POUP-CAMARA",
+    )
+
+    result = generate(replace(remittance, payments=(invalid,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("clearing_house_code", invalid.reference)]
+
+
+@pytest.mark.parametrize(
+    ("kind", "reverse"), (("01_05", False), ("01_05", True), ("41_43", False), ("41_43", True)),
+)
+def test_sicoob_rejects_mixed_account_forms_atomically(remittance, kind, reverse):
     """Catches a last payment silently replacing the form declared by the batch."""
     first, = remittance.payments
     savings = replace(
@@ -872,11 +926,12 @@ def test_sicoob_rejects_mixed_account_forms_atomically(remittance, kind):
         supplier_ted, beneficiary=replace(supplier_ted.beneficiary, tax_id=remittance.company.tax_id), reference="TED-PROPRIA",
     )
     valid, invalid = (first, savings) if kind == "01_05" else (supplier_ted, own_ted)
+    first_payment, second_payment = (invalid, valid) if reverse else (valid, invalid)
 
-    result = generate(replace(remittance, payments=(valid, invalid)))
+    result = generate(replace(remittance, payments=(first_payment, second_payment)))
 
     assert result.content is None
-    assert [(error.field, error.reference) for error in result.errors] == [("payments", invalid.reference)]
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", second_payment.reference)]
 
 
 @pytest.mark.parametrize("kind,field,reference", (

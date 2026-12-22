@@ -101,6 +101,8 @@ def _conventional_transfer_fields(
     if form == "01" and payment.clearing_house_code != "000":
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
     if payment.transfer_method == "TED":
+        if destination == "000":
+            raise _InvalidField("bank_code", "Informe um banco COMPE externo para TED.")
         beneficiary_registration = _registration(payment.beneficiary.tax_id)
         return ("43" if beneficiary_registration == company_registration else "41"), doc, ted
     return form, doc, ted
