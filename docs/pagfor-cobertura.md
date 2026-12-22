@@ -552,7 +552,7 @@ O guia deixa o Seu Número (123–142) opcional e reserva brancos ao Nosso Núme
 | 756 Sicoob | I C/22/17/012 | I C/22/16/012 | I C/22/18/012 | F | F | F | F | I perfil ACBr C/22/21/012; H aceite | F | I O+W1 C/22/11/012 / F |
 | 104 Caixa | I C/22/17/041, exclusão 900 | I C/22/16/041, exclusão 900 | H, rejeitado | I ICMS/DR/ITCMD C/22/22\|23\|24/041; H homologação | F | F | F | H | F | I O+W1 C/22/11/041 / F |
 | 041 Banrisul | I C/22/17/012 | I C/22/16/012 | I C/22/18/012 | F | F | F | F | H | F | H / F |
-| 077 Inter | H | H | H | F | F | F | F | H | F | H / F |
+| 077 Inter | I perfil ACBr C/22/17/000; H aceite | I perfil ACBr C/22/16/000; H aceite | I perfil ACBr C/22/18/000; H aceite | F | F | F | F | H | F | H / F |
 | 085 CECRED/Ailos | I perfil ACBr C/22/17/045; H aceite | I perfil ACBr C/22/16/045; H aceite | I perfil ACBr C/22/18/045; H aceite | F | I compat. ACBr C/22/25/045; H aceite | I compat. ACBr C/22/27/045; H aceite | I compat. ACBr C/22/26/045; H aceite | H | F | H / F |
 | 133 Cresol | I perfil ACBr C/22/17/012; H aceite | I perfil ACBr C/22/16/012; H aceite | I perfil ACBr C/22/18/012; H aceite | F | I compat. ACBr C/22/25/012; H aceite | I compat. ACBr C/22/27/012; H aceite | I compat. ACBr C/22/26/012; H aceite | H | F | H / F |
 | 136 Unicred Cooperativa | I perfil ACBr C/22/17/042; H aceite | I perfil ACBr C/22/16/042; H aceite | I perfil ACBr C/22/18/042; H aceite | F | I compat. ACBr C/22/25/042; H aceite | I compat. ACBr C/22/27/042; H aceite | I compat. ACBr C/22/26/042; H aceite | H | F | H / F |
