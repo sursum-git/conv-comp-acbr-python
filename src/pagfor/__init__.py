@@ -88,6 +88,7 @@ from .caixa_account_return import (
 from .caixa_order_return import (
     CaixaOrderReturn, CaixaOrderReturnBatch, CaixaOrderReturnPayment, parse_caixa_order_return,
 )
+from .caixa_payroll_return import parse_caixa_payroll_return
 from .caixa_boleto_return import (
     CaixaBoletoReturn, CaixaBoletoReturnBatch, CaixaBoletoReturnJ52, CaixaBoletoReturnParty,
     CaixaBoletoReturnPayment, CaixaBoletoReturnPixJ52, parse_caixa_boleto_return,
@@ -426,6 +427,7 @@ __all__ = [
     "CaixaOrderReturn",
     "CaixaOrderReturnBatch",
     "CaixaOrderReturnPayment",
+    "parse_caixa_payroll_return",
     "CecredPagForGenerator",
     "parse_cecred_boleto_return",
     "parse_cecred_account_return",

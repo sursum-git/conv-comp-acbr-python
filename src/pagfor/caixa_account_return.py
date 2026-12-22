@@ -202,7 +202,8 @@ def _without_duplicate_receipts(batches: tuple[_ReturnBatch, ...], reference_key
     return tuple(checked_batches)
 
 
-def _read_caixa_return(content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str
+def _read_caixa_return(content: bytes, production: bool, read_batch: Callable[..., _ReturnBatch], empty_message: str,
+                       *, file_controls: Callable[[str, str], bool] | None = None
                        ) -> tuple[str, int, date | None, str, bool, tuple[_ReturnBatch, ...]]:
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
@@ -213,6 +214,8 @@ def _read_caixa_return(content: bytes, production: bool, read_batch: Callable[..
     version, sequence, environment = header[163:166], header[157:163], header[40]
     if version != "080" or not _positive(sequence):
         raise ValueError("Esperado retorno Caixa versão 080 com NSA válido.")
+    if file_controls is not None and not file_controls(header, trailer):
+        raise ValueError("Esperados controles de arquivo compatíveis com o retorno Caixa.")
     generated_on = _read_date(header[143:151])
     candidate = (production and environment == "P" and _document(header[17:32]) and _positive(header[32:38])
                  and _digits(header[38:40]) and _account(header[52:72]) and header[171:191] == " " * 20
