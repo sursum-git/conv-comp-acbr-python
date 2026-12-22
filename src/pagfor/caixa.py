@@ -44,6 +44,16 @@ class CaixaPagForConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class _CaixaHeaderContext:
+    account: str
+    agreement: str
+    registration: str
+    name: str
+    parameter: str
+    generated: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class _Cancellation:
     original_agreement_code: str
     last_file_sequence: int
@@ -72,7 +82,8 @@ def _account_fields(account: BankAccount) -> str:
     return _account(account, None, allow_blank_account_digit=account.bank_code != "104")
 
 
-def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str) -> tuple[str, str]:
+def _header_context(remittance: PaymentRemittance, config: CaixaPagForConfig, *,
+                    commitments: tuple[str, ...], commitment_message: str) -> _CaixaHeaderContext:
     company = remittance.company
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
@@ -80,8 +91,8 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
     if company.bank_account.bank_code != "104":
         raise _InvalidField("bank_code", "A conta da empresa deve pertencer à Caixa (104).")
     agreement = _digits(company.agreement_code, 12, "agreement_code", exact=True)
-    if agreement[6:8] != "01":
-        raise _InvalidField("agreement_code", "O tipo de compromisso deve ser 01 para fornecedores.")
+    if agreement[6:8] not in commitments:
+        raise _InvalidField("agreement_code", commitment_message)
     registration = _registration(company.tax_id)
     name = _text(company.name, 30, "name")
     if not isinstance(config, CaixaPagForConfig):
@@ -96,15 +107,26 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
     generated = remittance.generated_at
     if not isinstance(generated, datetime):
         raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    return _CaixaHeaderContext(account, agreement, registration, name, parameter, generated)
+
+
+def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str, *,
+             service: str | None = None, commitments: tuple[str, ...] = ("01",),
+             commitment_message: str = "O tipo de compromisso deve ser 01 para fornecedores.") -> tuple[str, str]:
+    context = _header_context(
+        remittance, config, commitments=commitments, commitment_message=commitment_message,
+    )
+    if service is None:
+        service = "22" if form in ("11", "16", "17", "22", "23", "24", "25", "26", "27") else "20"
     header = _record(
-        "10400000", " " * 9, registration, agreement[:6], parameter, config.environment,
-        "    0000   ", account, name, "CAIXA".ljust(30), " " * 10, "1",
-        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        "10400000", " " * 9, context.registration, context.agreement[:6], context.parameter, config.environment,
+        "    0000   ", context.account, context.name, "CAIXA".ljust(30), " " * 10, "1",
+        _date_field(context.generated, "generated_at"), context.generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "08001600", "PIX" if form == "47" else "   ", " " * 51, "000", " " * 12,
     )
     batch = _record(
-        "10400011C", "22" if form in ("11", "16", "17", "22", "23", "24", "25", "26", "27") else "20", form, "041 ", registration, agreement, parameter, " " * 6,
-        account, name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        "10400011C", service, form, "041 ", context.registration, context.agreement, context.parameter, " " * 6,
+        context.account, context.name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return header, batch
 
@@ -167,6 +189,33 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
         account_type="2" if form == "05" or purpose == "11" else "1", movement=movement,
     )
     return detail, identification, form, cents
+
+
+def _payroll_segments(payment: AccountPayment, sequence: int, document: str) -> tuple[str, str, int]:
+    """Reaproveita A/B Caixa para folha, restringindo o crédito à conta-salário interna."""
+    if not isinstance(payment, AccountPayment):
+        raise _InvalidField("payments", "A folha Caixa aceita somente AccountPayment.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o empregado favorecido.")
+    account = beneficiary.bank_account
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do empregado.")
+    if account.bank_code != "104":
+        raise _InvalidField("bank_code", "A folha Caixa aceita somente conta-salário Caixa (104).")
+    if account.account_type not in (None, "01"):
+        raise _InvalidField("account_type", "A folha Caixa não aceita conta poupança ou de pagamento.")
+    if payment.transfer_method is not None:
+        raise _InvalidField("transfer_method", "A folha Caixa não admite TED, DOC ou OP.")
+    if payment.transfer_code is not None:
+        raise _InvalidField("transfer_code", "A folha Caixa não admite finalidade de transferência.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A folha Caixa não admite ISPB.")
+    if payment.bb_conventional_b is not False:
+        raise _InvalidField("bb_conventional_b", "A folha Caixa não admite complemento exclusivo do BB.")
+    if payment.clearing_house_code != "000":
+        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em conta-salário.")
+    return _account_segments(payment, sequence, document, purpose="00", account_type="1")
 
 
 def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: str) -> tuple[str, str, int]:
@@ -596,6 +645,41 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     return _finish_transfer_file("104", header, batch, details, total)
 
 
+def _build_payroll(remittance: PaymentRemittance | None, config: CaixaPagForConfig) -> bytes:
+    """Gera exclusivamente a inclusão de folha Caixa C/30/01/041."""
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pelo menos um empregado.")
+    if len(payments) > 49999:
+        raise _InvalidField("payments", "A folha Caixa admite até 49999 empregados por lote.")
+    details = []
+    total = 0
+    previous_document = None
+    for payment in payments:
+        reference = getattr(payment, "reference", None)
+        try:
+            if not isinstance(payment, AccountPayment):
+                raise _InvalidField("payments", "A folha Caixa aceita somente AccountPayment.")
+            document = _digits(payment.reference, 6, "reference")
+            number = int(document)
+            if number == 0 or (previous_document is not None and number != previous_document + 1):
+                raise _InvalidField("reference", "Use referências positivas e consecutivas de seis dígitos na folha Caixa.")
+            detail, identification, cents = _payroll_segments(payment, len(details) + 1, document)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((detail, identification))
+        previous_document = number
+        total += cents
+    header, batch = _headers(
+        remittance, config, "01", service="30", commitments=("02", "06"),
+        commitment_message="O tipo de compromisso deve ser 02 ou 06 para folha Caixa.",
+    )
+    return _finish_transfer_file("104", header, batch, details, total)
+
+
 class CaixaPagForGenerator:
     """Gera um lote Caixa de pagamentos em conta, guias judiciais, boletos, arrecadação, FGTS ou tributos."""
 
@@ -608,6 +692,15 @@ class CaixaPagForGenerator:
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
         return self._generate(remittance, acbr_vehicle_tax=tax)
+
+    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera a inclusão de folha Caixa em ``104/080/C/30/01/041``."""
+        try:
+            return GenerationResult(content=_build_payroll(remittance, self.config))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_account_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
                                       last_file_sequence: int) -> GenerationResult:
