@@ -88,4 +88,4 @@
 
 - [x] **Step 1: Documentar API, compromissos e limites de homologação**
 
-- [ ] **Step 2: Revisar, executar a suíte completa e publicar no `master`**
+- [x] **Step 2: Revisar, executar a suíte completa e publicar no `master`**
