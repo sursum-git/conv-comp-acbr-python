@@ -615,6 +615,8 @@ O gerador mantém os dados e valores originais de A/B para crédito interno em c
 
 `SantanderPagForGenerator().generate(remittance)` gera uma remessa de fornecedores com um lote por modalidade. O arquivo usa a versão `060` do ACBr. Informe banco de origem `033` e o convênio completo de 20 dígitos em `Company.agreement_code`, composto por `0033`, quatro dígitos da agência do convênio e doze dígitos do número do convênio. Cada `AccountPayment` convencional continua gerando A e B neutro no lote `031`. No segmento A, a posição do DV da agência do favorecido fica em branco. O DV da conta ocupa a posição 42.
 
+**Folha salarial.** Use `SantanderPagForGenerator().generate_payroll(remessa)` para o lote exclusivo `033/060/C/30/01|05/031`. Cada empregado é um `AccountPayment` com `Beneficiary`, CPF numérico válido, banco `033`, câmara `"000"`, sem TED, DOC, Pix, ISPB, conta de pagamento ou complemento B convencional. Conta corrente (`account_type=None` ou `"01"`) gera forma `01`; poupança (`"03"`) gera forma `05`; não misture as formas. A rota gera A seguido de B para cada empregado, com data de pagamento em B.128–135, valor do documento igual ao crédito e histórico `00000` (o padrão efetivo depende do convênio). O arquivo limita-se a 49.999 empregados; retorno, cancelamento, manutenção, multilote de folha e código de histórico contratual configurável não fazem parte dela. `generate()` continua sendo a rota de fornecedores. Homologue a remessa e o histórico de crédito no seu convênio antes da produção. [Manual Santander Folha CNAB 240 v12.1](https://cms.santander.com.br/sites/WPS/documentos/arq-folha-pagamento-portugues/26-05-25_132942_layout-folha-pagamento-cnab-240.pdf) · [Testes posicionais](tests/test_pagfor_santander.py)
+
 **Segmento B convencional configurável.** Para substituir esse B neutro, envolva o pagamento em `SantanderConventionalSegmentBPayment`. A tupla aceita zero, um ou vários `SantanderConventionalSegmentB`: `()` omite B explicitamente; cada B adicional vem após A, antes de C quando a TED usa conta de pagamento, e só aumenta a contagem física do lote — não o valor financeiro. O B recebe CPF/CNPJ, `PostalAddress`, vencimento, valor, abatimento, desconto, juros, multa e unidade gestora.
 
 ```python
@@ -696,6 +698,7 @@ No QR dinâmico, use `beneficiary=IdentifiedParty("Nome do recebedor", "")` para
 ```bash
 python examples/generate_pagfor_santander.py --boleto boletos_santander.rem
 python examples/generate_pagfor_santander.py --pix qr_santander.rem
+python examples/generate_pagfor_santander.py --folha folha_santander.rem
 python examples/generate_pagfor_santander.py --concessionaria contas_santander.rem
 python examples/generate_pagfor_santander.py --fgts fgts_santander.rem
 python examples/generate_pagfor_santander.py --gare-sp gare_sp_santander.rem

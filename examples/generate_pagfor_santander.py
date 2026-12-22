@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito, OP, TED, boleto, Pix, concessionária, FGTS, GARE-SP ou DARJ fictício."""
+"""Gera uma remessa Santander de crédito, folha, OP, TED, boleto, Pix, concessionária, FGTS, GARE-SP ou DARJ fictício."""
 
 import argparse
 from datetime import date, datetime
@@ -23,6 +23,7 @@ def main() -> None:
     group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
     group.add_argument("--gare-sp", action="store_true", help="Gera GARE-SP ICMS no segmento N4 do ACBr.")
     group.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
+    group.add_argument("--folha", action="store_true", help="Gera folha Santander com segmentos A e B por empregado.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
     company = Company(
@@ -85,6 +86,9 @@ def main() -> None:
             due_date=date(2026, 12, 18), period_or_installment="122026", payment_date=date(2026, 12, 17),
             payer_reference="DARJ-100", our_number="",
         )
+    elif args.folha:
+        beneficiary = Beneficiary("Empregado Exemplo", "52998224725", BankAccount("033", "9876", " ", "456", "4"))
+        payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "FOLHA-100", "000")
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("033", "9876", " ", "456", "4"))
         payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "NF-100", "000")
@@ -92,7 +96,8 @@ def main() -> None:
         company, sequence=11, generated_at=datetime(2026, 12, 17, 9, 30), payments=(payment,), test_mode=False,
     )
     options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
-    result = SantanderPagForGenerator().generate(remittance, **options)
+    generator = SantanderPagForGenerator()
+    result = generator.generate_payroll(remittance) if args.folha else generator.generate(remittance, **options)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

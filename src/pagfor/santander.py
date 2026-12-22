@@ -80,6 +80,71 @@ def _company_fields(company: Company, *, pix_transfer: bool = False) -> str:
     return registration + agreement + account + _text(company.name, 30, "name")
 
 
+def _payroll_company_fields(company: Company) -> str:
+    """Campos da empresa no header Santander de folha (DV de agência reservado)."""
+    if not isinstance(company, Company):
+        raise _InvalidField("company", "Informe a empresa.")
+    account = _account_fields(company.bank_account, beneficiary=False)
+    if company.bank_account.bank_code != "033":
+        raise _InvalidField("bank_code", "Informe uma conta de origem Santander (033).")
+    agreement = _digits(company.agreement_code, 20, "agreement_code", exact=True)
+    if not agreement.startswith("0033"):
+        raise _InvalidField("agreement_code", "Informe o convênio completo com prefixo bancário 0033.")
+    return (
+        _pix_registration(company.tax_id)
+        + agreement
+        + account[:5] + " " + account[6:]
+        + _text(company.name, 30, "name")
+    )
+
+
+def _payroll_account_segments(payment: object, sequence: int) -> tuple[str, str, str, int]:
+    if not isinstance(payment, AccountPayment):
+        raise _InvalidField("payments", "Informe somente pagamentos em conta para a folha Santander.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o empregado favorecido da folha Santander.")
+    account = beneficiary.bank_account
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do empregado.")
+    destination = _digits(account.bank_code, 3, "bank_code", exact=True)
+    if destination != "033":
+        raise _InvalidField("bank_code", "A folha Santander aceita somente crédito interno no banco 033.")
+    if account.account_type not in (None, "01", "03"):
+        raise _InvalidField("account_type", "A folha Santander aceita conta corrente ou poupança.")
+    if account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "A folha Santander não aceita conta de pagamento.")
+    if payment.transfer_method is not None:
+        raise _InvalidField("transfer_method", "A folha Santander não aceita TED ou DOC.")
+    if payment.transfer_code is not None:
+        raise _InvalidField("transfer_code", "A folha Santander não aceita finalidade TED ou DOC.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A folha Santander não aceita ISPB.")
+    if payment.bb_conventional_b is not False:
+        raise _InvalidField("bb_conventional_b", "A folha Santander não aceita complemento B de outro banco.")
+    if payment.clearing_house_code != "000":
+        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para a folha Santander.")
+    tax_id = _digits(beneficiary.tax_id, 11, "tax_id", exact=True)
+    if not valid_numeric_registration(tax_id.zfill(14), cpf=True):
+        raise _InvalidField("tax_id", "Informe um CPF válido para o empregado da folha Santander.")
+    account_fields = _account_fields(account, beneficiary=True)
+    cents = _cents(payment.amount)
+    form = "05" if account.account_type == "03" else "01"
+    segment_a = _record(
+        "03300013", f"{sequence:05d}", "A000", "000", destination, account_fields,
+        _text(beneficiary.name, 30, "name"), _identifier(payment.reference, 20, "reference"),
+        _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+        " " * 20, "0" * 23, " " * 40, "00", " " * 10, "0", " " * 10,
+    )
+    segment_b = _record(
+        "03300013", f"{sequence + 1:05d}", "B   ", "1", tax_id.zfill(14),
+        " " * 30, "00000", " " * 50, "0" * 8, " " * 2,
+        _date_field(payment.payment_date, "payment_date"), f"{cents:015d}", "0" * 60,
+        "0000", " " * 11, "00000", " " * 10,
+    )
+    return segment_a, segment_b, form, cents
+
+
 def _validate_pix_banking_account(account: BankAccount) -> None:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
@@ -492,6 +557,51 @@ def _unique_vehicle_tax_key(key: tuple[str, ...], seen: set[tuple[str, ...]], gu
     seen.add(key)
 
 
+def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O processamento em teste depende do convênio Santander.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    if len(payments) > 49999:
+        raise _InvalidField("payments", "O lote comporta até 49999 empregados na folha Santander.")
+    company = _payroll_company_fields(remittance.company)
+    header = _record(
+        "03300000", " " * 9, company, "BANCO SANTANDER".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "06000000", " " * 69,
+    )
+    details: list[str] = []
+    total = 0
+    batch_form = None
+    for entry in payments:
+        reference = _payment_reference(entry.payment) if isinstance(entry, SantanderConventionalSegmentBPayment) else _payment_reference(entry)
+        try:
+            if isinstance(entry, SantanderConventionalSegmentBPayment):
+                raise _InvalidField("payments", "A folha Santander gera o segmento B obrigatório automaticamente.")
+            segment_a, segment_b, form, cents = _payroll_account_segments(entry, len(details) + 1)
+            if batch_form is not None and batch_form != form:
+                raise _InvalidField("account_type", "Separe conta corrente e poupança em lotes de folha distintos.")
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((segment_a, segment_b))
+        total += cents
+        batch_form = form
+    batch = _record(
+        "03300011C", "30", batch_form, "031", " ", company,
+        " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+    )
+    return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
+
+
 def _build(remittance: PaymentRemittance | None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -745,6 +855,15 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...]) -> bytes:
 
 class SantanderPagForGenerator:
     """Gera remessas Santander de pagamentos em conta, transferências Pix, boletos, QR ou arrecadação."""
+
+    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera uma folha Santander exclusiva, com segmentos A e B por empregado."""
+        try:
+            return GenerationResult(content=_build_payroll(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)

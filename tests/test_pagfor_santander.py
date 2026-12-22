@@ -27,6 +27,17 @@ def generate(remittance):
     return pagfor.SantanderPagForGenerator().generate(remittance)
 
 
+def generate_payroll(remittance):
+    return pagfor.SantanderPagForGenerator().generate_payroll(remittance)
+
+
+def payroll_payment(remittance, *, account_type=None, reference="FOLHA-01"):
+    original, = remittance.payments
+    account = replace(original.beneficiary.bank_account, account_type=account_type)
+    beneficiary = replace(original.beneficiary, tax_id="52998224725", bank_account=account)
+    return replace(original, beneficiary=beneficiary, reference=reference)
+
+
 @pytest.fixture
 def gps():
     return GpsPayment(
@@ -1399,6 +1410,159 @@ def test_santander_current_account_bytes_are_unchanged_by_savings_support(remitt
 
     assert baseline.errors == result.errors == ()
     assert result.content == baseline.content
+
+
+@pytest.mark.parametrize(("account_type", "form"), ((None, "01"), ("03", "05")))
+def test_santander_payroll_writes_current_layout_a_b_and_trailers(remittance, account_type, form):
+    """Catches supplier C/20 bytes or the conventional B leaking into C/30."""
+    payment = payroll_payment(remittance, account_type=account_type)
+
+    result = generate_payroll(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, a, b, subtotal, trailer))
+    assert header[:17] == "03300000" + " " * 9
+    assert header[17:32] == "201234567000189"
+    assert header[32:52] == "00331234000000003984"
+    assert header[52:57] == "01234"
+    assert header[57] == " "
+    assert header[58:70] == "000000000318"
+    assert header[70:72] == "9 "
+    assert header[72:102] == "COMERCIO CE".ljust(30)
+    assert header[102:132] == "BANCO SANTANDER".ljust(30)
+    assert header[132:142] == " " * 10
+    assert header[142:] == "11012202609030200001206000000" + " " * 69
+    assert batch[:17] == f"03300011C30{form}031 "
+    assert batch[17:102] == header[17:102]
+    assert batch[102:] == " " * 70 + "00000" + " " * 35 + "00000000" + " " * 20
+    assert a[:43] == "0330001300001A00000003300123 0000000045678 "
+    assert a[43:134] == "JOAO".ljust(30) + "FOLHA-01".ljust(20) + "15122026BRL" + "0" * 15 + "000000000002513"
+    assert a[134:217] == " " * 20 + "0" * 23 + " " * 40
+    assert a[217:] == "00" + " " * 10 + "0" + " " * 10
+    assert b[:32] == "0330001300002B   100052998224725"
+    assert b[32:127] == " " * 30 + "00000" + " " * 50 + "0" * 8 + " " * 2
+    assert b[127:150] == "15122026" + "000000000002513"
+    assert b[150:230] == "0" * 60 + "0000" + " " * 11 + "00000"
+    assert b[230:] == " " * 10
+    assert subtotal == "03300015" + " " * 9 + "000004000000000000002513" + "0" * 24 + " " * 175
+    assert trailer == "03399999" + " " * 9 + "000001000006" + " " * 211
+
+
+def test_santander_payroll_accepts_current_manual_alphanumeric_company_cnpj(remittance):
+    """Catches payroll retaining the numeric-only company registration of suppliers."""
+    payment = payroll_payment(remittance)
+    company = replace(remittance.company, tax_id="12ABCDEF000177")
+
+    result = generate_payroll(replace(remittance, company=company, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, *_ = result.content.decode("ascii").splitlines()
+    assert header[17:32] == batch[17:32] == "212ABCDEF000177"
+
+
+@pytest.mark.parametrize("kind,field", [
+    ("employee_cnpj", "tax_id"), ("employee_invalid_cpf", "tax_id"), ("external", "bank_code"),
+    ("chamber", "clearing_house_code"), ("ted", "transfer_method"), ("doc", "transfer_method"),
+    ("purpose", "transfer_code"), ("ispb", "ispb"), ("payment_account", "account_type"),
+    ("raw_payment_account", "payment_account_number"), ("bb_b", "bb_conventional_b"),
+])
+def test_santander_payroll_rejects_uncontracted_routes_atomically(remittance, kind, field):
+    valid = payroll_payment(remittance)
+    invalid = payroll_payment(remittance, reference="FOLHA-INVALIDA")
+    account = invalid.beneficiary.bank_account
+    if kind == "employee_cnpj":
+        invalid = replace(invalid, beneficiary=replace(invalid.beneficiary, tax_id="12345678000195"))
+    elif kind == "employee_invalid_cpf":
+        invalid = replace(invalid, beneficiary=replace(invalid.beneficiary, tax_id="52998224724"))
+    elif kind == "external":
+        invalid = replace(invalid, beneficiary=replace(invalid.beneficiary, bank_account=replace(account, bank_code="001")))
+    elif kind == "chamber":
+        invalid = replace(invalid, clearing_house_code="018")
+    elif kind == "ted":
+        invalid = replace(invalid, transfer_method="TED", clearing_house_code="018", transfer_code="00010")
+    elif kind == "doc":
+        invalid = replace(invalid, transfer_method="DOC", clearing_house_code="700", transfer_code="07")
+    elif kind == "purpose":
+        invalid = replace(invalid, transfer_code="00010")
+    elif kind == "ispb":
+        invalid = replace(invalid, ispb="12345678")
+    elif kind == "payment_account":
+        invalid = replace(invalid, beneficiary=replace(invalid.beneficiary, bank_account=replace(account, account_type="02")))
+    elif kind == "raw_payment_account":
+        invalid = replace(
+            invalid,
+            beneficiary=replace(invalid.beneficiary, bank_account=replace(account, payment_account_number="0" * 20)),
+        )
+    else:
+        invalid = replace(invalid, bb_conventional_b=True)
+
+    result = generate_payroll(replace(remittance, payments=(valid, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.reference)]
+
+
+def test_santander_payroll_rejects_mixed_forms_and_conventional_b_wrapper_atomically(remittance):
+    current = payroll_payment(remittance)
+    savings = payroll_payment(remittance, account_type="03", reference="FOLHA-POUPANCA")
+    wrapped = pagfor.SantanderConventionalSegmentBPayment(current, ())
+
+    mixed = generate_payroll(replace(remittance, payments=(current, savings)))
+    conventional_b = generate_payroll(replace(remittance, payments=(current, wrapped)))
+
+    assert mixed.content is None
+    assert [(error.field, error.reference) for error in mixed.errors] == [("account_type", savings.reference)]
+    assert conventional_b.content is None
+    assert [(error.field, error.reference) for error in conventional_b.errors] == [("payments", current.reference)]
+
+
+def test_santander_payroll_rejects_pix_atomically(remittance):
+    valid = payroll_payment(remittance)
+    pix = pagfor.PixTransferPayment(
+        valid.beneficiary, valid.payment_date, valid.amount, "FOLHA-PIX", "chave@example.com",
+    )
+
+    result = generate_payroll(replace(remittance, payments=(valid, pix)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", pix.reference)]
+
+
+def test_santander_payroll_counts_two_a_b_pairs_and_total(remittance):
+    first = payroll_payment(remittance)
+    second = replace(first, amount=Decimal("1.00"), reference="FOLHA-02")
+
+    result = generate_payroll(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    header, batch, a1, b1, a2, b2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and (header, batch)
+    assert [row[8:13] for row in (a1, b1, a2, b2)] == ["00001", "00002", "00003", "00004"]
+    assert subtotal[17:41] == "000006000000000000002613"
+    assert trailer[17:29] == "000001000008"
+
+
+def test_santander_payroll_rejects_invalid_beneficiary_and_wrapper_without_crashing(remittance):
+    payment = payroll_payment(remittance)
+    invalid_beneficiary = replace(payment, beneficiary=pagfor.IdentifiedParty("Empregado", "52998224725"))
+    invalid_wrapper = pagfor.SantanderConventionalSegmentBPayment(object(), ())
+
+    beneficiary_result = generate_payroll(replace(remittance, payments=(invalid_beneficiary,)))
+    wrapper_result = generate_payroll(replace(remittance, payments=(invalid_wrapper,)))
+
+    assert [(error.field, error.reference) for error in beneficiary_result.errors] == [("beneficiary", payment.reference)]
+    assert [(error.field, error.reference) for error in wrapper_result.errors] == [("payments", None)]
+
+
+def test_santander_payroll_rejects_test_mode_and_more_than_49999_employees(remittance):
+    payment = payroll_payment(remittance)
+
+    test_mode = generate_payroll(replace(remittance, payments=(payment,), test_mode=True))
+    oversized = generate_payroll(replace(remittance, payments=(payment,) * 50000))
+
+    assert [(error.field, error.reference) for error in test_mode.errors] == [("test_mode", None)]
+    assert [(error.field, error.reference) for error in oversized.errors] == [("payments", None)]
 
 
 def external(payment, method, chamber, purpose):
