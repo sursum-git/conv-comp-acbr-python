@@ -6,6 +6,7 @@ from datetime import datetime
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _tax_id, _text, _transfer,
+    _zero_padded_reference,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
@@ -18,8 +19,9 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
-    CaixaOrderPayment, Company, ConcessionPayment, DarfPayment,
+    CaixaOrderPayment, CaixaPayrollPayment, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    PostalAddress,
 )
 
 
@@ -157,7 +159,8 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
 
 def _account_segments(payment: AccountPayment, sequence: int, document: str, *, purpose: str,
                       account_type: str, beneficiary_document: str = " " * 15,
-                      movement: str = "000") -> tuple[str, str, int]:
+                      movement: str = "000",
+                      address: tuple[str, str, str, str, str, str, str, str] | None = None) -> tuple[str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -171,9 +174,13 @@ def _account_segments(payment: AccountPayment, sequence: int, document: str, *, 
         "0" * 15, f"{cents:015d}", " " * 12, "01N1", payment_date[:2], "00",
         "0" * 23, " " * 40, purpose, " " * 10, "0", " " * 10,
     )
+    if address is None:
+        address = (" " * 30, "00000", " " * 15, " " * 15, " " * 20, "00000", "000", "  ")
+    street, number, complement, neighborhood, city, postal_code, postal_suffix, state = address
     identification = _record(
         "10400013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
-        " " * 30, "00000", " " * 50, "0" * 8, "  ", payment_date, "0" * 75, beneficiary_document, " " * 15,
+        street, number, complement, neighborhood, city, postal_code, postal_suffix, state,
+        payment_date, "0" * 75, beneficiary_document, " " * 15,
     )
     return detail, identification, cents
 
@@ -191,10 +198,21 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
     return detail, identification, form, cents
 
 
-def _payroll_segments(payment: AccountPayment, sequence: int, document: str) -> tuple[str, str, int]:
+def _payroll_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str, str]:
+    street, _number, complement, neighborhood, city, postal_code, state = _required_postal_address(address)
+    return (
+        street, _zero_padded_reference(address.number, 5, "number"), complement, neighborhood, city,
+        postal_code[:5], postal_code[5:], state,
+    )
+
+
+def _payroll_segments(entry: CaixaPayrollPayment, sequence: int, document: str) -> tuple[str, str, int]:
     """Reaproveita A/B Caixa para folha, restringindo o crédito à conta-salário interna."""
+    if not isinstance(entry, CaixaPayrollPayment):
+        raise _InvalidField("payments", "A folha Caixa aceita somente CaixaPayrollPayment.")
+    payment = entry.payment
     if not isinstance(payment, AccountPayment):
-        raise _InvalidField("payments", "A folha Caixa aceita somente AccountPayment.")
+        raise _InvalidField("payment", "Informe o pagamento em conta do empregado.")
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o empregado favorecido.")
@@ -205,6 +223,8 @@ def _payroll_segments(payment: AccountPayment, sequence: int, document: str) -> 
         raise _InvalidField("bank_code", "A folha Caixa aceita somente conta-salário Caixa (104).")
     if account.account_type not in (None, "01"):
         raise _InvalidField("account_type", "A folha Caixa não aceita conta poupança ou de pagamento.")
+    if account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "A folha Caixa não aceita conta de pagamento.")
     if payment.transfer_method is not None:
         raise _InvalidField("transfer_method", "A folha Caixa não admite TED, DOC ou OP.")
     if payment.transfer_code is not None:
@@ -215,7 +235,9 @@ def _payroll_segments(payment: AccountPayment, sequence: int, document: str) -> 
         raise _InvalidField("bb_conventional_b", "A folha Caixa não admite complemento exclusivo do BB.")
     if payment.clearing_house_code != "000":
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em conta-salário.")
-    return _account_segments(payment, sequence, document, purpose="00", account_type="1")
+    return _account_segments(
+        payment, sequence, document, purpose="00", account_type="1", address=_payroll_address(entry.address),
+    )
 
 
 def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: str) -> tuple[str, str, int]:
@@ -657,16 +679,19 @@ def _build_payroll(remittance: PaymentRemittance | None, config: CaixaPagForConf
     details = []
     total = 0
     previous_document = None
-    for payment in payments:
+    for entry in payments:
+        payment = entry.payment if isinstance(entry, CaixaPayrollPayment) else entry
         reference = getattr(payment, "reference", None)
         try:
+            if not isinstance(entry, CaixaPayrollPayment):
+                raise _InvalidField("payments", "A folha Caixa aceita somente CaixaPayrollPayment.")
             if not isinstance(payment, AccountPayment):
-                raise _InvalidField("payments", "A folha Caixa aceita somente AccountPayment.")
+                raise _InvalidField("payment", "Informe o pagamento em conta do empregado.")
             document = _digits(payment.reference, 6, "reference")
             number = int(document)
             if number == 0 or (previous_document is not None and number != previous_document + 1):
                 raise _InvalidField("reference", "Use referências positivas e consecutivas de seis dígitos na folha Caixa.")
-            detail, identification, cents = _payroll_segments(payment, len(details) + 1, document)
+            detail, identification, cents = _payroll_segments(entry, len(details) + 1, document)
         except _InvalidField as error:
             error.reference = reference
             raise

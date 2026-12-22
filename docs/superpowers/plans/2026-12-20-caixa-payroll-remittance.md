@@ -4,7 +4,7 @@
 
 **Goal:** Gerar remessa de folha Caixa `104/080/C/30/01/041` para os compromissos `02` e `06`.
 
-**Architecture:** A rota dedicada `generate_payroll()` reaproveita validações, A/B e trailers Caixa, sem alterar a remessa de fornecedores. Um construtor explícito de headers de folha troca apenas compromisso/serviço/formulário e mantém o envelope padrão byte a byte onde ele é comum.
+**Architecture:** A rota dedicada `generate_payroll()` reaproveita validações, A/B e trailers Caixa, sem alterar a remessa de fornecedores. `CaixaPayrollPayment` une o `AccountPayment` ao `PostalAddress` exigido pelo segmento B. Um construtor explícito de headers de folha troca apenas compromisso/serviço/formulário e mantém o envelope padrão byte a byte onde ele é comum.
 
 **Tech Stack:** Python 3.12, dataclasses, pytest.
 
@@ -13,6 +13,7 @@
 ## Global Constraints
 
 - Aceitar exclusivamente compromisso `02` ou `06`, A+B, serviço `30`, forma `01` e versão `041`.
+- Exigir `CaixaPayrollPayment` e endereço válido do empregado para preencher B.09–B.16.
 - Manter `generate()` e cancelamentos de fornecedores no compromisso `01` sem alteração funcional.
 - Executar pytest com `-p no:cacheprovider`.
 - Não alegar aceite bancário, retorno, baixa, cancelamento ou manutenção de folha sem homologação real.
@@ -85,6 +86,6 @@
 - Modify: `docs/pagfor-cobertura.md`
 - Modify: `docs/superpowers/plans/2026-12-20-caixa-payroll-remittance.md`
 
-- [ ] **Step 1: Documentar API, compromissos e limites de homologação**
+- [x] **Step 1: Documentar API, compromissos e limites de homologação**
 
 - [ ] **Step 2: Revisar, executar a suíte completa e publicar no `master`**

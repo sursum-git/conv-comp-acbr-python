@@ -10,8 +10,10 @@ from pagfor import (
     Beneficiary,
     CaixaPagForConfig,
     CaixaPagForGenerator,
+    CaixaPayrollPayment,
     Company,
     PaymentRemittance,
+    PostalAddress,
 )
 
 
@@ -24,8 +26,11 @@ def payroll_remittance(*, commitment="02", payments=None, test_mode=True, sequen
         "João", "01234567890", BankAccount("104", "12", "3", "000100000456", "7", account_type="01"),
     )
     payment = AccountPayment(beneficiary, date(2026, 12, 15), Decimal("123.45"), "000001", "000")
+    employee = CaixaPayrollPayment(
+        payment, PostalAddress("Rua do Empregado", "12", "Fortaleza", "60000000", "CE", "Sala 3", "Centro"),
+    )
     return PaymentRemittance(
-        company, sequence, datetime(2026, 12, 10, 9, 3, 2), (payment,) if payments is None else payments, test_mode,
+        company, sequence, datetime(2026, 12, 10, 9, 3, 2), (employee,) if payments is None else payments, test_mode,
     )
 
 
@@ -49,6 +54,9 @@ def test_caixa_payroll_writes_salary_profile_a_b_and_controls(commitment):
     assert a[93:104] == "15122026BRL" and a[104:134] == "0" * 15 + "000000000012345"
     assert a[217:219] == "00"
     assert b[:17] == "1040001300002B   " and b[17:32] == "1" + "01234567890".zfill(14)
+    assert b[32:62] == "RUA DO EMPREGADO".ljust(30) and b[62:67] == "00012"
+    assert b[67:82] == "SALA 3".ljust(15) and b[82:97] == "CENTRO".ljust(15)
+    assert b[97:117] == "FORTALEZA".ljust(20) and b[117:127] == "60000000CE"
     assert b[127:135] == "15122026" and b[135:210] == "0" * 75 and b[210:] == " " * 30
     assert subtotal[17:41] == "000004000000000000012345"
     assert trailer[17:29] == "000001000006"
@@ -56,7 +64,8 @@ def test_caixa_payroll_writes_salary_profile_a_b_and_controls(commitment):
 
 def test_caixa_payroll_keeps_supplier_route_on_commitment_01_only():
     remittance = payroll_remittance()
-    result = CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate(remittance)
+    employee, = remittance.payments
+    result = CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate(replace(remittance, payments=(employee.payment,)))
 
     assert result.content is None
     assert [(error.field, error.reference) for error in result.errors] == [("agreement_code", None)]
@@ -68,6 +77,10 @@ def test_caixa_payroll_keeps_supplier_route_on_commitment_01_only():
     (lambda payment: replace(payment, transfer_code="01"), "transfer_code"),
     (lambda payment: replace(payment, ispb="12345678"), "ispb"),
     (lambda payment: replace(payment, beneficiary=replace(
+        payment.beneficiary,
+        bank_account=replace(payment.beneficiary.bank_account, payment_account_number="000100000456"),
+    )), "payment_account_number"),
+    (lambda payment: replace(payment, beneficiary=replace(
         payment.beneficiary, bank_account=replace(payment.beneficiary.bank_account, bank_code="001"),
     )), "bank_code"),
     (lambda payment: replace(payment, beneficiary=replace(
@@ -75,8 +88,8 @@ def test_caixa_payroll_keeps_supplier_route_on_commitment_01_only():
     )), "account_type"),
 ])
 def test_caixa_payroll_rejects_non_salary_transfers(change, field):
-    payment, = payroll_remittance().payments
-    result = generate(payroll_remittance(payments=(change(payment),)))
+    employee, = payroll_remittance().payments
+    result = generate(payroll_remittance(payments=(replace(employee, payment=change(employee.payment)),)))
 
     assert result.content is None
     assert [(error.field, error.reference) for error in result.errors] == [(field, "000001")]
@@ -92,8 +105,8 @@ def test_caixa_payroll_requires_salary_commitment(commitment):
 
 @pytest.mark.parametrize(("reference", "field"), [("0", "reference"), ("ABC", "reference"), ("0000001", "reference")])
 def test_caixa_payroll_requires_positive_six_digit_reference(reference, field):
-    payment, = payroll_remittance().payments
-    result = generate(payroll_remittance(payments=(replace(payment, reference=reference),)))
+    employee, = payroll_remittance().payments
+    result = generate(payroll_remittance(payments=(replace(employee, payment=replace(employee.payment, reference=reference)),)))
 
     assert result.content is None
     assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
@@ -101,7 +114,7 @@ def test_caixa_payroll_requires_positive_six_digit_reference(reference, field):
 
 def test_caixa_payroll_is_atomic_and_requires_consecutive_references():
     first, = payroll_remittance().payments
-    second = replace(first, reference="000003", amount=Decimal("1.00"))
+    second = replace(first, payment=replace(first.payment, reference="000003", amount=Decimal("1.00")))
     result = generate(payroll_remittance(payments=(first, second)))
 
     assert result.content is None
@@ -111,14 +124,27 @@ def test_caixa_payroll_is_atomic_and_requires_consecutive_references():
 def test_caixa_payroll_rejects_late_invalid_employee_without_partial_file():
     first, = payroll_remittance().payments
     invalid = replace(
-        first, reference="000002", beneficiary=replace(
-            first.beneficiary, bank_account=replace(first.beneficiary.bank_account, bank_code="001"),
-        ),
+        first, payment=replace(first.payment, reference="000002", beneficiary=replace(
+            first.payment.beneficiary, bank_account=replace(first.payment.beneficiary.bank_account, bank_code="001"),
+        )),
     )
     result = generate(payroll_remittance(payments=(first, invalid)))
 
     assert result.content is None
     assert [(error.field, error.reference) for error in result.errors] == [("bank_code", "000002")]
+
+
+@pytest.mark.parametrize(("change", "field"), [
+    (lambda employee: employee.payment, "payments"),
+    (lambda employee: replace(employee, address=None), "address"),
+    (lambda employee: replace(employee, address=replace(employee.address, postal_code="00000000")), "postal_code"),
+])
+def test_caixa_payroll_requires_employee_wrapper_and_complete_address(change, field):
+    employee, = payroll_remittance().payments
+    result = generate(payroll_remittance(payments=(change(employee),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "000001")]
 
 
 def test_caixa_payroll_reuses_environment_and_nsa_validation():

@@ -107,6 +107,14 @@ class PostalAddress:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaPayrollPayment:
+    """Crédito de folha Caixa com o endereço obrigatório do segmento B."""
+
+    payment: AccountPayment
+    address: PostalAddress
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoOrderPayment:
     """OP Bradesco com os campos contratuais A e complementos do segmento B.
 
@@ -703,6 +711,7 @@ class PaymentRemittance:
         | BradescoRetentionPayment
         | BradescoSegment5Payment
         | BradescoTaxSegmentBPayment
+        | CaixaPayrollPayment
         | CaixaJudicialDepositPayment
         | CaixaLinkedFundsPayment
         | CaixaOrderPayment
