@@ -72,7 +72,7 @@ def _payroll_payment(sequence: int, rows: list[str], form: str, generated_on: da
 
 
 def _parse_batch(number: int, rows: list[str], _production: bool, *, generated_on: date | None,
-                 file_header: str) -> ItauPayrollReturnBatch:
+                 file_header: str, file_trailer: str) -> ItauPayrollReturnBatch:
     if len(rows) < 3:
         raise ValueError(f"Lote {number}: esperado cabeçalho, segmento A e trailer de folha Itaú.")
     header, trailer = rows[0], rows[-1]
@@ -83,6 +83,7 @@ def _parse_batch(number: int, rows: list[str], _production: bool, *, generated_o
         or header[13:16] != "040"
         or header[16] != " "
         or header[17:102] != file_header[17:102]
+        or file_trailer[29:] != " " * 211
         or trailer[7] != "5"
         or trailer[8:17] != " " * 9
         or trailer[17:23] != f"{len(rows):06d}"

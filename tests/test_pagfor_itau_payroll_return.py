@@ -14,6 +14,12 @@ def change(row, position, value):
     return row[:position - 1] + value.encode("latin-1") + row[position - 1 + len(value):]
 
 
+def change_file_trailer(payload, position, value):
+    rows = payload.split(b"\r\n")
+    rows[-2] = change(rows[-2], position, value)
+    return b"\r\n".join(rows)
+
+
 def file(*lots, version="080"):
     header = record((1, "34100000"), (15, version), (18, IDENTITY), (143, "211122026"))
     rows = [header, *(row for lot_rows in lots for row in lot_rows)]
@@ -136,3 +142,26 @@ def test_itau_payroll_return_keeps_supplier_parser_separate():
         pagfor.parse_itau_account_return(payroll)
     with pytest.raises(ValueError):
         pagfor.parse_itau_payroll_return(supplier)
+
+
+@pytest.mark.parametrize("payload", [
+    lambda: file(lot(a(), form="05")),
+    lambda: file(lot(a())).replace(b"1C3001040", b"1C3001039"),
+    lambda: file(lot(a())).replace(IDENTITY.encode("latin-1"), (" " * 55 + "OUTRA EMPRESA".ljust(30)).encode("latin-1"), 1),
+    lambda: file(lot(change(a(), 9, "00002"))),
+    lambda: file(lot(a(), b(), b())),
+    lambda: file(lot(a(), c(), b())),
+    lambda: file(lot(a(), opaque("D"), c())),
+    lambda: file(lot(a(), total=12346)),
+    lambda: file(lot(a(), trailer_profile="sispag_standard_18v2")).replace(b"000000000000000000", b"00000000000000000X", 1),
+    lambda: change_file_trailer(file(lot(a())), 30, "X"),
+])
+def test_itau_payroll_return_rejects_bad_envelope_identity_groups_or_trailer(payload):
+    with pytest.raises(ValueError):
+        pagfor.parse_itau_payroll_return(payload())
+
+
+@pytest.mark.parametrize("production", (None, "yes", 1))
+def test_itau_payroll_return_requires_boolean_production(production):
+    with pytest.raises(TypeError, match="production"):
+        pagfor.parse_itau_payroll_return(file(lot(a())), production=production)
