@@ -226,8 +226,7 @@ def _logical_groups(number: int, rows: list[str]):
         yield sequence, list(records)
 
 
-def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None,
-                 file_header: str, file_trailer: str) -> ItauAccountReturnBatch:
+def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None) -> ItauAccountReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT or header[13:16] != "040"
@@ -259,7 +258,7 @@ def _read_itau_rows(content: bytes) -> list[str]:
     return rows
 
 
-def _read_itau_file(content: bytes, production: bool, parse_batch, description: str):
+def _read_itau_file(content: bytes, production: bool, parse_batch, description: str, *, file_controls: bool = False):
     if not isinstance(production, bool):
         raise TypeError("Informe production como booleano.")
     rows = _read_itau_rows(content)
@@ -268,7 +267,10 @@ def _read_itau_file(content: bytes, production: bool, parse_batch, description: 
     if version not in ("080", "081"):
         raise ValueError(f"Versão de arquivo SISPAG desconhecida: {version!r}.")
     generated_on = _read_date(header[143:151])
-    batches = _read_lots(rows, partial(parse_batch, generated_on=generated_on, file_header=header, file_trailer=rows[-1]),
+    parser_arguments = {"generated_on": generated_on}
+    if file_controls:
+        parser_arguments.update(file_header=header, file_trailer=rows[-1])
+    batches = _read_lots(rows, partial(parse_batch, **parser_arguments),
                          production and version == "080" and _identified_origin(header),
                          f"Esperado ao menos um lote de {description} Itaú.")
     return version, generated_on, batches

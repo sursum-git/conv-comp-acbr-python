@@ -107,4 +107,6 @@ def _parse_batch(number: int, rows: list[str], _production: bool, *, generated_o
 
 def parse_itau_payroll_return(content: bytes, *, production: bool = False) -> ItauPayrollReturn:
     """Lê C/30/01 e C/30/60 para conferência; a baixa automática aguarda homologação."""
-    return ItauPayrollReturn(*_read_itau_file(content, production, _parse_batch, "folha salarial"))
+    return ItauPayrollReturn(*_read_itau_file(
+        content, production, _parse_batch, "folha salarial", file_controls=True,
+    ))

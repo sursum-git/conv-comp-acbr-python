@@ -165,3 +165,11 @@ def test_itau_payroll_return_rejects_bad_envelope_identity_groups_or_trailer(pay
 def test_itau_payroll_return_requires_boolean_production(production):
     with pytest.raises(TypeError, match="production"):
         pagfor.parse_itau_payroll_return(file(lot(a())), production=production)
+
+
+def test_itau_payroll_return_does_not_pass_payroll_metadata_to_boleto_reader():
+    from test_pagfor_itau_boleto_tax_return import batch as boleto_batch, file as boleto_file, j, j52
+
+    returned = pagfor.parse_itau_boleto_return(boleto_file(boleto_batch(j(), j52())))
+
+    assert returned.batches[0].payments[0].payer_reference == "000Abc"
