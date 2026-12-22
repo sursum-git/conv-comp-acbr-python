@@ -816,6 +816,110 @@ def test_sicoob_external_transfer(remittance, method, chamber, purpose, form, wi
     assert a[217:224] == wire
 
 
+def test_sicoob_internal_savings_uses_form_05_and_conventional_a_b(remittance):
+    """Catches savings being serialized as a current-account credit (01)."""
+    first, = remittance.payments
+    savings_account = replace(first.beneficiary.bank_account, account_type="03")
+    savings = replace(
+        first, beneficiary=replace(first.beneficiary, bank_account=savings_account), reference="POUP-01",
+    )
+
+    result = generate(replace(remittance, payments=(savings,)))
+
+    assert result.errors == ()
+    _, batch, a, b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "75600011C2005045 "
+    assert batch[222:] == "01" + " " * 16
+    assert a[:43] == "7560001300001A0000007560012340000000045678X"
+    assert a[43:93] == "JOAO".ljust(30) + "POUP-01".ljust(20)
+    assert a[217:] == " " * 12 + "0" + " " * 10
+    assert b[:32] == "7560001300002B   100001234567890"
+    assert subtotal[17:41] == "000004000000000000002513"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_sicoob_same_holder_ted_uses_form_43_and_preserves_a_b(remittance):
+    """Catches a TED of the company being emitted as supplier TED (41)."""
+    first, = remittance.payments
+    ted = external(first, "TED", "018", "00010")
+    own_ted = replace(ted, beneficiary=replace(ted.beneficiary, tax_id=remittance.company.tax_id))
+
+    result = generate(replace(remittance, payments=(own_ted,)))
+
+    assert result.errors == ()
+    _, batch, a, b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "75600011C2043045 "
+    assert batch[222:] == "01" + " " * 16
+    assert a[:43] == "7560001300001A00001834100123 0000000045678X"
+    assert a[43:93] == "JOAO".ljust(30) + "NF-a".ljust(20)
+    assert a[217:] == "  00010" + " " * 5 + "0" + " " * 10
+    assert b[:32] == "7560001300002B   201234567000189"
+    assert subtotal[17:41] == "000004000000000000002513"
+    assert trailer[17:29] == "000001000006"
+
+
+@pytest.mark.parametrize("kind", ("01_05", "41_43"))
+def test_sicoob_rejects_mixed_account_forms_atomically(remittance, kind):
+    """Catches a last payment silently replacing the form declared by the batch."""
+    first, = remittance.payments
+    savings = replace(
+        first,
+        beneficiary=replace(first.beneficiary, bank_account=replace(first.beneficiary.bank_account, account_type="03")),
+        reference="POUP-MISTA",
+    )
+    supplier_ted = external(first, "TED", "018", "00010")
+    own_ted = replace(
+        supplier_ted, beneficiary=replace(supplier_ted.beneficiary, tax_id=remittance.company.tax_id), reference="TED-PROPRIA",
+    )
+    valid, invalid = (first, savings) if kind == "01_05" else (supplier_ted, own_ted)
+
+    result = generate(replace(remittance, payments=(valid, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", invalid.reference)]
+
+
+@pytest.mark.parametrize("kind,field,reference", (
+    ("poupanca_externa", "account_type", "POUP-EXT"),
+    ("conta_pagamento", "account_type", "CONTA-PG"),
+    ("conta_pagamento_bruta", "payment_account_number", "PAG-BRUTA"),
+    ("ispb", "ispb", "ISPB-INV"),
+))
+def test_sicoob_rejects_uncontracted_conventional_account_data(remittance, kind, field, reference):
+    """Catches conventional fields being silently ignored outside the documented forms."""
+    first, = remittance.payments
+    if kind == "poupanca_externa":
+        invalid = external(first, "TED", "018", "00010")
+        invalid = replace(
+            invalid,
+            beneficiary=replace(
+                invalid.beneficiary,
+                bank_account=replace(invalid.beneficiary.bank_account, account_type="03"),
+            ),
+        )
+    elif kind == "conta_pagamento":
+        invalid = replace(
+            first,
+            beneficiary=replace(first.beneficiary, bank_account=replace(first.beneficiary.bank_account, account_type="02")),
+        )
+    elif kind == "conta_pagamento_bruta":
+        invalid = replace(
+            first,
+            beneficiary=replace(
+                first.beneficiary,
+                bank_account=replace(first.beneficiary.bank_account, payment_account_number="12345678901234567890"),
+            ),
+        )
+    else:
+        invalid = replace(first, ispb="12345678")
+    invalid = replace(invalid, reference=reference)
+
+    result = generate(replace(remittance, payments=(invalid,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.reference)]
+
+
 def test_sicoob_rejects_the_entire_file_after_an_invalid_payment(remittance):
     first, = remittance.payments
     ted = external(first, "TED", "018", "00010")

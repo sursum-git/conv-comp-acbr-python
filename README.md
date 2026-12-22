@@ -742,8 +742,12 @@ Ao receber um arquivo pelo canal de produção, informe `production=True`. A bai
 | Modalidade do lote | Forma | Dados de `AccountPayment` |
 | --- | --- | --- |
 | Crédito em conta Sicoob | `01` | Banco `756`, câmara `000`. Omita `transfer_method` e `transfer_code`. |
+| Crédito em poupança Sicoob | `05` | Banco `756`, `BankAccount.account_type="03"`, câmara `000`. Omita `transfer_method`, `transfer_code`, ISPB e conta de pagamento. |
 | TED para fornecedor de outra titularidade | `41` | Outro banco, câmara `018`, `transfer_method="TED"` e finalidade de cinco dígitos. |
+| TED da própria empresa | `43` | Outro banco, câmara `018`, `transfer_method="TED"`, finalidade de cinco dígitos e CPF/CNPJ normalizado do favorecido igual ao da empresa. |
 | DOC histórico do ACBr | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
+
+As formas `01`, `05`, `41` e `43` são exclusivas dentro do lote: se houver mais de uma forma, gere uma `PaymentRemittance` para cada uma e una-as com `generate_batches(...)`. A forma `43` é selecionada automaticamente pela inscrição normalizada do favorecido; TED para terceiro continua na forma `41`. A estrutura foi validada por testes sintéticos e ainda exige homologação do convênio Sicoob antes de produção.
 
 Para transferir por chave Pix, passe um lote de `PixTransferPayment` com telefone internacional, e-mail, CPF/CNPJ ou chave aleatória. Use `Beneficiary` com nome, CPF/CNPJ e conta completa. Informe banco, agência, conta, DV numérico da conta e `BankAccount.account_type` igual a `01` (corrente), `02` (pagamento) ou `03` (poupança). O lote usa serviço `20`, forma `45`, versão `045` e câmara `009`. Deixe a mensagem vazia. O banco desconsidera o TXID opcional. Para CPF/CNPJ, informe a mesma inscrição em `pix_key` e `Beneficiary.tax_id`, sem pontuação. São aceitos CPF com 11 dígitos e CNPJ com 14 posições, inclusive alfanumérico em maiúsculas. Preserve os zeros à esquerda.
 
@@ -758,6 +762,8 @@ python examples/generate_pagfor_sicoob.py --boleto boletos_sicoob.rem
 python examples/generate_pagfor_sicoob.py --concessionaria contas_sicoob.rem
 python examples/generate_pagfor_sicoob.py --fgts fgts_sicoob.rem
 python examples/generate_pagfor_sicoob.py --folha folha_sicoob.rem
+python examples/generate_pagfor_sicoob.py --poupanca poupanca_sicoob.rem
+python examples/generate_pagfor_sicoob.py --ted-mesma-titularidade ted_propria_sicoob.rem
 ```
 
 Para contas de concessionárias e tributos com código de barras, passe um lote de `ConcessionPayment`. Cada pagamento gera um segmento O, com serviço `22`, forma `11` e leiaute de lote `012`. Informe os 44 dígitos do código de barras iniciado por `8`, nome da concessionária, vencimento, data de pagamento, valor e referência da empresa. O nosso número é opcional. A validação confere a estrutura do código. [Guia Sicoob, capítulo 9](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0#page=26)

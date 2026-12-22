@@ -19,6 +19,10 @@ def main() -> None:
     modes.add_argument("--fgts", action="store_true", help="Gera uma guia FGTS com os segmentos O e W1.")
     modes.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
     modes.add_argument("--folha", action="store_true", help="Gera crédito interno no serviço de folha.")
+    modes.add_argument("--poupanca", action="store_true", help="Gera crédito em poupança Sicoob na forma 05.")
+    modes.add_argument(
+        "--ted-mesma-titularidade", action="store_true", help="Gera TED própria na forma 43.",
+    )
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_sicoob.rem"))
     args = parser.parse_args()
     company = Company(
@@ -54,6 +58,19 @@ def main() -> None:
             monetary_update_amount=Decimal("0"), mora_amount=Decimal("0"), penalty_amount=Decimal("0"),
             due_date=date(2026, 12, 19), period_or_installment="122026", payment_date=date(2026, 12, 18),
             payer_reference="DARJ-100", our_number="",
+        )
+    elif args.poupanca:
+        beneficiary = Beneficiary(
+            "Fornecedor Exemplo", "01234567890", BankAccount("756", "9876", "1", "456", "4", account_type="03"),
+        )
+        payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "POUP-100", "000")
+    elif args.ted_mesma_titularidade:
+        beneficiary = Beneficiary(
+            company.name, company.tax_id, BankAccount("341", "9876", " ", "456", "4"),
+        )
+        payment = AccountPayment(
+            beneficiary, date(2026, 12, 18), Decimal("123.45"), "TED-PROPRIA", "018",
+            transfer_method="TED", transfer_code="00010",
         )
     else:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("756", "9876", "1", "456", "4"))

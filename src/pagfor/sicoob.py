@@ -82,7 +82,33 @@ def _pix_b(payment: PixTransferPayment, account: BankAccount, sequence: int) -> 
     return _record(_BANK, "00013", f"{sequence:05d}", fields, "000000", " " * 8)
 
 
-def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tuple[str, str, str, int]:
+def _conventional_transfer_fields(
+    payment: AccountPayment, destination: str, account: BankAccount, *, company_registration: str | None,
+) -> tuple[str, str, str]:
+    if account.account_type not in (None, "01", "03"):
+        raise _InvalidField("account_type", "Informe conta corrente (None ou 01) ou poupança Sicoob (03).")
+    if account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "A transferência convencional Sicoob não aceita conta de pagamento.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A transferência convencional Sicoob não aceita ISPB.")
+    form, doc, ted = _transfer(payment, destination, _BANK)
+    if account.account_type == "03":
+        if destination != _BANK:
+            raise _InvalidField("account_type", "Conta poupança Sicoob aceita somente crédito interno na forma 05.")
+        if payment.clearing_house_code != "000":
+            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em poupança Sicoob.")
+        return "05", doc, ted
+    if form == "01" and payment.clearing_house_code != "000":
+        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+    if payment.transfer_method == "TED":
+        beneficiary_registration = _registration(payment.beneficiary.tax_id)
+        return ("43" if beneficiary_registration == company_registration else "41"), doc, ted
+    return form, doc, ted
+
+
+def _segments(
+    payment: AccountPayment | PixTransferPayment, sequence: int, *, company_registration: str | None = None,
+) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         if isinstance(payment, PixTransferPayment):
@@ -95,12 +121,10 @@ def _segments(payment: AccountPayment | PixTransferPayment, sequence: int) -> tu
         form, chamber, doc, ted = "45", "009", "  ", "00000"
         information = " " * 38 + beneficiary.bank_account.account_type
     else:
-        form, doc, ted = _transfer(payment, destination, _BANK)
+        form, doc, ted = _conventional_transfer_fields(
+            payment, destination, beneficiary.bank_account, company_registration=company_registration,
+        )
         chamber = payment.clearing_house_code
-        if form == "01" and chamber != "000":
-            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
-        if payment.transfer_method == "TED":
-            form = "41"
         information = " " * 40
     cents = _cents(payment.amount)
     detail = _record(
@@ -316,8 +340,9 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         details, batch_form, total = _tax_batch_details(payments)
     elif not fgts_batch:
         serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
+        supplier_segments = partial(_segments, company_registration=_registration(remittance.company.tax_id))
         details, batch_form, total = _account_or_boleto_details(
-            payments, _segments, serialize_boleto, concession_bank=_BANK, pix_segments=_segments,
+            payments, supplier_segments, serialize_boleto, concession_bank=_BANK, pix_segments=supplier_segments,
         )
     if fgts_batch or tax_batch or batch_form == "11":
         service, version = "22", "012"

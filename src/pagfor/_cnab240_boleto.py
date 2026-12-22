@@ -171,6 +171,8 @@ def _account_or_boleto_details(payments, account_segments, boleto_segments, *, c
                 records = (a, b)
                 if payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
+                if batch_form is not None and form != batch_form:
+                    raise _InvalidField("payments", "Separe as formas de lançamento em lotes distintos.")
             else:
                 raise _InvalidField("payments", "Informe um tipo de pagamento aceito pelo lote.")
         except _InvalidField as error:
