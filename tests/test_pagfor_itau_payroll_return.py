@@ -1,5 +1,5 @@
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import pagfor
 import pytest
@@ -173,3 +173,27 @@ def test_itau_payroll_return_does_not_pass_payroll_metadata_to_boleto_reader():
     returned = pagfor.parse_itau_boleto_return(boleto_file(boleto_batch(j(), j52())))
 
     assert returned.batches[0].payments[0].payer_reference == "000Abc"
+
+
+def test_itau_payroll_return_compares_total_in_integer_cents_outside_caller_decimal_context():
+    with localcontext() as context:
+        context.prec = 4
+        returned = pagfor.parse_itau_payroll_return(file(lot(a(), total=12345)))
+        with pytest.raises(ValueError, match="total financeiro"):
+            pagfor.parse_itau_payroll_return(file(lot(a(), total=12340)))
+
+    assert returned.batches[0].total_amount == Decimal("123.45")
+
+
+@pytest.mark.parametrize(("position", "value"), [
+    (19, "0" * 14),
+    (59, "0" * 12),
+    (73, " " * 30),
+])
+def test_itau_payroll_return_rejects_empty_matching_file_and_batch_identity(position, value):
+    rows = lot(a())
+    rows[0] = change(rows[0], position, value)
+    payload = change(file(rows), position, value)
+
+    with pytest.raises(ValueError):
+        pagfor.parse_itau_payroll_return(payload)

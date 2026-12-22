@@ -7,6 +7,7 @@ from decimal import Decimal
 from ._cnab240_return import _occurrences, _read_amount
 from .itau_account_return import (
     _INCLUSIONS,
+    _identified_origin,
     _logical_groups,
     _payment,
     _read_itau_file,
@@ -43,12 +44,22 @@ class ItauPayrollReturn:
     batches: tuple[ItauPayrollReturnBatch, ...]
 
 
-def _trailer(trailer: str) -> tuple[str, Decimal | None]:
+def _trailer(trailer: str) -> tuple[str, str]:
     if trailer[23:41].isdigit() and trailer[41:59] == "0" * 18 and trailer[59:230] == " " * 171:
-        return "sispag_standard_18v2", _read_amount(trailer[23:41])
+        return "sispag_standard_18v2", trailer[23:41]
     if trailer[23:37].isdigit() and trailer[37:79] == "0" * 42 and trailer[79:230] == " " * 151:
-        return "acbr_salary_4x14", _read_amount(trailer[23:37])
+        return "acbr_salary_4x14", trailer[23:37]
     raise ValueError("Trailer de folha Itaú incompatível com os perfis SISPAG ou ACBr.")
+
+
+def _complete_identity(header: str) -> bool:
+    return (
+        _identified_origin(header)
+        and header[32:52] == " " * 20
+        and header[57] == " "
+        and header[70] == " "
+        and bool(header[72:102].strip())
+    )
 
 
 def _payroll_payment(sequence: int, rows: list[str], form: str, generated_on: date | None) -> ItauAccountReturnPayment:
@@ -83,22 +94,29 @@ def _parse_batch(number: int, rows: list[str], _production: bool, *, generated_o
         or header[13:16] != "040"
         or header[16] != " "
         or header[17:102] != file_header[17:102]
+        or not _complete_identity(file_header)
         or file_trailer[29:] != " " * 211
         or trailer[7] != "5"
         or trailer[8:17] != " " * 9
         or trailer[17:23] != f"{len(rows):06d}"
     ):
         raise ValueError(f"Lote {number}: esperado retorno de folha Itaú C/30/01 ou C/30/60, versão 040 e controles válidos.")
-    trailer_profile, total = _trailer(trailer)
+    trailer_profile, total_cents = _trailer(trailer)
+    total = _read_amount(total_cents)
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
+    groups = tuple(_logical_groups(number, rows))
     payments = tuple(
         _payroll_payment(sequence, records, form, generated_on)
-        for sequence, records in _logical_groups(number, rows)
+        for sequence, records in groups
     )
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento de folha em A.")
-    amounts = tuple(payment.payment_amount for payment in payments if payment.movement in _INCLUSIONS)
-    if total is None or None in amounts or total != sum(amounts, Decimal("0")):
+    amounts = tuple(records[0][119:134] for _, records in groups if records[0][14:17] in _INCLUSIONS)
+    if (
+        total is None
+        or any(not amount.isascii() or not amount.isdigit() for amount in amounts)
+        or int(total_cents) != sum(int(amount) for amount in amounts)
+    ):
         raise ValueError(f"Lote {number}: total financeiro divergente ou inválido no retorno de folha Itaú.")
     return ItauPayrollReturnBatch(
         number, form, header[18:32], header[52:72], header_codes, trailer_codes, total, trailer_profile, payments,
