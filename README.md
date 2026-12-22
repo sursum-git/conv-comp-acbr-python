@@ -951,15 +951,15 @@ Para incluir contas ou tributos com código de barras de arrecadação, passe um
 
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta, `python examples/generate_pagfor_banrisul.py --op op.rem` para uma OP à disposição, `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para um boleto convencional, `python examples/generate_pagfor_banrisul.py --pix-qr pix.rem` para uma cobrança Pix por QR Code, `python examples/generate_pagfor_banrisul.py --cancelar-concessionaria exclusao.rem` para a exclusão fictícia de uma conta agendada, `python examples/generate_pagfor_banrisul.py --cancelar-transferencia exclusao-transferencia.rem` para a exclusão fictícia de um crédito em conta, ou `--gps`, `--darf` e `--darf-simples` para as respectivas guias fictícias.
 
-### Tributos de compatibilidade ACBr: CECRED, Cresol, Safra, Unicred e HSBC
+### Tributos de compatibilidade ACBr: CECRED, Cresol, Safra, Unicred, HSBC e Inter
 
-Para gerar guia sem código de barras nos cinco adaptadores, passe um lote homogêneo e ative o perfil explícito:
+Para gerar guia sem código de barras nos cinco adaptadores legados e no Inter, passe um lote homogêneo e ative o perfil explícito:
 
 ```python
 resultado = gerador.generate(remessa, tax_profile="acbr_compatibility")
 ```
 
-Use `GpsPayment` para N1/forma `17`, `DarfPayment` para N2/forma `16`, `DarfSimplesPayment` para N3/forma `18`, `IpvaPayment` para N5/forma `25`, `DpvatPayment` para N6/forma `27` e `LicensingPayment` para N7/forma `26`. O serviço é `22`; N3 fixa a receita `6106` e exige `due_date=None`. Para veículos, informe receita, contribuinte, exercício, RENAVAM, UF, município, placa (`LLLNNNN` ou Mercosul `LLLNLNN`) e novo RENAVAM; IPVA aceita opção `1` a `8`, DPVAT grava a opção `5` e licenciamento grava `5` e retirada do CRLV `1` ou `2`. Cada guia gera um N de 240 posições, o limite é 99.999 guias e DDA, Pix e opções de arrecadação não podem ser combinados ao perfil.
+Use `GpsPayment` para N1/forma `17`, `DarfPayment` para N2/forma `16`, `DarfSimplesPayment` para N3/forma `18`, `IpvaPayment` para N5/forma `25`, `DpvatPayment` para N6/forma `27` e `LicensingPayment` para N7/forma `26`. O serviço é `22`; N3 fixa a receita `6106` e exige `due_date=None`. O Inter aceita somente N1/N2/N3; veículos permanecem nos cinco adaptadores legados. Para veículos, informe receita, contribuinte, exercício, RENAVAM, UF, município, placa (`LLLNNNN` ou Mercosul `LLLNLNN`) e novo RENAVAM; IPVA aceita opção `1` a `8`, DPVAT grava a opção `5` e licenciamento grava `5` e retirada do CRLV `1` ou `2`. Cada guia gera um N de 240 posições, o limite é 99.999 guias e DDA, Pix e opções de arrecadação não podem ser combinados ao perfil.
 
 | Banco | Arquivo/lote N1–N3/N5–N7 |
 | --- | --- |
@@ -968,6 +968,7 @@ Use `GpsPayment` para N1/forma `17`, `DarfPayment` para N2/forma `16`, `DarfSimp
 | Safra | `103/C/22/<forma>/000` |
 | Unicred Cooperativa | `103/C/22/<forma>/042` |
 | HSBC legado | `020/C/22/<forma>/020` |
+| Inter | `103/C/22/{17,16,18}/000` |
 
 Os exemplos aceitam `--tributo gps`, `--tributo darf` ou `--tributo darf-simples`:
 
@@ -977,13 +978,14 @@ python examples/generate_pagfor_cresol.py --tributo darf cresol_darf.rem
 python examples/generate_pagfor_safra.py --tributo gps safra_gps.rem
 python examples/generate_pagfor_unicred_cooperativa.py --tributo darf-simples unicred_das.rem
 python examples/generate_pagfor_hsbc.py --tributo darf hsbc_darf.rem
+python examples/generate_pagfor_inter.py --tributo gps inter_gps.rem
 ```
 
-N1/N2/N3 reproduzem a estrutura herdada pelo ACBr. Para N5/N6/N7, o escritor Delphi genérico tem 239 posições; este projeto usa um serializador CNAB de 240 posições, baseado no padrão FEBRABAN, sem afirmar que qualquer banco aceite a variante. O retorno N5/N6/N7 dos cinco perfis é estruturado somente para conferência; manutenção e baixa automática permanecem fora desta rota. Consulte a [matriz de cobertura](docs/pagfor-cobertura.md#guias-tributárias-e-complemento-w) antes de produção.
+N1/N2/N3 reproduzem a estrutura herdada pelo ACBr. Para N5/N6/N7, o escritor Delphi genérico tem 239 posições; este projeto usa um serializador CNAB de 240 posições, baseado no padrão FEBRABAN, sem afirmar que qualquer banco aceite a variante. O retorno N5/N6/N7 dos cinco perfis legados é estruturado somente para conferência; manutenção e baixa automática permanecem fora desta rota. Consulte a [matriz de cobertura](docs/pagfor-cobertura.md#guias-tributárias-e-complemento-w) antes de produção.
 
 #### Retorno tributário de compatibilidade ACBr
 
-Para conferência de retorno, use `parse_cecred_tax_return`, `parse_cresol_tax_return`, `parse_hsbc_tax_return`, `parse_safra_tax_return`, `parse_unicred_tax_return` ou `parse_inter_tax_return`. Elas aceitam, respectivamente, apenas `085/088/045`, `133/087/012`, `269/020/020`, `422/103/000`, `136/103/042` e `077/103/000`, com lote `C/22`. Os cinco primeiros perfis aceitam as formas `17`, `16`, `18`, `25`, `27` e `26`; no retorno, `guide.vehicle` expõe exercício, RENAVAM, UF, município, placa, opção de pagamento, retirada de CRLV quando houver e novo RENAVAM de N5/N6/N7. O Inter permanece limitado às formas `17`, `16` e `18`. O leitor valida envelope, sequenciais e contagens, preserva B/W/Z físicos brutos e aceita Ctrl-Z terminal. Todos os pagamentos ficam com `is_settled=False`: não há parâmetro de produção, baixa, manutenção ou homologação. O Inter entra somente nesta leitura de retorno, não na geração tributária.
+Para conferência de retorno, use `parse_cecred_tax_return`, `parse_cresol_tax_return`, `parse_hsbc_tax_return`, `parse_safra_tax_return`, `parse_unicred_tax_return` ou `parse_inter_tax_return`. Elas aceitam, respectivamente, apenas `085/088/045`, `133/087/012`, `269/020/020`, `422/103/000`, `136/103/042` e `077/103/000`, com lote `C/22`. Os cinco primeiros perfis aceitam as formas `17`, `16`, `18`, `25`, `27` e `26`; no retorno, `guide.vehicle` expõe exercício, RENAVAM, UF, município, placa, opção de pagamento, retirada de CRLV quando houver e novo RENAVAM de N5/N6/N7. O Inter permanece limitado às formas `17`, `16` e `18` tanto na remessa quanto no retorno. O leitor valida envelope, sequenciais e contagens, preserva B/W/Z físicos brutos e aceita Ctrl-Z terminal. Todos os pagamentos ficam com `is_settled=False`: não há parâmetro de produção, baixa, manutenção ou homologação. A aceitação das guias Inter depende de homologação do convênio.
 
 #### Retorno de boletos de compatibilidade ACBr
 

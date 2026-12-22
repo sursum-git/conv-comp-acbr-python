@@ -395,6 +395,25 @@ def test_example_creates_inter_remittance(tmp_path):
     assert lines[1][:17] == b"07700011C2001000 "
 
 
+@pytest.mark.parametrize(("tax_kind", "form"), [
+    ("gps", "17"), ("darf", "16"), ("darf-simples", "18"),
+])
+def test_example_creates_inter_federal_tax_remittance(tmp_path, tax_kind, form):
+    """Catches the documented Inter tax option producing a non-C/22 file."""
+    root = Path(__file__).resolve().parents[1]
+    path = tmp_path / f"{tax_kind}.rem"
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_inter.py"), "--tributo", tax_kind, str(path)],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True,
+    )
+
+    assert run.returncode == 0, run.stderr.decode()
+    lines = path.read_bytes().splitlines()
+    assert [len(line) for line in lines] == [240] * 5
+    assert lines[0][163:166] == b"103"
+    assert lines[1][:17] == f"07700011C22{form}000 ".encode("ascii")
+
+
 def concession():
     return pagfor.ConcessionPayment(
         barcode="82640000000112500000000000000000000000000001", concessionaire_name="Água e Saneamento",

@@ -1,20 +1,41 @@
-"""Gera uma remessa fictícia de crédito em conta ou de concessionária do Banco Inter."""
+"""Gera uma remessa fictícia de conta, concessionária ou tributo federal do Banco Inter."""
 
 import argparse
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
-from pagfor import AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, InterPagForGenerator, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
+    GpsPayment, InterPagForGenerator, PaymentRemittance,
+)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_inter.rem"))
-    parser.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de água no segmento O.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de água no segmento O.")
+    mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gerar uma guia N1, N2 ou N3.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("077", "1", "9", "12345", "6"), "")
-    if args.concessionaria:
+    if args.tributo == "gps":
+        payment = GpsPayment(
+            "2100", "NIT_PIS_PASEP", "12345678901", "Empresa Exemplo", "112026", Decimal("14.30"),
+            Decimal("1.70"), Decimal("0.25"), date(2026, 12, 15), "GPS-100", "BANCO-100",
+        )
+    elif args.tributo == "darf":
+        payment = DarfPayment(
+            "0561", "12345678000195", "Empresa Exemplo", date(2026, 11, 30), "00000000000012345",
+            Decimal("20.00"), Decimal("0.30"), Decimal("0.20"), date(2026, 12, 12), date(2026, 12, 15),
+            "DARF-100", "BANCO-101",
+        )
+    elif args.tributo == "darf-simples":
+        payment = DarfSimplesPayment(
+            "12345678000195", "Empresa Exemplo", date(2026, 11, 30), Decimal("10000.00"), Decimal("6.00"),
+            Decimal("600.00"), Decimal("1.20"), Decimal("0.80"), date(2026, 12, 15), "DAS-100", "BANCO-102",
+        )
+    elif args.concessionaria:
         payment = ConcessionPayment(
             barcode="82640000000112500000000000000000000000000001", concessionaire_name="Água Exemplo",
             due_date=date(2026, 12, 20), payment_date=date(2026, 12, 15), payment_amount=Decimal("11.25"),
@@ -24,7 +45,9 @@ def main() -> None:
         supplier = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("077", "1", "9", "23456", "7"))
         payment = AccountPayment(supplier, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = InterPagForGenerator().generate(remittance)
+    result = InterPagForGenerator().generate(
+        remittance, tax_profile="acbr_compatibility" if args.tributo else None,
+    )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)
