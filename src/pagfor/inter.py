@@ -5,7 +5,7 @@ import re
 
 from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _finish_transfer_file, _identifier, _record
 from ._cnab240_boleto import _boleto_segments
-from ._cnab240_supplier import _SupplierBatch
+from ._cnab240_supplier import _SupplierBatch, _generate_acbr_federal_tax_compatibility
 from .diagnostics import GenerationResult
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_registration, _transfer_b_fields
 from .models import BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance, PixTransferPayment
@@ -78,9 +78,16 @@ _PIX_LAYOUT = _InterPixBatch(bank="077", name="Banco Inter", file_version="107",
 
 
 class InterPagForGenerator:
-    """Remessa Banco Inter CNAB 240 para pagamentos em conta, cobranças e concessionárias."""
+    """Remessa Banco Inter CNAB 240 para pagamentos, cobrança, arrecadação e tributos federais."""
 
-    def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
+    def generate(
+        self, remittance: PaymentRemittance | None, *, dda: bool = False, tax_profile: str | None = None,
+    ) -> GenerationResult:
+        tax_result = _generate_acbr_federal_tax_compatibility(
+            _LAYOUT, remittance, dda=dda, tax_profile=tax_profile,
+        )
+        if tax_result is not None:
+            return tax_result
         if (isinstance(remittance, PaymentRemittance) and isinstance(remittance.payments, tuple)
                 and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment)):
             return _PIX_LAYOUT.generate(remittance, dda=dda)

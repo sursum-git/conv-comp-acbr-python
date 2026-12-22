@@ -9,7 +9,10 @@ import sys
 import pytest
 
 import pagfor
-from pagfor import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance
+from pagfor import (
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GpsPayment,
+    IdentifiedParty, IpvaPayment, PaymentRemittance,
+)
 
 
 DAY = date(2026, 12, 15)
@@ -39,6 +42,35 @@ def pix_remittance(*payments):
 
 PIX = pagfor.PixTransferPayment(IdentifiedParty("João", "01234567890"), DAY, Decimal("10.19"),
                                 "Pedido42", "01234567890")
+
+
+def gps():
+    return GpsPayment(
+        "2100", "NIT_PIS_PASEP", "12345678901", "Comércio Sul", "112026", Decimal("14.30"),
+        Decimal("1.70"), Decimal("0.25"), DAY, "GPS-100", "BANCO-100",
+    )
+
+
+def darf():
+    return DarfPayment(
+        "0561", "12345678000195", "Comércio Sul", date(2026, 11, 30), "00000000000012345",
+        Decimal("20.00"), Decimal("0.30"), Decimal("0.20"), date(2026, 12, 12), DAY,
+        "DARF-100", "BANCO-101",
+    )
+
+
+def darf_simples():
+    return DarfSimplesPayment(
+        "12345678000195", "Comércio Sul", date(2026, 11, 30), Decimal("10000.00"), Decimal("6.00"),
+        Decimal("600.00"), Decimal("1.20"), Decimal("0.80"), DAY, "DAS-100", "BANCO-102",
+    )
+
+
+def ipva():
+    return IpvaPayment(
+        "123456", "12345678000195", "Comércio Sul", "2026", "123456789", "CE", "12345", "ABC1234", "3",
+        "012345678901", Decimal("102.50"), DAY, "IPVA-100", "BANCO-110",
+    )
 
 
 @pytest.mark.parametrize("key,document,code,address", [
@@ -131,6 +163,98 @@ def records(*payments):
     assert final == ""
     assert all(len(line) == 240 for line in lines)
     return lines
+
+
+@pytest.mark.parametrize(("payment_factory", "form", "total", "revenue", "registration", "complement"), [
+    (
+        gps, "17", 1625, "2100  ", "03",
+        "12345678901".zfill(14) + "17" + "112026" + "000000000001430" + "000000000000170"
+        + "000000000000025" + " " * 45,
+    ),
+    (
+        darf, "16", 2050, "0561  ", "01",
+        "12345678000195" + "16" + "30112026" + "00000000000012345" + "000000000002000"
+        + "000000000000030" + "000000000000020" + "12122026" + " " * 18,
+    ),
+    (
+        darf_simples, "18", 60200, "6106  ", "01",
+        "12345678000195" + "18" + "30112026" + "000000001000000" + "0000600" + "000000000060000"
+        + "000000000000120" + "000000000000080" + " " * 21,
+    ),
+])
+def test_acbr_federal_tax_profile_writes_inter_n1_n2_and_n3(
+    payment_factory, form, total, revenue, registration, complement,
+):
+    """Catches Inter using the supplier/Pix envelope instead of C/22/N1--N3."""
+    payment = payment_factory()
+
+    result = pagfor.InterPagForGenerator().generate(
+        remittance(payment), tax_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, detail, subtotal, trailer))
+    assert header[163:166] == "103"
+    assert batch[:17] == f"07700011C22{form}000 "
+    assert detail[:17] == "0770001300001N000"
+    assert detail[17:57] == payment.payer_reference.ljust(20) + payment.our_number.ljust(20)
+    assert detail[57:87] == "COMERCIO SUL".ljust(30)
+    assert detail[87:110] == "15122026" + f"{total:015d}"
+    assert detail[110:116] == revenue
+    assert detail[116:118] == registration
+    assert detail[118:230] == complement
+    assert detail[230:] == " " * 10
+    assert subtotal[17:41] == f"000003{total:018d}"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_acbr_federal_tax_profile_is_explicit_and_preserves_default_inter_routes():
+    """Catches an opt-in becoming implicit or changing a legacy supplier file."""
+    generator = pagfor.InterPagForGenerator()
+
+    missing = generator.generate(remittance(gps()))
+    invalid = generator.generate(remittance(gps()), tax_profile="manual")
+    default = generator.generate(remittance(ACCOUNT))
+    explicit_none = generator.generate(remittance(ACCOUNT), tax_profile=None)
+
+    assert missing.content is None and missing.errors[0].field == "payments"
+    assert invalid.content is None and invalid.errors[0].field == "tax_profile"
+    assert default.errors == explicit_none.errors == ()
+    assert default.content == explicit_none.content
+
+
+def test_acbr_federal_tax_profile_rejects_non_federal_modes_atomically():
+    """Catches the Inter profile inheriting N5--N7 or falling through to Pix."""
+    generator = pagfor.InterPagForGenerator()
+    for payment, reference in ((ipva(), "IPVA-100"), (ACCOUNT, ACCOUNT.reference), (PIX, PIX.reference)):
+        result = generator.generate(remittance(payment), tax_profile="acbr_compatibility")
+
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
+
+
+def test_acbr_federal_tax_profile_rejects_dda_mixed_and_late_invalid_guide_atomically():
+    """Catches output being started before exclusive N1--N3 validation completes."""
+    generator = pagfor.InterPagForGenerator()
+    invalid = replace(gps(), contributor_type="UNKNOWN", payer_reference="GPS-200")
+
+    dda = generator.generate(remittance(gps()), tax_profile="acbr_compatibility", dda=True)
+    mixed = generator.generate(remittance(gps(), darf()), tax_profile="acbr_compatibility")
+    late_invalid = generator.generate(remittance(gps(), invalid), tax_profile="acbr_compatibility")
+
+    assert dda.content is None and dda.errors[0].field == "dda"
+    assert (mixed.errors[0].field, mixed.errors[0].reference) == ("payments", "DARF-100")
+    assert (late_invalid.errors[0].field, late_invalid.errors[0].reference) == ("contributor_type", "GPS-200")
+
+
+def test_acbr_federal_tax_profile_checks_guide_limit_before_serializing():
+    """Catches an oversized tax batch allocating or writing a partial Inter file."""
+    result = pagfor.InterPagForGenerator().generate(
+        replace(remittance(), payments=(gps(),) * 100000), tax_profile="acbr_compatibility",
+    )
+
+    assert result.content is None and result.errors[0].field == "payments"
 
 
 def test_account_batch_positions_and_physical_totals():

@@ -10,7 +10,8 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_federal_tax import (
-    _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
+    _acbr_federal_tax_batch_details, _acbr_tax_batch_details,
+    _require_acbr_federal_tax_payments, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment,
@@ -220,6 +221,7 @@ class _SupplierBatch:
     concession_form: str = "11"
     concession_only: bool = False
     acbr_tax_only: bool = False
+    acbr_federal_tax_only: bool = False
     compatibility_debit_indicators: tuple[str, ...] = ()
     acbr_supplier_segment_b: bool = False
 
@@ -280,12 +282,17 @@ class _SupplierBatch:
             if isinstance(payments, tuple) and payments else ()
         )
         first_payment = prepared[0][0] if prepared else None
-        if self.acbr_tax_only:
+        if self.acbr_tax_only or self.acbr_federal_tax_only:
             if dda:
                 raise _InvalidField("dda", "O perfil tributário de compatibilidade ACBr não usa DDA.")
-            payments = _require_acbr_tax_payments(
-                payments, mixed_message=f"O perfil {self.name} aceita somente tributos de compatibilidade ACBr.",
-            )
+            if self.acbr_federal_tax_only:
+                payments = _require_acbr_federal_tax_payments(
+                    payments, mixed_message=f"O perfil {self.name} aceita somente tributos federais de compatibilidade ACBr.",
+                )
+            else:
+                payments = _require_acbr_tax_payments(
+                    payments, mixed_message=f"O perfil {self.name} aceita somente tributos de compatibilidade ACBr.",
+                )
             prepared = tuple((payment, None) for payment in payments)
             first_payment = prepared[0][0]
         elif self.concession_only:
@@ -303,7 +310,7 @@ class _SupplierBatch:
             description = "pagamentos" if self.boleto_segments else "pagamentos em conta"
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
-        if not self.acbr_tax_only:
+        if not self.acbr_tax_only and not self.acbr_federal_tax_only:
             _preflight_dda(tuple(payment for payment, _segments_b in prepared), dda, pix_detail_count=self.pix_detail_count)
             if any(segments_b is not None for _payment, segments_b in prepared):
                 _preflight_acbr_supplier_segment_b_details(prepared)
@@ -313,7 +320,11 @@ class _SupplierBatch:
             _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
             f"{remittance.sequence:06d}", self.file_version, "01600", " " * 69,
         )
-        if self.acbr_tax_only:
+        if self.acbr_federal_tax_only:
+            details, batch_form, total = _acbr_federal_tax_batch_details(
+                payments, self.bank, mixed_message="Informe um único tipo de tributo federal por lote.",
+            )
+        elif self.acbr_tax_only:
             details, batch_form, total = _acbr_tax_batch_details(
                 payments, self.bank, mixed_message="Informe um único tipo de tributo por lote.",
             )
@@ -475,4 +486,18 @@ def _generate_acbr_supplier_compatibility(
         layout, remittance, dda=dda, concession_profile=concession_profile,
         concession_service=concession_service, concession_form=concession_form,
         concession_debit_indicator=concession_debit_indicator,
+    )
+
+
+def _generate_acbr_federal_tax_compatibility(
+    layout: _SupplierBatch, remittance: PaymentRemittance | None, *, dda: bool, tax_profile: str | None,
+) -> GenerationResult | None:
+    """Gera somente N1--N3 quando o adaptador expõe esse perfil ACBr."""
+    tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+    if isinstance(tax, Diagnostic):
+        return GenerationResult(errors=(tax,))
+    if not tax:
+        return None
+    return replace(layout, acbr_tax_only=False, acbr_federal_tax_only=True, service="22").generate(
+        remittance, dda=dda,
     )
