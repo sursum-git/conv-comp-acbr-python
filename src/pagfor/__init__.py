@@ -144,6 +144,7 @@ from .santander_account_return import (
     SantanderAccountReturn, SantanderAccountReturnBatch, SantanderAccountReturnPayment,
     SantanderReturnAuthentication, parse_santander_account_return,
 )
+from .santander_payroll_return import parse_santander_payroll_return
 from .santander_dda_return import (
     SantanderDdaReturn, SantanderDdaReturnBatch, SantanderDdaReturnH, SantanderDdaReturnParty,
     SantanderDdaReturnTitle, SantanderDdaReturnY53, parse_santander_dda_return,
@@ -533,6 +534,7 @@ __all__ = [
     "parse_santander_concession_return",
     "SantanderReturnAuthentication",
     "parse_santander_account_return",
+    "parse_santander_payroll_return",
     "SantanderBoletoReturn",
     "SantanderBoletoReturnBatch",
     "SantanderBoletoReturnJ52",
