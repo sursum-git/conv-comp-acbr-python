@@ -398,6 +398,45 @@ def _segments(
     return detail, identification, cents, method
 
 
+def _payroll_segments(payment: AccountPayment, sequence: int, company_registration: str) -> tuple[str, str, int]:
+    """Gera A/B de folha Bradesco somente para crédito interno em conta corrente."""
+    if not isinstance(payment, AccountPayment):
+        raise _InvalidField("payments", "A folha Bradesco aceita somente pagamentos em conta.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o empregado favorecido da folha Bradesco.")
+    cpf = _digits(beneficiary.tax_id, 11, "tax_id", exact=True)
+    if not valid_numeric_registration(cpf.zfill(14), cpf=True):
+        raise _InvalidField("tax_id", "Informe um CPF válido para o empregado da folha Bradesco.")
+    account = beneficiary.bank_account
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do empregado.")
+    if account.bank_code != "237":
+        raise _InvalidField("bank_code", "A folha Bradesco aceita somente crédito interno no banco 237.")
+    if not _digits(account.branch_number, 5, "branch_number").strip("0"):
+        raise _InvalidField("branch_number", "Informe a agência do empregado.")
+    if not _digits(account.account_number, 12, "account_number").strip("0"):
+        raise _InvalidField("account_number", "Informe a conta do empregado.")
+    if account.account_type not in (None, "01"):
+        raise _InvalidField("account_type", "A folha Bradesco aceita somente conta corrente.")
+    if account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "A folha Bradesco não aceita conta de pagamento.")
+    if payment.transfer_method is not None:
+        raise _InvalidField("transfer_method", "A folha Bradesco não admite TED ou DOC.")
+    if payment.transfer_code is not None:
+        raise _InvalidField("transfer_code", "A folha Bradesco não admite finalidade de transferência.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A folha Bradesco não admite ISPB.")
+    if payment.bb_conventional_b is not False:
+        raise _InvalidField("bb_conventional_b", "A folha Bradesco não admite complemento exclusivo do BB.")
+    if payment.clearing_house_code != "000":
+        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para a folha Bradesco.")
+    detail, identification, cents, method = _segments(payment, sequence, company_registration)
+    if method != "01":
+        raise _InvalidField("transfer_method", "A folha Bradesco aceita somente crédito interno.")
+    return detail, identification, cents
+
+
 def _bradesco_order_notice(value: int) -> str:
     if type(value) is not int or value not in (0, 2, 5, 6, 7):
         raise _InvalidField("notice", "Informe 0, 2, 5, 6 ou 7 para o aviso ao favorecido.")
@@ -641,6 +680,39 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
     else:
         raise _InvalidField("action", "Informe cancel, reschedule, block ou unblock.")
     return "".join(fields)
+
+
+def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
+    """Gera inclusão de folha Bradesco Multipag em C/30/01/045."""
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    if not isinstance(remittance.generated_at, datetime):
+        raise _InvalidField("generated_at", "Data e hora da geração obrigatórias.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe uma tupla com pelo menos um empregado.")
+    if len(payments) > 49999:
+        raise _InvalidField("payments", "A folha Bradesco admite até 49999 empregados por lote.")
+    company = _company_fields(remittance.company)
+    company_registration = _registration(remittance.company.tax_id)
+    details: list[str] = []
+    total = 0
+    for entry in payments:
+        reference = getattr(entry, "reference", None)
+        try:
+            detail, identification, cents = _payroll_segments(entry, len(details) + 1, company_registration)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((detail, identification))
+        total += cents
+    header = _bradesco_payment_header(remittance, company)
+    batch = _bradesco_payment_batch(company, "30", "01", "045", payment_indicator=True)
+    return _finish_transfer_file("237", header, batch, details, total)
 
 
 def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
@@ -893,6 +965,15 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, dar
 
 class BradescoPagForGenerator:
     """Gera um lote Multipag de pagamentos ou instruções de manutenção."""
+
+    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera a inclusão de folha Bradesco em ``237/089/C/30/01/045``."""
+        try:
+            return GenerationResult(content=_build_payroll(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
