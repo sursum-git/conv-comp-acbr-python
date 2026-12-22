@@ -1,0 +1,138 @@
+from datetime import date
+from decimal import Decimal
+
+import pagfor
+import pytest
+
+from pagfor_bb_return_fixtures import record
+
+
+IDENTITY = "212345678000195" + " " * 20 + "01234 000000001234 7" + "EMPRESA EXEMPLO".ljust(30)
+
+
+def change(row, position, value):
+    return row[:position - 1] + value.encode("latin-1") + row[position - 1 + len(value):]
+
+
+def file(*lots, version="080"):
+    header = record((1, "34100000"), (15, version), (18, IDENTITY), (143, "211122026"))
+    rows = [header, *(row for lot_rows in lots for row in lot_rows)]
+    rows.append(record((1, "34199999"), (18, f"{len(lots):06d}{len(rows) + 1:06d}")))
+    return b"\r\n".join(rows) + b"\r\n"
+
+
+def lot(*details, number=1, form="01", total=12345, trailer_profile="sispag_standard_18v2"):
+    header = record((1, f"341{number:04d}1C30{form}040"), (18, IDENTITY))
+    if trailer_profile == "sispag_standard_18v2":
+        body = f"{total:018d}" + "0" * 18
+    elif trailer_profile == "acbr_salary_4x14":
+        body = f"{total:014d}" + "0" * 42
+    else:
+        raise ValueError("Perfil de teste desconhecido.")
+    return [
+        header,
+        *details,
+        record((1, f"341{number:04d}5"), (18, f"{len(details) + 2:06d}" + body)),
+    ]
+
+
+def a(sequence=1, number=1, amount=12345, codes="00"):
+    return record(
+        (1, f"341{number:04d}3{sequence:05d}A000000341"),
+        (24, "01234 000000012345 0"),
+        (44, "EMPREGADO EXEMPLO".ljust(30)),
+        (74, "FOLHA-001"),
+        (94, "10122026REA"),
+        (120, f"{amount:015d}"),
+        (135, "NOSSO-NUMERO-01"),
+        (155, "10122026" + f"{amount:015d}"),
+        (198, "000007"),
+        (204, "12345678000195"),
+        (231, codes),
+    )
+
+
+def b(sequence=1, number=1):
+    return record(
+        (1, f"341{number:04d}3{sequence:05d}B"),
+        (18, "212345678000195"),
+        (33, "RUA DO EMPREGADO"),
+        (128, "empregado@example.com"),
+    )
+
+
+def c(sequence=1, number=1, reference="HOL-001", cents=12345):
+    return record(
+        (1, f"341{number:04d}3{sequence:05d}C"),
+        (15, "0" * 15),
+        (38, "10122026"),
+        (46, f"{cents:015d}" + "0" * 150),
+        (211, reference),
+    )
+
+
+def opaque(segment, sequence=1, number=1, text="COMPLEMENTO OPACO"):
+    return record((1, f"341{number:04d}3{sequence:05d}{segment}"), (15, text))
+
+
+def z(sequence=1, number=1):
+    return record(
+        (1, f"341{number:04d}3{sequence:05d}Z"),
+        (15, "A" * 64),
+        (79, "FOLHA-001"),
+        (104, "NOSSO-NUMERO-01"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("form", "trailer_profile"),
+    (
+        ("01", "sispag_standard_18v2"),
+        ("01", "acbr_salary_4x14"),
+        ("60", "sispag_standard_18v2"),
+        ("60", "acbr_salary_4x14"),
+    ),
+)
+def test_itau_payroll_return_reads_forms_and_trailer_profiles_for_manual_reconciliation(form, trailer_profile):
+    returned = pagfor.parse_itau_payroll_return(file(lot(a(), form=form, trailer_profile=trailer_profile)), production=True)
+
+    assert (returned.file_version, returned.generated_on) == ("080", date(2026, 12, 11))
+    batch, = returned.batches
+    assert (batch.number, batch.form, batch.trailer_profile) == (1, form, trailer_profile)
+    assert batch.company_tax_id == "12345678000195"
+    assert batch.debit_account == "01234 000000001234 7"
+    assert batch.total_amount == Decimal("123.45")
+    payment, = batch.payments
+    assert (payment.sequence, payment.payer_reference, payment.our_number) == (1, "FOLHA-001", "NOSSO-NUMERO-01")
+    assert payment.payment_date == payment.effective_date == date(2026, 12, 10)
+    assert payment.payment_amount == payment.effective_amount == Decimal("123.45")
+    assert payment.is_settled is False
+
+
+def test_itau_payroll_return_preserves_d_e_f_and_reuses_b_c_z():
+    d = opaque("D", text="DADOS DE HOLERITE")
+    e = opaque("E", text="DADOS DE RENDIMENTO")
+    f = opaque("F", text="DADOS DE BENEFICIO")
+
+    returned = pagfor.parse_itau_payroll_return(file(lot(a(), b(), c(), d, e, f, z())), production=True)
+
+    payment, = returned.batches[0].payments
+    assert payment.beneficiary_information.email == "empregado@example.com"
+    assert [(invoice.reference, invoice.nominal_amount) for invoice in payment.invoices] == [("HOL-001", Decimal("123.45"))]
+    assert payment.authentication.payer_reference == "FOLHA-001"
+    assert [(item.sequence, item.segment, item.raw_complement) for item in payment.raw_complements] == [
+        (1, "D", d[14:].decode("latin-1")),
+        (1, "E", e[14:].decode("latin-1")),
+        (1, "F", f[14:].decode("latin-1")),
+    ]
+    assert payment.is_settled is False
+
+
+def test_itau_payroll_return_keeps_supplier_parser_separate():
+    payroll = file(lot(a()))
+    supplier = payroll.replace(b"1C3001040", b"1C2001040")
+
+    with pytest.raises(ValueError):
+        pagfor.parse_itau_account_return(payroll)
+    with pytest.raises(ValueError):
+        pagfor.parse_itau_payroll_return(supplier)

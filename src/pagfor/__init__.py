@@ -129,7 +129,10 @@ from .itau_boleto_tax_return import (
 )
 from .itau_account_return import (
     ItauAccountReturn, ItauAccountReturnBatch, ItauAccountReturnPayment, ItauReturnAuthentication,
-    ItauReturnBeneficiary, ItauReturnInvoice, parse_itau_account_return,
+    ItauReturnBeneficiary, ItauReturnInvoice, ItauReturnRawComplement, parse_itau_account_return,
+)
+from .itau_payroll_return import (
+    ItauPayrollReturn, ItauPayrollReturnBatch, parse_itau_payroll_return,
 )
 from .itau_dda_return import (
     ItauDdaReturn, ItauDdaReturnBatch, ItauDdaReturnH, ItauDdaReturnParty, ItauDdaReturnTitle,
@@ -504,9 +507,12 @@ __all__ = [
     "ItauAccountReturn",
     "ItauAccountReturnBatch",
     "ItauAccountReturnPayment",
+    "ItauPayrollReturn",
+    "ItauPayrollReturnBatch",
     "ItauReturnAuthentication",
     "ItauReturnBeneficiary",
     "ItauReturnInvoice",
+    "ItauReturnRawComplement",
     "ItauDdaReturn",
     "ItauDdaReturnBatch",
     "ItauDdaReturnH",
@@ -632,5 +638,6 @@ __all__ = [
     "parse_itau_account_return",
     "parse_itau_boleto_return",
     "parse_itau_concession_return",
+    "parse_itau_payroll_return",
     "parse_itau_tax_return",
 ]

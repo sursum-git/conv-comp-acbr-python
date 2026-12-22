@@ -57,6 +57,15 @@ class ItauReturnAuthentication:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauReturnRawComplement:
+    """Complemento de retorno Itaú preservado sem interpretação posicional."""
+
+    sequence: int
+    segment: str
+    raw_complement: str
+
+
+@dataclass(frozen=True, slots=True)
 class ItauAccountReturnPayment:
     sequence: int
     movement: str
@@ -78,6 +87,7 @@ class ItauAccountReturnPayment:
     invoices: tuple[ItauReturnInvoice, ...]
     authentication: ItauReturnAuthentication | None
     is_settled: bool
+    raw_complements: tuple[ItauReturnRawComplement, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,7 +226,8 @@ def _logical_groups(number: int, rows: list[str]):
         yield sequence, list(records)
 
 
-def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None) -> ItauAccountReturnBatch:
+def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None,
+                 file_header: str) -> ItauAccountReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT or header[13:16] != "040"
@@ -257,7 +268,7 @@ def _read_itau_file(content: bytes, production: bool, parse_batch, description: 
     if version not in ("080", "081"):
         raise ValueError(f"Versão de arquivo SISPAG desconhecida: {version!r}.")
     generated_on = _read_date(header[143:151])
-    batches = _read_lots(rows, partial(parse_batch, generated_on=generated_on),
+    batches = _read_lots(rows, partial(parse_batch, generated_on=generated_on, file_header=header),
                          production and version == "080" and _identified_origin(header),
                          f"Esperado ao menos um lote de {description} Itaú.")
     return version, generated_on, batches
