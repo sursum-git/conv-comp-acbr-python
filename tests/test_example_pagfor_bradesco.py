@@ -39,3 +39,23 @@ def test_pagfor_bradesco_example_writes_cnab_240(tmp_path, arguments, filename, 
     assert b"".join(record[7:8] for record in records) == b"01" + b"3" * len(segments) + b"59"
     assert b"".join(record[13:14] for record in records[2:-2]) == segments
     assert records[1][11:13] == form
+
+
+def test_pagfor_bradesco_example_writes_payroll_remittance(tmp_path):
+    """Catches the example sending a salary employee through supplier C/20."""
+    root = Path(__file__).resolve().parents[1]
+    script = root / "examples" / "generate_pagfor_bradesco.py"
+    result = subprocess.run(
+        [sys.executable, str(script), "--folha", "folha.rem"],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(root / "src")},
+        capture_output=True,
+    )
+
+    assert result.returncode == 0, result.stderr.decode(errors="replace")
+    content = (tmp_path / "folha.rem").read_bytes()
+    *records, terminator = content.split(b"\r\n")
+    assert terminator == b""
+    assert [len(record) for record in records] == [240] * 6
+    assert records[1][:17] == b"23700011C3001045 "
+    assert b"".join(record[13:14] for record in records[2:-2]) == b"AB"

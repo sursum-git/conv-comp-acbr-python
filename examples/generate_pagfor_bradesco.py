@@ -36,6 +36,7 @@ def main() -> None:
     modalidade.add_argument("--gare-sp", action="store_true", help="gera uma GARE-SP ICMS no segmento N4")
     modalidade.add_argument("--darf-simples", action="store_true", help="gera uma DARF Simples no segmento N3")
     modalidade.add_argument("--op", action="store_true", help="gera uma Ordem de Pagamento à disposição")
+    modalidade.add_argument("--folha", action="store_true", help="gera uma folha salarial em conta corrente Bradesco")
     modalidade.add_argument("--darj-acbr", action="store_true", help="gera DARJ N8 no perfil compatível com ACBr")
     modalidade.add_argument("--retencoes", action="store_true", help="gera crédito em conta com retenções no segmento C")
     parser.add_argument(
@@ -70,7 +71,23 @@ def main() -> None:
             account_digit="4",
         ),
     )
-    if args.op:
+    if args.folha:
+        employee = Beneficiary(
+            name="Empregado Exemplo",
+            tax_id="52998224725",
+            bank_account=BankAccount(
+                bank_code="237",
+                branch_number="9876",
+                branch_digit="5",
+                account_number="654321",
+                account_digit="4",
+            ),
+        )
+        payment = AccountPayment(
+            beneficiary=employee, payment_date=date(2026, 12, 18), amount=Decimal("123.45"),
+            reference="FOLHA-001", clearing_house_code="000",
+        )
+    elif args.op:
         payment = BradescoOrderPayment(
             beneficiary=IdentifiedParty("Favorecido OP", "52998224725"),
             destination_account=BankAccount(
@@ -158,7 +175,8 @@ def main() -> None:
     )
 
     options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
-    result = BradescoPagForGenerator().generate(remittance, **options)
+    generator = BradescoPagForGenerator()
+    result = generator.generate_payroll(remittance) if args.folha else generator.generate(remittance, **options)
     diagnostics = result.errors + result.warnings
     if diagnostics:
         details = "\n".join(f"{item.code}: {item.message}" for item in diagnostics)
