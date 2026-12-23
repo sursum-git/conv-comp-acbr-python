@@ -1,16 +1,20 @@
 # Componentes fiscais
 
-Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI e remessas de pagamento PagFor.
+Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de pagamento PagFor e EDI PROCEDA.
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
 `pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Bradesco, Itaú, Santander e Sicoob também oferecem arquivos multilote por `generate_batches(...)`.
+
+`edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
 ## Rastreabilidade
 
 O [Project de conversão](https://github.com/users/sursum-git/projects/3) e o [guia de rastreabilidade](docs/traceability.md) ligam cada capacidade ao contexto, às decisões, aos commits e à validação.
 
 Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identificar as operações disponíveis por banco, a revisão Delphi comparada e as pendências de conversão e homologação.
+
+O [guia CONEMB 3.1](docs/edi-proceda-conemb31.md) registra o escopo convertido do ACBrEDIConhectos, os perfis de compatibilidade e as limitações que exigem amostra homologada.
 
 ## Vínculo DDA em remessas de boletos
 
@@ -1302,6 +1306,7 @@ python examples/generate_pagfor_santander.py
 python examples/generate_pagfor_santander.py --ted-conta-pagamento
 python examples/generate_pagfor_sicoob.py
 python examples/generate_pagfor_sicredi.py
+python examples/generate_conemb31.py
 ```
 
 **Bash**
@@ -1326,9 +1331,10 @@ python examples/generate_pagfor_santander.py
 python examples/generate_pagfor_santander.py --ted-conta-pagamento
 python examples/generate_pagfor_sicoob.py
 python examples/generate_pagfor_sicredi.py
+python examples/generate_conemb31.py
 ```
 
-Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem`, `pagamentos_itau.rem`, `pagamentos_santander.rem`, `pagamentos_sicoob.rem` e `pagamentos_sicredi.rem`, respectivamente, no diretório atual.
+Os exemplos usam dados fictícios e gravam `efd_icms_ipi.txt`, `pagamentos_bb.rem`, `boletos_bb.rem`, `pix_bb.rem`, `pagfor_darf_bb.cnab`, `pagfor_gps_bb.cnab`, `pagfor_darf_simples_bb.cnab`, `pagfor_bb_darj.rem`, `pagfor_bb_ipva.rem`, `pagfor_bb_dpvat.rem`, `pagfor_bb_licenciamento.rem`, `pagamentos_bradesco.rem`, `pagamentos_caixa.rem`, `pagamentos_itau.rem`, `pagamentos_santander.rem`, `pagamentos_sicoob.rem`, `pagamentos_sicredi.rem` e `conemb31.txt`, respectivamente, no diretório atual.
 
 Para escolher o caminho da remessa, passe-o como argumento ao exemplo de DARF comum, GPS, DARF Simples, DARJ, IPVA, DPVAT, licenciamento, Bradesco, Caixa, Itaú, Santander, Sicoob ou Sicredi.
 

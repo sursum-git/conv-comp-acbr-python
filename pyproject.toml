@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "componentes-fiscais"
 version = "0.1.0"
-description = "Componentes Python para geração de EFD ICMS/IPI e remessas PagFor"
+description = "Componentes Python para geração de EFD ICMS/IPI, remessas PagFor e EDI PROCEDA"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = []
