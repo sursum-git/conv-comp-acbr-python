@@ -129,7 +129,7 @@ Expected: PASS sem falhas.
 Revisar especificamente offsets N7, envelopes, exclusões de fluxo e a
 ausência de baixa automática.
 
-- [ ] **Step 4: Commit, integrar e publicar**
+- [x] **Step 4: Commit, integrar e publicar**
 
 ```powershell
 git add src/pagfor/bradesco.py src/pagfor/bradesco_tax_return.py tests/test_pagfor_bradesco_vehicle_taxes.py README.md docs/pagfor-cobertura.md docs/superpowers/specs/2026-12-23-bradesco-vehicle-taxes-design.md docs/superpowers/plans/2026-12-23-bradesco-vehicle-taxes.md
