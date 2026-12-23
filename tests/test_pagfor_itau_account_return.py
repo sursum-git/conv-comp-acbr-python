@@ -113,6 +113,16 @@ def test_verified_document_movements_require_internal_account():
     assert not parse_itau_account_return(file(other), production=True).batches[0].payments[0].is_settled
 
 
+def test_ted_broker_ispb_return_remains_manual_and_preserves_b_tail():
+    detail = change(change(change(a(), 18, "888"), 105, "01234567"), 113, "0000000")
+    complement = change(b(), 233, "01234567")
+    payment = parse_itau_account_return(file(lot(detail, complement, form="41")), production=True).batches[0].payments[0]
+
+    assert not payment.is_settled
+    assert payment.beneficiary_information.occurrences is None
+    assert payment.beneficiary_information.raw_tail == "  01234567"
+
+
 @pytest.mark.parametrize(("form", "occurrence"), [("10", "00"), ("10", "EM"), ("11", "EX")])
 def test_order_payment_return_forms_are_available_only_for_manual_reconciliation(form, occurrence):
     line = change(a(codes=occurrence), 30, "0" * 12)

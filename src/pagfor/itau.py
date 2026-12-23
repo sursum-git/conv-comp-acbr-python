@@ -59,7 +59,26 @@ def _company_fields(company: Company) -> str:
 
 def _transfer_fields(
     payment: AccountPayment, destination: str, account: BankAccount, *, same_holder: bool,
-) -> tuple[str, str, str]:
+) -> tuple[str, str, str, str]:
+    if payment.ispb is not None:
+        # A câmara 888 é a rota TED para corretora. O escritor ACBr registra o
+        # ISPB no A; o B convencional permanece inalterado.
+        broker_route = payment.transfer_method == "TED" or payment.clearing_house_code == "888"
+        if not broker_route:
+            raise _InvalidField("ispb", "A transferência convencional Itaú não aceita ISPB.")
+        if payment.transfer_method != "TED":
+            raise _InvalidField("transfer_method", "A rota ISPB Itaú exige TED.")
+        if payment.clearing_house_code != "888":
+            raise _InvalidField("clearing_house_code", "A TED Itaú por ISPB exige a câmara 888.")
+        if account.account_type not in (None, "01"):
+            raise _InvalidField("account_type", "A TED Itaú por ISPB aceita somente conta corrente.")
+        if account.payment_account_number is not None:
+            raise _InvalidField("payment_account_number", "A TED Itaú por ISPB não aceita conta de pagamento.")
+        ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+        purpose = _digits(payment.transfer_code, 5, "transfer_code", exact=True)
+        return ("43" if same_holder else "41"), "  ", purpose, ispb + "0" * 7
+    if payment.clearing_house_code == "888":
+        raise _InvalidField("ispb", "Informe o ISPB para a TED Itaú pela câmara 888.")
     if account.account_type not in (None, "01", "03"):
         raise _InvalidField(
             "account_type", "Informe conta corrente (None ou 01) ou poupança Itaú (03).",
@@ -68,8 +87,6 @@ def _transfer_fields(
         raise _InvalidField(
             "payment_account_number", "A transferência convencional Itaú não aceita conta de pagamento.",
         )
-    if payment.ispb is not None:
-        raise _InvalidField("ispb", "A transferência convencional Itaú não aceita ISPB.")
     if account.account_type == "03":
         if destination != "341":
             raise _InvalidField("account_type", "Conta poupança Itaú aceita somente crédito interno na forma 05.")
@@ -79,7 +96,7 @@ def _transfer_fields(
             raise _InvalidField("transfer_method", "Para crédito em poupança, omita a modalidade.")
         if payment.transfer_code is not None:
             raise _InvalidField("transfer_code", "Para crédito em poupança, omita a finalidade.")
-        return "05", "  ", "     "
+        return "05", "  ", "     ", "0" * 15
     if payment.clearing_house_code != "000":
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para pagamento em conta corrente.")
     if destination == "341":
@@ -87,18 +104,18 @@ def _transfer_fields(
             raise _InvalidField("transfer_method", "Para crédito interno, omita a modalidade.")
         if payment.transfer_code is not None:
             raise _InvalidField("transfer_code", "Para crédito interno, omita a finalidade.")
-        return ("06" if same_holder else "01"), "  ", "     "
+        return ("06" if same_holder else "01"), "  ", "     ", "0" * 15
     if same_holder and payment.transfer_method == "DOC":
         raise _InvalidField("transfer_method", "DOC de mesma titularidade Itaú não é suportado; use a forma contratada.")
     if payment.transfer_method == "DOC":
         purpose = _digits(payment.transfer_code, 2, "transfer_code", exact=True)
         if not ("01" <= purpose <= "13" or purpose == "99"):
             raise _InvalidField("transfer_code", "Informe uma finalidade DOC de 01 a 13 ou 99.")
-        return "03", purpose, "     "
+        return "03", purpose, "     ", "0" * 15
     if payment.transfer_method == "TED":
         if same_holder and destination == "000":
             raise _InvalidField("bank_code", "A TED de mesma titularidade exige banco COMPE externo.")
-        return ("43" if same_holder else "41"), "  ", _digits(payment.transfer_code, 5, "transfer_code", exact=True)
+        return ("43" if same_holder else "41"), "  ", _digits(payment.transfer_code, 5, "transfer_code", exact=True), "0" * 15
     raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
 
 
@@ -170,11 +187,11 @@ def _segments(
                                         reserved_width=30, message_width=65, key_width=100)
         identification = _record(prefix, fields, " " * 13)
     else:
-        form, doc, ted = _transfer_fields(
+        form, doc, ted, transfer_identification = _transfer_fields(
             payment, destination, beneficiary.bank_account,
             same_holder=registration == _registration(company_tax_id) if same_holder is None else same_holder,
         )
-        chamber, transfer_identification = payment.clearing_house_code, "0" * 15
+        chamber = payment.clearing_house_code
         identification = _record(prefix, "B   ", registration, " " * 30, "00000", " " * 50,
                                  "0" * 8, " " * 115)
     cents = _cents(payment.amount)

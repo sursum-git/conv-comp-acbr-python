@@ -438,6 +438,11 @@ def same_holder(payment, company):
     return replace(payment, beneficiary=replace(payment.beneficiary, tax_id=company.tax_id))
 
 
+def ted_by_ispb(payment, ispb="01234567"):
+    """TED para corretora: a câmara 888 identifica a rota ISPB do SISPAG."""
+    return replace(external(payment, "TED"), clearing_house_code="888", ispb=ispb)
+
+
 def pix_transfer(key, document="01234567890"):
     return PixTransferPayment(IdentifiedParty("José", document), date(2026, 12, 18),
                               Decimal("150.09"), "nf-32", key)
@@ -682,6 +687,53 @@ def test_external_current_account_transfers(remittance, method, form, purpose):
     assert detail[17:43] == "00000100321 001234567890X1"
     assert detail[217:224] == purpose
     assert identification[8:14] == "00001B"
+
+
+@pytest.mark.parametrize("ispb", ["01234567", "00000000"])
+def test_itau_ted_broker_by_ispb_writes_888_and_segment_a_ispb(remittance, ispb):
+    result = generate(replace(remittance, payments=(ted_by_ispb(remittance.payments[0], ispb),)))
+
+    assert result.errors == ()
+    _, batch, detail, complement, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "2041040"
+    assert detail[17:20] == "888"
+    assert detail[20:43] == "00100321 001234567890X1"
+    assert detail[104:112] == ispb
+    assert detail[112:119] == "0" * 7
+    assert detail[217:224] == "  00005"
+    assert complement[232:240] == " " * 8
+
+
+def test_itau_ted_broker_by_ispb_keeps_same_holder_form_43(remittance):
+    item = same_holder(ted_by_ispb(remittance.payments[0]), remittance.company)
+    result = generate(replace(remittance, payments=(item,)))
+
+    assert result.errors == ()
+    _, batch, detail, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "2043040"
+    assert detail[17:20] == "888"
+    assert detail[104:119] == "01234567" + "0" * 7
+
+
+@pytest.mark.parametrize(("payment_changes", "account_changes", "field"), [
+    ({"transfer_method": None}, {}, "transfer_method"),
+    ({"clearing_house_code": "018"}, {}, "clearing_house_code"),
+    ({"ispb": None}, {}, "ispb"),
+    ({"ispb": "0123456"}, {}, "ispb"),
+    ({"ispb": "0123456A"}, {}, "ispb"),
+    ({"transfer_code": "0000"}, {}, "transfer_code"),
+    ({}, {"account_type": "03"}, "account_type"),
+    ({}, {"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+def test_itau_ted_broker_by_ispb_rejects_invalid_route_atomically(remittance, payment_changes, account_changes, field):
+    payment = ted_by_ispb(remittance.payments[0])
+    account = replace(payment.beneficiary.bank_account, **account_changes)
+    invalid = replace(payment, reference="TED-ISPB-INVALID", beneficiary=replace(payment.beneficiary, bank_account=account),
+                      **payment_changes)
+    result = generate(replace(remittance, payments=(payment, invalid)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "TED-ISPB-INVALID")]
 
 
 def test_itau_savings_account_uses_form_05(remittance):
