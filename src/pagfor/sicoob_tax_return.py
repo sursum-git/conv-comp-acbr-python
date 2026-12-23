@@ -10,6 +10,7 @@ from ._cnab240_return import (
     _raw_occurrences_are_blank_or_confirmed, _raw_occurrences_are_confirmed, _read_amount, _read_date,
 )
 from ._collection_barcode import FIRST_BRL_DAY
+from ._darj_return import DarjReturnGuide, read_darj_return_guide, validate_darj_complement_order
 from ._tax_return import read_federal_tax_guide, valid_numeric_registration
 from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_return
 
@@ -57,6 +58,8 @@ class SicoobTaxReturnPayment:
     tax_complements: tuple[SicoobTaxReturnComplement, ...]
     authentication: SicoobReturnAuthentication | None
     is_settled: bool
+    darj: DarjReturnGuide | None = field(default=None, kw_only=True)
+    raw_b_complement: str | None = field(default=None, kw_only=True)
     raw_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
     raw_z_occurrences: str | None = field(default=None, kw_only=True)
 
@@ -73,7 +76,14 @@ class SicoobTaxReturn(AccountReturn):
     batches: tuple[SicoobTaxReturnBatch, ...]
 
 
-def _guide(row: str, form: str) -> SicoobTaxReturnGuide:
+def _guide(row: str, form: str, darj: DarjReturnGuide | None = None) -> SicoobTaxReturnGuide:
+    if form == "21":
+        darj = darj or read_darj_return_guide(row)
+        return SicoobTaxReturnGuide(
+            darj.revenue_code, darj.registration_type, darj.registration_number, "21", darj.period_or_installment,
+            darj.principal_amount, due_date=darj.due_date, penalty=darj.penalty_amount,
+            interest=darj.mora_amount, monetary_update=darj.monetary_update_amount,
+        )
     return read_federal_tax_guide(row, form, SicoobTaxReturnGuide)
 
 
@@ -115,6 +125,9 @@ def _guide_matches(row: str, guide: SicoobTaxReturnGuide, form: str, day: date, 
 
 def _payment(group: list[str], form: str, candidate: bool, generated_on: date | None) -> SicoobTaxReturnPayment:
     row, *complements = group
+    if form == "21":
+        validate_darj_complement_order(complements)
+    b = next((detail for detail in complements if detail[13] == "B"), None)
     z = next((detail for detail in complements if detail[13] == "Z"), None)
     authentication = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
     tax_complements = tuple(
@@ -125,10 +138,11 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
         row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87))
     )
     payment_date, payment_amount = _read_date(row[87:95]), _read_amount(row[95:110])
-    guide, occurrences, raw_occurrences = _guide(row, form), _occurrences(row), row[230:]
+    darj = read_darj_return_guide(row) if form == "21" else None
+    guide, occurrences, raw_occurrences = _guide(row, form, darj), _occurrences(row), row[230:]
     raw_z_occurrences = z[230:] if z is not None else None
     settled = (
-        candidate and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
+        form != "21" and candidate and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
         and not tax_complements and z is not None and authentication is not None
         and aligned_identifier(payer_reference) and aligned_identifier(taxpayer_name)
         and payment_date is not None and generated_on is not None and FIRST_BRL_DAY <= payment_date <= generated_on
@@ -141,7 +155,7 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     return SicoobTaxReturnPayment(
         int(row[8:13]), row[14:17], payer_reference, our_number, taxpayer_name, payment_date, payment_amount,
         guide, row[110:230], occurrences, tax_complements, authentication, settled,
-        raw_occurrences=raw_occurrences, raw_z_occurrences=raw_z_occurrences,
+        darj=darj, raw_b_complement=b, raw_occurrences=raw_occurrences, raw_z_occurrences=raw_z_occurrences,
     )
 
 
@@ -149,9 +163,10 @@ def _batch(number: int, rows: list[str], candidate: bool, *, origin: str,
            generated_on: date | None) -> SicoobTaxReturnBatch:
     head, tail = rows[0], rows[-1]
     form = head[11:13]
-    if (len(rows) < 3 or head[7:11] != "1C22" or form not in ("16", "17", "18") or head[13:16] != "012"
+    if (len(rows) < 3 or head[7:11] != "1C22" or form not in ("16", "17", "18", "21") or head[13:16] != "012"
+            or (form == "21" and head[222:224] != "01")
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Sicoob C/22 de tributos, formas 16/17/18, versão 012.")
+        raise ValueError(f"Lote {number}: esperado retorno Sicoob C/22 de tributos, formas 16/17/18/21, versão 012.")
     header_occurrences, trailer_occurrences = _occurrences(head), _occurrences(tail)
     raw_header_occurrences, raw_trailer_occurrences = head[230:], tail[230:]
     candidate = (
@@ -162,8 +177,9 @@ def _batch(number: int, rows: list[str], candidate: bool, *, origin: str,
         and header_occurrences in ((), ("00",)) and trailer_occurrences in ((), ("00",))
         and tail[8:17] == " " * 9 and tail[41:230] == " " * 189
     )
+    segments = "NBWZ" if form == "21" else "NWZ"
     payments = tuple(_payment(group, form, candidate, generated_on)
-                     for group in _physical_groups(number, rows[1:-1], "NWZ", repeatable=("W",)))
+                     for group in _physical_groups(number, rows[1:-1], segments, repeatable=("W",)))
     total = _read_amount(tail[23:41])
     amounts = [payment.payment_amount for payment in payments]
     if None in amounts or total != sum(amounts):
@@ -182,7 +198,7 @@ def _fiscal_key(payment: SicoobTaxReturnPayment):
 
 
 def parse_sicoob_tax_return(content: bytes, *, production: bool = False) -> SicoobTaxReturn:
-    """Lê N1/N2/N3 Sicoob 087/012; ``production=True`` permite baixa somente se confirmada."""
+    """Lê N1/N2/N3 e DARJ N8 Sicoob 087/012; N8 fica sempre em conferência."""
     sequence, generated_on, batches = _read_sicoob_return(
         content, production, _batch, "Esperado ao menos um lote Sicoob de tributos.",
     )

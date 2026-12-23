@@ -27,6 +27,7 @@ from ._acbr_federal_tax_return import (
     parse_cresol_tax_return, parse_hsbc_tax_return, parse_inter_tax_return, parse_safra_tax_return,
     parse_unicred_tax_return,
 )
+from ._darj_return import DarjReturnGuide
 from ._acbr_boleto_return import (
     AcbrBoletoReturn, AcbrBoletoReturnAuthentication, AcbrBoletoReturnBatch,
     AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnParty,
@@ -452,6 +453,7 @@ __all__ = [
     "parse_cresol_tax_return",
     "DarfPayment",
     "DarfSimplesPayment",
+    "DarjReturnGuide",
     "DarjPayment",
     "Diagnostic",
     "DpvatPayment",

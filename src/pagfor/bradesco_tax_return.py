@@ -9,11 +9,12 @@ from ._account_return import AccountReturn, AccountReturnBatch, aligned_identifi
 from ._bradesco_collection_return import MultipagCollectionAuthentication, ordinary_receipt, read_collection_batch, read_complements
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _positive_digits, _read_amount, _read_date
 from ._collection_barcode import FIRST_BRL_DAY
+from ._darj_return import DarjReturnGuide, read_darj_return_guide, validate_darj_complement_order
 from ._tax_return import valid_numeric_registration
 from .bradesco_account_return import BradescoReturnDebitList, _read_multipag_return
 
 
-_FORMS = ("16", "17", "18", "22", "23", "24")
+_FORMS = ("16", "17", "18", "21", "22", "23", "24")
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +64,7 @@ class BradescoTaxReturnPayment:
     debit_list: BradescoReturnDebitList | None
     authentication: BradescoTaxReturnAuthentication | None
     is_settled: bool
+    darj: DarjReturnGuide | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +79,16 @@ class BradescoTaxReturn(AccountReturn):
     batches: tuple[BradescoTaxReturnBatch, ...]
 
 
-def _guide(row: str) -> BradescoTaxReturnGuide:
+def _guide(row: str, form: str, darj: DarjReturnGuide | None = None) -> BradescoTaxReturnGuide:
+    if form == "21":
+        darj = darj or read_darj_return_guide(row)
+        return BradescoTaxReturnGuide(
+            darj.revenue_code, darj.registration_type, darj.registration_number, "21",
+            period=darj.period_or_installment, principal=darj.principal_amount, penalty=darj.penalty_amount,
+            interest=darj.mora_amount, due_date=darj.due_date, monetary_update=darj.monetary_update_amount,
+            state_identifier=darj.state_registration, active_debt=darj.origin_document,
+            installment=darj.period_or_installment,
+        )
     tax = row[132:134]
     common = (row[110:116], row[116:118], row[118:132], tax)
     if tax == "17":
@@ -125,17 +136,22 @@ def _guide_matches(row: str, guide: BradescoTaxReturnGuide, form: str, day: date
 
 def _payment(group: list[str], confirmed: bool, generated: date | None, form: str) -> BradescoTaxReturnPayment:
     row, *extra = group
+    if form == "21":
+        validate_darj_complement_order(extra)
     tax, b, debit, auth = read_complements(extra, BradescoTaxReturnAuthentication)
+    if form == "21" and debit is not None:
+        raise ValueError("Complemento 5 não é suportado no retorno DARJ Bradesco.")
     payer, ours, name = (row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87)))
     day, amount = _read_date(row[87:95]), _read_amount(row[95:110])
-    guide, codes = _guide(row), _occurrences(row)
-    settled = (confirmed and row[14:17] == "000" and codes == ("00",)
+    darj = read_darj_return_guide(row) if form == "21" else None
+    guide, codes = _guide(row, form, darj), _occurrences(row)
+    settled = (form != "21" and confirmed and row[14:17] == "000" and codes == ("00",)
                and aligned_identifier(payer) and aligned_identifier(ours) and aligned_identifier(name)
                and day is not None and generated is not None and FIRST_BRL_DAY <= day <= generated
                and amount is not None and amount > 0 and _guide_matches(row, guide, form, day, amount)
                and ordinary_receipt(tax, b, debit, auth))
     return BradescoTaxReturnPayment(int(row[8:13]), row[14:17], payer, ours, name, day, amount, guide, row[110:230],
-                                    codes, tax, b, debit, auth, settled)
+                                    codes, tax, b, debit, auth, settled, darj)
 
 
 def _guide_identity(payment: BradescoTaxReturnPayment):
@@ -143,8 +159,11 @@ def _guide_identity(payment: BradescoTaxReturnPayment):
 
 
 def parse_bradesco_tax_return(content: bytes, *, production: bool = False) -> BradescoTaxReturn:
-    """Lê GPS, DARF, DARF Simples e GARE-SP de fornecedores em arquivo Multipag 089/012."""
-    batch_reader = partial(read_collection_batch, principal="N", forms=_FORMS, payment_reader=_payment, batch_type=BradescoTaxReturnBatch)
+    """Lê guias tributárias Multipag, inclusive DARJ N8 089/C/22/21/040 para conferência."""
+    batch_reader = partial(
+        read_collection_batch, principal="N", forms=_FORMS, payment_reader=_payment, batch_type=BradescoTaxReturnBatch,
+        layout_versions={"21": "040"}, debit_indicators={"21": "  "},
+    )
     version, seq, generated, marker, candidate, batches = _read_multipag_return(
         content, production, batch_reader, "Esperado ao menos um lote de tributos Bradesco.",
     )
