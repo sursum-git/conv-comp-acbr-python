@@ -8,6 +8,7 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
     _require_batch_remittances, _zero_padded_reference,
 )
+from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
@@ -26,13 +27,15 @@ from .models import (
     BradescoScheduleInstruction,
     BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
     Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment,
-    GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress,
+    DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance,
+    PixTransferPayment, PostalAddress,
 )
 
 
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _MAX_ACCOUNT_DETAIL_RECORDS = 99999
 _TAX_SEGMENT_B_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment)
+_FEBRABAN_VEHICLE_TAX_PROFILE = "febraban_compatibility"
 
 
 def _optional_identifier(value: str, width: int, field: str) -> str:
@@ -41,6 +44,76 @@ def _optional_identifier(value: str, width: int, field: str) -> str:
 
 def _optional_text(value: str, width: int, field: str) -> str:
     return " " * width if value == "" else _text(value, width, field)
+
+
+def _resolve_febraban_vehicle_tax_compatibility(tax_profile: str | None) -> Diagnostic | bool:
+    """Valida o opt-in que corrige N5--N7 conforme o padrão FEBRABAN."""
+    if tax_profile is None:
+        return False
+    if tax_profile != _FEBRABAN_VEHICLE_TAX_PROFILE:
+        return Diagnostic(
+            "invalid_field", "Informe tax_profile como febraban_compatibility.", "tax_profile",
+        )
+    return True
+
+
+def _bradesco_vehicle_tax_identifier(value: str, field: str) -> str:
+    if field == "our_number":
+        if value != "":
+            raise _InvalidField("our_number", "Deixe o Nosso Número em branco na inclusão de tributos Bradesco.")
+        return " " * 20
+    return _identifier(value, 20, field)
+
+
+def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+    """Emite N5--N7 Bradesco com as 240 posições do padrão FEBRABAN."""
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    if not isinstance(remittance.generated_at, datetime):
+        raise _InvalidField("generated_at", "Data e hora da geração obrigatórias.")
+    _validate_dda_flag(dda)
+    if dda:
+        raise _InvalidField("dda", "O vínculo DDA não é suportado pelos tributos veiculares Bradesco.")
+    payments = remittance.payments
+    if not isinstance(payments, tuple) or not payments:
+        raise _InvalidField("payments", "Informe uma tupla com ao menos uma guia veicular.")
+    if len(payments) > 99999:
+        raise _InvalidField("payments", "O lote de tributos veiculares admite até 99999 guias.")
+    payment_type = next((kind for kind in _VEHICLE_TAX_PAYMENTS if isinstance(payments[0], kind)), None)
+    if payment_type is None:
+        error = _InvalidField(
+            "payments", "O perfil FEBRABAN aceita somente IPVA, DPVAT ou licenciamento Bradesco.",
+        )
+        error.reference = _payment_reference(payments[0])
+        raise error
+    for payment in payments:
+        reference = _payment_reference(payment)
+        try:
+            if not isinstance(payment, payment_type):
+                raise _InvalidField("payments", "Separe os tipos de guia em lotes distintos.")
+            _bradesco_vehicle_tax_identifier(payment.payer_reference, "payer_reference")
+            _bradesco_vehicle_tax_identifier(payment.our_number, "our_number")
+            revenue = _digits(payment.revenue_code, 6, "revenue_code")
+            if not revenue.strip("0"):
+                raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
+            document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+            if not valid_numeric_registration(document, cpf=len(payment.taxpayer_tax_id) == 11):
+                raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+    details, form, total = _acbr_vehicle_tax_batch_details(
+        payments, "237", _bradesco_vehicle_tax_identifier,
+        mixed_message="Separe os tipos de guia em lotes distintos.",
+    )
+    company = _company_fields(remittance.company)
+    header = _bradesco_payment_header(remittance, company)
+    batch = _bradesco_payment_batch(company, "22", form, "012", payment_indicator=True)
+    return _finish_transfer_file("237", header, batch, details, total)
 
 
 def _segment_5_integer(value: int, field: str, *, document_type: bool = False) -> str:
@@ -949,9 +1022,16 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file("237", header, batch, details, total)
 
 
-def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool) -> bytes:
+def _build_batches(
+    remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool, vehicle_tax_profile: bool,
+) -> bytes:
     remittances = _require_batch_remittances(remittances)
-    builder = partial(_build_acbr_darj, dda=dda) if darj_profile else partial(_build, dda=dda)
+    if darj_profile:
+        builder = partial(_build_acbr_darj, dda=dda)
+    elif vehicle_tax_profile:
+        builder = partial(_build_febraban_vehicle_tax, dda=dda)
+    else:
+        builder = partial(_build, dda=dda)
     files = [builder(remittance).decode("ascii").splitlines() for remittance in remittances]
     forms = [rows[1][11:13] for rows in files]
     pix_forms = {"45", "47"}
@@ -977,14 +1057,28 @@ class BradescoPagForGenerator:
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
+        tax_profile: str | None = None,
     ) -> GenerationResult:
-        profile = _resolve_acbr_darj_compatibility(darj_profile)
-        if isinstance(profile, Diagnostic):
-            return GenerationResult(errors=(profile,))
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        tax = _resolve_febraban_vehicle_tax_compatibility(tax_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        if darj and tax:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
+            ),))
         try:
             if not isinstance(remittance, PaymentRemittance):
                 raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
-            return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda))
+            if darj:
+                content = _build_acbr_darj(remittance, dda)
+            elif tax:
+                content = _build_febraban_vehicle_tax(remittance, dda)
+            else:
+                content = _build(remittance, dda)
+            return GenerationResult(content=content)
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -992,13 +1086,23 @@ class BradescoPagForGenerator:
 
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
+        tax_profile: str | None = None,
     ) -> GenerationResult:
         """Gera um arquivo Multipag Bradesco com lotes independentes de contexto comum."""
-        profile = _resolve_acbr_darj_compatibility(darj_profile)
-        if isinstance(profile, Diagnostic):
-            return GenerationResult(errors=(profile,))
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        tax = _resolve_febraban_vehicle_tax_compatibility(tax_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        if darj and tax:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
+            ),))
         try:
-            return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile))
+            return GenerationResult(content=_build_batches(
+                remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

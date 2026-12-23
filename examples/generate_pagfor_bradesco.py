@@ -21,6 +21,9 @@ from pagfor import (
     FGTSPayment,
     GareSpPayment,
     IdentifiedParty,
+    IpvaPayment,
+    DpvatPayment,
+    LicensingPayment,
     PaymentRemittance,
     PostalAddress,
 )
@@ -35,6 +38,9 @@ def main() -> None:
     modalidade.add_argument("--fgts", action="store_true", help="gera uma guia FGTS com O e W1")
     modalidade.add_argument("--gare-sp", action="store_true", help="gera uma GARE-SP ICMS no segmento N4")
     modalidade.add_argument("--darf-simples", action="store_true", help="gera uma DARF Simples no segmento N3")
+    modalidade.add_argument("--ipva", action="store_true", help="gera IPVA no segmento N5")
+    modalidade.add_argument("--dpvat", action="store_true", help="gera DPVAT no segmento N6")
+    modalidade.add_argument("--licenciamento", action="store_true", help="gera licenciamento no segmento N7")
     modalidade.add_argument("--op", action="store_true", help="gera uma Ordem de Pagamento à disposição")
     modalidade.add_argument("--folha", action="store_true", help="gera uma folha salarial em conta corrente Bradesco")
     modalidade.add_argument("--darj-acbr", action="store_true", help="gera DARJ N8 no perfil compatível com ACBr")
@@ -139,6 +145,27 @@ def main() -> None:
             penalty_amount=Decimal("0"), interest_amount=Decimal("0"), payment_date=date(2026, 12, 18),
             payer_reference="SIMPLES-001", our_number="",
         )
+    elif args.ipva:
+        payment = IpvaPayment(
+            revenue_code="1234", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            exercise="2026", renavam="123456789", state="SP", municipality="35503", plate="ABC1234",
+            payment_option="3", new_renavam="123456789012", amount=Decimal("123.45"),
+            payment_date=date(2026, 12, 18), payer_reference="IPVA-001", our_number="",
+        )
+    elif args.dpvat:
+        payment = DpvatPayment(
+            revenue_code="1234", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            exercise="2026", renavam="123456789", state="SP", municipality="35503", plate="ABC1234",
+            new_renavam="123456789012", amount=Decimal("123.45"),
+            payment_date=date(2026, 12, 18), payer_reference="DPVAT-001", our_number="",
+        )
+    elif args.licenciamento:
+        payment = LicensingPayment(
+            revenue_code="1234", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
+            exercise="2026", renavam="123456789", state="SP", municipality="35503", plate="ABC1234",
+            withdrawal_option="1", new_renavam="123456789012", amount=Decimal("123.45"),
+            payment_date=date(2026, 12, 18), payer_reference="LIC-001", our_number="",
+        )
     elif args.darj_acbr:
         payment = DarjPayment(
             revenue_code="59", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
@@ -175,6 +202,8 @@ def main() -> None:
     )
 
     options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
+    if args.ipva or args.dpvat or args.licenciamento:
+        options["tax_profile"] = "febraban_compatibility"
     generator = BradescoPagForGenerator()
     result = generator.generate_payroll(remittance) if args.folha else generator.generate(remittance, **options)
     diagnostics = result.errors + result.warnings

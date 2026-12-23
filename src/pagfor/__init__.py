@@ -63,7 +63,7 @@ from .bb_concession_return import (
 from .bradesco import BradescoPagForGenerator
 from .bradesco_tax_return import (
     BradescoTaxReturn, BradescoTaxReturnAuthentication, BradescoTaxReturnBatch, BradescoTaxReturnGuide,
-    BradescoTaxReturnPayment, parse_bradesco_tax_return,
+    BradescoTaxReturnPayment, BradescoTaxReturnVehicle, parse_bradesco_tax_return,
 )
 from .bradesco_concession_return import (
     BradescoConcessionReturn, BradescoConcessionReturnAuthentication, BradescoConcessionReturnBatch,
@@ -362,6 +362,7 @@ __all__ = [
     "BradescoTaxReturnBatch",
     "BradescoTaxReturnGuide",
     "BradescoTaxReturnPayment",
+    "BradescoTaxReturnVehicle",
     "parse_bradesco_tax_return",
     "BradescoConcessionReturn",
     "BradescoConcessionReturnAuthentication",

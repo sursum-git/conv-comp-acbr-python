@@ -15,6 +15,9 @@ import pytest
     (["--fgts", "fgts.rem"], "fgts.rem", b"OW", b"11"),
     (["--gare-sp", "gare.rem"], "gare.rem", b"N", b"22"),
     (["--darf-simples", "simples.rem"], "simples.rem", b"N", b"18"),
+    (["--ipva", "ipva.rem"], "ipva.rem", b"N", b"25"),
+    (["--dpvat", "dpvat.rem"], "dpvat.rem", b"N", b"27"),
+    (["--licenciamento", "licenciamento.rem"], "licenciamento.rem", b"N", b"26"),
     (["--op", "op.rem"], "op.rem", b"AB", b"10"),
     (["--retencoes", "retencoes.rem"], "retencoes.rem", b"ABC", b"01"),
 ])

@@ -10,11 +10,12 @@ from ._bradesco_collection_return import MultipagCollectionAuthentication, ordin
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _positive_digits, _read_amount, _read_date
 from ._collection_barcode import FIRST_BRL_DAY
 from ._darj_return import DarjReturnGuide, read_darj_return_guide, validate_darj_complement_order
-from ._tax_return import valid_numeric_registration
+from ._tax_return import read_acbr_vehicle_tax_guide, valid_numeric_registration
 from .bradesco_account_return import BradescoReturnDebitList, _read_multipag_return
 
 
-_FORMS = ("16", "17", "18", "21", "22", "23", "24")
+_VEHICLE_FORMS = ("25", "26", "27")
+_FORMS = ("16", "17", "18", "21", "22", "23", "24") + _VEHICLE_FORMS
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,10 +42,25 @@ class BradescoTaxReturnGuide:
     state_identifier: str | None = None
     active_debt: str | None = None
     installment: str | None = None
+    vehicle: "BradescoTaxReturnVehicle | None" = None
 
     @property
     def _numeric_revenue(self) -> str:
         return self.revenue_code.rstrip(" ").lstrip("0")
+
+
+@dataclass(frozen=True, slots=True)
+class BradescoTaxReturnVehicle:
+    """Dados de veículo preservados nos complementos N5, N6 e N7."""
+
+    exercise: str
+    renavam: str
+    state: str
+    municipality: str
+    plate: str
+    payment_option: str
+    withdrawal_option: str | None
+    new_renavam: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +107,10 @@ def _guide(row: str, form: str, darj: DarjReturnGuide | None = None) -> Bradesco
         )
     tax = row[132:134]
     common = (row[110:116], row[116:118], row[118:132], tax)
+    if tax in _VEHICLE_FORMS:
+        return read_acbr_vehicle_tax_guide(
+            row, tax, BradescoTaxReturnGuide, BradescoTaxReturnVehicle,
+        )
     if tax == "17":
         return BradescoTaxReturnGuide(*common, period=row[134:140], principal=_read_amount(row[140:155]),
                                       other_entities=_read_amount(row[155:170]), monetary_update=_read_amount(row[170:185]))
@@ -136,6 +156,8 @@ def _guide_matches(row: str, guide: BradescoTaxReturnGuide, form: str, day: date
 
 def _payment(group: list[str], confirmed: bool, generated: date | None, form: str) -> BradescoTaxReturnPayment:
     row, *extra = group
+    if form in _VEHICLE_FORMS and row[132:134] != form:
+        raise ValueError("Forma tributária do registro N diverge do cabeçalho do lote.")
     if form == "21":
         validate_darj_complement_order(extra)
     tax, b, debit, auth = read_complements(extra, BradescoTaxReturnAuthentication)
@@ -145,7 +167,7 @@ def _payment(group: list[str], confirmed: bool, generated: date | None, form: st
     day, amount = _read_date(row[87:95]), _read_amount(row[95:110])
     darj = read_darj_return_guide(row) if form == "21" else None
     guide, codes = _guide(row, form, darj), _occurrences(row)
-    settled = (form != "21" and confirmed and row[14:17] == "000" and codes == ("00",)
+    settled = (form not in ("21", *_VEHICLE_FORMS) and confirmed and row[14:17] == "000" and codes == ("00",)
                and aligned_identifier(payer) and aligned_identifier(ours) and aligned_identifier(name)
                and day is not None and generated is not None and FIRST_BRL_DAY <= day <= generated
                and amount is not None and amount > 0 and _guide_matches(row, guide, form, day, amount)
@@ -162,7 +184,7 @@ def parse_bradesco_tax_return(content: bytes, *, production: bool = False) -> Br
     """Lê guias tributárias Multipag, inclusive DARJ N8 089/C/22/21/040 para conferência."""
     batch_reader = partial(
         read_collection_batch, principal="N", forms=_FORMS, payment_reader=_payment, batch_type=BradescoTaxReturnBatch,
-        layout_versions={"21": "040"}, debit_indicators={"21": "  "},
+        layout_versions={"21": "040"}, debit_indicators={"21": "  ", "25": "01", "26": "01", "27": "01"},
     )
     version, seq, generated, marker, candidate, batches = _read_multipag_return(
         content, production, batch_reader, "Esperado ao menos um lote de tributos Bradesco.",
