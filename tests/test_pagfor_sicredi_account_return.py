@@ -24,8 +24,11 @@ def a(sequence=1, lot=1, **changes):
     return record(*fields.items())
 
 
-def b(sequence=2, lot=1, document="100001234567890", due="00000000"):
-    return record((1, f"748{lot:04d}3{sequence:05d}B"), (18, document), (128, due + "0" * 75), (226, "0"))
+def b(sequence=2, lot=1, document="100001234567890", due="00000000", ispb=None):
+    fields = [(1, f"748{lot:04d}3{sequence:05d}B"), (18, document), (128, due + "0" * 75), (226, "0")]
+    if ispb is not None:
+        fields.append((233, ispb))
+    return record(*fields)
 
 
 def pix_a(sequence=1, lot=1, *, banking=False):
@@ -81,11 +84,14 @@ def return_file(*batches, version="089", direction="2", count=None, bank="SICRED
     return b"\r\n".join([header, *rows, trailer]) + b"\r\n"
 
 
-@pytest.mark.parametrize("form,detail", [
-    ("01", a()), ("41", a(p18="018001", p220="00005")), ("41", a(p18="018001", p220="00101")),
+@pytest.mark.parametrize("form,detail,complement", [
+    ("01", a(), b()),
+    ("41", a(p18="018001", p220="00005"), b()),
+    ("41", a(p18="018001", p220="00101"), b()),
+    ("41", a(p18="888001", p220="00010"), b(ispb="01234567")),
 ])
-def test_sicredi_account_return_reads_layout_and_settles_only_in_production(form, detail):
-    content = return_file(batch(detail, b(), z(), form=form))
+def test_sicredi_account_return_reads_layout_and_settles_only_in_production(form, detail, complement):
+    content = return_file(batch(detail, complement, z(), form=form))
     returned = pagfor.parse_sicredi_account_return(content, production=True)
     assert (returned.file_version, returned.file_sequence, returned.generated_on) == ("089", 8, date(2026, 12, 11))
     group, = returned.batches
@@ -103,6 +109,18 @@ def test_sicredi_account_return_reads_layout_and_settles_only_in_production(form
     assert not pagfor.parse_sicredi_account_return(content).batches[0].payments[0].is_settled
 
 
+@pytest.mark.parametrize("detail,complement", [
+    (a(p18="888001", p220="00010"), b()),
+    (a(p18="888001", p220="00010"), b(ispb="00000000")),
+    (a(p18="018001", p220="00010"), b(ispb="01234567")),
+])
+def test_sicredi_ted_ispb_return_with_incoherent_a_or_b_remains_for_review(detail, complement):
+    content = return_file(batch(detail, complement, z(), form="41"))
+
+    returned = pagfor.parse_sicredi_account_return(content, production=True)
+
+    payment, = returned.batches[0].payments
+    assert payment.is_settled is False
 def test_sicredi_account_return_reads_current_order_payment():
     """Catches the account-return parser rejecting the current C/20/10/045 OP envelope."""
     content = return_file(batch(a(p21="341"), b(), z(), form="10"))

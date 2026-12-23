@@ -16,6 +16,7 @@ def main() -> None:
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     modes.add_argument("--pix", action="store_true", help="Gera uma cobrança Pix por QR dinâmico.")
+    modes.add_argument("--ted-ispb", action="store_true", help="Gera TED atual por ISPB (câmara 888).")
     modes.add_argument("--gps", action="store_true", help="Gera uma GPS no segmento N.")
     modes.add_argument("--folha", action="store_true", help="Gera uma folha salarial C/30/01/042.")
     modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta com código de barras no segmento O.")
@@ -54,6 +55,11 @@ def main() -> None:
             Beneficiary("Empregado Exemplo", "01234567890", BankAccount("748", "4321", "5", "321", "5", "X", "01")),
             date(2026, 12, 15), Decimal("19.95"), "FOLHA-100", "000",
         )
+    elif args.ted_ispb:
+        beneficiary = Beneficiary("Fornecedor TED ISPB", "01234567890", BankAccount("341", "4321", " ", "321", "5"))
+        payment = AccountPayment(
+            beneficiary, date(2026, 12, 15), Decimal("19.95"), "TED-ISPB-100", "888", "TED", "00010", "01234567",
+        )
     elif args.darj_historico:
         payment = DarjPayment(
             revenue_code="59", taxpayer_tax_id=company.tax_id, taxpayer_name=company.name,
@@ -75,6 +81,7 @@ def main() -> None:
         result = generator.generate(
             remittance, historical_taxes=args.darj_historico,
             concession_layout="current_089_012" if args.leiaute_atual else "legacy_082_042",
+            account_layout="current_089_045" if args.ted_ispb else "legacy_082_042",
         )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))

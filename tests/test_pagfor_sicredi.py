@@ -610,6 +610,10 @@ def external(payment, method, chamber, purpose):
                    clearing_house_code=chamber, transfer_method=method, transfer_code=purpose)
 
 
+def ted_by_ispb(payment, ispb="01234567"):
+    return replace(external(payment, "TED", "888", "00010"), ispb=ispb)
+
+
 @pytest.mark.parametrize("method,chamber,purpose,form,wire", [
     ("TED", "018", "00010", "41", "  00010"),
     ("DOC", "700", "07", "03", "07     "),
@@ -715,6 +719,53 @@ def test_sicredi_current_account_writes_089_045_a_b_and_current_trailers(
     assert b[32:] == " " * 30 + "00000" + " " * 50 + "00000000  " + "0" * 83 + " " * 15 + "0" + " " * 14
     assert subtotal == "74800015" + " " * 9 + "000004000000000000001995" + "0" * 18 + " " * 181
     assert trailer == "74899999" + " " * 9 + "000001000006" + "0" * 6 + " " * 205
+
+
+def test_sicredi_current_ted_by_ispb_writes_888_and_segment_b_tail(remittance):
+    payment = ted_by_ispb(remittance.payments[0])
+
+    result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    _, batch, a, b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and batch[:17] == "74800011C2041045 "
+    assert a[17:43] == "88834104321 0000000001238 "
+    assert a[219:224] == "00010"
+    assert b[:32] == "7480001300002B   100001234567890"
+    assert b[32:226] == " " * 30 + "00000" + " " * 50 + "00000000  " + "0" * 83 + " " * 15 + "0"
+    assert b[226:232] == " " * 6 and b[232:240] == "01234567"
+    assert subtotal[17:41] == "000004000000000000001995" and trailer[17:29] == "000001000006"
+
+
+def test_sicredi_current_ted_by_ispb_can_share_form_41_with_compe(remittance):
+    compe = external(remittance.payments[0], "TED", "018", "00010")
+    ispb = replace(ted_by_ispb(remittance.payments[0]), reference="TED-ISPB-02", amount=Decimal("0.07"))
+
+    result = generate(replace(remittance, payments=(compe, ispb)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    _, batch, first_a, first_b, second_a, second_b, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and batch[:17] == "74800011C2041045 "
+    assert first_a[17:20] == "018" and first_b[232:240] == " " * 8
+    assert second_a[17:20] == "888" and second_b[232:240] == "01234567"
+    assert subtotal[17:41] == "000006000000000000002002" and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"clearing_house_code": "018"}, "clearing_house_code"),
+    ({"ispb": None}, "ispb"),
+    ({"ispb": "1234567"}, "ispb"),
+    ({"ispb": "0123456A"}, "ispb"),
+    ({"ispb": "00000000"}, "ispb"),
+])
+def test_sicredi_current_ted_by_ispb_rejects_invalid_route_atomically(remittance, changes, field):
+    valid = external(remittance.payments[0], "TED", "018", "00010")
+    invalid = replace(ted_by_ispb(remittance.payments[0]), reference="TED-ISPB-INVALID", **changes)
+
+    result = generate(replace(remittance, payments=(valid, invalid)), account_layout="current_089_045")
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.reference)]
 
 
 @pytest.mark.parametrize(("key", "code", "encoded"), [
@@ -928,10 +979,13 @@ def test_sicredi_current_pix_banking_data_rejects_unidentified_destination_atomi
     assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
 
 
-@pytest.mark.parametrize("kind", ["internal", "ted"])
+@pytest.mark.parametrize("kind", ["internal", "ted", "ted_ispb"])
 def test_sicredi_current_account_round_trips_through_cancellation(remittance, kind):
     """Catches an A/B generated in the current profile being rejected by the existing exclusion route."""
-    payment = remittance.payments[0] if kind == "internal" else external(remittance.payments[0], "TED", "018", "00010")
+    payment = (
+        remittance.payments[0] if kind == "internal" else external(remittance.payments[0], "TED", "018", "00010")
+        if kind == "ted" else ted_by_ispb(remittance.payments[0])
+    )
     original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
 
     cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
@@ -947,12 +1001,29 @@ def test_sicredi_current_account_round_trips_through_cancellation(remittance, ki
     assert output[3:] == before[3:]
 
 
+def test_sicredi_current_ted_by_ispb_cancellation_rejects_invalid_segment_b_tail(remittance):
+    payment = ted_by_ispb(remittance.payments[0])
+    original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+    rows = original.content.decode("ascii").splitlines()
+    rows[3] = rows[3][:232] + "00000000"
+
+    cancelled = pagfor.SicrediPagForGenerator().generate_cancellation(
+        ("\r\n".join(rows) + "\r\n").encode("ascii"), payer_references=(payment.reference,), last_file_sequence=78,
+        generated_at=datetime(2026, 12, 10, 9, 5, 4),
+    )
+
+    assert original.errors == ()
+    assert cancelled.content is None
+    assert [(error.field, error.reference) for error in cancelled.errors] == [("original_content", None)]
+
+
+@pytest.mark.parametrize("chamber,ispb", [("018", None), ("888", "01234567")])
 @pytest.mark.parametrize(("purpose", "accepted"), [
     ("00001", True), ("00011", True), ("00101", True), ("99999", False),
 ])
-def test_sicredi_current_ted_accepts_only_official_purposes(remittance, purpose, accepted):
+def test_sicredi_current_ted_accepts_only_official_purposes(remittance, chamber, ispb, purpose, accepted):
     """Catches a TED generated with a purpose the Sicredi return/cancellation rejects."""
-    payment = external(remittance.payments[0], "TED", "018", purpose)
+    payment = replace(external(remittance.payments[0], "TED", chamber, purpose), ispb=ispb)
     original = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
 
     if not accepted:
@@ -978,7 +1049,7 @@ def test_sicredi_current_ted_accepts_only_official_purposes(remittance, purpose,
     ("internal", {"beneficiary": Beneficiary("José", "01234567890", BankAccount("748", "4321", "5", "1234567", "8"))}, "account_number"),
     ("ted", {"clearing_house_code": "700"}, "clearing_house_code"),
     ("ted", {"transfer_code": "10"}, "transfer_code"),
-    ("ted", {"ispb": "12345678"}, "ispb"),
+    ("ted", {"ispb": "12345678"}, "clearing_house_code"),
     ("ted", {"beneficiary": Beneficiary("José", "01234567890", BankAccount("748", "4321", "5", "123", "8"))}, "transfer_method"),
 ])
 def test_sicredi_current_account_rejects_unsupported_or_non_cancelable_input(remittance, kind, changes, field):

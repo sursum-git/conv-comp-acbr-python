@@ -72,7 +72,11 @@ def _origin(row: str) -> bool:
             and row[71] == " " and _identifier(row[72:102]))
 
 
-def _destination(row: str, form: str) -> bool:
+def _ted_ispb(row: str | None) -> bool:
+    return row is not None and row[226:232] == " " * 6 and _positive_digits(row[232:240])
+
+
+def _destination(row: str, form: str, b: str | None = None) -> bool:
     bank, chamber, purpose = row[20:23], row[17:20], row[219:224]
     if (not _positive_digits(row[23:28]) or not _positive_digits(row[29:41]) or not _identifier(row[43:73])
             or not row[41].isascii() or not row[41].isalnum() or row[217:219] != "  " or row[224:230] != "     0"):
@@ -81,15 +85,17 @@ def _destination(row: str, form: str) -> bool:
         return bank == "748" and chamber == "000" and purpose == " " * 5
     if form == "10":
         return _positive_digits(bank) and chamber == "000" and purpose == " " * 5
-    return _positive_digits(bank) and bank != "748" and chamber == "018" and purpose in _SICREDI_TED_PURPOSES
+    return (_positive_digits(bank) and bank != "748" and purpose in _SICREDI_TED_PURPOSES
+            and (chamber == "018" or (chamber == "888" and _ted_ispb(b))))
 
 
-def _beneficiary(row: str, amount: Decimal) -> bool:
+def _beneficiary(row: str, amount: Decimal, *, ted_ispb: bool = False) -> bool:
     due_date = row[127:135]
+    tail = _ted_ispb(row) if ted_ispb else row[226:240] == " " * 14
     return (row[14:17] == "   " and _document(row[17], row[18:32])
             and (due_date == "00000000" or _read_date(due_date) is not None)
             and _read_amount(row[135:150]) in (Decimal(0), amount) and row[150:210] == "0" * 60
-            and row[210:225] == " " * 15 and row[225] == "0" and row[226:240] == " " * 14)
+            and row[210:225] == " " * 15 and row[225] == "0" and tail)
 
 
 def _optional_ascii(field: str) -> str | None:
@@ -161,13 +167,14 @@ def _payment(rows: list[str], form: str, production: bool, generated_on: date | 
     payer, ours = row[73:93].rstrip(" "), row[134:154].rstrip(" ")
     codes = _occurrences(row)
     pix = _parse_pix_b(b) if form == "45" else None
-    destination = _pix_destination(row, pix) if form == "45" else _destination(row, form)
+    ted_ispb = form == "41" and row[17:20] == "888"
+    destination = _pix_destination(row, pix) if form == "45" else _destination(row, form, b)
     settlement_destination = (
         _pix_destination(row, pix, current_layout=True, b05_identifiable=True)
         if form == "45" else destination
     )
     canonical_pix_b = pix is not None and (pix.initiation != "05" or b[62:67] == " " * 5)
-    valid_b = pix is not None if form == "45" else b is not None and _beneficiary(b, amount)
+    valid_b = pix is not None if form == "45" else b is not None and _beneficiary(b, amount, ted_ispb=ted_ispb)
     settled = (production and row[14:17] == "000" and codes == ("00",)
                and row[101:119] == "BRL" + "0" * 15 and _identifier(payer) and not payer.startswith(" ")
                and _identifier(ours)

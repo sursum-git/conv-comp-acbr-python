@@ -6,7 +6,7 @@ from ._account_return import aligned_identifier
 from ._boleto_return import _boleto_segment
 from ._cnab240 import _InvalidField
 from ._cnab240_return import _document, _physical_groups, _positive_digits, _read_date, _read_rows
-from .sicredi_account_return import _destination, _origin, _parse_pix_b, _pix_destination
+from .sicredi_account_return import _destination, _origin, _parse_pix_b, _pix_destination, _ted_ispb
 
 
 _CURRENT_TAX_FORMS = ("16", "17", "18")
@@ -18,12 +18,18 @@ def _j52_party(field: str) -> bool:
     return field[1] == "0" and _document(field[0], field[2:16]) and aligned_identifier(field[16:])
 
 
+def _valid_account_b_tail(row: str, complement: str, form: str) -> bool:
+    if form == "41" and row[17:20] == "888":
+        return _ted_ispb(complement)
+    return complement[230:] == " " * 10
+
+
 def _payment_fields(row: str, complement: str, form: str) -> tuple[str, int]:
-    if row[14:17] != "000" or row[230:] != " " * 10 or complement[230:] != " " * 10:
+    if row[14:17] != "000" or row[230:] != " " * 10 or not _valid_account_b_tail(row, complement, form):
         raise ValueError("Esperada inclusão original sem ocorrências em ambos os detalhes.")
     if row[13] == "A":
         pix = _parse_pix_b(complement) if form == "45" else None
-        valid = (_pix_destination(row, pix, b05_identifiable=True) if form == "45" else _destination(row, form))
+        valid = (_pix_destination(row, pix, b05_identifiable=True) if form == "45" else _destination(row, form, complement))
         valid_b = pix is not None if form == "45" else (
             complement[14:17] == "   " and _document(complement[17], complement[18:32])
         )

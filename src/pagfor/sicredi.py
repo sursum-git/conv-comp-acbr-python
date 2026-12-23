@@ -295,7 +295,8 @@ class _SicrediCurrentAccountBatch(_SicrediCurrentBatch):
         return beneficiary, name, destination, account_number, destination_fields, reference, _cents(payment.amount)
 
     def _records(self, payment: AccountPayment, sequence: int, beneficiary: Beneficiary, chamber: str,
-                 name: str, destination_fields: str, reference: str, cents: int, purpose: str) -> tuple[str, str]:
+                 name: str, destination_fields: str, reference: str, cents: int, purpose: str,
+                 ispb: str | None = None) -> tuple[str, str]:
         a = _record(
             self.bank_code, "00013", f"{sequence:05d}", "A000", chamber, destination_fields,
             name, reference,
@@ -305,7 +306,7 @@ class _SicrediCurrentAccountBatch(_SicrediCurrentBatch):
         b = _record(
             self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
             " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, "0",
-            " " * 14,
+            " " * 6 + (" " * 8 if ispb is None else ispb),
         )
         return a, b
 
@@ -340,14 +341,23 @@ class _SicrediCurrentAccountBatch(_SicrediCurrentBatch):
 
         if payment.transfer_method != "TED":
             raise _InvalidField("transfer_method", "O perfil Sicredi 089/045 aceita TED para outro banco.")
-        if payment.clearing_house_code != "018":
-            raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED.")
-        if payment.ispb is not None:
-            raise _InvalidField("ispb", "A TED Sicredi por COMPE não admite ISPB.")
+        if payment.clearing_house_code == "018":
+            if payment.ispb is not None:
+                raise _InvalidField("clearing_house_code", "Informe a câmara 888 para TED por ISPB.")
+            chamber, ispb = "018", None
+        elif payment.clearing_house_code == "888":
+            if payment.ispb is None:
+                raise _InvalidField("ispb", "Informe o ISPB para TED na câmara 888.")
+            ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+            if not ispb.strip("0"):
+                raise _InvalidField("ispb", "Informe um ISPB diferente de zero para TED na câmara 888.")
+            chamber = "888"
+        else:
+            raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED por COMPE ou 888 por ISPB.")
         purpose = _digits(payment.transfer_code, 5, "transfer_code", exact=True)
         if purpose not in _SICREDI_TED_PURPOSES:
             raise _InvalidField("transfer_code", "Informe uma finalidade TED aceita pelo Sicredi.")
-        a, b = self._records(payment, sequence, beneficiary, "018", name, destination_fields, reference, cents, purpose)
+        a, b = self._records(payment, sequence, beneficiary, chamber, name, destination_fields, reference, cents, purpose, ispb)
         return a, b, "41", cents
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
