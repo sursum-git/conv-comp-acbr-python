@@ -45,6 +45,14 @@ def payment_account_complement(sequence=3, lot=1, number="00000000000000004567")
     return record((1, f"033{lot:04d}3{sequence:05d}C   "), (18, "0" * 110), (128, number))
 
 
+def retention_complement(sequence=3, lot=1, income_tax=123, payment_account="CRED-RET-01"):
+    return record(
+        (1, f"033{lot:04d}3{sequence:05d}C   "),
+        (18, f"{income_tax:015d}{456:015d}{789:015d}{1011:015d}{1213:015d}"),
+        (93, "00321Z000000000654YX"), (113, f"{1415:015d}"), (128, payment_account.ljust(20)),
+    )
+
+
 def make_file(*batches, operation="2", version="060", codes="", count=None):
     rows = [row for batch in batches for row in batch]
     return b"\r\n".join([
@@ -231,6 +239,35 @@ def test_ted_conventional_return_keeps_c20_service_and_has_no_c_complement():
 
     assert batch.service == "20"
     assert payment.credited_payment_account is None and payment.raw_c_complement is None
+
+
+def test_c20_retention_return_reads_repeated_c_for_manual_reconciliation():
+    """Cobre o C genérico da remessa de retenções sem confundi-lo com conta de pagamento."""
+    receiver = record((1, "0330001300002B"), (18, "100001234567890"))
+    first_c = retention_complement()
+    second_c = retention_complement(sequence=4, income_tax=200, payment_account="CRED-RET-02")
+    returned = pagfor.parse_santander_account_return(
+        make_file(make_batch(detail(), receiver, first_c, second_c)), production=True,
+    )
+
+    payment, = returned.batches[0].payments
+    assert [(retention.sequence, retention.income_tax, retention.service_tax, retention.social_security)
+            for retention in payment.retentions] == [
+        (3, Decimal("1.23"), Decimal("4.56"), Decimal("14.15")),
+        (4, Decimal("2"), Decimal("4.56"), Decimal("14.15")),
+    ]
+    assert payment.credited_payment_account is None and payment.raw_c_complement is None
+    assert payment.raw_c_complements == (first_c[14:].decode("latin-1"), second_c[14:].decode("latin-1"))
+    assert not payment.is_settled
+
+
+def test_c20_retention_return_rejects_c_before_b():
+    """Cobre a ordem física A/B/C que o escritor Santander produz."""
+    c = retention_complement(sequence=2)
+    receiver = record((1, "0330001300003B"), (18, "100001234567890"))
+
+    with pytest.raises(ValueError):
+        pagfor.parse_santander_account_return(make_file(make_batch(detail(), c, receiver)))
 
 
 @pytest.mark.parametrize("form,route,digit,settled", [

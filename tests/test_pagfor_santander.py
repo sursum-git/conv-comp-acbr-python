@@ -5,10 +5,11 @@ from decimal import Decimal
 import pytest
 
 import pagfor
+import pagfor.santander as santander
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
-    PaymentRemittance,
+    Cnab240Retention, DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GpsPayment, IdentifiedParty,
+    IpvaPayment, LicensingPayment, PaymentRemittance, SantanderRetentionPayment,
 )
 from pagfor._cnab240 import _InvalidField
 from pagfor._cnab240_fgts import _fgts_w1_segment
@@ -25,6 +26,154 @@ def remittance():
 
 def generate(remittance):
     return pagfor.SantanderPagForGenerator().generate(remittance)
+
+
+@pytest.fixture
+def retention():
+    return Cnab240Retention(
+        income_tax=Decimal("1.23"),
+        service_tax=Decimal("4.56"),
+        financial_operations_tax=Decimal("7.89"),
+        other_deductions=Decimal("10.11"),
+        other_additions=Decimal("12.13"),
+        substitute_account=BankAccount("237", "321", "Z", "654", "Y", "X"),
+        social_security=Decimal("14.15"),
+        payment_account="CRED-001",
+    )
+
+
+def test_santander_retention_writes_a_b_c_and_physical_trailers(remittance, retention):
+    """Cobre o C genérico do ACBr após A/B sem somá-lo ao total financeiro."""
+    payment, = remittance.payments
+
+    result = generate(replace(remittance, payments=(SantanderRetentionPayment(payment, (retention,)),)))
+
+    assert result.errors == ()
+    _, batch, a, b, c, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "03300011C2001031 "
+    assert [record[8:14] for record in (a, b, c)] == ["00001A", "00002B", "00003C"]
+    assert c == (
+        "0330001300003C" + " " * 3
+        + "000000000000123"
+        + "000000000000456"
+        + "000000000000789"
+        + "000000000001011"
+        + "000000000001213"
+        + "00321Z000000000654YX"
+        + "000000000001415"
+        + "CRED-001".ljust(20)
+        + " " * 93
+    )
+    assert subtotal[17:41] == "000005000000000000002513"
+    assert trailer[17:29] == "000001000007"
+
+
+def test_santander_retention_keeps_multiple_c_and_following_a_b_in_sequence(remittance, retention):
+    """Cobre C repetido, próxima A/B e total financeiro sem as retenções."""
+    payment, = remittance.payments
+    first = SantanderRetentionPayment(payment, (retention, replace(retention, payment_account="CRED-002")))
+    second = replace(payment, amount=Decimal("1.00"), reference="NF-b")
+
+    result = generate(replace(remittance, payments=(first, second)))
+
+    assert result.errors == ()
+    _, _, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [record[8:14] for record in details] == [
+        "00001A", "00002B", "00003C", "00004C", "00005A", "00006B",
+    ]
+    assert details[3][127:147] == "CRED-002".ljust(20)
+    assert details[4][73:93] == "NF-b".ljust(20)
+    assert subtotal[17:41] == "000008000000000000002613"
+    assert trailer[17:29] == "000001000010"
+
+
+def test_santander_retention_accepts_the_existing_configurable_b_before_c(remittance, retention):
+    """Cobre a composição explícita B/C sem uma segunda serialização do pagamento."""
+    payment, = remittance.payments
+    conventional_b = pagfor.SantanderConventionalSegmentB(
+        "01234567890", pagfor.PostalAddress("Rua A", "12", "São Paulo", "01310100", "SP"),
+    )
+    wrapped = SantanderRetentionPayment(
+        pagfor.SantanderConventionalSegmentBPayment(payment, (conventional_b,)), (retention,),
+    )
+
+    result = generate(replace(remittance, payments=(wrapped,)))
+
+    assert result.errors == ()
+    _, _, a, b, c, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [record[8:14] for record in (a, b, c)] == ["00001A", "00002B", "00003C"]
+    assert c[127:147] == "CRED-001".ljust(20)
+    assert subtotal[17:41] == "000005000000000000002513"
+    assert trailer[17:29] == "000001000007"
+
+
+@pytest.mark.parametrize(("wrapped", "field", "reference"), [
+    (lambda payment, retention: SantanderRetentionPayment(payment, ()), "retentions", "NF-a"),
+    (lambda _payment, retention: SantanderRetentionPayment(object(), (retention,)), "payment", None),
+    (
+        lambda payment, retention: SantanderRetentionPayment(
+            payment, (replace(retention, income_tax=Decimal("0.001")),),
+        ),
+        "retention.income_tax", "NF-a",
+    ),
+    (lambda payment, _retention: SantanderRetentionPayment(payment, (object(),)), "retentions", "NF-a"),
+])
+def test_santander_retention_rejects_invalid_wrapper_atomically(remittance, retention, wrapped, field, reference):
+    """Cobre validação integral do wrapper sem devolver bytes parciais."""
+    payment, = remittance.payments
+
+    result = generate(replace(remittance, payments=(wrapped(payment, retention),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
+
+
+@pytest.mark.parametrize(("account_changes", "field"), [
+    ({"account_type": "02", "payment_account_number": "0" * 20}, "account_type"),
+    ({"account_type": "03"}, "account_type"),
+    ({"payment_account_number": "0" * 20}, "payment_account_number"),
+])
+def test_santander_retention_rejects_unsupported_credit_accounts(remittance, retention, account_changes, field):
+    """Cobre a separação entre C de retenção e C de conta de pagamento."""
+    payment, = remittance.payments
+    account = replace(payment.beneficiary.bank_account, **account_changes)
+    invalid = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+
+    result = generate(replace(remittance, payments=(SantanderRetentionPayment(invalid, (retention,)),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, payment.reference)]
+
+
+def test_santander_retention_rejects_pix_maintenance_and_mixed_lot(remittance, retention):
+    """Cobre modalidades que não têm contrato de retenção C no Santander."""
+    payment, = remittance.payments
+    wrapped = SantanderRetentionPayment(payment, (retention,))
+    pix = pagfor.PixTransferPayment(payment.beneficiary, payment.payment_date, payment.amount, "PIX-C", "chave@empresa.com")
+    scheduled = pagfor.SantanderScheduleInstruction(wrapped, "RET-C-001", "block")
+
+    pix_wrapper = generate(replace(remittance, payments=(SantanderRetentionPayment(pix, (retention,)),)))
+    maintenance = generate(replace(remittance, payments=(scheduled,)))
+    mixed = generate(replace(remittance, payments=(wrapped, pix)))
+
+    assert [(error.field, error.reference) for error in pix_wrapper.errors] == [("payment", pix.reference)]
+    assert [(error.field, error.reference) for error in maintenance.errors] == [("original_payment", payment.reference)]
+    assert [(error.field, error.reference) for error in mixed.errors] == [("payments", pix.reference)]
+
+
+def test_santander_retention_checks_physical_limit_before_formatting(remittance, retention, monkeypatch):
+    """Cobre o limite A/B/C antes da formatação do cabeçalho Santander."""
+    payment, = remittance.payments
+
+    def unexpected_company_fields(*args):
+        pytest.fail("O lote acima do limite iniciou a formatação")
+
+    monkeypatch.setattr(santander, "_MAX_ACCOUNT_DETAIL_RECORDS", 2)
+    monkeypatch.setattr(santander, "_company_fields", unexpected_company_fields)
+    result = generate(replace(remittance, payments=(SantanderRetentionPayment(payment, (retention,)),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", payment.reference)]
 
 
 def generate_payroll(remittance):

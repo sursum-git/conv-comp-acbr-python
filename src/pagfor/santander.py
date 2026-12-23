@@ -16,6 +16,7 @@ from ._cnab240_darj import (
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
+from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._santander_account import _destination
@@ -26,11 +27,11 @@ from ._santander_vehicle_taxes import (
 from ._tax_return import valid_numeric_registration
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, IpvaPayment,
-    LicensingPayment,
+    Cnab240Retention, DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
+    IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
     SantanderConventionalSegmentBPayment, SantanderOrderPayment, SantanderScheduleInstruction,
-    SantanderTaxScheduleInstruction,
+    SantanderRetentionPayment, SantanderTaxScheduleInstruction,
 )
 
 
@@ -185,6 +186,47 @@ def _unpack_conventional_segment_b(
     return payment, segments_b
 
 
+def _retention_payment(
+    entry: SantanderRetentionPayment,
+) -> tuple[AccountPayment, tuple[SantanderConventionalSegmentB, ...] | None, tuple[Cnab240Retention, ...]]:
+    payment, segments_b = _unpack_conventional_segment_b(entry.payment)
+    if not isinstance(payment, AccountPayment):
+        error = _InvalidField("payment", "Informe um pagamento em conta para as retenções Santander.")
+        error.reference = _payment_reference(payment)
+        raise error
+    retentions = entry.retentions
+    if (not isinstance(retentions, tuple) or not retentions
+            or not all(isinstance(retention, Cnab240Retention) for retention in retentions)):
+        error = _InvalidField("retentions", "Informe uma tupla não vazia de retenções CNAB 240.")
+        error.reference = payment.reference
+        raise error
+    beneficiary = payment.beneficiary
+    if isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.bank_account, BankAccount):
+        account = beneficiary.bank_account
+        if account.account_type not in (None, "01"):
+            error = _InvalidField(
+                "account_type", "As retenções Santander aceitam somente conta corrente convencional.",
+            )
+            error.reference = payment.reference
+            raise error
+        if account.payment_account_number is not None:
+            error = _InvalidField(
+                "payment_account_number", "As retenções Santander não aceitam conta de pagamento.",
+            )
+            error.reference = payment.reference
+            raise error
+    return payment, segments_b, retentions
+
+
+def _unpack_santander_payment(
+    entry: object,
+) -> tuple[object, tuple[SantanderConventionalSegmentB, ...] | None, tuple[Cnab240Retention, ...]]:
+    if isinstance(entry, SantanderRetentionPayment):
+        return _retention_payment(entry)
+    payment, segments_b = _unpack_conventional_segment_b(entry)
+    return payment, segments_b, ()
+
+
 def _conventional_b_optional_text(value: str, width: int, field: str) -> str:
     return " " * width if value == "" else _text(value, width, field)
 
@@ -318,19 +360,25 @@ def _build_santander_order_payments(
 
 def _account_detail_count(
     payment: AccountPayment, segments_b: tuple[SantanderConventionalSegmentB, ...] | None,
+    retentions: tuple[Cnab240Retention, ...],
 ) -> int:
-    return 1 + (1 if segments_b is None else len(segments_b)) + _uses_payment_account_segment_c(payment)
+    return (
+        1 + (1 if segments_b is None else len(segments_b))
+        + _uses_payment_account_segment_c(payment) + len(retentions)
+    )
 
 
 def _preflight_account_details(
-    prepared: tuple[tuple[object, tuple[SantanderConventionalSegmentB, ...] | None], ...],
+    prepared: tuple[
+        tuple[object, tuple[SantanderConventionalSegmentB, ...] | None, tuple[Cnab240Retention, ...]], ...,
+    ],
 ) -> None:
     """Conta A/B/C antes da formatação do lote Santander."""
     details = 0
-    for payment, segments_b in prepared:
+    for payment, segments_b, retentions in prepared:
         if not isinstance(payment, AccountPayment):
             return
-        details += _account_detail_count(payment, segments_b)
+        details += _account_detail_count(payment, segments_b, retentions)
         if details > _MAX_ACCOUNT_DETAIL_RECORDS:
             error = _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
             error.reference = payment.reference
@@ -359,6 +407,7 @@ def _segments(
     payment: AccountPayment | PixTransferPayment,
     sequence: int,
     conventional_segments_b: tuple[SantanderConventionalSegmentB, ...] | None = None,
+    retentions: tuple[Cnab240Retention, ...] = (),
 ) -> tuple[tuple[str, ...], int, str, str]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
@@ -438,6 +487,10 @@ def _segments(
     if payment_account:
         records += (_record("03300013", f"{sequence + len(records):05d}", "C", " " * 3, "0" * 110,
                             payment_account_number, " " * 93),)
+    records += tuple(
+        _segment_c("033", 1, sequence + len(records) + offset, retention)
+        for offset, retention in enumerate(retentions)
+    )
     return records, cents, form, "20" if pix else "23" if payment_account else "20"
 
 
@@ -642,15 +695,13 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     instruction_type = type(payments[0]) if maintenance else None
     if maintenance:
         prepared = tuple(
-            _unpack_conventional_segment_b(entry.original_payment)
-            if isinstance(entry, SantanderScheduleInstruction)
-            else (entry.original_payment, None)
-            if isinstance(entry, SantanderTaxScheduleInstruction)
-            else (entry, None)
+            _unpack_santander_payment(entry.original_payment)
+            if isinstance(entry, (SantanderScheduleInstruction, SantanderTaxScheduleInstruction))
+            else _unpack_santander_payment(entry)
             for entry in payments
         )
     else:
-        prepared = tuple(_unpack_conventional_segment_b(entry) for entry in payments)
+        prepared = tuple(_unpack_santander_payment(entry) for entry in payments)
     first = prepared[0][0]
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
@@ -668,8 +719,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     account_batch = isinstance(first, AccountPayment)
     if account_batch:
         legacy_account_batch = all(
-            isinstance(payment, AccountPayment) and segments_b is None
-            for payment, segments_b in prepared
+            isinstance(payment, AccountPayment) and segments_b is None and not retentions
+            for payment, segments_b, retentions in prepared
         )
         if legacy_account_batch:
             limit = 33333 if payment_account_batch else 49999
@@ -703,7 +754,11 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
             instruction = isinstance(entry, (SantanderScheduleInstruction, SantanderTaxScheduleInstruction))
             if instruction != maintenance or (instruction and type(entry) is not instruction_type):
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
-            payment, conventional_segments_b = prepared[entry_index]
+            payment, conventional_segments_b, retentions = prepared[entry_index]
+            if instruction and retentions:
+                reference = _payment_reference(payment)
+                error = _InvalidField("original_payment", "A manutenção Santander não aceita retenções no segmento C.")
+                raise error
             if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, AccountPayment):
                 if isinstance(payment, FGTSPayment):
                     reference = payment.payer_reference
@@ -720,13 +775,15 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 if not isinstance(first, payment_type):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
                 physical_details = (
-                    _account_detail_count(payment, conventional_segments_b)
+                    _account_detail_count(payment, conventional_segments_b, retentions)
                     if isinstance(payment, AccountPayment)
                     else 3 if _uses_payment_account_segment_c(payment) else 2
                 )
                 if len(details) + physical_details > _MAX_ACCOUNT_DETAIL_RECORDS:
                     raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
-                records, cents, form, entry_service = _segments(payment, len(details) + 1, conventional_segments_b)
+                records, cents, form, entry_service = _segments(
+                    payment, len(details) + 1, conventional_segments_b, retentions,
+                )
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
                 if isinstance(payment, AccountPayment) and batch_form is not None and form != batch_form:

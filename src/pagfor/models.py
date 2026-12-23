@@ -548,6 +548,14 @@ class SantanderConventionalSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderRetentionPayment:
+    """Pagamento Santander em conta acompanhado de um ou mais segmentos C de retenção."""
+
+    payment: AccountPayment | SantanderConventionalSegmentBPayment
+    retentions: tuple[Cnab240Retention, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderOrderPayment:
     """Ordem de Pagamento/Recibo Santander à disposição do favorecido."""
 
@@ -734,6 +742,7 @@ class PaymentRemittance:
         | MunicipalTaxPayment
         | SantanderConventionalSegmentBPayment
         | SantanderOrderPayment
+        | SantanderRetentionPayment
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction
         | LicensingPayment,

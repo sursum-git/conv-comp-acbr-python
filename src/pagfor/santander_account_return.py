@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 from functools import partial
 
+from ._acbr_account_return import AcbrAccountReturnRetention, _retention
 from ._santander_account import _destination, _document, _positive_digits
 from ._cnab240_return import _check_bank_numbers, _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows
 
@@ -41,6 +42,8 @@ class SantanderAccountReturnPayment:
     credited_payment_account: str | None = None
     raw_c_complement: str | None = None
     raw_b_complements: tuple[str, ...] = ()
+    retentions: tuple[AcbrAccountReturnRetention, ...] = ()
+    raw_c_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,10 +82,12 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
     row, *complements = rows
     b_rows = [detail for detail in complements if detail[13] == "B"]
     b = b_rows[0] if b_rows else None
-    c = next((detail for detail in complements if detail[13] == "C"), None)
+    c_rows = [detail for detail in complements if detail[13] == "C"]
+    c = c_rows[0] if service == "23" and c_rows else None
     z = next((detail for detail in complements if detail[13] == "Z"), None)
     if service == "23" and c is None:
         raise ValueError("Retorno Santander C/23 exige segmento C para cada TED em conta de pagamento.")
+    retentions = tuple(_retention(detail) for detail in c_rows) if service == "20" else ()
     auth = None if z is None else SantanderReturnAuthentication(
         int(z[8:13]), z[14:78].rstrip(" "), z[78:103].rstrip(" "), _occurrences(z),
     )
@@ -96,7 +101,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and row[217:219] == "  " and row[226:229] == "   " and _destination(row, form, b)
-               and len(b_rows) <= 1
+               and len(b_rows) <= 1 and not c_rows
                and (b is None or b[14:17] == "   ")
                and (auth is None or (bool(auth.code.strip(" 0")) and z[103:230] == " " * 127
                                       and set(auth.occurrences) <= {"00"})))
@@ -104,7 +109,8 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
         int(row[8:13]), row[14], row[15:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "),
         payer, ours, scheduled, amount, effective, paid, codes, b[17] if b else None, b[18:32] if b else None,
         b[14:] if b else None, auth, settled, c[127:147].rstrip(" ") if c else None, c[14:] if c else None,
-        tuple(detail[14:] for detail in b_rows),
+        tuple(detail[14:] for detail in b_rows), retentions,
+        tuple(detail[14:] for detail in c_rows) if service == "20" else (),
     )
 
 
@@ -119,9 +125,14 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
     total = _read_amount(trailer[23:41])
     production = (production and _origin(header) and header[17:52] == identity and set(head_codes + tail_codes) <= {"00"}
                   and trailer[41:59] == "0" * 18 and trailer[65:230] == " " * 165)
-    segments = "ABCZ" if service == "23" else "ABZ"
+    if service == "23":
+        segments, repeatable = "ABCZ", ("B",)
+    elif form in ("01", "03"):
+        segments, repeatable = "ABCZ", ("B", "C")
+    else:
+        segments, repeatable = "ABZ", ("B",)
     payments = tuple(_payment(group, service, form, production, generated_on)
-                     for group in _physical_groups(number, rows[1:-1], segments, repeatable=("B",)))
+                     for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable))
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or total != sum(amounts):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)
@@ -145,7 +156,7 @@ def _read_santander_file(content: bytes, production: bool):
 
 
 def parse_santander_account_return(content: bytes, *, production: bool = False) -> SantanderAccountReturn:
-    """Lê lotes Santander C/20 e C/23; OP e conta de pagamento ficam para conferência."""
+    """Lê lotes Santander C/20 e C/23; C de retenção e conta de pagamento ficam para conferência."""
     rows, version, sequence, generated_on, codes, confirmed = _read_santander_file(content, production)
     batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=rows[0][17:52]), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Santander.")

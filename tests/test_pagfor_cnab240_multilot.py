@@ -6,8 +6,9 @@ import pytest
 
 import pagfor
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, GpsPayment,
-    IdentifiedParty, ItauPayrollPayment, PaymentRemittance, PixTransferPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Cnab240Retention, Company, ConcessionPayment,
+    DarjPayment, GpsPayment, IdentifiedParty, ItauPayrollPayment, PaymentRemittance, PixTransferPayment,
+    SantanderRetentionPayment,
 )
 
 from pagfor._cnab240 import _assemble_batches, _record
@@ -89,6 +90,24 @@ def test_santander_generate_batches_preserves_each_validated_lot():
     assert rows[1:-1] == _renumber(account_rows[1:-1], 1) + _renumber(gps_rows[1:-1], 2)
     assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"
     assert all(len(row) == 240 for row in rows)
+
+
+def test_santander_generate_batches_preserves_retention_c_details():
+    """Cobre o C de retenção ao renumerar o lote Santander no arquivo multilote."""
+    retention = Cnab240Retention(income_tax=Decimal("1.23"), payment_account="CRED-ML-01")
+    retained = _santander_remittance((SantanderRetentionPayment(_santander_account(), (retention,)),))
+    gps = _santander_remittance((_santander_gps(),))
+    generator = pagfor.SantanderPagForGenerator()
+
+    result = generator.generate_batches((retained, gps))
+    retained_rows = generator.generate(retained).content.decode("ascii").splitlines()
+    gps_rows = generator.generate(gps).content.decode("ascii").splitlines()
+    rows = result.content.decode("ascii").splitlines()
+
+    assert result.errors == ()
+    assert rows[1:-1] == _renumber(retained_rows[1:-1], 1) + _renumber(gps_rows[1:-1], 2)
+    assert rows[4][8:14] == "00003C" and rows[4][127:147] == "CRED-ML-01".ljust(20)
+    assert rows[-1][17:29] == f"{2:06d}{len(rows):06d}"
 
 
 def test_santander_generate_batches_with_one_lot_is_the_existing_file():
