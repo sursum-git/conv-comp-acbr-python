@@ -129,7 +129,7 @@ matriz N8 com retorno estrutural e homologação pendente.
 Run: `python -m pytest -p no:cacheprovider -q`
 Expected: PASS sem falhas.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add src/pagfor/_darj_return.py src/pagfor/_bradesco_collection_return.py src/pagfor/bradesco_tax_return.py src/pagfor/santander_tax_return.py src/pagfor/sicoob_tax_return.py src/pagfor/__init__.py tests/test_pagfor_darj_tax_return.py README.md docs/pagfor-cobertura.md docs/superpowers/specs/2026-12-22-darj-tax-return-design.md docs/superpowers/plans/2026-12-22-darj-tax-return.md
