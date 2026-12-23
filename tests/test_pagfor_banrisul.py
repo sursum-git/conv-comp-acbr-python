@@ -216,9 +216,21 @@ def test_pix_b05_and_key_share_batch(remittance, pix, pix_by_account, kind, tax_
     assert trailer[17:29] == "000001000008"
 
 
+def test_pix_b05_by_ispb_uses_chamber_888_and_preserves_compe(remittance, pix_by_account):
+    payment = replace(pix_by_account, ispb="01234567", pix_txid="TXID-ISP B05")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, _, detail_a, detail_b, *_ = result.content.decode("ascii").split("\r\n")
+    assert detail_a[17:43] == "88834104321 000000000123X "
+    assert detail_b == (
+        "0410001300002B05 100001234567890TXID-ISP B05".ljust(67) + "01" + " " * 163 + "01234567"
+    )
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"beneficiary": IdentifiedParty("José", "01234567890")}, "beneficiary"),
-    ({"ispb": "01234567"}, "ispb"),
     ({"message": "mensagem"}, "message"),
     ({"pix_txid": "A" * 36}, "pix_txid"),
     ({"payment_date": date(2026, 12, 9)}, "payment_date"),
@@ -229,6 +241,17 @@ def test_pix_b05_rejects_invalid_payment(remittance, pix, pix_by_account, change
     assert result.content is None
     error, = result.errors
     assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05")
+
+
+@pytest.mark.parametrize("ispb", ["1234", "0123456A", "00000000"])
+def test_pix_b05_rejects_invalid_ispb(remittance, pix, pix_by_account, ispb):
+    invalid = replace(pix_by_account, reference="B05", ispb=ispb)
+
+    result = generate(replace(remittance, payments=(pix, invalid)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "ispb", "B05")
 
 
 @pytest.mark.parametrize("field,value", [
@@ -258,6 +281,20 @@ def test_pix_b05_requires_valid_bank_details(remittance, pix, pix_by_account, fi
     assert result.content is None
     error, = result.errors
     assert (error.code, error.field, error.reference) == ("invalid_field", field, "B05")
+
+
+def test_pix_b05_by_ispb_still_requires_a_compe_code(remittance, pix, pix_by_account):
+    account = replace(pix_by_account.beneficiary.bank_account, bank_code="000")
+    payment = replace(
+        pix_by_account, beneficiary=replace(pix_by_account.beneficiary, bank_account=account),
+        reference="B05", ispb="01234567",
+    )
+
+    result = generate(replace(remittance, payments=(pix, payment)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "bank_code", "B05")
 
 
 @pytest.mark.parametrize("bank,branch,number,wire", [
@@ -462,6 +499,21 @@ def test_transfer_cancellation_preserves_pix_a_b(remittance, request, fixture_na
     assert a[:17] == "0410001300001A999"
     assert a[17:] == original_a[17:]
     assert b == original_b
+
+
+def test_transfer_cancellation_preserves_pix_b05_by_ispb_a_b(remittance, pix_by_account):
+    payment = replace(pix_by_account, ispb="01234567")
+    original = generate(replace(remittance, payments=(payment,)))
+
+    result = cancel_transfer(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    _, batch, detail_a, detail_b, *_ = result.content.decode("ascii").splitlines()
+    original_a, original_b = original.content.decode("ascii").splitlines()[2:4]
+    assert batch[:17] == "04100011C2045107 "
+    assert detail_a[:17] == "0410001300001A999"
+    assert detail_a[17:] == original_a[17:]
+    assert detail_b == original_b
 
 
 def test_transfer_cancellation_requires_original_agreement_and_next_nsa(remittance):

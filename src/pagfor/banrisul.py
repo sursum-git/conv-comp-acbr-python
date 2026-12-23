@@ -57,6 +57,15 @@ def _beneficiary_account(account: BankAccount) -> str:
     return _account(account, combined_digit, allow_blank_branch_digit=True)
 
 
+def _pix_chamber_and_ispb(value: str | None) -> tuple[str, str]:
+    if value is None:
+        return "009", " " * 8
+    ispb = _digits(value, 8, "ispb", exact=True)
+    if ispb == "00000000":
+        raise _InvalidField("ispb", "Informe um ISPB diferente de zero para usar a câmara 888.")
+    return "888", ispb
+
+
 def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movement: str = "000") -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
@@ -64,10 +73,9 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movemen
     account = beneficiary.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
-    if payment.ispb is not None:
-        raise _InvalidField("ispb", "No Pix por dados bancários, informe o banco pelo código COMPE.")
     if account.account_type not in ("01", "02", "03"):
         raise _InvalidField("account_type", "Informe conta corrente (01), de pagamento (02) ou poupança (03).")
+    chamber, ispb = _pix_chamber_and_ispb(payment.ispb)
     destination = _digits(account.bank_code, 3, "bank_code", exact=True) + _beneficiary_account(account)
     for field in ("bank_code", "branch_number", "account_number"):
         if not getattr(account, field).strip("0"):
@@ -83,11 +91,11 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movemen
         raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")
     name = _text(beneficiary.name, 30, "name")
     cents = _cents(payment.amount)
-    detail = _detail_a(payment, sequence, "009", destination, name, cents, movement=movement)
+    detail = _detail_a(payment, sequence, chamber, destination, name, cents, movement=movement)
     txid = " " * 35 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 35, "pix_txid")
     identification = _record(
         _BANK, "00013", f"{sequence + 1:05d}", "B05 ", registration, txid, account.account_type,
-        " " * 54, " " * 4, " " * 99, " " * 6, " " * 8,
+        " " * 54, " " * 4, " " * 99, " " * 6, ispb,
     )
     return detail, identification, "45", cents
 
@@ -104,11 +112,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
         raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
     if payment.pix_key is None:
         return _pix_banking_segments(payment, sequence, movement=movement)
-    chamber, ispb = "009", " " * 8
-    if payment.ispb is not None:
-        chamber, ispb = "888", _digits(payment.ispb, 8, "ispb", exact=True)
-        if ispb == "00000000":
-            raise _InvalidField("ispb", "Para o Banco do Brasil, omita o ISPB e use a câmara 009.")
+    chamber, ispb = _pix_chamber_and_ispb(payment.ispb)
     name = " " * 30 if beneficiary.name == "" else _text(beneficiary.name, 30, "name")
     cents = _cents(payment.amount)
     detail = _detail_a(

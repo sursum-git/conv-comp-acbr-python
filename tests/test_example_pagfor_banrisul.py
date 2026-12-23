@@ -6,7 +6,7 @@ import sys
 import pytest
 
 
-def test_banrisul_example_help_mentions_pix_qr_and_order_payment():
+def test_banrisul_example_help_mentions_pix_modes_and_order_payment():
     root = Path(__file__).resolve().parents[1]
     run = subprocess.run(
         [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"), "--help"],
@@ -14,6 +14,7 @@ def test_banrisul_example_help_mentions_pix_qr_and_order_payment():
     )
 
     assert run.returncode == 0, run.stderr.decode(errors="replace")
+    assert b"Pix B05" in run.stdout
     assert b"Pix QR" in run.stdout
     assert b"Ordem de Pagamento" in run.stdout
 
@@ -22,6 +23,7 @@ def test_banrisul_example_help_mentions_pix_qr_and_order_payment():
     ([], "pagamentos_banrisul.rem", b"20", b"01", b"107", (b"A", b"B")),
     (["exemplo.rem"], "exemplo.rem", b"20", b"01", b"107", (b"A", b"B")),
     (["--boleto", "boleto.rem"], "boleto.rem", b"20", b"31", b"107", (b"J", b"J")),
+    (["--pix-ispb", "pix-ispb.rem"], "pix-ispb.rem", b"20", b"45", b"107", (b"A", b"B")),
     (["--pix-qr", "pix.rem"], "pix.rem", b"20", b"47", b"107", (b"J", b"J")),
     (["--op", "op.rem"], "op.rem", b"20", b"10", b"107", (b"A", b"B")),
     (["--concessionaria", "conta.rem"], "conta.rem", b"22", b"11", b"107", (b"O",)),
@@ -43,6 +45,22 @@ def test_banrisul_example_writes_remittance(tmp_path, args, filename, service, f
     assert records[1][:17] == b"04100011C" + service + form + version + b" "
     for index, segment in enumerate(segments, start=1):
         assert records[index + 1][8:14] == f"{index:05}".encode() + segment
+
+
+def test_banrisul_example_writes_pix_b05_by_ispb(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    output = tmp_path / "pix-ispb.rem"
+
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"), "--pix-ispb", str(output)],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    _, _, detail_a, detail_b, *_ = output.read_bytes().splitlines()
+    assert detail_a[17:23] == b"888341"
+    assert detail_b[13:17] == b"B05 "
+    assert detail_b[232:240] == b"01234567"
 
 
 def test_banrisul_example_cancels_a_concession(tmp_path):
