@@ -8,8 +8,9 @@ import pagfor
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
-    CaixaLinkedFundsPayment, CaixaOrderPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty,
-    DpvatPayment, IpvaPayment, LicensingPayment, PaymentRemittance,
+    CaixaLinkedFundsPayment, CaixaOrderPayment, CaixaRetentionPayment, Cnab240Retention, Company, ConcessionPayment,
+    DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty, DpvatPayment, IpvaPayment,
+    LicensingPayment, PaymentRemittance,
 )
 
 
@@ -27,6 +28,142 @@ def remittance():
 def generate(remittance, parameter="07", environment="T", *, tax_profile=None):
     config = CaixaPagForConfig(transmission_parameter=parameter, environment=environment)
     return CaixaPagForGenerator(config).generate(remittance, tax_profile=tax_profile)
+
+
+@pytest.fixture
+def retention():
+    return Cnab240Retention(
+        income_tax=Decimal("1.23"),
+        service_tax=Decimal("4.56"),
+        financial_operations_tax=Decimal("7.89"),
+        other_deductions=Decimal("10.11"),
+        other_additions=Decimal("12.13"),
+        substitute_account=BankAccount("237", "321", "Z", "654", "Y", "X"),
+        social_security=Decimal("14.15"),
+        payment_account="CRED-001",
+    )
+
+
+def test_caixa_retention_writes_a_b_c_and_physical_trailers(remittance, retention):
+    """Cobre o C genérico do ACBr após A/B e fora do total financeiro."""
+    payment, = remittance.payments
+
+    result = generate(replace(remittance, payments=(CaixaRetentionPayment(payment, (retention,)),)))
+
+    assert result.errors == ()
+    _, batch, a, b, c, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "10400011C2001041 "
+    assert [record[8:14] for record in (a, b, c)] == ["00001A", "00002B", "00003C"]
+    assert c == (
+        "1040001300003C" + " " * 3
+        + "000000000000123"
+        + "000000000000456"
+        + "000000000000789"
+        + "000000000001011"
+        + "000000000001213"
+        + "00321Z000000000654YX"
+        + "000000000001415"
+        + "CRED-001".ljust(20)
+        + " " * 93
+    )
+    assert subtotal[17:41] == "000005000000000000012345"
+    assert trailer[17:29] == "000001000007"
+
+
+def test_caixa_retention_keeps_physical_sequences_across_multiple_c_and_next_payment(remittance, retention):
+    """Catches a second C shifting the next A or inflating the financial total."""
+    payment, = remittance.payments
+    second_retention = replace(retention, income_tax=Decimal("2.00"), payment_account="CRED-002")
+    next_payment = replace(payment, reference="29", amount=Decimal("1.00"))
+
+    result = generate(replace(
+        remittance,
+        payments=(CaixaRetentionPayment(payment, (retention, second_retention)), next_payment),
+    ))
+
+    assert result.errors == ()
+    _, _batch, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [detail[8:14] for detail in details] == ["00001A", "00002B", "00003C", "00004C", "00005A", "00006B"]
+    assert subtotal[17:41] == "000008000000000000012445"
+    assert trailer[17:29] == "000001000010"
+
+
+@pytest.mark.parametrize(("route", "account_type", "form"), [
+    (None, None, "01"), ("DOC", None, "03"), (None, "03", "05"), ("TED", None, "41"),
+])
+def test_caixa_retention_uses_each_account_form_supported_by_c20(remittance, retention, route, account_type, form):
+    """Catches the retention wrapper blocking a C/20 account form supported by Caixa."""
+    payment, = remittance.payments
+    if route is not None:
+        payment = external(payment, route)
+    if account_type is not None:
+        payment = replace(payment, beneficiary=replace(
+            payment.beneficiary, bank_account=replace(payment.beneficiary.bank_account, account_type=account_type),
+        ))
+
+    result = generate(replace(remittance, payments=(CaixaRetentionPayment(payment, (retention,)),)))
+
+    assert result.errors == ()
+    _header, batch, _a, _b, c, *_trailer = result.content.decode("ascii").splitlines()
+    assert batch[11:13] == form and c[13] == "C"
+
+
+@pytest.mark.parametrize(("entry", "field", "reference"), [
+    (lambda payment, retention: CaixaRetentionPayment(payment, ()), "retentions", "28"),
+    (lambda _payment, retention: CaixaRetentionPayment(None, (retention,)), "payment", None),
+    (lambda payment, _retention: CaixaRetentionPayment(payment, (object(),)), "retentions", "28"),
+    (lambda payment, retention: CaixaRetentionPayment(
+        payment, (replace(retention, income_tax=Decimal("0.001")),),
+    ), "retention.income_tax", "28"),
+])
+def test_caixa_retention_rejects_invalid_wrapper_and_retention_atomically(remittance, retention, entry, field, reference):
+    """Catches malformed C data yielding a partial Caixa A/B file."""
+    payment, = remittance.payments
+
+    result = generate(replace(remittance, payments=(entry(payment, retention),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, reference)]
+
+
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "02"}, "account_type"),
+    ({"payment_account_number": "123456789"}, "payment_account_number"),
+])
+def test_caixa_retention_rejects_account_profiles_outside_c20(changes, field, remittance, retention):
+    """Catches unsupported account profiles being silently serialized with segment C."""
+    payment, = remittance.payments
+    invalid = replace(payment, beneficiary=replace(
+        payment.beneficiary, bank_account=replace(payment.beneficiary.bank_account, **changes),
+    ))
+
+    result = generate(replace(remittance, payments=(CaixaRetentionPayment(invalid, (retention,)),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "28")]
+
+
+def test_caixa_retention_preflights_its_physical_detail_limit(remittance, retention, monkeypatch):
+    """Catches A/B/C counting as only two details before the file is emitted."""
+    import pagfor.caixa as caixa
+
+    payment, = remittance.payments
+    monkeypatch.setattr(caixa, "_MAX_ACCOUNT_DETAIL_RECORDS", 2)
+
+    result = generate(replace(remittance, payments=(CaixaRetentionPayment(payment, (retention,)),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", "28")]
+
+
+def test_caixa_retention_is_refused_by_account_cancellation(remittance, retention):
+    """Catches C omission when an account-payment cancellation is requested."""
+    payment, = remittance.payments
+
+    result = cancel_account(replace(remittance, payments=(CaixaRetentionPayment(payment, (retention,)),)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", "28")]
 
 
 def vehicle_tax(kind):

@@ -8,6 +8,7 @@ from decimal import Decimal
 from functools import partial
 from typing import TypeVar
 
+from ._acbr_account_return import AcbrAccountReturnRetention, _retention
 from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows
 
 
@@ -58,6 +59,8 @@ class CaixaAccountReturnPayment:
     authentication: CaixaReturnAuthentication | None
     is_settled: bool
     beneficiary_notice: str = "0"
+    retentions: tuple[AcbrAccountReturnRetention, ...] = ()
+    raw_c_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,8 +121,12 @@ def _beneficiary_matches(b: str | None, scheduled: date | None) -> bool:
 
 def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | None) -> CaixaAccountReturnPayment:
     row = rows[0]
-    details = {detail[13]: detail for detail in rows[1:]}
-    b, z = details.get("B"), details.get("Z")
+    details = rows[1:]
+    b = next((detail for detail in details if detail[13] == "B"), None)
+    z = next((detail for detail in details if detail[13] == "Z"), None)
+    c_rows = tuple(detail for detail in details if detail[13] == "C")
+    if c_rows and b is None:
+        raise ValueError("Segmento C de retenção Caixa exige o segmento B anterior.")
     auth = None if z is None else _read_authentication(z)
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
@@ -132,12 +139,13 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
                and amount is not None and amount > 0 and amount == paid and _beneficiary_matches(b, scheduled)
                and row[177:217] == " " * 40 and row[217:219] == "00" and row[219:229] == " " * 10
                and row[229] in "02567"
-               and (auth is None or _valid_authentication(auth)))
+               and (auth is None or _valid_authentication(auth)) and not c_rows)
     return CaixaAccountReturnPayment(
         int(row[8:13]), row[14], row[15:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "),
         row[73:79], row[134:143].rstrip(" "), row[92], scheduled, amount, row[146:148], row[152:154], effective, paid,
         row[177:217], row[217:219], codes, b[17] if b else None, b[18:32] if b else None, b[14:] if b else None,
-        auth, settled, beneficiary_notice=row[229],
+        auth, settled, beneficiary_notice=row[229], retentions=tuple(_retention(detail) for detail in c_rows),
+        raw_c_complements=tuple(detail[14:] for detail in c_rows),
     )
 
 
@@ -149,8 +157,9 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/20 de fornecedores em conta, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
     candidate = candidate and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes)
+    segments, repeatable = ("ABCZ", ("C",)) if form != "71" else ("ABZ", ())
     payments = tuple(_payment(group, form, candidate, generated_on)
-                     for group in _physical_groups(number, rows[1:-1], "ABZ"))
+                     for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable))
     amounts = [payment.scheduled_amount for payment in payments if payment.movement == "0"]
     total = _read_amount(trailer[23:41])
     if None in amounts or total != sum(amounts) or any(payment.movement not in ("0", "9") for payment in payments):
@@ -225,7 +234,7 @@ def _read_caixa_return(content: bytes, production: bool, read_batch: Callable[..
 
 
 def parse_caixa_account_return(content: bytes, *, production: bool = False) -> CaixaAccountReturn:
-    """Lê A/B/Z Caixa 080. Use production=True para arquivos do canal de produção confirmado."""
+    """Lê A/B/C*/Z Caixa 080. Use production=True para arquivos do canal de produção confirmado."""
     version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
         content, production, _batch, "Esperado ao menos um lote de pagamentos em conta Caixa.",
     )

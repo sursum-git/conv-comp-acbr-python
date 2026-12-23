@@ -26,6 +26,14 @@ def b(sequence=2, document="100001234567890"):
     return record((1, f"10400013{sequence:05d}B"), (18, document), (128, "15122026" + "0" * 75))
 
 
+def c_retention(sequence=3, income_tax=123, payment_account="CRED-RET-01"):
+    return record(
+        (1, f"10400013{sequence:05d}C"),
+        (18, f"{income_tax:015d}{456:015d}{789:015d}{1011:015d}{1213:015d}"),
+        (93, "00321Z000000000654YX"), (113, f"{1415:015d}"), (128, payment_account.ljust(20)),
+    )
+
+
 def z(sequence=3):
     return record((1, f"10400013{sequence:05d}Z"), (79, "00000" + "1" * 20))
 
@@ -164,10 +172,61 @@ def test_judicial_deposit_return_never_settles_even_if_it_mimics_an_account_cred
     assert not item.is_settled
 
 
+def test_caixa_c20_return_preserves_multiple_retentions_for_conference():
+    """Catches C/20 being rejected or its repeated retention values being discarded."""
+    first_c = c_retention()
+    second_c = c_retention(sequence=4, income_tax=200, payment_account="CRED-RET-02")
+
+    item = pagfor.parse_caixa_account_return(
+        content(batch(a(), b(), first_c, second_c)), production=True,
+    ).batches[0].payments[0]
+
+    assert [(retention.sequence, retention.income_tax, retention.social_security) for retention in item.retentions] == [
+        (3, Decimal("1.23"), Decimal("14.15")),
+        (4, Decimal("2.00"), Decimal("14.15")),
+    ]
+    assert item.raw_c_complements == (
+        first_c[14:].decode("latin-1"), second_c[14:].decode("latin-1"),
+    )
+    assert not item.is_settled
+
+
+def test_caixa_c20_return_preserves_incomplete_retention_for_conference():
+    """Catches a sparse C being rejected instead of exposed for manual reconciliation."""
+    incomplete_c = change(b(sequence=3), 14, "C")
+
+    item = pagfor.parse_caixa_account_return(
+        content(batch(a(), b(), incomplete_c)), production=True,
+    ).batches[0].payments[0]
+
+    retention, = item.retentions
+    assert retention.service_tax is None
+    assert item.raw_c_complements == (incomplete_c[14:].decode("latin-1"),)
+    assert not item.is_settled
+
+
+def test_caixa_c20_return_rejects_retention_before_beneficiary_complement():
+    """Catches C accepted before B, which would detach it from its account payment."""
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_account_return(content(batch(a(), c_retention(), b(sequence=4))), production=True)
+
+
+def test_caixa_c20_return_rejects_retention_without_beneficiary_complement():
+    """Catches A/C accepted without the B that identifies the supplier."""
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_account_return(content(batch(a(), c_retention(sequence=2))), production=True)
+
+
+def test_caixa_judicial_return_rejects_retention_c():
+    """Catches C being accepted in the separate judicial-deposit form 71 profile."""
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_account_return(content(batch(a(), b(), c_retention(), form="71")), production=True)
+
+
 @pytest.mark.parametrize("payload", [
     content(batch(a(), b()), version="081"), content(batch(a(), b()), flow="1"), content(), content(batch()),
     content(batch(b(sequence=1), a(sequence=2))), content(batch(a(), b(sequence=3))),
-    content(batch(a(), b(), z(), z(sequence=4))), content(batch(a(), change(b(), 14, "C"))),
+    content(batch(a(), b(), z(), z(sequence=4))),
     content(batch(a(), b(), form="47")), content(batch(a(), b(), form="10")),
 ])
 def test_bad_envelope_or_unsupported_segment_is_rejected(payload):

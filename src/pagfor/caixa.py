@@ -12,6 +12,7 @@ from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
+from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _concession_segment
 from ._collection_barcode import _payment_value_matches
 from ._pix import _is_cobv_location
@@ -19,7 +20,7 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
-    CaixaOrderPayment, CaixaPayrollPayment, Company, ConcessionPayment, DarfPayment,
+    CaixaOrderPayment, CaixaPayrollPayment, CaixaRetentionPayment, Cnab240Retention, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PostalAddress,
 )
@@ -35,6 +36,9 @@ _CAIXA_FGTS_REVENUE_CODES = frozenset(("0418", "0604"))
 
 
 _CAIXA_JUDICIAL_IDENTIFIER_PREFIXES = frozenset(("03", "04", "05", "07", "12"))
+
+
+_MAX_ACCOUNT_DETAIL_RECORDS = 99999
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +86,53 @@ def _account_fields(account: BankAccount) -> str:
     if account.branch_account_digit not in (None, " "):
         raise _InvalidField("branch_account_digit", "O DV combinado deve estar em branco no arquivo Caixa.")
     return _account(account, None, allow_blank_account_digit=account.bank_code != "104")
+
+
+def _retention_payment(entry: CaixaRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...]]:
+    payment = entry.payment
+    if not isinstance(payment, AccountPayment):
+        error = _InvalidField("payment", "Informe um pagamento em conta para as retenções Caixa.")
+        error.reference = _diagnostic_reference(payment)
+        raise error
+    retentions = entry.retentions
+    if (not isinstance(retentions, tuple) or not retentions
+            or not all(isinstance(retention, Cnab240Retention) for retention in retentions)):
+        error = _InvalidField("retentions", "Informe uma tupla não vazia de retenções CNAB 240.")
+        error.reference = payment.reference
+        raise error
+    beneficiary = payment.beneficiary
+    if isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.bank_account, BankAccount):
+        account = beneficiary.bank_account
+        if account.account_type not in (None, "01", "03"):
+            error = _InvalidField(
+                "account_type", "As retenções Caixa aceitam conta corrente ou poupança nas formas contratadas.",
+            )
+            error.reference = payment.reference
+            raise error
+        if account.payment_account_number is not None:
+            error = _InvalidField("payment_account_number", "As retenções Caixa não aceitam conta de pagamento.")
+            error.reference = payment.reference
+            raise error
+    return payment, retentions
+
+
+def _unpack_caixa_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...]]:
+    if isinstance(entry, CaixaRetentionPayment):
+        return _retention_payment(entry)
+    return entry, ()
+
+
+def _preflight_account_details(prepared: tuple[tuple[object, tuple[Cnab240Retention, ...]], ...]) -> None:
+    """Conta A/B/C antes de qualquer cabeçalho Caixa ser formatado."""
+    details = 0
+    for payment, retentions in prepared:
+        if not isinstance(payment, AccountPayment):
+            return
+        details += 2 + len(retentions)
+        if details > _MAX_ACCOUNT_DETAIL_RECORDS:
+            error = _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
+            error.reference = payment.reference
+            raise error
 
 
 def _header_context(remittance: PaymentRemittance, config: CaixaPagForConfig, *,
@@ -535,9 +586,17 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
            cancellation: _Cancellation | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
-    payments = remittance.payments
-    if not isinstance(payments, tuple) or not payments:
+    entries = remittance.payments
+    if not isinstance(entries, tuple) or not entries:
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
+    prepared = tuple(_unpack_caixa_payment(entry) for entry in entries)
+    payments = tuple(payment for payment, _retentions in prepared)
+    if cancellation is not None:
+        for payment, retentions in prepared:
+            if retentions:
+                error = _InvalidField("payments", "A exclusão Caixa não aceita retenções no segmento C.")
+                error.reference = _diagnostic_reference(payment)
+                raise error
     linked_funds_batch = cancellation is None and isinstance(payments[0], CaixaLinkedFundsPayment)
     order_payment_batch = cancellation is None and isinstance(payments[0], CaixaOrderPayment)
     linked_funds_payment_type = type(payments[0].payment) if linked_funds_batch else None
@@ -560,12 +619,14 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     limit = 49999 if fgts_batch else 99999 if single_detail else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos.")
+    if batch_type is AccountPayment:
+        _preflight_account_details(prepared)
     details = []
     batch_form = None
     previous_document = None
     cancellation_keys: set[tuple[str, ...]] = set()
     total = 0
-    for payment in payments:
+    for payment, retentions in prepared:
         if not isinstance(payment, payment_types):
             if cancellation is not None:
                 kind = {AccountPayment: "pagamentos em conta", BoletoPayment: "boletos",
@@ -654,7 +715,12 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                     raise _InvalidField("account_type", "A exclusão Caixa não aceita crédito em poupança.")
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
-                records = (a, b)
+                records = (
+                    a, b, *(
+                        _segment_c("104", 1, sequence + 2 + offset, retention)
+                        for offset, retention in enumerate(retentions)
+                    ),
+                )
         except _InvalidField as error:
             error.reference = reference
             raise

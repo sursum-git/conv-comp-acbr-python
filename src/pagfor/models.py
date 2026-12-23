@@ -115,6 +115,14 @@ class CaixaPayrollPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaRetentionPayment:
+    """Pagamento Caixa em conta acompanhado de um ou mais segmentos C de retenção."""
+
+    payment: AccountPayment
+    retentions: tuple[Cnab240Retention, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoOrderPayment:
     """OP Bradesco com os campos contratuais A e complementos do segmento B.
 
@@ -723,6 +731,7 @@ class PaymentRemittance:
         | CaixaJudicialDepositPayment
         | CaixaLinkedFundsPayment
         | CaixaOrderPayment
+        | CaixaRetentionPayment
         | ConcessionPayment
         | DarfPayment
         | DarfSimplesPayment
