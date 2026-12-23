@@ -3,11 +3,11 @@
 from functools import partial
 import re
 
-from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _finish_transfer_file, _identifier, _record
+from ._cnab240 import _InvalidField, _account, _cents, _date_field, _digits, _finish_transfer_file, _identifier, _record, _text
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_supplier import _SupplierBatch, _generate_acbr_federal_tax_compatibility
 from .diagnostics import GenerationResult
-from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_registration, _transfer_b_fields
+from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_banking_data, _pix_registration, _transfer_b_fields
 from .models import BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance, PixTransferPayment
 
 
@@ -38,21 +38,67 @@ class _InterPixBatch(_SupplierBatch):
         return "000019" + number + digit + " "
 
 
+def _pix_detail(
+    payment: PixTransferPayment, sequence: int, *, destination: str, beneficiary_name: str, document: str, complement: str,
+) -> tuple[str, int]:
+    """Monta o A Pix comum, variando somente o destino definido pelo manual."""
+    reference = " " * 20 if payment.reference == "" else _identifier(payment.reference, 20, "reference")
+    cents = _cents(payment.amount)
+    return _record(
+        "07700013", f"{sequence:05d}", "A000", destination, beneficiary_name,
+        reference, _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
+        " " * 20, "0" * 23, document, complement,
+    ), cents
+
+
+def _pix_banking_destination(account: BankAccount) -> tuple[str, str]:
+    """Valida e formata o destino B05 nas posições A.21--43 do Inter."""
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+    bank = _digits(account.bank_code, 3, "bank_code", exact=True)
+    branch = _digits(account.branch_number, 5, "branch_number")
+    number = _digits(account.account_number, 12, "account_number")
+    for field, value in (("bank_code", bank), ("branch_number", branch), ("account_number", number)):
+        if not value.strip("0"):
+            raise _InvalidField(field, "Informe os dados bancários identificáveis do favorecido.")
+    if account.branch_account_digit not in (None, " "):
+        raise _InvalidField("branch_account_digit", "Deixe o DV combinado em branco no Pix Inter.")
+    if account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "O Pix Inter informa a conta de pagamento nos campos bancários do segmento A.")
+    return bank, _account(account, None)
+
+
+def _pix_banking_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], str, int]:
+    if not isinstance(payment.beneficiary, Beneficiary):
+        raise _InvalidField("beneficiary", "Informe o favorecido com conta bancária para o Pix por dados bancários.")
+    bank, account = _pix_banking_destination(payment.beneficiary.bank_account)
+    registration, banking = _pix_banking_data(
+        payment.beneficiary.tax_id, payment.ispb, payment.beneficiary.bank_account.account_type,
+    )
+    document, ispb, account_type = banking[:14], banking[14:22], banking[22:]
+    detail, cents = _pix_detail(
+        payment, sequence, destination="000" + bank + account, beneficiary_name=_text(payment.beneficiary.name, 30, "name"),
+        document=document, complement=ispb + account_type + " " * 39,
+    )
+    txid = " " * 35 if payment.pix_txid in (None, "") else _identifier(payment.pix_txid, 35, "pix_txid")
+    identification = _record("07700013", f"{sequence + 1:05d}", "B05 ", registration, txid, " " * 159, " " * 6, ispb)
+    return (detail, identification), "45", cents
+
+
 def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], str, int]:
-    if not isinstance(payment.beneficiary, (IdentifiedParty, Beneficiary)):
-        raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
     if payment.message != "":
         raise _InvalidField("message", "O Inter reserva o campo da mensagem em branco.")
     for field, value in (("reference", payment.reference), ("pix_txid", payment.pix_txid)):
         if isinstance(value, str) and re.search(r"[^A-Za-z0-9 ]", value):
             raise _InvalidField(field, "Informe apenas letras ASCII, dígitos e espaços na remessa Pix Inter.")
+    if payment.pix_key is None:
+        return _pix_banking_segments(payment, sequence)
+    if not isinstance(payment.beneficiary, (IdentifiedParty, Beneficiary)):
+        raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
     registration = _pix_registration(payment.beneficiary.tax_id)
-    reference = " " * 20 if payment.reference == "" else _identifier(payment.reference, 20, "reference")
-    cents = _cents(payment.amount)
-    detail = _record(
-        "07700013", f"{sequence:05d}", "A000", "0" * 25, " ", "0" * 30,
-        reference, _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
-        " " * 20, "0" * 23, registration[1:], "0" * 10, " " * 39,
+    detail, cents = _pix_detail(
+        payment, sequence, destination="0" * 25 + " ", beneficiary_name="0" * 30,
+        document=registration[1:], complement="0" * 10 + " " * 39,
     )
     fields = _transfer_b_fields(payment, registration, static_keys=_STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, reserved_width=35,
                                 message_width=60, key_width=99, allow_txid=True, allow_ispb=True,

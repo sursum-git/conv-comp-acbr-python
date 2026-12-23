@@ -1202,15 +1202,18 @@ Esse retorno agrega movimentos de um período e não garante relação um a um c
 | Boleto | `BoletoPayment` | `30` ou `31` | O prefixo do código de barras seleciona título do Inter (`077`) ou de outro banco. |
 | Cobrança com QR Code Pix | `BoletoPayment` | `47` | Informe `pix_key` (chave ou URL, até 79 posições). O `pix_txid` é opcional, aceita até 30 posições e fica em branco quando omitido. Cada cobrança gera J, J52 convencional e J52 Pix. |
 | Transferência Pix por chave | `PixTransferPayment` | `45` | Telefone internacional, e-mail, CPF/CNPJ ou chave aleatória. O Inter usa a câmara `000`. |
+| Transferência Pix por dados bancários | `PixTransferPayment` com `pix_key=None` | `45` | B05; informe favorecido, COMPE, agência, conta, tipo e ISPB. |
 | Conta de concessionária ou tributo com código de arrecadação | `ConcessionPayment` | `11` | Um segmento O por conta. Use o código de barras de 44 dígitos iniciado por `8`, o nome da concessionária, as datas de vencimento e pagamento, o valor e a referência da empresa. |
 
 O lote da forma `11` admite até 99.999 contas. O código de barras é fornecido pelo chamador e a validação verifica o tamanho, os dígitos e o prefixo. `payer_reference` e `our_number` preservam maiúsculas e minúsculas e aceitam até 20 posições ASCII. Omita `our_number` para deixar o campo em branco.
 
 Na transferência Pix por chave, o gerador segue o manual Inter V1.21 e usa arquivo `107` e lote `046`. Informe o CNPJ da empresa, agência `1` com DV `9`, conta com DV numérico e DV combinado em branco. Para o destino, use `IdentifiedParty(nome, documento)` com CPF ou CNPJ, inclusive CNPJ alfanumérico. O documento identifica o pagamento em A e deve coincidir com a chave quando esta for CPF/CNPJ. Pode informar `pix_txid` de até 35 posições e `ispb` com oito dígitos em B. Deixe `message=""`. A referência é opcional e aceita até 20 posições. Para a referência e o TXID, use letras ASCII, dígitos e espaços. [Manual de pagamentos Inter V1.21, seções 4 e 6](https://static.bancointer.com.br/enterprise-solution/cnab240/manual/Manual_CNAB240_Pagamentos.pdf#page=17)
 
+**Pix por dados bancários (B05).** Passe `PixTransferPayment` com `pix_key=None`, `Beneficiary` e CPF/CNPJ numérico. A conta exige COMPE, agência, conta e DVs identificáveis, `account_type="01"` (corrente), `"02"` (pagamento) ou `"03"` (poupança), além de `ispb` com exatamente oito dígitos. O Inter grava câmara `000`, banco/agência/conta/nome no A e `B05 `, inscrição e TXID opcional no B. A mensagem e o DV combinado devem ficar vazios; `payment_account_number` não tem campo próprio neste leiaute. A tabela normativa manda deixar B.68–226 em branco, inclusive para B05; o tipo fica em A.200–201. O retorno expõe B05 para conferência e nunca dá baixa automática. Esta é uma extensão do manual V1.21, não uma paridade do escritor ACBr; homologue-a com o convênio antes de produção. [Manual Inter V1.21, Pix por dados bancários](https://static.bancointer.com.br/enterprise-solution/cnab240/manual/Manual_CNAB240_Pagamentos.pdf#page=20)
+
 Para crédito em conta, TED, DOC, boletos, QR Code e concessionárias, o adaptador reproduz o escritor ACBr com arquivo `103` e lote `000`. O ACBr grava o nosso número do segmento O como texto. A homologação bancária está pendente. [Manuais CNAB do Inter](https://developers.inter.co/docs/cnab/manuais)
 
-Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.rem` para gerar uma remessa fictícia de crédito em conta ou `python examples/generate_pagfor_inter.py --concessionaria agua.rem` para pagar uma conta de água fictícia.
+Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_inter.py exemplo.rem` para gerar uma remessa fictícia de crédito em conta, `python examples/generate_pagfor_inter.py --pix-dados-bancarios pix.rem` para Pix B05 ou `python examples/generate_pagfor_inter.py --concessionaria agua.rem` para pagar uma conta de água fictícia.
 
 ## PagFor Safra
 

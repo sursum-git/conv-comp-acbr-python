@@ -42,6 +42,12 @@ def pix_remittance(*payments):
 
 PIX = pagfor.PixTransferPayment(IdentifiedParty("João", "01234567890"), DAY, Decimal("10.19"),
                                 "Pedido42", "01234567890")
+PIX_BANKING_BENEFICIARY = Beneficiary(
+    "Fornecedor Pix", "12345678000195", BankAccount("341", "1234", "5", "987654321", "7", None, "01"),
+)
+PIX_BANKING = pagfor.PixTransferPayment(
+    PIX_BANKING_BENEFICIARY, DAY, Decimal("10.19"), "Pix B05 1", None, pix_txid="TXID B05", ispb="01234567",
+)
 
 
 def gps():
@@ -133,6 +139,78 @@ def test_inter_pix_allows_spaces_between_words_in_free_identifiers():
     assert result.errors == ()
     a, b = result.content.split(b"\r\n")[2:4]
     assert a[73:93] == b"Pedido 42".ljust(20) and b[32:67] == b"Nota XYZ 9".ljust(35)
+
+
+def test_pix_banking_data_uses_official_inter_v121_b05_layout():
+    second = replace(
+        PIX_BANKING,
+        beneficiary=replace(
+            PIX_BANKING_BENEFICIARY,
+            bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account, account_type="03", account_number="42"),
+        ),
+        amount=Decimal("0.81"), reference="Pix B05 2", pix_txid=None, ispb="00000000",
+    )
+    result = generate(pix_remittance(PIX_BANKING, second))
+    assert result.errors == ()
+    *rows, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in rows)
+    header, batch, a, b, a2, b2, subtotal, trailer = rows
+    assert header[163:171] == "10701600" and batch[:17] == "07700011C2045046 "
+    assert a[:17] == "0770001300001A000"
+    assert a[17:43] == "0003410123450009876543217 "
+    assert a[43:73] == "FORNECEDOR PIX".ljust(30) and a[73:93] == "Pix B05 1".ljust(20)
+    assert a[177:] == "12345678000195" + "01234567" + "01" + " " * 39
+    assert b[:32] == "0770001300002B05 212345678000195"
+    assert b[32:] == "TXID B05".ljust(35) + " " * 165 + "01234567"
+    assert a2[8:43] == "00003A0000003410123450000000000427 "
+    assert a2[43:93] == "FORNECEDOR PIX".ljust(30) + "Pix B05 2".ljust(20)
+    assert a2[177:] == "12345678000195" + "00000000" + "03" + " " * 39
+    assert b2[:32] == "0770001300004B05 212345678000195"
+    assert b2[32:] == " " * 200 + "00000000"
+    assert subtotal[17:] == "000006000000000000001100" + "0" * 18 + " " * 181
+    assert trailer[17:] == "000001000008" + " " * 211
+
+
+def test_inter_pix_banking_data_accepts_payment_account_type_in_segment_a():
+    payment = replace(
+        PIX_BANKING,
+        beneficiary=replace(
+            PIX_BANKING_BENEFICIARY,
+            bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account, account_type="02"),
+        ),
+    )
+    result = generate(pix_remittance(payment))
+    assert result.errors == ()
+    _, _, a, b, *_ = result.content.decode("ascii").split("\r\n")
+    assert a[199:201] == "02" and b[13:17] == "B05 " and b[127:226] == " " * 99
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"beneficiary": IdentifiedParty("Fornecedor", "12345678000195")}, "beneficiary"),
+    ({"ispb": None}, "ispb"), ({"ispb": "1234"}, "ispb"), ({"message": "Aviso"}, "message"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               account_type=None))}, "account_type"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               bank_code="000"))}, "bank_code"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               branch_number="0"))}, "branch_number"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               account_number="0"))}, "account_number"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               branch_account_digit="0"))}, "branch_account_digit"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               branch_digit=" "))}, "branch_digit"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               account_digit="@"))}, "account_digit"),
+    ({"beneficiary": replace(PIX_BANKING_BENEFICIARY, bank_account=replace(PIX_BANKING_BENEFICIARY.bank_account,
+                                                                               payment_account_number="123"))},
+     "payment_account_number"),
+])
+def test_inter_pix_banking_data_rejects_invalid_second_payment_atomically(changes, field):
+    invalid = replace(PIX_BANKING, reference="Pix B05 invalido", **changes)
+    result = generate(pix_remittance(PIX_BANKING, invalid))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, "Pix B05 invalido")]
 
 
 @pytest.mark.parametrize("changes,field", [
@@ -393,6 +471,21 @@ def test_example_creates_inter_remittance(tmp_path):
     lines = path.read_bytes().splitlines()
     assert [len(line) for line in lines] == [240] * 6
     assert lines[1][:17] == b"07700011C2001000 "
+
+
+def test_example_creates_inter_pix_banking_data_remittance(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    path = tmp_path / "pix-dados.rem"
+    run = subprocess.run(
+        [sys.executable, str(root / "examples/generate_pagfor_inter.py"), "--pix-dados-bancarios", str(path)],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True,
+    )
+    assert run.returncode == 0, run.stderr
+    lines = path.read_bytes().splitlines()
+    assert [len(line) for line in lines] == [240] * 6
+    assert lines[1][:17] == b"07700011C2045046 "
+    assert lines[2][17:43] == b"0003410123450000000234567 "
+    assert lines[3][13:17] == b"B05 " and lines[3][232:] == b"01234567"
 
 
 @pytest.mark.parametrize(("tax_kind", "form"), [

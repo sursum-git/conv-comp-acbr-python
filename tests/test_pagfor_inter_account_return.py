@@ -89,6 +89,21 @@ def test_pix_has_ispb_in_last_eight_positions_not_occurrences():
     assert item.pix_document == "00012345678901" and not item.is_settled
 
 
+def test_pix_b05_return_exposes_banking_destination_for_manual_conference():
+    result = read(content(batch(
+        a(p18="0003410123450009876543217 ", p44="FORNECEDOR PIX", p178="12345678000195", p192="0123456701"),
+        b(p15="05 ", p18="212345678000195", p33="TXID B05", p233="01234567"), form="45",
+    )))
+    item, = result.batches[0].payments
+    assert (item.beneficiary_bank, item.beneficiary_account, item.beneficiary_name) == (
+        "341", "0123450009876543217 ", "FORNECEDOR PIX",
+    )
+    assert (item.account_type, item.pix_document, item.pix_initiation, item.pix_txid, item.pix_key, item.ispb) == (
+        "01", "12345678000195", "05", "TXID B05", "", "01234567",
+    )
+    assert not item.is_settled
+
+
 def test_reference_collision_between_lots_preserves_both():
     result = read(content(batch(a(), b()), batch(a(2), b(2), lot=2)))
     assert [x.payments[0].is_settled for x in result.batches] == [False, False]

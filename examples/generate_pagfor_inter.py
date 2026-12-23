@@ -1,4 +1,4 @@
-"""Gera uma remessa fictícia de conta, concessionária ou tributo federal do Banco Inter."""
+"""Gera uma remessa fictícia de conta, Pix, concessionária ou tributo federal do Banco Inter."""
 
 import argparse
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
-    GpsPayment, InterPagForGenerator, PaymentRemittance,
+    GpsPayment, InterPagForGenerator, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -16,6 +16,7 @@ def main() -> None:
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_inter.rem"))
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de água no segmento O.")
+    mode.add_argument("--pix-dados-bancarios", action="store_true", help="Gerar um Pix B05 por dados bancários.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gerar uma guia N1, N2 ou N3.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("077", "1", "9", "12345", "6"), "")
@@ -34,6 +35,14 @@ def main() -> None:
         payment = DarfSimplesPayment(
             "12345678000195", "Empresa Exemplo", date(2026, 11, 30), Decimal("10000.00"), Decimal("6.00"),
             Decimal("600.00"), Decimal("1.20"), Decimal("0.80"), date(2026, 12, 15), "DAS-100", "BANCO-102",
+        )
+    elif args.pix_dados_bancarios:
+        supplier = Beneficiary(
+            "Fornecedor Pix", "12345678000195", BankAccount("341", "1234", "5", "23456", "7", None, "01"),
+        )
+        payment = PixTransferPayment(
+            supplier, date(2026, 12, 15), Decimal("19.95"), "Pix Dados 1", None,
+            pix_txid="TXID EXEMPLO", ispb="01234567",
         )
     elif args.concessionaria:
         payment = ConcessionPayment(
