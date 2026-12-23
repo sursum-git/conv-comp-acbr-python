@@ -1,4 +1,4 @@
-"""Retorno Caixa CNAB 240 de DARF/GPS e GARE-SP N4 estrutural."""
+"""Retorno Caixa CNAB 240 de DARF/GPS, GARE-SP e N5--N7 estruturais."""
 
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -10,7 +10,7 @@ from ._cnab240_return import (
     _raw_occurrences_are_blank_or_confirmed, _raw_occurrences_are_confirmed, _read_amount, _read_date,
 )
 from ._collection_barcode import FIRST_BRL_DAY
-from ._tax_return import valid_numeric_registration
+from ._tax_return import read_acbr_vehicle_tax_guide, valid_numeric_registration
 from .caixa_account_return import (
     CaixaReturnAuthentication, _digits, _file_matches_payment_profile, _positive, _read_authentication,
     _read_caixa_return, _valid_authentication, _valid_batch_controls, _without_duplicate_receipts,
@@ -20,6 +20,21 @@ from .caixa_account_return import (
 _NO_OCCURRENCES = _RAW_OCCURRENCES_BLANK
 _FEDERAL_FORMS = ("16", "17")
 _GARE_FORMS = ("22", "23", "24")
+_VEHICLE_FORMS = ("25", "26", "27")
+
+
+@dataclass(frozen=True, slots=True)
+class CaixaTaxReturnVehicle:
+    """Dados de veículo preservados nos retornos N5, N6 e N7 do perfil ACBr."""
+
+    exercise: str
+    renavam: str
+    state: str
+    municipality: str
+    plate: str
+    payment_option: str
+    withdrawal_option: str | None
+    new_renavam: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +43,7 @@ class CaixaTaxReturnGuide:
     registration_type: str
     registration_number: str
     tax_code: str
-    period: str
+    period: str | None
     principal: Decimal | None
     reference: str | None = None
     due_date: date | None = None
@@ -36,6 +51,7 @@ class CaixaTaxReturnGuide:
     interest: Decimal | None = None
     other_entities: Decimal | None = None
     monetary_update: Decimal | None = None
+    vehicle: CaixaTaxReturnVehicle | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +98,8 @@ class CaixaTaxReturn:
 def _guide(row: str, form: str) -> CaixaTaxReturnGuide | None:
     if form in _GARE_FORMS:
         return None
+    if form in _VEHICLE_FORMS:
+        return read_acbr_vehicle_tax_guide(row, form, CaixaTaxReturnGuide, CaixaTaxReturnVehicle)
     identity = (row[110:116], row[116:118], row[118:132], row[132:134])
     if form == "17":
         return CaixaTaxReturnGuide(*identity, row[134:140], _read_amount(row[140:155]),
@@ -113,12 +131,15 @@ def _guide_matches(row: str, guide: CaixaTaxReturnGuide, form: str, day: date, a
 
 def _payment(group: list[str], form: str, candidate: bool, generated_on: date | None) -> CaixaTaxReturnPayment:
     row, *complements = group
+    if form in _VEHICLE_FORMS and row[132:134] != form:
+        raise ValueError("Forma tributária veicular do registro N diverge do cabeçalho do lote Caixa.")
     authentication = _read_authentication(complements[0]) if complements else None
     payer_reference, our_number, taxpayer_name = (row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87)))
     day, amount = _read_date(row[87:95]), _read_amount(row[95:110])
     guide, codes = _guide(row, form), _occurrences(row)
     raw_occurrences = row[230:]
-    settled = (candidate and guide is not None and row[14:17] == "000" and _raw_occurrences_are_confirmed(raw_occurrences)
+    settled = (form not in _VEHICLE_FORMS and candidate and guide is not None and row[14:17] == "000"
+               and _raw_occurrences_are_confirmed(raw_occurrences)
                and _positive(payer_reference) and not our_number and identifiable_text(taxpayer_name)
                and day is not None and generated_on is not None and FIRST_BRL_DAY <= day <= generated_on
                and amount is not None and amount > 0 and _guide_matches(row, guide, form, day, amount)
@@ -133,9 +154,11 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     manual_gare = form in _GARE_FORMS
-    if (len(rows) < 3 or header[7:11] != "1C22" or form not in _FEDERAL_FORMS + _GARE_FORMS or header[13:16] != "041"
+    vehicle = form in _VEHICLE_FORMS
+    if (len(rows) < 3 or header[7:11] != "1C22" or form not in _FEDERAL_FORMS + _GARE_FORMS + _VEHICLE_FORMS
+            or header[13:16] != "041"
             or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Caixa C/22 de tributos 16/17 ou GARE-SP N4, versão 041.")
+        raise ValueError(f"Lote {number}: esperado retorno Caixa C/22 de tributos 16/17, N4 ou N5--N7, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
     raw_header_occurrences, raw_trailer_occurrences = header[230:], trailer[230:]
     hour = file_header[151:157]
@@ -144,10 +167,10 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
                  and _raw_occurrences_are_blank_or_confirmed(raw_trailer_occurrences)
                  and _digits(hour) and hour[:2] < "24" and hour[2:4] < "60" and hour[4:6] < "60"
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
-    groups = tuple(_physical_groups(number, rows[1:-1], "N" if manual_gare else "NZ"))
+    groups = tuple(_physical_groups(number, rows[1:-1], "N" if manual_gare or vehicle else "NZ"))
     if manual_gare and any(group[0][132:134] != form for group in groups):
         raise ValueError(f"Lote {number}: esperado N4 GARE-SP da mesma forma do lote Caixa.")
-    payments = tuple(_payment(group, form, candidate and not manual_gare, generated_on) for group in groups)
+    payments = tuple(_payment(group, form, candidate and not manual_gare and not vehicle, generated_on) for group in groups)
     total = _read_amount(trailer[23:41])
     amounts = [payment.payment_amount for payment in payments if payment.movement == "000"]
     if None in amounts or total != sum(amounts) or any(payment.movement not in ("000", "900") for payment in payments):
@@ -178,7 +201,7 @@ def _fiscal_key(payment: CaixaTaxReturnPayment) -> tuple[str, str, str, str, str
 
 
 def parse_caixa_tax_return(content: bytes, *, production: bool = False) -> CaixaTaxReturn:
-    """Lê N/Z Caixa 080/041 e N4 GARE-SP estrutural para conferência."""
+    """Lê N/Z Caixa 080/041 e N4/N5--N7 estruturais para conferência."""
     version, sequence, generated_on, environment, candidate, batches = _read_caixa_return(
         content, production, _batch, "Esperado ao menos um lote Caixa de tributos sem código de barras.",
     )

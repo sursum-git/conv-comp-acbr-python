@@ -103,7 +103,8 @@ from .caixa_dda_return import (
     CaixaDdaReturnTitle, CaixaDdaReturnY03, parse_caixa_dda_return,
 )
 from .caixa_tax_return import (
-    CaixaTaxReturn, CaixaTaxReturnBatch, CaixaTaxReturnGuide, CaixaTaxReturnPayment, parse_caixa_tax_return,
+    CaixaTaxReturn, CaixaTaxReturnBatch, CaixaTaxReturnGuide, CaixaTaxReturnPayment, CaixaTaxReturnVehicle,
+    parse_caixa_tax_return,
 )
 from .cecred import CecredPagForGenerator
 from .cresol import CresolPagForGenerator
@@ -430,6 +431,7 @@ __all__ = [
     "CaixaTaxReturnBatch",
     "CaixaTaxReturnGuide",
     "CaixaTaxReturnPayment",
+    "CaixaTaxReturnVehicle",
     "parse_caixa_tax_return",
     "CaixaAccountReturn",
     "CaixaAccountReturnBatch",

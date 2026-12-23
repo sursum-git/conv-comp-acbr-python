@@ -33,6 +33,19 @@ def n4(sequence=1, lot=1, form="22", **changes):
     return record(*fields.items())
 
 
+def n567(sequence=1, lot=1, form="25", **changes):
+    fields = {
+        1: f"104{lot:04d}3{sequence:05d}N000", 18: REFERENCE, 58: "Comércio Sul",
+        88: "15122026", 96: "000000000012345",
+        111: "00123402" + "00052998224725" + form,
+        135: "2026" + "123456789" + "SP" + "35503" + "ABC1234", 231: "00",
+    }
+    vehicle_tail = "5" if form == "27" else "3" if form == "25" else "5" + "1"
+    fields[162] = vehicle_tail + "123456789012"
+    fields.update((int(key[1:]), value) for key, value in changes.items())
+    return record(*fields.items())
+
+
 def file(*details, form="16", total=12345, **options):
     return content(batch(*details, form=form, total=total), **options)
 
@@ -108,6 +121,53 @@ def test_caixa_gare_sp_return_preserves_each_physical_n4_without_reconciliation(
         first[110:230].decode("latin-1"), second[110:230].decode("latin-1"),
     ]
     assert all(payment.guide is None and not payment.is_settled for payment in group.payments)
+
+
+@pytest.mark.parametrize(("form", "option", "withdrawal"), [
+    ("25", "3", None), ("27", "5", None), ("26", "5", "1"),
+])
+def test_caixa_vehicle_tax_return_is_structural_and_never_settles(form, option, withdrawal):
+    """Catches N5--N7 being rejected or accidentally settling a Caixa payment."""
+    result = pagfor.parse_caixa_tax_return(file(n567(form=form), form=form), production=True)
+
+    batch_result, = result.batches
+    item, = batch_result.payments
+    assert (batch_result.form, batch_result.total_amount) == (form, Decimal("123.45"))
+    assert item.authentication is None and item.is_settled is False
+    assert (item.guide.tax_code, item.guide.revenue_code) == (form, "001234")
+    assert (item.guide.registration_type, item.guide.registration_number) == ("02", "00052998224725")
+    assert isinstance(item.guide.vehicle, pagfor.CaixaTaxReturnVehicle)
+    assert (
+        item.guide.vehicle.exercise, item.guide.vehicle.renavam, item.guide.vehicle.state,
+        item.guide.vehicle.municipality, item.guide.vehicle.plate, item.guide.vehicle.payment_option,
+        item.guide.vehicle.withdrawal_option, item.guide.vehicle.new_renavam,
+    ) == ("2026", "123456789", "SP", "35503", "ABC1234", option, withdrawal, "123456789012")
+
+
+def test_caixa_vehicle_tax_return_preserves_each_physical_n_and_total_for_conference():
+    """Catches a second N5 being lost or producing a financial settlement candidate."""
+    first = n567(p18="28")
+    second = n567(sequence=2, p18="29", p96="000000000000100")
+
+    group, = pagfor.parse_caixa_tax_return(
+        file(first, second, form="25", total=12445), production=True,
+    ).batches
+
+    assert group.total_amount == Decimal("124.45")
+    assert [payment.payer_reference for payment in group.payments] == ["28", "29"]
+    assert [payment.guide.vehicle.payment_option for payment in group.payments] == ["3", "3"]
+    assert all(payment.authentication is None and not payment.is_settled for payment in group.payments)
+
+
+@pytest.mark.parametrize("kind", ["B", "W", "Z"])
+def test_caixa_vehicle_tax_return_requires_matching_form_and_n_only(kind):
+    """Catches a vehicle N under another form or with unsupported Caixa complements."""
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_tax_return(file(n567(form="25"), form="26"), production=True)
+
+    complement = z() if kind == "Z" else record((1, f"1040001300002{kind}"))
+    with pytest.raises(ValueError):
+        pagfor.parse_caixa_tax_return(file(n567(), complement, form="25"), production=True)
 
 
 def test_caixa_darf_accepts_numeric_cpf_and_unassigned_tax_reference():
@@ -222,7 +282,6 @@ def test_caixa_tax_detects_repeated_references_and_receipts_across_batches(first
     ((n(), z()), "11"), ((z(sequence=1), n(sequence=2)), "16"),
     ((n(), z(sequence=3)), "16"), ((n(), z(), z(sequence=3)), "16"),
     ((n(), record((1, "1040001300002B"))), "16"),
-    ((n(form="25"),), "25"), ((n(form="26"),), "26"), ((n(form="27"),), "27"),
 ])
 def test_caixa_tax_rejects_wrong_form_or_unbound_complement(details, form):
     with pytest.raises(ValueError):
