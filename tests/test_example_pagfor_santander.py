@@ -10,6 +10,7 @@ import pytest
     ([], "pagamentos_santander.rem", b"2001031", b"AB"), (["exemplo.rem"], "exemplo.rem", b"2001031", b"AB"),
     (["--boleto", "titulos.rem"], "titulos.rem", b"2031030", b"JJ"),
     (["--pix", "qr.rem"], "qr.rem", b"2047031", b"JJ"),
+    (["--pix-ispb", "pix-ispb.rem"], "pix-ispb.rem", b"2045031", b"AB"),
     (["--ted-conta-pagamento", "conta-pagamento.rem"], "conta-pagamento.rem", b"2303031", b"ABC"),
     (["--concessionaria", "contas.rem"], "contas.rem", b"2211030", b"O"),
     (["--fgts", "fgts.rem"], "fgts.rem", b"2211010", b"OW"),
@@ -35,3 +36,19 @@ def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segm
     assert bytes(record[13] for record in records[2:-2]) == segments
     if args[:1] == ["--fgts"]:
         assert records[3][14:16] == b"19"
+
+
+def test_santander_example_writes_pix_b05_by_ispb(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    output = tmp_path / "pix-ispb.rem"
+
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_santander.py"), "--pix-ispb", str(output)],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    _, _, detail_a, detail_b, *_ = output.read_bytes().splitlines()
+    assert detail_a[17:23] == b"009000"
+    assert detail_b[13:17] == b"B05 "
+    assert detail_b[232:240] == b"01234567"

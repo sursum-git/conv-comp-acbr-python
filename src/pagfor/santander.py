@@ -338,13 +338,21 @@ def _preflight_account_details(
 
 
 def _pix_banking_data_b_fields(payment: PixTransferPayment, beneficiary: Beneficiary) -> str:
-    if payment.ispb is not None:
-        raise _InvalidField("ispb", "O Pix por dados bancários Santander ainda não aceita ISPB.")
     if payment.pix_txid not in (None, ""):
         raise _InvalidField("pix_txid", "Deixe o TXID em branco no Pix por dados bancários Santander.")
     message = " " * 60 if payment.message == "" else _identifier(payment.message, 60, "message")
     account_type = {"02": "02", "03": "03"}.get(beneficiary.bank_account.account_type, "  ")
     return "B05 " + _pix_registration(beneficiary.tax_id) + " " * 35 + message + account_type + " " * 97
+
+
+def _pix_banking_data_route(payment: PixTransferPayment, destination: str) -> tuple[str, str]:
+    if payment.ispb is None:
+        if destination == "000":
+            raise _InvalidField("bank_code", "Informe o banco favorecido ou o ISPB no Pix por dados bancários.")
+        return "009", "0" * 8
+    if destination != "000":
+        raise _InvalidField("bank_code", "Informe 000 quando o Pix por dados bancários usar ISPB.")
+    return "009", _digits(payment.ispb, 8, "ispb", exact=True)
 
 
 def _segments(
@@ -378,16 +386,20 @@ def _segments(
     destination = _digits(beneficiary_account.bank_code, 3, "bank_code", exact=True)
     complementary_purpose = "  "
     if pix:
-        if destination == "000":
-            raise _InvalidField("bank_code", "Informe o banco do favorecido.")
-        form, chamber, doc, ted = "45", "009", "  ", "     "
+        form, doc, ted = "45", "  ", "     "
+        if pix_banking_data:
+            chamber, ispb = _pix_banking_data_route(payment, destination)
+        else:
+            if destination == "000":
+                raise _InvalidField("bank_code", "Informe o banco do favorecido.")
+            chamber, ispb = "009", "0" * 8
         if beneficiary_account.account_type == "03":
             complementary_purpose = "PP"
         fields = (_pix_banking_data_b_fields(payment, beneficiary) if pix_banking_data else _transfer_b_fields(
             payment, _pix_registration(beneficiary.tax_id), static_keys=_TRANSFER_KEYS,
             reserved_width=35, message_width=60, key_width=99,
         ))
-        b_records = (_record("03300013", f"{sequence + 1:05d}", fields, " " * 6, "0" * 8),)
+        b_records = (_record("03300013", f"{sequence + 1:05d}", fields, " " * 6, ispb),)
     else:
         if payment_account:
             if payment.transfer_method != "TED":

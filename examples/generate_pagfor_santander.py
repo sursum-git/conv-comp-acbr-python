@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, FGTSPayment,
     GareSpPayment,
-    IdentifiedParty, PaymentRemittance, PostalAddress, SantanderOrderPayment, SantanderPagForGenerator,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress, SantanderOrderPayment, SantanderPagForGenerator,
 )
 
 
@@ -17,6 +17,7 @@ def main() -> None:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--boleto", action="store_true", help="Gera boleto de outro banco.")
     group.add_argument("--pix", action="store_true", help="Gera cobrança por QR Pix dinâmico.")
+    group.add_argument("--pix-ispb", action="store_true", help="Gera Pix B05 por dados bancários e ISPB.")
     group.add_argument("--op-recibo", action="store_true", help="Gera Ordem de Pagamento/Recibo Santander.")
     group.add_argument("--ted-conta-pagamento", action="store_true", help="Gera TED para conta de pagamento.")
     group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
@@ -45,6 +46,13 @@ def main() -> None:
         )
         payment = AccountPayment(
             beneficiary, date(2026, 12, 18), Decimal("123.45"), "TED-100", "018", "TED", "00010",
+        )
+    elif args.pix_ispb:
+        beneficiary = Beneficiary(
+            "Favorecido Pix ISPB", "01234567890", BankAccount("000", "9876", " ", "456", "4"),
+        )
+        payment = PixTransferPayment(
+            beneficiary, date(2026, 12, 18), Decimal("123.45"), "PIX-ISPB-100", None, ispb="01234567",
         )
     elif args.boleto or args.pix:
         payment = BoletoPayment(
