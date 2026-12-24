@@ -170,7 +170,7 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
         remittance, config, commitments=commitments, commitment_message=commitment_message,
     )
     if service is None:
-        service = "22" if form in ("11", "16", "17", "22", "23", "24", "25", "26", "27") else "20"
+        service = "22" if form in ("11", "16", "17", "18", "22", "23", "24", "25", "26", "27") else "20"
     header = _record(
         "10400000", " " * 9, context.registration, context.agreement[:6], context.parameter, config.environment,
         "    0000   ", context.account, context.name, "CAIXA".ljust(30), " " * 10, "1",
@@ -396,13 +396,15 @@ def _boleto(payment: BoletoPayment, sequence: int, company: Company, *, cancella
     )
 
 
-def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, movement: str = "000") -> tuple[str, int, str]:
+def _tax_segment(
+    payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int, *, movement: str = "000",
+) -> tuple[str, int, str]:
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
-    revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
-    if revenue == "0000":
-        raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
     if isinstance(payment, GpsPayment):
+        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+        if revenue == "0000":
+            raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
         form, field = "17", "contributor_id"
         if payment.contributor_type not in ("CPF", "CNPJ"):
             raise _InvalidField("contributor_type", "Informe CPF ou CNPJ para a GPS Caixa.")
@@ -411,10 +413,19 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, movement: 
         competence = _digits(payment.competence, 6, "competence", exact=True)
         if competence[2:] == "0000":
             raise _InvalidField("competence", "Informe uma competência com ano diferente de 0000.")
-    else:
+    elif isinstance(payment, DarfPayment):
+        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
+        if revenue == "0000":
+            raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
         form, field = "16", "taxpayer_tax_id"
         if revenue == "6106":
-            raise _InvalidField("revenue_code", "A Caixa não arrecada por arquivo a receita 6106 do DARF Simples (N3).")
+            raise _InvalidField("revenue_code", "A receita 6106 identifica o DARF Simples (N3).")
+        document = _tax_id(payment.taxpayer_tax_id, field)
+        cpf = len(payment.taxpayer_tax_id) == 11
+    else:
+        revenue, form, field = "6106", "18", "taxpayer_tax_id"
+        if payment.due_date is not None:
+            raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
         document = _tax_id(payment.taxpayer_tax_id, field)
         cpf = len(payment.taxpayer_tax_id) == 11
     if not valid_numeric_registration(document, cpf=cpf):
@@ -611,11 +622,13 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     else:
         payment_types = (
             AccountPayment, BoletoPayment, CaixaJudicialDepositPayment, ConcessionPayment, DarfPayment, FGTSPayment,
-            GareSpPayment, GpsPayment,
+            DarfSimplesPayment, GareSpPayment, GpsPayment,
         )
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
     fgts_batch = batch_type is FGTSPayment
-    single_detail = linked_funds_batch or batch_type in (ConcessionPayment, DarfPayment, GareSpPayment, GpsPayment)
+    single_detail = linked_funds_batch or batch_type in (
+        ConcessionPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, GpsPayment,
+    )
     limit = 49999 if fgts_batch else 99999 if single_detail else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote admite até {limit} pagamentos.")
@@ -635,11 +648,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 if isinstance(payment, (FGTSPayment, GareSpPayment) + _VEHICLE_TAX_PAYMENTS):
                     error.reference = payment.payer_reference
                 raise error
-            if isinstance(payment, DarfSimplesPayment):
-                error = _InvalidField("payments", "A remessa Caixa não aceita DARF Simples (N3).")
-                error.reference = payment.payer_reference
-                raise error
-            error = _InvalidField("payments", "Informe um pagamento em conta, Ordem de Pagamento Caixa, guia judicial, boleto, conta de arrecadação, FGTS, GPS, DARF ou GARE-SP.")
+            error = _InvalidField("payments", "Informe um pagamento em conta, Ordem de Pagamento Caixa, guia judicial, boleto, conta de arrecadação, FGTS, GPS, DARF, DARF Simples ou GARE-SP.")
             error.reference = _diagnostic_reference(payment)
             raise error
         linked_funds = payment if isinstance(payment, CaixaLinkedFundsPayment) else None
@@ -688,7 +697,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                     if "47" in (batch_form, form):
                         raise _InvalidField("barcode", "Separe o Pix QR em um lote próprio.")
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
-            elif isinstance(original, (GpsPayment, DarfPayment)):
+            elif isinstance(original, (GpsPayment, DarfPayment, DarfSimplesPayment)):
                 detail, cents, form = _tax_segment(original, sequence, movement="900" if cancellation else "000")
                 if beneficiary_tax_id is not None:
                     detail = _with_linked_funds_beneficiary(detail, beneficiary_tax_id)

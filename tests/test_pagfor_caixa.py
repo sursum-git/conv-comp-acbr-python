@@ -1116,9 +1116,18 @@ def darf():
     )
 
 
+@pytest.fixture
+def darf_simples():
+    return DarfSimplesPayment(
+        "52998224725", "João Receita", date(2026, 11, 30), Decimal("100"), Decimal("1"),
+        Decimal("1"), Decimal("0"), Decimal("0"), date(2026, 12, 18), "29", "",
+    )
+
+
 @pytest.mark.parametrize("fixture,form,reference,name,total,environment", [
     ("gps", "17", "000028", "JOAO PREVIDENCIA", "000000000012345", "T"),
     ("darf", "16", "9" * 20, "JOAO RECEITA", "000000000010108", "P"),
+    ("darf_simples", "18", "29", "JOAO RECEITA", "000000000000100", "T"),
 ])
 def test_federal_tax_has_caixa_headers_and_one_detail_per_guide(
     remittance, request, fixture, form, reference, name, total, environment,
@@ -1173,6 +1182,32 @@ def test_darf_writes_period_reference_and_amounts_in_order(remittance, darf):
     assert detail[174:189] == "000000000000203"
     assert detail[189:204] == "000000000000004"
     assert detail[204:212] == "20122026" and detail[212:230] == " " * 18
+
+
+def test_darf_simples_writes_n3_with_fixed_revenue_and_no_due_date(remittance, darf_simples):
+    result = generate(replace(remittance, payments=(darf_simples,)))
+
+    assert result.errors == ()
+    detail = result.content.decode("ascii").splitlines()[2]
+    assert detail[110:142] == "  6106" + "02" + "00052998224725" + "18" + "30112026"
+    assert detail[142:179] == "0000000000100000000100" + "000000000000100"
+    assert detail[179:209] == "0" * 30 and detail[209:230] == " " * 21
+
+
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"due_date": date(2026, 12, 20)}, "due_date"),
+    ({"taxpayer_tax_id": "52998224726"}, "taxpayer_tax_id"),
+    ({"gross_revenue": Decimal("0.001")}, "gross_revenue"),
+    ({"percentage": Decimal("1.001")}, "percentage"),
+    ({"our_number": "BANCO"}, "our_number"),
+])
+def test_darf_simples_validates_n3_specific_fields(remittance, darf_simples, changes, field):
+    invalid = replace(darf_simples, **changes)
+
+    result = generate(replace(remittance, payments=(invalid,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [(field, invalid.payer_reference)]
 
 
 def test_caixa_linked_funds_writes_cnpj_in_concession_use_febraban(remittance, concession):
@@ -1285,25 +1320,14 @@ def test_darf_accepts_zero_tax_reference_but_rejects_amount_overflow(remittance,
     assert [(error.field, error.reference) for error in result.errors] == [("total", darf.payer_reference)]
 
 
-def test_federal_tax_rejects_mixed_batches(remittance, gps, darf, boleto, concession):
+def test_federal_tax_rejects_mixed_batches(remittance, gps, darf, darf_simples, boleto, concession):
     account, = remittance.payments
-    for other in (darf, account, boleto, concession):
+    for other in (darf, darf_simples, account, boleto, concession):
         for first, second in ((gps, other), (other, gps)):
             reference = second.reference if isinstance(second, AccountPayment) else second.payer_reference
             result = generate(replace(remittance, payments=(first, second)))
             assert result.content is None
             assert [(error.field, error.reference) for error in result.errors] == [("payments", reference)]
-
-
-def test_caixa_rejects_darf_simples_explicitly(remittance, gps):
-    simples = DarfSimplesPayment("52998224725", "João Receita", date(2026, 11, 30), Decimal("100"),
-                                 Decimal("1"), Decimal("1"), Decimal("0"), Decimal("0"), date(2026, 12, 18), "29", "")
-    for payments in ((simples,), (gps, simples)):
-        result = generate(replace(remittance, payments=payments))
-        assert result.content is None
-        error, = result.errors
-        assert (error.field, error.reference) == ("payments", "29")
-        assert "DARF Simples" in error.message and "N3" in error.message
 
 
 def test_federal_tax_batch_limit_counts_one_detail_per_guide(remittance, gps):
@@ -1318,6 +1342,13 @@ def cancel_tax(remittance, *, agreement="001234010098", last_sequence=6):
     return CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_tax_cancellation(
         remittance, original_agreement_code=agreement, last_file_sequence=last_sequence,
     )
+
+
+def test_caixa_tax_cancellation_keeps_darf_simples_out_of_scope(remittance, darf_simples):
+    result = cancel_tax(replace(remittance, payments=(darf_simples,)))
+
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
 
 
 def test_caixa_tax_cancellation_preserves_original_gps_identity_and_zeros_financial_total(remittance, gps):
