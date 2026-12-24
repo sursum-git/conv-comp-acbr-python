@@ -99,10 +99,59 @@ def inter_payment(**changes):
     return AccountPayment(**values)
 
 
+def banrisul_remittance(*payments):
+    origin = BankAccount("041", "1234", "0", "547", "6")
+    return PaymentRemittance(
+        Company("Comércio Sul", "12345678000195", origin, "0042"),
+        78,
+        datetime(2026, 12, 10, 9, 5, 3),
+        payments,
+    )
+
+
+def banrisul_payment(**changes):
+    account = BankAccount("041", "4321", "0", "123", "8", "0")
+    values = {
+        "beneficiary": Beneficiary("José", "01234567890", account),
+        "payment_date": date(2026, 12, 15),
+        "amount": Decimal("19.95"),
+        "reference": "Ref-1234567890123456",
+        "clearing_house_code": "000",
+    }
+    values.update(changes)
+    return AccountPayment(**values)
+
+
+def sicoob_remittance(*payments):
+    origin = BankAccount("756", "1234", "5", "318", "9")
+    return PaymentRemittance(
+        Company("Comércio CE", "01234567000189", origin, "3984"),
+        12,
+        datetime(2026, 12, 10, 9, 3, 2),
+        payments,
+    )
+
+
+def sicoob_payment(**changes):
+    account = BankAccount("756", "123", "4", "4567", "8", "X")
+    values = {
+        "beneficiary": Beneficiary("João", "01234567890", account),
+        "payment_date": date(2026, 12, 15),
+        "amount": Decimal("25.13"),
+        "reference": "NF-a",
+        "clearing_house_code": "000",
+    }
+    values.update(changes)
+    return AccountPayment(**values)
+
+
 PROFILES = (
-    (pagfor.CecredPagForGenerator, cecred_remittance, cecred_payment, "085", "045"),
-    (pagfor.CresolPagForGenerator, cresol_remittance, cresol_payment, "133", "045"),
-    (pagfor.SafraPagForGenerator, safra_remittance, safra_payment, "422", "000"),
+    (pagfor.CecredPagForGenerator, cecred_remittance, cecred_payment, "085", "045", "000000000000001995"),
+    (pagfor.CresolPagForGenerator, cresol_remittance, cresol_payment, "133", "045", "000000000000001995"),
+    (pagfor.SafraPagForGenerator, safra_remittance, safra_payment, "422", "000", "000000000000001995"),
+    (pagfor.InterPagForGenerator, inter_remittance, inter_payment, "077", "000", "000000000000001019"),
+    (pagfor.BanrisulPagForGenerator, banrisul_remittance, banrisul_payment, "041", "107", "000000000000001995"),
+    (pagfor.SicoobPagForGenerator, sicoob_remittance, sicoob_payment, "756", "045", "000000000000002513"),
 )
 
 
@@ -120,9 +169,9 @@ def retention(**changes):
     return pagfor.Cnab240Retention(**values)
 
 
-@pytest.mark.parametrize(("generator_type", "remittance", "payment", "bank", "version"), PROFILES)
+@pytest.mark.parametrize(("generator_type", "remittance", "payment", "bank", "version", "total"), PROFILES)
 def test_acbr_supplier_segment_c_writes_after_ab_without_changing_the_financial_total(
-    generator_type, remittance, payment, bank, version,
+    generator_type, remittance, payment, bank, version, total,
 ):
     wrapped = pagfor.AcbrSupplierSegmentCPayment(payment(), (retention(),))
 
@@ -139,7 +188,7 @@ def test_acbr_supplier_segment_c_writes_after_ab_without_changing_the_financial_
         + "000000000000600" + "CONTA-PAGA".ljust(20)
     )
     assert c[147:] == " " * 93
-    assert subtotal[17:41] == "000005000000000000001995"
+    assert subtotal[17:41] == "000005" + total
     assert trailer[17:29] == "000001000007"
 
 
@@ -197,6 +246,30 @@ def test_cecred_acbr_supplier_segment_c_rejects_rich_b_wrapper():
     assert (error.field, error.reference) == ("payment", "Ref-1234567890123456")
 
 
+@pytest.mark.parametrize(
+    ("generator_type", "remittance", "payment"),
+    (
+        (pagfor.BanrisulPagForGenerator, banrisul_remittance, banrisul_payment),
+        (pagfor.SicoobPagForGenerator, sicoob_remittance, sicoob_payment),
+    ),
+)
+def test_acbr_supplier_segment_c_requires_a_direct_account_in_bank_specific_adapters(
+    generator_type, remittance, payment,
+):
+    rich_b = pagfor.AcbrSupplierSegmentB(
+        "01234567890", PostalAddress("Rua Um", "42", "São Paulo", "01001000", "SP"),
+    )
+    wrapped = pagfor.AcbrSupplierSegmentCPayment(
+        pagfor.AcbrSupplierSegmentBPayment(payment(), (rich_b,)), (retention(),),
+    )
+
+    result = generator_type().generate(remittance(wrapped))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("payment", payment().reference)
+
+
 def test_acbr_supplier_segment_c_checks_the_physical_limit_before_serialization(monkeypatch):
     def unexpected_record(*fields):
         pytest.fail("A remessa excedente iniciou a serialização")
@@ -208,16 +281,6 @@ def test_acbr_supplier_segment_c_checks_the_physical_limit_before_serialization(
 
     assert result.content is None
     assert [error.field for error in result.errors] == ["payments"]
-
-
-def test_acbr_supplier_segment_c_rejects_a_bank_profile_without_segment_c_support():
-    wrapped = pagfor.AcbrSupplierSegmentCPayment(inter_payment(), (retention(),))
-
-    result = pagfor.InterPagForGenerator().generate(inter_remittance(wrapped))
-
-    assert result.content is None
-    error, = result.errors
-    assert (error.field, error.reference) == ("payments", "NF-INTER")
 
 
 def test_acbr_supplier_segment_c_reports_invalid_retention_against_the_payment_reference():

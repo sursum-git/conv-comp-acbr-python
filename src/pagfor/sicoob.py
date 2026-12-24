@@ -18,7 +18,9 @@ from ._cnab240_darj import (
 )
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
-from ._cnab240_supplier import _concession_segment
+from ._cnab240_supplier import (
+    _append_acbr_supplier_segment_c, _concession_segment, _prepare_acbr_supplier_segment_c,
+)
 from ._pix import (
     _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields,
     _transfer_txid_message_fields,
@@ -318,6 +320,10 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    prepared_segment_c = _prepare_acbr_supplier_segment_c(
+        payments, name="Sicoob", supported=True, direct_account_only=True,
+    )
+    payments = tuple(payment for payment, _retentions in prepared_segment_c)
     fgts_batch = isinstance(payments[0], FGTSPayment)
     tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
     limit = 49999 if fgts_batch else 99999 if tax_batch or isinstance(payments[0], ConcessionPayment) else 49999
@@ -343,8 +349,15 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     elif not fgts_batch:
         serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
         supplier_segments = partial(_segments, company_registration=_registration(remittance.company.tax_id))
+
+        def append_segment_c(records, _payment, sequence, index):
+            return _append_acbr_supplier_segment_c(
+                records, _BANK, sequence, prepared_segment_c[index][1],
+            )
+
         details, batch_form, total = _account_or_boleto_details(
             payments, supplier_segments, serialize_boleto, concession_bank=_BANK, pix_segments=supplier_segments,
+            account_record_extension=append_segment_c,
         )
     if fgts_batch or tax_batch or batch_form == "11":
         service, version = "22", "012"

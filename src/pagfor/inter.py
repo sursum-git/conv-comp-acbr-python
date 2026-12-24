@@ -117,7 +117,7 @@ def _inter_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str
 _LAYOUT = _SupplierBatch(
     bank="077", name="Banco Inter", file_version="103", batch_version="000", debit_indicator="  ",
     ted_form="03", ted_chambers=("000", "018"), boleto_segments=_inter_boleto, allow_empty_agreement=True,
-    allow_concession=True, pix_detail_count=3, pix_segments=_pix_segments,
+    allow_concession=True, pix_detail_count=3, pix_segments=_pix_segments, acbr_supplier_segment_c=True,
 )
 _PIX_LAYOUT = _InterPixBatch(bank="077", name="Banco Inter", file_version="107", batch_version="046",
                              debit_indicator="  ", ted_form="03", pix_segments=_pix_segments)

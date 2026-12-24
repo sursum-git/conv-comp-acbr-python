@@ -180,6 +180,27 @@ def _unpack_acbr_supplier_segment_c(
     return payment, retentions
 
 
+def _prepare_acbr_supplier_segment_c(
+    entries: tuple[object, ...], *, name: str, supported: bool, direct_account_only: bool = False,
+) -> tuple[tuple[object, tuple[Cnab240Retention, ...]], ...]:
+    """Desempacota o C e antecipa as restrições físicas dos perfis A/B/C."""
+    prepared = tuple(
+        _unpack_acbr_supplier_segment_c(entry, name=name, supported=supported)
+        for entry in entries
+    )
+    if direct_account_only:
+        for payment, retentions in prepared:
+            if retentions and isinstance(payment, AcbrSupplierSegmentBPayment):
+                error = _InvalidField("payment", f"O segmento C {name} aceita somente o AccountPayment interno.")
+                error.reference = _payment_reference(payment.payment)
+                raise error
+    if any(retentions for _payment, retentions in prepared):
+        _preflight_acbr_supplier_details(tuple(
+            (payment, None, retentions) for payment, retentions in prepared
+        ))
+    return prepared
+
+
 def _unpack_acbr_supplier_payment(
     entry: object, layout: "_SupplierBatch",
 ) -> tuple[object, tuple[AcbrSupplierSegmentB, ...] | None, tuple[Cnab240Retention, ...]]:

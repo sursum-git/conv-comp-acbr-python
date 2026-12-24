@@ -10,7 +10,9 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
-from ._cnab240_supplier import _concession_segment
+from ._cnab240_supplier import (
+    _append_acbr_supplier_segment_c, _concession_segment, _prepare_acbr_supplier_segment_c,
+)
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -340,6 +342,17 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    prepared_segment_c = _prepare_acbr_supplier_segment_c(
+        payments, name="Banrisul", supported=True, direct_account_only=True,
+    )
+    if (concession_cancellation or transfer_cancellation) and any(
+        retentions for _payment, retentions in prepared_segment_c
+    ):
+        payment = next(payment for payment, retentions in prepared_segment_c if retentions)
+        error = _InvalidField("payments", "O cancelamento Banrisul não aceita segmento C de compatibilidade ACBr.")
+        error.reference = payment.reference
+        raise error
+    payments = tuple(payment for payment, _retentions in prepared_segment_c)
     if concession_cancellation or transfer_cancellation:
         _validate_scheduled_cancellation(remittance, original_agreement_code, last_file_sequence)
     order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
@@ -376,9 +389,16 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
             error = _InvalidField("payments", "Separe os tributos federais em um lote próprio.")
             error.reference = tax_payment.payer_reference
             raise error
+
+        def append_segment_c(records, _payment, sequence, index):
+            return _append_acbr_supplier_segment_c(
+                records, _BANK, sequence, prepared_segment_c[index][1],
+            )
+
         details, batch_form, total = _account_or_boleto_details(
             payments, _segments, _boleto, concession_bank=_BANK,
             pix_segments=partial(_pix_segments, generated_date=generated.date()),
+            account_record_extension=append_segment_c,
         )
     service = "22" if tax_batch or batch_form == "11" else "20"
     version = "012" if tax_batch else "107"
