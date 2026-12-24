@@ -9,7 +9,7 @@ import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaPagForConfig, CaixaPagForGenerator,
     CaixaLinkedFundsPayment, CaixaOrderPayment, CaixaRetentionPayment, Cnab240Retention, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment, FGTSPayment, GpsPayment, IdentifiedParty, DpvatPayment, IpvaPayment,
+    DarfPayment, DarfSimplesPayment, DarjPayment, FGTSPayment, GpsPayment, IdentifiedParty, DpvatPayment, IpvaPayment,
     LicensingPayment, PaymentRemittance,
 )
 
@@ -25,9 +25,11 @@ def remittance():
     return PaymentRemittance(company, 7, datetime(2026, 12, 10, 9, 3, 2), (payment,), True)
 
 
-def generate(remittance, parameter="07", environment="T", *, tax_profile=None):
+def generate(remittance, parameter="07", environment="T", *, tax_profile=None, darj_profile=None):
     config = CaixaPagForConfig(transmission_parameter=parameter, environment=environment)
-    return CaixaPagForGenerator(config).generate(remittance, tax_profile=tax_profile)
+    return CaixaPagForGenerator(config).generate(
+        remittance, tax_profile=tax_profile, darj_profile=darj_profile,
+    )
 
 
 @pytest.fixture
@@ -181,6 +183,100 @@ def vehicle_tax(kind):
         "123456", "12345678000195", "Comércio Sul", "2026", "123456789", "CE", "12345", "ABC1234", "2",
         "012345678901", Decimal("60.25"), date(2026, 12, 15), "28", "",
     )
+
+
+def darj(payer_reference="", our_number=""):
+    return DarjPayment(
+        "59", "01234567890", "José", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+        Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 15),
+        payer_reference, our_number,
+    )
+
+
+def test_caixa_acbr_darj_profile_writes_n8(remittance):
+    result = generate(
+        replace(remittance, payments=(darj("DARJ-100", "NOSSO-100"),)), darj_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, detail, subtotal, trailer))
+    assert header[163:166] == "080"
+    assert batch[:17] == "10400011C2221041 "
+    assert detail[:57] == "1040001300001N000" + "DARJ-100".ljust(20) + "NOSSO-100".ljust(20)
+    assert detail[57:87] == "JOSE".ljust(30)
+    assert detail[87:110] == "15122026" + "000000000001234"
+    assert detail[110:240] == (
+        "0059  02" + "01234567890".zfill(14) + "12345678" + "0000000000ABC123"
+        + "00000000000107500000000000002200000000000010300000000000003420122026000003" + " " * 10
+    )
+    assert subtotal[17:41] == "000003000000000000001234"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_caixa_acbr_darj_profile_sequences_guides_and_totals(remittance):
+    first = darj()
+    second = replace(
+        first, taxpayer_tax_id="12345678000195", principal_amount=Decimal("1.00"), monetary_update_amount=Decimal("0"),
+        mora_amount=Decimal("0"), penalty_amount=Decimal("0"), payer_reference="DARJ-200",
+    )
+
+    result = generate(
+        replace(remittance, payments=(first, second)), darj_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    _header, _batch, n1, n2, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and (n1[8:17], n2[8:17]) == ("00001N000", "00002N000")
+    assert n1[17:57] == " " * 40 and n2[17:57] == "DARJ-200".ljust(20) + " " * 20
+    assert n2[116:132] == "01" + "12345678000195"
+    assert subtotal[17:41] == "000004000000000000001334"
+    assert trailer[17:29] == "000001000006"
+
+
+def test_caixa_acbr_darj_profile_is_explicit_and_cannot_mix_with_vehicle_profile(remittance):
+    payment = darj()
+    missing = generate(replace(remittance, payments=(payment,)))
+    invalid = generate(replace(remittance, payments=(payment,)), darj_profile="manual")
+    mixed_profiles = generate(
+        replace(remittance, payments=(payment,)), tax_profile="acbr_compatibility", darj_profile="acbr_compatibility",
+    )
+
+    assert missing.content is None and missing.errors[0].field == "payments"
+    assert invalid.content is None and invalid.errors[0].field == "darj_profile"
+    assert mixed_profiles.content is None and mixed_profiles.errors[0].field == "tax_profile"
+
+
+def test_caixa_acbr_darj_profile_rejects_mixed_late_invalid_and_large_batches(remittance):
+    valid = darj()
+    other = DarfPayment(
+        "561", "01234567890", "José", date(2026, 11, 30), "23", Decimal("10"), Decimal("0"), Decimal("0"),
+        date(2026, 12, 18), date(2026, 12, 15), "DARF-200", "",
+    )
+    invalid = replace(valid, payer_reference="DARJ-200", origin_document="X" * 17)
+    mixed = generate(
+        replace(remittance, payments=(valid, other)), darj_profile="acbr_compatibility",
+    )
+    atomic = generate(
+        replace(remittance, payments=(valid, invalid)), darj_profile="acbr_compatibility",
+    )
+    too_many = generate(
+        replace(remittance, payments=(valid,) * 100000), darj_profile="acbr_compatibility",
+    )
+
+    assert mixed.content is None and [(error.field, error.reference) for error in mixed.errors] == [("payments", "DARF-200")]
+    assert atomic.content is None and [(error.field, error.reference) for error in atomic.errors] == [("origin_document", "DARJ-200")]
+    assert too_many.content is None and [(error.field, error.reference) for error in too_many.errors] == [("payments", None)]
+
+
+def test_caixa_acbr_darj_is_not_accepted_by_tax_cancellation(remittance):
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    result = generator.generate_tax_cancellation(
+        replace(remittance, payments=(darj("DARJ-100"),)), original_agreement_code="001234010098", last_file_sequence=6,
+    )
+
+    assert result.content is None
+    assert [error.field for error in result.errors] == ["payments"]
 
 
 @pytest.mark.parametrize(("kind", "form", "total", "complement"), [

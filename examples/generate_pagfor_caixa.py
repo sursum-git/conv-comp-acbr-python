@@ -1,4 +1,4 @@
-"""Gera uma remessa Caixa de teste, inclusive N5--N7 estruturais de compatibilidade ACBr."""
+"""Gera uma remessa Caixa de teste, inclusive N5--N8 estruturais de compatibilidade ACBr."""
 
 import argparse
 from datetime import date, datetime
@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaPagForConfig,
     CaixaPagForGenerator, CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, GareSpPayment,
-    DpvatPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance, PostalAddress,
+    DarjPayment, DpvatPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance, PostalAddress,
 )
 
 
@@ -22,6 +22,7 @@ def main() -> None:
     modes.add_argument("--ipva", action="store_true", help="Gerar N5 estrutural de compatibilidade ACBr.")
     modes.add_argument("--dpvat", action="store_true", help="Gerar N6 estrutural de compatibilidade ACBr.")
     modes.add_argument("--licenciamento", action="store_true", help="Gerar N7 estrutural de compatibilidade ACBr.")
+    modes.add_argument("--darj-acbr", action="store_true", help="Gerar N8 DARJ de compatibilidade ACBr.")
     modes.add_argument("--ordem-pagamento", action="store_true", help="Gerar OP Caixa à disposição com A/B.")
     modes.add_argument("--deposito-judicial", action="store_true", help="Gerar guia judicial Caixa com A/B, forma 71.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_caixa.rem"))
@@ -39,6 +40,7 @@ def main() -> None:
         bank_account=BankAccount("104", "9876", "5", "000100000456", "4"),
     )
     tax_profile = None
+    darj_profile = None
     if args.boleto:
         payment = BoletoPayment(
             barcode="3419" + "0" * 40, beneficiary_name=beneficiary.name, due_date=date(2026, 12, 18),
@@ -93,6 +95,15 @@ def main() -> None:
             payment_date=date(2026, 12, 18), payer_reference="1", our_number="",
         )
         tax_profile = "acbr_compatibility"
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            revenue_code="59", taxpayer_tax_id="01234567890", taxpayer_name="Contribuinte Exemplo",
+            state_registration="12345678", origin_document="ABC123", principal_amount=Decimal("10.75"),
+            monetary_update_amount=Decimal("0.22"), mora_amount=Decimal("1.03"), penalty_amount=Decimal("0.34"),
+            due_date=date(2026, 12, 20), period_or_installment="3", payment_date=date(2026, 12, 18),
+            payer_reference="", our_number="",
+        )
+        darj_profile = "acbr_compatibility"
     elif args.deposito_judicial:
         payment = CaixaJudicialDepositPayment(
             beneficiary=IdentifiedParty("Juizo Federal Exemplo", "01234567890"),
@@ -121,7 +132,9 @@ def main() -> None:
         payments=(payment,), test_mode=True,
     )
     config = CaixaPagForConfig(transmission_parameter="07", environment="T")
-    result = CaixaPagForGenerator(config).generate(remittance, tax_profile=tax_profile)
+    result = CaixaPagForGenerator(config).generate(
+        remittance, tax_profile=tax_profile, darj_profile=darj_profile,
+    )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

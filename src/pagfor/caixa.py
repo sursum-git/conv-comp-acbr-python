@@ -9,6 +9,9 @@ from ._cnab240 import (
     _zero_padded_reference,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
+from ._cnab240_darj import (
+    _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
+)
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
@@ -170,7 +173,7 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
         remittance, config, commitments=commitments, commitment_message=commitment_message,
     )
     if service is None:
-        service = "22" if form in ("11", "16", "17", "18", "22", "23", "24", "25", "26", "27") else "20"
+        service = "22" if form in ("11", "16", "17", "18", "21", "22", "23", "24", "25", "26", "27") else "20"
     header = _record(
         "10400000", " " * 9, context.registration, context.agreement[:6], context.parameter, config.environment,
         "    0000   ", context.account, context.name, "CAIXA".ljust(30), " " * 10, "1",
@@ -593,6 +596,20 @@ def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaP
     return _finish_transfer_file("104", header, batch, details, total)
 
 
+def _build_acbr_darj(remittance: PaymentRemittance | None, config: CaixaPagForConfig) -> bytes:
+    """Emite N8 estrutural somente mediante opt-in de compatibilidade ACBr."""
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
+    payments = _require_acbr_darj_payments(
+        remittance.payments, mixed_message="DARJ exige um lote exclusivo na Caixa.",
+    )
+    details, form, total = _acbr_darj_batch_details(
+        payments, "104", mixed_message="DARJ exige um lote exclusivo na Caixa.",
+    )
+    header, batch = _headers(remittance, config, form)
+    return _finish_transfer_file("104", header, batch, details, total)
+
+
 def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
            cancellation: _Cancellation | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
@@ -786,12 +803,21 @@ class CaixaPagForGenerator:
     def __init__(self, config: CaixaPagForConfig):
         self.config = config
 
-    def generate(self, remittance: PaymentRemittance | None, *, tax_profile: str | None = None) -> GenerationResult:
-        """Gera a remessa padrão ou N5--N7 no perfil estrutural explícito do ACBr."""
+    def generate(
+        self, remittance: PaymentRemittance | None, *, tax_profile: str | None = None, darj_profile: str | None = None,
+    ) -> GenerationResult:
+        """Gera a remessa padrão, N5--N7 ou N8 nos perfis estruturais explícitos do ACBr."""
         tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
-        return self._generate(remittance, acbr_vehicle_tax=tax)
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
+        if tax and darj:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
+            ),))
+        return self._generate(remittance, acbr_vehicle_tax=tax, acbr_darj=darj)
 
     def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
         """Gera a inclusão de folha Caixa em ``104/080/C/30/01/041``."""
@@ -825,9 +851,11 @@ class CaixaPagForGenerator:
         return self._generate(remittance, cancellation=cancellation)
 
     def _generate(self, remittance: PaymentRemittance | None, *,
-                  cancellation: _Cancellation | None = None, acbr_vehicle_tax: bool = False) -> GenerationResult:
+                  cancellation: _Cancellation | None = None, acbr_vehicle_tax: bool = False,
+                  acbr_darj: bool = False) -> GenerationResult:
         try:
-            content = (_build_acbr_vehicle_tax(remittance, self.config) if acbr_vehicle_tax
+            content = (_build_acbr_darj(remittance, self.config) if acbr_darj
+                       else _build_acbr_vehicle_tax(remittance, self.config) if acbr_vehicle_tax
                        else _build(remittance, self.config, cancellation=cancellation))
             return GenerationResult(content=content)
         except _InvalidField as error:
