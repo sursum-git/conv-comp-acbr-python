@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, CresolPagForGenerator,
-    IdentifiedParty, PaymentRemittance,
+    DarjPayment, IdentifiedParty, PaymentRemittance,
 )
 from _pagfor_federal_tax import federal_tax_payment
 
@@ -18,6 +18,7 @@ def main() -> None:
     mode.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     mode.add_argument("--concessionaria", action="store_true", help="Gera O no perfil de compatibilidade ACBr.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
+    mode.add_argument("--darj-acbr", action="store_true", help="Gera N8 DARJ de compatibilidade ACBr.")
     parser.add_argument("--servico", default="22", help="Código de serviço ACBr para --concessionaria.")
     parser.add_argument("--forma", default="11", help="Forma de lançamento ACBr para --concessionaria.")
     parser.add_argument("--indicador-debito", default="01", help="Indicador Cresol 01, 02 ou 03.")
@@ -28,6 +29,13 @@ def main() -> None:
     if args.tributo:
         payment = federal_tax_payment(args.tributo, company, date(2026, 12, 15))
         options = {"tax_profile": "acbr_compatibility"}
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            "59", "01234567890", "Contribuinte Exemplo", "12345678", "ABC123", Decimal("10.75"),
+            Decimal("0.22"), Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3",
+            date(2026, 12, 15), "", "",
+        )
+        options = {"darj_profile": "acbr_compatibility"}
     elif args.boleto:
         payment = BoletoPayment(
             barcode="0019" + "0" * 40, beneficiary_name="Fornecedor Exemplo", due_date=date(2026, 12, 15),

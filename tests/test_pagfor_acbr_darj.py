@@ -25,11 +25,14 @@ _GENERATORS = (
     (pagfor.SantanderPagForGenerator, "033", "060", "030", "0" * 8 + " " * 20, False),
     (pagfor.BradescoPagForGenerator, "237", "089", "040", "0" * 8 + " " * 20, True),
     (pagfor.SicoobPagForGenerator, "756", "087", "012", "0" * 8 + "  " + "01" + " " * 16, True),
+    (pagfor.CresolPagForGenerator, "133", "087", "012", "0" * 8 + "  " + "01" + " " * 16, True),
 )
 
 
 def _remittance(bank: str, *payments: DarjPayment | DarfPayment) -> PaymentRemittance:
-    agreement = "00331234000000000007" if bank == "033" else "CONVENIO123" if bank == "237" else "3984"
+    agreement = {
+        "033": "00331234000000000007", "237": "CONVENIO123", "756": "3984", "133": "CRESOL",
+    }[bank]
     company = Company("Empresa", CNPJ, BankAccount(bank, "1234", "5" if bank != "033" else " ", "123456", "7"), agreement)
     return PaymentRemittance(company, 11, datetime(2026, 12, 1, 9, 30), payments, test_mode=False)
 
@@ -155,6 +158,7 @@ def test_acbr_darj_profile_rejects_more_than_99999_guides(generator, bank, _file
 @pytest.mark.parametrize(("generator", "bank"), [
     (pagfor.BradescoPagForGenerator, "237"),
     (pagfor.SicoobPagForGenerator, "756"),
+    (pagfor.CresolPagForGenerator, "133"),
 ])
 def test_acbr_darj_profile_rejects_dda(generator, bank):
     result = _generate(generator, bank, DARJ, darj_profile="acbr_compatibility", dda=True)
@@ -166,6 +170,7 @@ def test_acbr_darj_profile_rejects_dda(generator, bank):
     ("generate_pagfor_santander.py", "033", "060", "030", "0" * 8 + " " * 20),
     ("generate_pagfor_bradesco.py", "237", "089", "040", "0" * 8 + " " * 20),
     ("generate_pagfor_sicoob.py", "756", "087", "012", "0" * 8 + "  " + "01" + " " * 16),
+    ("generate_pagfor_cresol.py", "133", "087", "012", "0" * 8 + "  " + "01" + " " * 16),
 ])
 def test_acbr_darj_examples_write_source_compatible_n8(
     tmp_path, script, bank, file_layout, batch_layout, batch_tail,

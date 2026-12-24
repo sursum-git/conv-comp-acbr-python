@@ -356,6 +356,21 @@ def test_acbr_compatibility_requires_an_o_only_lot_and_rejects_dda(remittance, c
     assert result.errors[0].field == "payments"
 
 
+def test_cresol_darj_profile_cannot_combine_with_concession_options(remittance):
+    darj = pagfor.DarjPayment(
+        "59", "01234567890", "José", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+        Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 15), "DARJ-100", "",
+    )
+
+    result = pagfor.CresolPagForGenerator().generate(
+        replace(remittance, payments=(darj,)), darj_profile="acbr_compatibility",
+        concession_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert result.errors[0].field == "darj_profile"
+
+
 def test_acbr_compatibility_rejects_an_invalid_second_o_atomically(remittance, concession):
     invalid = replace(concession, barcode="7" * 44, payer_reference="guia-2")
     result = acbr_concession(replace(remittance, payments=(concession, invalid)))

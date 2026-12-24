@@ -8,6 +8,9 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
 )
+from ._cnab240_darj import (
+    _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
+)
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_federal_tax import (
     _acbr_federal_tax_batch_details, _acbr_tax_batch_details,
@@ -293,6 +296,7 @@ class _SupplierBatch:
     concession_only: bool = False
     acbr_tax_only: bool = False
     acbr_federal_tax_only: bool = False
+    acbr_darj_only: bool = False
     compatibility_debit_indicators: tuple[str, ...] = ()
     acbr_supplier_segment_b: bool = False
     acbr_supplier_segment_c: bool = False
@@ -354,10 +358,14 @@ class _SupplierBatch:
             if isinstance(payments, tuple) and payments else ()
         )
         first_payment = prepared[0][0] if prepared else None
-        if self.acbr_tax_only or self.acbr_federal_tax_only:
+        if self.acbr_tax_only or self.acbr_federal_tax_only or self.acbr_darj_only:
             if dda:
                 raise _InvalidField("dda", "O perfil tributário de compatibilidade ACBr não usa DDA.")
-            if self.acbr_federal_tax_only:
+            if self.acbr_darj_only:
+                payments = _require_acbr_darj_payments(
+                    payments, mixed_message=f"O perfil {self.name} aceita somente DARJ de compatibilidade ACBr.",
+                )
+            elif self.acbr_federal_tax_only:
                 payments = _require_acbr_federal_tax_payments(
                     payments, mixed_message=f"O perfil {self.name} aceita somente tributos federais de compatibilidade ACBr.",
                 )
@@ -382,7 +390,7 @@ class _SupplierBatch:
             description = "pagamentos" if self.boleto_segments else "pagamentos em conta"
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
-        if not self.acbr_tax_only and not self.acbr_federal_tax_only:
+        if not self.acbr_tax_only and not self.acbr_federal_tax_only and not self.acbr_darj_only:
             _preflight_dda(
                 tuple(payment for payment, _segments_b, _retentions in prepared), dda,
                 pix_detail_count=self.pix_detail_count,
@@ -402,6 +410,10 @@ class _SupplierBatch:
         elif self.acbr_tax_only:
             details, batch_form, total = _acbr_tax_batch_details(
                 payments, self.bank, mixed_message="Informe um único tipo de tributo por lote.",
+            )
+        elif self.acbr_darj_only:
+            details, batch_form, total = _acbr_darj_batch_details(
+                payments, self.bank, mixed_message="Informe DARJ exclusivamente neste lote.",
             )
         else:
             details = []
@@ -544,20 +556,31 @@ def _generate_acbr_concession_compatibility(
 def _generate_acbr_supplier_compatibility(
     layout: _SupplierBatch, remittance: PaymentRemittance | None, *, dda: bool,
     concession_profile: str | None, concession_service: str | None, concession_form: str | None,
-    concession_debit_indicator: str | None, tax_profile: str | None,
+    concession_debit_indicator: str | None, tax_profile: str | None, darj_profile: str | None = None,
 ) -> GenerationResult:
-    """Seleciona O configurável ou N1--N3/N5--N7 fixo sem misturar os perfis."""
+    """Seleciona O configurável ou perfis N fixos sem misturar os perfis."""
     tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
     if isinstance(tax, Diagnostic):
         return GenerationResult(errors=(tax,))
+    darj = _resolve_acbr_darj_compatibility(darj_profile)
+    if isinstance(darj, Diagnostic):
+        return GenerationResult(errors=(darj,))
     if tax:
+        if darj or any(value is not None for value in (
+            concession_profile, concession_service, concession_form, concession_debit_indicator,
+        )):
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Não combine tax_profile com outros perfis de compatibilidade.", "tax_profile",
+            ),))
+        return replace(layout, acbr_tax_only=True, service="22").generate(remittance, dda=dda)
+    if darj:
         if any(value is not None for value in (
             concession_profile, concession_service, concession_form, concession_debit_indicator,
         )):
             return GenerationResult(errors=(Diagnostic(
-                "invalid_field", "Não combine tax_profile com opções de arrecadação.", "tax_profile",
+                "invalid_field", "Não combine darj_profile com opções de arrecadação.", "darj_profile",
             ),))
-        return replace(layout, acbr_tax_only=True, service="22").generate(remittance, dda=dda)
+        return replace(layout, acbr_darj_only=True, service="22").generate(remittance, dda=dda)
     return _generate_acbr_concession_compatibility(
         layout, remittance, dda=dda, concession_profile=concession_profile,
         concession_service=concession_service, concession_form=concession_form,

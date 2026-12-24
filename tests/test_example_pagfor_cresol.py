@@ -13,6 +13,7 @@ import pytest
     (["--concessionaria", "conta.rem"], "conta.rem", b"2211012", b"O", 5, b"01"),
     (["--concessionaria", "--servico", "20", "--forma", "13", "--indicador-debito", "03", "conta_13.rem"],
      "conta_13.rem", b"2013000", b"O", 5, b"03"),
+    (["--darj-acbr", "darj.rem"], "darj.rem", b"2221012", b"N", 5, b"01"),
 ])
 def test_cresol_example_writes_remittance(tmp_path, args, filename, batch, segments, count, debit):
     root = Path(__file__).resolve().parents[1]
