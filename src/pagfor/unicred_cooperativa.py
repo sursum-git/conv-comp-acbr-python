@@ -22,7 +22,7 @@ from .models import (
 
 _GENERATOR = _TransferBatch042(
     bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
-    boleto_segments=partial(_conventional_boleto, bank="136", j52_movement="01"),
+    boleto_segments=partial(_conventional_boleto, bank="136", j52_movement="01"), acbr_supplier_segment_c=True,
 )
 
 _UNIMED_LAVRAS_CONCESSION_PROFILE = "unimed_lavras_2023"

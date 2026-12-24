@@ -11,6 +11,7 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _account_or_boleto_details, _append_j53, _preflight_dda
+from ._cnab240_supplier import _append_acbr_supplier_segment_c, _prepare_acbr_supplier_segment_c
 from .models import AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, PaymentRemittance, PixTransferPayment
 
 
@@ -28,6 +29,7 @@ class _TransferBatch042:
     batch_layout: str = "042"
     batch_tail: str = " " * 20
     batch_reserved: str = "0" * 24 + " " * 175
+    acbr_supplier_segment_c: bool = False
 
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
@@ -96,7 +98,11 @@ class _TransferBatch042:
         )
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
-        payments = remittance.payments
+        prepared_segment_c = _prepare_acbr_supplier_segment_c(
+            remittance.payments, name=self.bank_name, supported=self.acbr_supplier_segment_c,
+            direct_account_only=True,
+        )
+        payments = tuple(payment for payment, _retentions in prepared_segment_c)
         boleto_batch = self.boleto_segments is not None and isinstance(payments[0], BoletoPayment)
         if boleto_batch and len(payments) > self.boleto_limit:
             raise _InvalidField("payments", f"O lote de cobranças admite até {self.boleto_limit} pagamentos.")
@@ -115,9 +121,14 @@ class _TransferBatch042:
             def serialize_pix(payment: PixTransferPayment, sequence: int) -> tuple[str, str, str, int]:
                 return self.pix_segments(self, payment, sequence)
 
+        def append_segment_c(records, _payment, sequence, index):
+            return _append_acbr_supplier_segment_c(
+                records, self.bank_code, sequence, prepared_segment_c[index][1],
+            )
+
         details, form, total = _account_or_boleto_details(
             payments, partial(self._segments, company_tax_id=remittance.company.tax_id), serialize_boleto,
-            pix_segments=serialize_pix,
+            pix_segments=serialize_pix, account_record_extension=append_segment_c,
         )
         return details, self.boleto_service if boleto_batch else "20", form, total
 

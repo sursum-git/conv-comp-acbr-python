@@ -145,13 +145,85 @@ def sicoob_payment(**changes):
     return AccountPayment(**values)
 
 
+def hsbc_remittance(*payments):
+    origin = BankAccount("269", "12", "9", "100", "X", "Y")
+    return PaymentRemittance(
+        Company("Comércio", "12345678000195", origin, "conv-01"),
+        57,
+        datetime(2026, 12, 10, 8, 9, 2),
+        payments,
+    )
+
+
+def hsbc_payment(**changes):
+    account = BankAccount("269", "12", "9", "9876", "X", "Y")
+    values = {
+        "beneficiary": Beneficiary("José", "01234567890", account),
+        "payment_date": date(2026, 12, 15),
+        "amount": Decimal("10.19"),
+        "reference": "fAt-01",
+        "clearing_house_code": "000",
+    }
+    values.update(changes)
+    return AccountPayment(**values)
+
+
+def sicredi_remittance(*payments):
+    origin = BankAccount("748", "1234", " ", "547", "6")
+    return PaymentRemittance(
+        Company("Comércio Sul", "12345678000195", origin, "0a42"),
+        78,
+        datetime(2026, 12, 10, 9, 5, 3),
+        payments,
+    )
+
+
+def sicredi_payment(**changes):
+    account = BankAccount("748", "4321", "5", "123", "8", "X")
+    values = {
+        "beneficiary": Beneficiary("José", "01234567890", account),
+        "payment_date": date(2026, 12, 15),
+        "amount": Decimal("19.95"),
+        "reference": "ref-123456789012",
+        "clearing_house_code": "000",
+    }
+    values.update(changes)
+    return AccountPayment(**values)
+
+
+def unicred_remittance(*payments):
+    origin = BankAccount("136", "2143", " ", "8912", "3")
+    return PaymentRemittance(
+        Company("Comércio Exemplo", "12345678000195", origin, "Conv-94"),
+        78,
+        datetime(2026, 12, 10, 9, 5, 3),
+        payments,
+    )
+
+
+def unicred_payment(**changes):
+    account = BankAccount("136", "4321", "1", "123", "8", "X")
+    values = {
+        "beneficiary": Beneficiary("José", "01234567890", account),
+        "payment_date": date(2026, 12, 15),
+        "amount": Decimal("19.95"),
+        "reference": "Ref-123456789012",
+        "clearing_house_code": "000",
+    }
+    values.update(changes)
+    return AccountPayment(**values)
+
+
 PROFILES = (
-    (pagfor.CecredPagForGenerator, cecred_remittance, cecred_payment, "085", "045", "000000000000001995"),
-    (pagfor.CresolPagForGenerator, cresol_remittance, cresol_payment, "133", "045", "000000000000001995"),
-    (pagfor.SafraPagForGenerator, safra_remittance, safra_payment, "422", "000", "000000000000001995"),
-    (pagfor.InterPagForGenerator, inter_remittance, inter_payment, "077", "000", "000000000000001019"),
-    (pagfor.BanrisulPagForGenerator, banrisul_remittance, banrisul_payment, "041", "107", "000000000000001995"),
-    (pagfor.SicoobPagForGenerator, sicoob_remittance, sicoob_payment, "756", "045", "000000000000002513"),
+    (pagfor.CecredPagForGenerator, cecred_remittance, cecred_payment, "085", "088", "045", "000000000000001995"),
+    (pagfor.CresolPagForGenerator, cresol_remittance, cresol_payment, "133", "087", "045", "000000000000001995"),
+    (pagfor.SafraPagForGenerator, safra_remittance, safra_payment, "422", "103", "000", "000000000000001995"),
+    (pagfor.InterPagForGenerator, inter_remittance, inter_payment, "077", "103", "000", "000000000000001019"),
+    (pagfor.BanrisulPagForGenerator, banrisul_remittance, banrisul_payment, "041", "107", "107", "000000000000001995"),
+    (pagfor.SicoobPagForGenerator, sicoob_remittance, sicoob_payment, "756", "087", "045", "000000000000002513"),
+    (pagfor.HsbcPagForGenerator, hsbc_remittance, hsbc_payment, "269", "020", "020", "   000000000001019"),
+    (pagfor.SicrediPagForGenerator, sicredi_remittance, sicredi_payment, "748", "082", "042", "000000000000001995"),
+    (pagfor.UnicredCooperativaPagForGenerator, unicred_remittance, unicred_payment, "136", "103", "042", "000000000000001995"),
 )
 
 
@@ -169,9 +241,11 @@ def retention(**changes):
     return pagfor.Cnab240Retention(**values)
 
 
-@pytest.mark.parametrize(("generator_type", "remittance", "payment", "bank", "version", "total"), PROFILES)
+@pytest.mark.parametrize(
+    ("generator_type", "remittance", "payment", "bank", "file_version", "version", "total"), PROFILES,
+)
 def test_acbr_supplier_segment_c_writes_after_ab_without_changing_the_financial_total(
-    generator_type, remittance, payment, bank, version, total,
+    generator_type, remittance, payment, bank, file_version, version, total,
 ):
     wrapped = pagfor.AcbrSupplierSegmentCPayment(payment(), (retention(),))
 
@@ -180,6 +254,7 @@ def test_acbr_supplier_segment_c_writes_after_ab_without_changing_the_financial_
     assert result.errors == ()
     header, batch, a, b, c, subtotal, trailer = result.content.decode("ascii").splitlines()
     assert [len(row) for row in (header, batch, a, b, c, subtotal, trailer)] == [240] * 7
+    assert header[163:166] == file_version
     assert batch[:17] == f"{bank}00011C2001{version} "
     assert [row[8:14] for row in (a, b, c)] == ["00001A", "00002B", "00003C"]
     assert c[17:147] == (
@@ -197,6 +272,45 @@ def test_acbr_supplier_segment_c_uses_physical_sequences_for_multiple_retentions
     second = safra_payment(reference="NF-2", amount=Decimal("0.05"))
 
     result = pagfor.SafraPagForGenerator().generate(safra_remittance(first, second))
+
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in rows[2:-2]] == ["00001A", "00002B", "00003C", "00004C", "00005A", "00006B"]
+    assert rows[-2][17:41] == "000008000000000000002000"
+    assert rows[-1][17:29] == "000001000010"
+
+
+def test_hsbc_acbr_supplier_segment_c_uses_physical_sequences_for_multiple_retentions():
+    first = pagfor.AcbrSupplierSegmentCPayment(
+        hsbc_payment(), (retention(), retention(income_tax=Decimal("7.00"))),
+    )
+    second = hsbc_payment(reference="fAt-02", amount=Decimal("0.05"))
+
+    result = pagfor.HsbcPagForGenerator().generate(hsbc_remittance(first, second))
+
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in rows[2:-2]] == ["00001A", "00002B", "00003C", "00004C", "00005A", "00006B"]
+    assert rows[-2][17:41] == "000008   000000000001024"
+    assert rows[-1][17:29] == "000001000010"
+
+
+@pytest.mark.parametrize(
+    ("generator_type", "remittance", "payment"),
+    (
+        (pagfor.SicrediPagForGenerator, sicredi_remittance, sicredi_payment),
+        (pagfor.UnicredCooperativaPagForGenerator, unicred_remittance, unicred_payment),
+    ),
+)
+def test_transfer_042_acbr_supplier_segment_c_uses_physical_sequences_for_multiple_retentions(
+    generator_type, remittance, payment,
+):
+    first = pagfor.AcbrSupplierSegmentCPayment(
+        payment(), (retention(), retention(income_tax=Decimal("7.00"))),
+    )
+    second = payment(reference="NF-2", amount=Decimal("0.05"))
+
+    result = generator_type().generate(remittance(first, second))
 
     assert result.errors == ()
     rows = result.content.decode("ascii").splitlines()
@@ -251,6 +365,9 @@ def test_cecred_acbr_supplier_segment_c_rejects_rich_b_wrapper():
     (
         (pagfor.BanrisulPagForGenerator, banrisul_remittance, banrisul_payment),
         (pagfor.SicoobPagForGenerator, sicoob_remittance, sicoob_payment),
+        (pagfor.HsbcPagForGenerator, hsbc_remittance, hsbc_payment),
+        (pagfor.SicrediPagForGenerator, sicredi_remittance, sicredi_payment),
+        (pagfor.UnicredCooperativaPagForGenerator, unicred_remittance, unicred_payment),
     ),
 )
 def test_acbr_supplier_segment_c_requires_a_direct_account_in_bank_specific_adapters(
@@ -268,6 +385,34 @@ def test_acbr_supplier_segment_c_requires_a_direct_account_in_bank_specific_adap
     assert result.content is None
     error, = result.errors
     assert (error.field, error.reference) == ("payment", payment().reference)
+
+
+@pytest.mark.parametrize(
+    ("generator_type", "remittance", "payment", "options"),
+    (
+        (
+            pagfor.SicrediPagForGenerator, sicredi_remittance, sicredi_payment,
+            {"account_layout": "current_089_045"},
+        ),
+        (
+            pagfor.UnicredCooperativaPagForGenerator, unicred_remittance, unicred_payment,
+            {"pix_profile": "acbr_compatibility"},
+        ),
+        (
+            pagfor.UnicredCooperativaPagForGenerator, unicred_remittance, unicred_payment,
+            {"tax_profile": "acbr_compatibility"},
+        ),
+    ),
+)
+def test_acbr_supplier_segment_c_is_limited_to_normal_legacy_transfer_profiles(
+    generator_type, remittance, payment, options,
+):
+    wrapped = pagfor.AcbrSupplierSegmentCPayment(payment(), (retention(),))
+
+    result = generator_type().generate(remittance(wrapped), **options)
+
+    assert result.content is None
+    assert [error.field for error in result.errors] == ["payments"]
 
 
 def test_acbr_supplier_segment_c_checks_the_physical_limit_before_serialization(monkeypatch):

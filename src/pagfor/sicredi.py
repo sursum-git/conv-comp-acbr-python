@@ -480,7 +480,7 @@ class _SicrediPayrollBatch(_SicrediBatch):
 
 _GENERATOR = _SicrediBatch(
     bank_code="748", bank_name="Sicredi", file_layout="082",
-    boleto_segments=_boleto, boleto_service="03", boleto_limit=10000,
+    boleto_segments=_boleto, boleto_service="03", boleto_limit=10000, acbr_supplier_segment_c=True,
 )
 _HISTORICAL_GENERATOR = replace(_GENERATOR, historical_taxes=True)
 _CURRENT_012_GENERATOR_OPTIONS = dict(

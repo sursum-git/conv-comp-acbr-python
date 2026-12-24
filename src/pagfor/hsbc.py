@@ -10,6 +10,7 @@ from ._cnab240_boleto import _j52_segments
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
+from ._cnab240_supplier import _append_acbr_supplier_segment_c, _prepare_acbr_supplier_segment_c
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
@@ -108,6 +109,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote de pagamentos.")
+    prepared_segment_c = _prepare_acbr_supplier_segment_c(
+        payments, name="HSBC", supported=True, direct_account_only=True,
+    )
+    payments = tuple(payment for payment, _retentions in prepared_segment_c)
     first = payments[0]
     serializers = {AccountPayment: _account_details, BoletoPayment: _boleto_details, ConcessionPayment: _concession_detail}
     serialize = serializers.get(type(first))
@@ -126,13 +131,18 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     details = []
     batch_form = None
     total = 0
-    for payment in payments:
+    for index, payment in enumerate(payments):
         try:
             if type(payment) is not type(first):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
             if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                 raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
-            records, form, amount = serialize(payment, len(details) + 1)
+            sequence = len(details) + 1
+            records, form, amount = serialize(payment, sequence)
+            if isinstance(payment, AccountPayment):
+                records = _append_acbr_supplier_segment_c(
+                    records, _BANK, sequence, prepared_segment_c[index][1],
+                )
             if batch_form is not None and form != batch_form:
                 raise _InvalidField("barcode", "Separe boletos próprios e de outros bancos em lotes distintos.")
         except _InvalidField as error:
