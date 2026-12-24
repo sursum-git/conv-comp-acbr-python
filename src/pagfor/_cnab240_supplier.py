@@ -13,9 +13,11 @@ from ._cnab240_federal_tax import (
     _acbr_federal_tax_batch_details, _acbr_tax_batch_details,
     _require_acbr_federal_tax_payments, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
+from ._cnab240_segment_c import _segment_c
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment,
-    Company, ConcessionPayment, PaymentRemittance, PixTransferPayment, PostalAddress,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AcbrSupplierSegmentCPayment, AccountPayment, BankAccount,
+    Beneficiary, BoletoPayment, Cnab240Retention, Company, ConcessionPayment, PaymentRemittance,
+    PixTransferPayment, PostalAddress,
 )
 
 
@@ -149,6 +151,45 @@ def _payment_reference(payment: object) -> str | None:
     return getattr(payment, "reference", getattr(payment, "payer_reference", None))
 
 
+def _segment_c_payment(entry: object) -> object:
+    return entry.payment if isinstance(entry, AcbrSupplierSegmentBPayment) else entry
+
+
+def _unpack_acbr_supplier_segment_c(
+    entry: object, *, name: str, supported: bool,
+) -> tuple[object, tuple[Cnab240Retention, ...]]:
+    if not isinstance(entry, AcbrSupplierSegmentCPayment):
+        return entry, ()
+    payment = entry.payment
+    base = _segment_c_payment(payment)
+    reference = _payment_reference(base)
+    if not supported:
+        error = _InvalidField("payments", f"O lote {name} não aceita segmento C de compatibilidade ACBr.")
+        error.reference = reference
+        raise error
+    if not isinstance(base, AccountPayment):
+        error = _InvalidField("payment", "O segmento C de compatibilidade ACBr exige um pagamento em conta.")
+        error.reference = reference
+        raise error
+    retentions = entry.retentions
+    if (not isinstance(retentions, tuple) or not retentions
+            or not all(isinstance(retention, Cnab240Retention) for retention in retentions)):
+        error = _InvalidField("retentions", "Informe uma tupla não vazia de retenções CNAB 240.")
+        error.reference = reference
+        raise error
+    return payment, retentions
+
+
+def _unpack_acbr_supplier_payment(
+    entry: object, layout: "_SupplierBatch",
+) -> tuple[object, tuple[AcbrSupplierSegmentB, ...] | None, tuple[Cnab240Retention, ...]]:
+    payment, retentions = _unpack_acbr_supplier_segment_c(
+        entry, name=layout.name, supported=layout.acbr_supplier_segment_c,
+    )
+    payment, segments_b = _unpack_acbr_supplier_segment_b(payment, layout)
+    return payment, segments_b, retentions
+
+
 def _unpack_acbr_supplier_segment_b(
     entry: object, layout: "_SupplierBatch",
 ) -> tuple[object, tuple[AcbrSupplierSegmentB, ...] | None]:
@@ -170,15 +211,24 @@ def _unpack_acbr_supplier_segment_b(
     return payment, segments_b
 
 
-def _preflight_acbr_supplier_segment_b_details(
-    prepared: tuple[tuple[object, tuple[AcbrSupplierSegmentB, ...] | None], ...],
+def _preflight_acbr_supplier_details(
+    prepared: tuple[tuple[object, tuple[AcbrSupplierSegmentB, ...] | None, tuple[Cnab240Retention, ...]], ...],
 ) -> None:
     details = sum(
-        1 + (1 if segments_b is None else len(segments_b))
-        for payment, segments_b in prepared if isinstance(payment, AccountPayment)
+        1 + (1 if segments_b is None else len(segments_b)) + len(retentions)
+        for payment, segments_b, retentions in prepared if isinstance(payment, AccountPayment)
     )
     if details > 99999:
-        raise _InvalidField("payments", "Os segmentos A/B não podem ultrapassar 99999 detalhes físicos.")
+        raise _InvalidField("payments", "Os segmentos A/B/C não podem ultrapassar 99999 detalhes físicos.")
+
+
+def _append_acbr_supplier_segment_c(
+    records: tuple[str, ...], bank: str, sequence: int, retentions: tuple[Cnab240Retention, ...],
+) -> tuple[str, ...]:
+    return (*records, *(
+        _segment_c(bank, 1, sequence + len(records) + offset, retention)
+        for offset, retention in enumerate(retentions)
+    ))
 
 
 def _concession_segment(
@@ -224,6 +274,7 @@ class _SupplierBatch:
     acbr_federal_tax_only: bool = False
     compatibility_debit_indicators: tuple[str, ...] = ()
     acbr_supplier_segment_b: bool = False
+    acbr_supplier_segment_c: bool = False
 
     finish_file = staticmethod(_finish_transfer_file)
 
@@ -278,7 +329,7 @@ class _SupplierBatch:
             raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
         payments = remittance.payments
         prepared = (
-            tuple(_unpack_acbr_supplier_segment_b(payment, self) for payment in payments)
+            tuple(_unpack_acbr_supplier_payment(payment, self) for payment in payments)
             if isinstance(payments, tuple) and payments else ()
         )
         first_payment = prepared[0][0] if prepared else None
@@ -293,12 +344,12 @@ class _SupplierBatch:
                 payments = _require_acbr_tax_payments(
                     payments, mixed_message=f"O perfil {self.name} aceita somente tributos de compatibilidade ACBr.",
                 )
-            prepared = tuple((payment, None) for payment in payments)
+            prepared = tuple((payment, None, ()) for payment in payments)
             first_payment = prepared[0][0]
         elif self.concession_only:
             if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
                 raise _InvalidField("payments", "O lote de concessionárias admite até 99999 pagamentos.")
-            for payment, _segments_b in prepared:
+            for payment, _segments_b, _retentions in prepared:
                 if not isinstance(payment, ConcessionPayment):
                     error = _InvalidField("payments", f"O perfil {self.name} aceita somente contas de arrecadação.")
                     error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
@@ -311,9 +362,12 @@ class _SupplierBatch:
             raise _InvalidField("payments", f"Informe um lote com 1 a 49999 {description}.")
 
         if not self.acbr_tax_only and not self.acbr_federal_tax_only:
-            _preflight_dda(tuple(payment for payment, _segments_b in prepared), dda, pix_detail_count=self.pix_detail_count)
-            if any(segments_b is not None for _payment, segments_b in prepared):
-                _preflight_acbr_supplier_segment_b_details(prepared)
+            _preflight_dda(
+                tuple(payment for payment, _segments_b, _retentions in prepared), dda,
+                pix_detail_count=self.pix_detail_count,
+            )
+            if any(segments_b is not None or retentions for _payment, segments_b, retentions in prepared):
+                _preflight_acbr_supplier_details(prepared)
         company = self.company_fields(remittance.company)
         header = _record(
             self.bank, "00000", " " * 9, company, self.name.upper().ljust(30), " " * 10, "1",
@@ -332,7 +386,7 @@ class _SupplierBatch:
             details = []
             batch_form = None
             total = 0
-            for payment, segments_b in prepared:
+            for payment, segments_b, retentions in prepared:
                 sequence = len(details) + 1
                 reference = None
                 try:
@@ -349,6 +403,7 @@ class _SupplierBatch:
                         else:
                             first, beneficiary, form, cents = _account_detail(payment, sequence, self)
                             records = (first, *_acbr_supplier_segment_b_records(segments_b, sequence, self, form))
+                        records = _append_acbr_supplier_segment_c(records, self.bank, sequence, retentions)
                         # DOC e TED podem compartilhar a forma 03, mas exigem lotes distintos.
                         if payment.transfer_method != first_payment.transfer_method:
                             raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")

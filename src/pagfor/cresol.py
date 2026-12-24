@@ -32,6 +32,7 @@ _LAYOUT = _CresolBatch(
     bank="133", name="Cresol", file_version="087", batch_version="045", debit_indicator="01", ted_form="41",
     boleto_segments=partial(_conventional_boleto, bank="133", j52_movement="00"),
     compatibility_debit_indicators=("01", "02", "03"), acbr_supplier_segment_b=True,
+    acbr_supplier_segment_c=True,
 )
 
 

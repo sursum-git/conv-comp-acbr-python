@@ -134,13 +134,20 @@ def _conventional_boleto(
     return records, form, cents
 
 
-def _account_or_boleto_details(payments, account_segments, boleto_segments, *, concession_bank=None, pix_segments=None):
-    """Monta um lote homogêneo de uma modalidade habilitada pelo banco."""
+def _account_or_boleto_details(
+    payments, account_segments, boleto_segments, *, concession_bank=None, pix_segments=None,
+    account_record_extension=None,
+):
+    """Monta um lote homogêneo de uma modalidade habilitada pelo banco.
+
+    ``account_record_extension`` permite a perfis específicos acrescentarem
+    segmentos após o A/B sem replicar as regras de homogeneidade do lote.
+    """
     first = payments[0]
     details = []
     batch_form = None
     total = 0
-    for payment in payments:
+    for index, payment in enumerate(payments):
         sequence = len(details) + 1
         reference = None
         try:
@@ -169,6 +176,8 @@ def _account_or_boleto_details(payments, account_segments, boleto_segments, *, c
                     raise _InvalidField("payments", _SEPARATE_ACCOUNT_PAYMENTS)
                 a, b, form, cents = account_segments(payment, sequence)
                 records = (a, b)
+                if account_record_extension is not None:
+                    records = account_record_extension(records, payment, sequence, index)
                 if payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
                 if batch_form is not None and form != batch_form:

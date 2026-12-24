@@ -22,6 +22,22 @@ Os geradores de Bradesco, CECRED/Ailos, Cresol, Inter, Safra, Sicoob, Sicredi e 
 
 Cada título selecionado recebe um J53 logo após seu J52. O pagador final é a empresa da remessa e o agregador é `BoletoPayment.payer`. O J53 conta como um detalhe físico e o valor do boleto entra uma única vez no total. O gerador rejeita o pedido de vínculo em QR Pix, em outras modalidades e na manutenção de agendamentos Bradesco. Antes de produção, habilite o serviço e homologue a remessa com o banco para cada convênio.
 
+## Retenções genéricas ACBr no segmento C
+
+CECRED/Ailos, Cresol e Safra aceitam `AcbrSupplierSegmentCPayment` para anexar uma tupla não vazia de `Cnab240Retention` a um pagamento em conta. O gerador grava `A → B* → C*`, com sequência física crescente; cada C preserva IR, ISS, IOF, deduções, acréscimos, conta substituta, INSS e conta creditada. O total financeiro continua sendo somente o valor de A, mas cada C entra nas contagens dos trailers. Cresol e Safra também permitem envolver um `AcbrSupplierSegmentBPayment` antes do wrapper C; CECRED aceita diretamente apenas `AccountPayment`.
+
+```python
+from decimal import Decimal
+from pagfor import AcbrSupplierSegmentCPayment, Cnab240Retention
+
+pagamento = AcbrSupplierSegmentCPayment(
+    payment=conta_a_pagar,
+    retentions=(Cnab240Retention(income_tax=Decimal("12.34")),),
+)
+```
+
+O recurso reproduz o segmento C herdado do ACBr nos perfis `085/088/045`, `133/087/045` e `422/103/000`. Ele não confirma o aceite bancário: valide a remessa com o convênio antes de produção. Pix, boleto, arrecadação, tributos e cancelamento não aceitam esse wrapper.
+
 ## PagFor Banco do Brasil
 
 | Pagamento | Leiaute |

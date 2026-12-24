@@ -15,11 +15,14 @@ from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from ._cnab240_supplier import (
-    _AcbrConcessionCompatibilityOptions, _concession_segment, _resolve_acbr_concession_compatibility,
+    _AcbrConcessionCompatibilityOptions, _append_acbr_supplier_segment_c, _concession_segment,
+    _preflight_acbr_supplier_details, _resolve_acbr_concession_compatibility,
+    _unpack_acbr_supplier_segment_c,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
+    AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company,
+    ConcessionPayment, PaymentRemittance,
 )
 
 
@@ -97,7 +100,21 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         _validate_dda_flag(dda)
         limit = _MAX_DETAILS // (3 if dda else 2)
         raise _InvalidField("payments", f"Informe um lote com 1 a {limit} pagamentos.")
+    prepared = tuple(
+        _unpack_acbr_supplier_segment_c(payment, name="CECRED", supported=True)
+        for payment in payments
+    )
+    for payment, _retentions in prepared:
+        if isinstance(payment, AcbrSupplierSegmentBPayment):
+            error = _InvalidField("payment", "O segmento C CECRED aceita somente o AccountPayment interno.")
+            error.reference = payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
+            raise error
+    payments = tuple(payment for payment, _retentions in prepared)
     _preflight_dda(payments, dda, mixed_account_message=_SEPARATE_ACCOUNT_PAYMENTS)
+    if any(retentions for _payment, retentions in prepared):
+        _preflight_acbr_supplier_details(tuple(
+            (payment, None, retentions) for payment, retentions in prepared
+        ))
 
     company = _company_fields(remittance.company)
     header = _record(
@@ -106,7 +123,13 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         f"{remittance.sequence:06d}", "088", "01600", " " * 69,
     )
     serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
-    details, batch_form, total = _account_or_boleto_details(payments, _segments, serialize_boleto)
+
+    def append_segment_c(records, _payment, sequence, index):
+        return _append_acbr_supplier_segment_c(records, _BANK, sequence, prepared[index][1])
+
+    details, batch_form, total = _account_or_boleto_details(
+        payments, _segments, serialize_boleto, account_record_extension=append_segment_c,
+    )
     batch = _record(
         _BANK, "00011C20", batch_form, "045 ", company, " " * 110, "00000000", " " * 20,
     )

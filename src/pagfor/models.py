@@ -627,6 +627,14 @@ class AcbrSupplierSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class AcbrSupplierSegmentCPayment:
+    """Pagamento em conta com segmentos C de retenção da compatibilidade ACBr."""
+
+    payment: AccountPayment | AcbrSupplierSegmentBPayment
+    retentions: tuple[Cnab240Retention, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauSalaryCardPayment:
     """Folha Itaú tipo 30/forma 60, baseada na conta estruturada do favorecido."""
 
@@ -717,6 +725,7 @@ class PaymentRemittance:
     payments: tuple[
         AccountPayment
         | AcbrSupplierSegmentBPayment
+        | AcbrSupplierSegmentCPayment
         | BBAccountScheduleCancellation
         | BBRetentionPayment
         | PixTransferPayment

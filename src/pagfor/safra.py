@@ -65,6 +65,7 @@ class _SafraBatch(_SupplierBatch):
 _LAYOUT = _SafraBatch(
     bank="422", name="Banco Safra S.A", file_version="103", batch_version="000", debit_indicator="  ", ted_form="03",
     boleto_segments=_boleto, pix_detail_count=3, acbr_supplier_segment_b=True,
+    acbr_supplier_segment_c=True,
 )
 
 
