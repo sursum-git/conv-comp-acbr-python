@@ -105,13 +105,11 @@ def _transfer_fields(
         if payment.transfer_code is not None:
             raise _InvalidField("transfer_code", "Para crédito interno, omita a finalidade.")
         return ("06" if same_holder else "01"), "  ", "     ", "0" * 15
-    if same_holder and payment.transfer_method == "DOC":
-        raise _InvalidField("transfer_method", "DOC de mesma titularidade Itaú não é suportado; use a forma contratada.")
     if payment.transfer_method == "DOC":
         purpose = _digits(payment.transfer_code, 2, "transfer_code", exact=True)
         if not ("01" <= purpose <= "13" or purpose == "99"):
             raise _InvalidField("transfer_code", "Informe uma finalidade DOC de 01 a 13 ou 99.")
-        return "03", purpose, "     ", "0" * 15
+        return ("07" if same_holder else "03"), purpose, "     ", "0" * 15
     if payment.transfer_method == "TED":
         if same_holder and destination == "000":
             raise _InvalidField("bank_code", "A TED de mesma titularidade exige banco COMPE externo.")

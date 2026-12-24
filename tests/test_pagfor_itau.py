@@ -381,11 +381,15 @@ def test_itau_segment_c_preserves_external_account_form(remittance, invoice, met
     assert c[:14] == "3410001300001C"
 
 
-@pytest.mark.parametrize("route,form", [("same_holder", "06"), ("same_holder_ted", "43")])
+@pytest.mark.parametrize(
+    "route,form", [("same_holder", "06"), ("same_holder_doc", "07"), ("same_holder_ted", "43")],
+)
 def test_itau_segment_c_preserves_new_account_forms(remittance, invoice, route, form):
     payment, = remittance.payments
     if route == "same_holder":
         payment = same_holder(payment, remittance.company)
+    elif route == "same_holder_doc":
+        payment = same_holder(external(payment, "DOC"), remittance.company)
     else:
         payment = same_holder(external(payment, "TED"), remittance.company)
 
@@ -887,13 +891,17 @@ def test_invalid_internal_account_returns_the_payment_reference(remittance, chan
     assert (result.errors[0].field, result.errors[0].reference) == (field, item.reference)
 
 
-def test_itau_same_holder_doc_does_not_fall_back_to_supplier_doc(remittance):
+def test_itau_same_holder_doc_uses_form_07(remittance):
     item = remittance.payments[0]
-    invalid = same_holder(external(item, "DOC"), remittance.company)
-    result = generate(replace(remittance, payments=(invalid,)))
+    payment = same_holder(external(item, "DOC"), remittance.company)
+    result = generate(replace(remittance, payments=(payment,)))
 
-    assert result.content is None
-    assert (result.errors[0].field, result.errors[0].reference) == ("transfer_method", item.reference)
+    assert result.errors == ()
+    _, batch, detail, identification, *_ = result.content.decode("ascii").splitlines()
+    assert batch[9:16] == "2007040"
+    assert detail[17:43] == "00000100321 001234567890X1"
+    assert detail[217:224] == "07     "
+    assert identification[17:32] == "201234567000189"
 
 
 @pytest.fixture

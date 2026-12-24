@@ -479,7 +479,7 @@ resultado = ItauPagForGenerator().generate(replace(remessa, payments=(pagamento,
 
 O valor financeiro dos trailers continua sendo `AccountPayment.amount`: a
 biblioteca não presume que a soma dos documentos ou das retenções deva ser
-igual ao valor pago. O invólucro serve às formas de conta `01`, `03`, `06`, `41` e `43`,
+igual ao valor pago. O invólucro serve às formas de conta `01`, `03`, `06`, `07`, `41` e `43`,
 pode coexistir com `AccountPayment` simples da mesma forma, e não serve para
 poupança `05`, Pix, boletos, tributos ou outros bancos. A referência tem até 20 posições; os
 valores são `Decimal` em centavos, com até 13 algarismos inteiros. O arquivo
@@ -487,7 +487,7 @@ aceita no máximo 999.995 detalhes físicos. Homologue o segmento C com o
 convênio Itaú antes de produção. [Escritor Itaú ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas) · [Testes de remessa](tests/test_pagfor_itau.py)
 
 A poupança `05` rejeita `ItauInvoicePayment`: o manual SISPAG não lista
-Segmento C para essa modalidade. As formas de mesma titularidade `06` e `43`
+Segmento C para essa modalidade. As formas de mesma titularidade `06`, `07` e `43`
 podem usar A/B/C, seguindo o mesmo sequencial lógico. [Segmento C SISPAG v086](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=22)
 
 | Modalidade | Forma | Dados de `AccountPayment` |
@@ -499,9 +499,10 @@ podem usar A/B/C, seguindo o mesmo sequencial lógico. [Segmento C SISPAG v086](
 | TED para outro banco | `41` | `transfer_method="TED"` e finalidade de cinco dígitos em `transfer_code`. |
 | TED da própria empresa para outro banco | `43` | Banco externo, CPF/CNPJ do favorecido igual ao da empresa, `transfer_method="TED"`, conta corrente e finalidade TED de cinco dígitos. |
 | TED para corretora por ISPB | `41` ou `43` | `transfer_method="TED"`, câmara `888`, `ispb` de oito dígitos e finalidade TED de cinco dígitos. |
-| DOC C histórico | `03` | Outro banco, `transfer_method="DOC"` e finalidade de `01` a `13` ou `99` em `transfer_code`. |
+| DOC histórico | `03` | Outro banco, CPF/CNPJ do favorecido diferente do da empresa, `transfer_method="DOC"` e finalidade de `01` a `13` ou `99` em `transfer_code`. |
+| DOC da própria empresa | `07` | Banco externo, CPF/CNPJ do favorecido igual ao da empresa, `transfer_method="DOC"` e finalidade de `01` a `13` ou `99` em `transfer_code`. |
 
-Use `clearing_house_code="000"` nas modalidades internas, `018` na TED convencional e `700` no DOC; a TED para corretora é a exceção explícita com `888`. Gere uma modalidade por arquivo. O adaptador compara CPF/CNPJ já normalizados pelo CNAB para selecionar `06` e `43`; uma poupança interna usa sempre `05`. `account_type="02"` e `payment_account_number` não pertencem à TED por ISPB deste perfil e são rejeitados. DOC de mesma titularidade (`07`) e conta-investimento continuam fora do escopo. Em contas Itaú, use espaço em `branch_digit` e informe o DAC em `account_digit`. Em contas externas com DAC de dois caracteres, o ACBr usa `branch_digit` para o primeiro e `account_digit` para o segundo quando ambos são diferentes de zero. Para o DAC simples, use espaço em `branch_digit`.
+Use `clearing_house_code="000"` nas modalidades internas, TED e DOC convencionais; a TED para corretora é a exceção explícita com `888`. Gere uma modalidade por arquivo. O adaptador compara CPF/CNPJ já normalizados pelo CNAB para selecionar `06`, `07` e `43`; uma poupança interna usa sempre `05`. `account_type="02"` e `payment_account_number` não pertencem à TED por ISPB deste perfil e são rejeitados. Conta-investimento continua fora do escopo. Em contas Itaú, use espaço em `branch_digit` e informe o DAC em `account_digit`. Em contas externas com DAC de dois caracteres, o ACBr usa `branch_digit` para o primeiro e `account_digit` para o segundo quando ambos são diferentes de zero. Para o DAC simples, use espaço em `branch_digit`.
 
 **TED para corretora por ISPB.** Monte um `AccountPayment` com `Beneficiary` em conta corrente estruturada, `transfer_method="TED"`, `clearing_house_code="888"`, finalidade de cinco dígitos e `ispb` numérico de oito posições, inclusive `00000000` quando esse for o ISPB válido do participante. O lote é `341/C/20/41|43/040`: a forma `43` é selecionada quando o CPF/CNPJ do favorecido coincide com o da empresa. O Python grava o ISPB em A.105–112 e zeros em A.113–119, como o escritor ACBr; o B convencional continua com B.233–240 em branco. Não use `account_type="02"` nem `payment_account_number`: o manual menciona TED para conta de pagamento, mas a nota de tipo `PG` é descrita para Pix e o escritor ACBr não a emite nesta rota; ela ficou deliberadamente fora desta conversão. O retorno de câmara `888` fica para conferência, sem baixa automática. Gere um arquivo fictício com `python examples/generate_pagfor_itau.py --ted-ispb corretora.rem` e homologue o convênio antes da produção. [Manual SISPAG v086.2, segmento A](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=15) · [Nota 35](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=69) · [Escritor Itaú do ACBr](https://github.com/frones/ACBr/blob/master/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas)
 
