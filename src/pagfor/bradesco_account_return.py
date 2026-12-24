@@ -57,6 +57,21 @@ class BradescoReturnDebitList:
     issue_date: date | None
     occurrences: tuple[str, ...]
     raw_fields: str
+    entry_code: str = ""
+    statement_second_line: str = ""
+    company_usage: str = ""
+    judicial_claimant_name: str | None = None
+    judicial_process_number: str | None = None
+    judicial_pis_pasep: str | None = None
+    tax_version: str | None = None
+    tax_effective_time: str | None = None
+    tax_revenue_code: str | None = None
+    tax_municipality_code: str | None = None
+    tax_plate: str | None = None
+    tax_aiim_number: str | None = None
+    tax_active_debt: str | None = None
+    tax_exercise: str | None = None
+    tax_single_installment: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,9 +162,35 @@ def _destination(row: str, b: str | None, header: str) -> bool:
     return (purpose != "00110" or same_owner) and (form == "03" or (form == "43") == same_owner)
 
 
-def _read_debit_list(row: str) -> BradescoReturnDebitList:
-    return BradescoReturnDebitList(row[17:26], row[26:32], row[92:95], row[95:110], row[110:112],
-                                   _read_date(row[127:135]), _occurrences(row), row[14:])
+def _read_debit_list(
+    row: str, *, account: bool = False, tax_form: str | None = None,
+) -> BradescoReturnDebitList:
+    """Preserva o segmento 5 e interpreta a cauda conforme o serviço do lote."""
+    if account and tax_form is not None:
+        raise ValueError("O segmento 5 Bradesco não pode ser simultaneamente de conta e tributário.")
+    context: dict[str, str] = {}
+    if account:
+        context = {
+            "judicial_claimant_name": row[135:165],
+            "judicial_process_number": row[165:190],
+            "judicial_pis_pasep": row[190:205],
+        }
+    elif tax_form is not None:
+        context = {
+            "tax_version": row[135:138],
+            "tax_effective_time": row[138:144],
+            "tax_revenue_code": row[144:150],
+            "tax_municipality_code": row[150:154],
+            "tax_plate": row[154:161],
+            "tax_aiim_number": row[161:170],
+            "tax_active_debt": row[170:183],
+            "tax_exercise": row[183:187],
+            "tax_single_installment": row[187:197],
+        }
+    return BradescoReturnDebitList(
+        row[17:26], row[26:32], row[92:95], row[95:110], row[110:112], _read_date(row[127:135]),
+        _occurrences(row), row[14:], row[32:37], row[37:42], row[42:92], **context,
+    )
 
 
 def _read_authentication(row: str) -> BradescoReturnAuthentication:
@@ -165,7 +206,7 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
         *(_read_amount(c[pos:pos + 15]) for pos in (17, 32, 47, 62, 77)), c[92:112],
         _read_amount(c[112:127]), c[127:147], c[14:],
     )
-    debit = _read_debit_list(five) if five is not None else None
+    debit = _read_debit_list(five, account=True) if five is not None else None
     auth = _read_authentication(z) if z is not None else None
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])

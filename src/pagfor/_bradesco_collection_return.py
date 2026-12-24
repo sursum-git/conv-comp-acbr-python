@@ -28,14 +28,14 @@ def _receipt(z: str, auth_type):
     )
 
 
-def read_complements(complements: list[str], auth_type):
+def read_complements(complements: list[str], auth_type, *, tax_form: str | None = None):
     tax = tuple(c for c in complements if c[13] == "W")
     single = {c[13]: c for c in complements if c[13] != "W"}
     if len(single) + len(tax) != len(complements):
         raise ValueError("Complemento B, 5 ou Z repetido na arrecadação Multipag.")
     b, five, z = single.get("B"), single.get("5"), single.get("Z")
     auth = _receipt(z, auth_type) if z else None
-    return tax, b, _read_debit_list(five) if five else None, auth
+    return tax, b, _read_debit_list(five, tax_form=tax_form) if five else None, auth
 
 
 def ordinary_receipt(tax, b, debit, auth) -> bool:

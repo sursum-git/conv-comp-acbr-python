@@ -101,10 +101,33 @@ def test_same_owner_purpose_matches_beneficiary_document():
 def test_complements_with_tax_and_debit_list_are_preserved():
     taxes = complement("C", 3, (18, f"{235:015}" + "0" * 60), (93, "01234X0000000099991 "), (113, "0" * 15),
                        (128, "01234567890123456789"))
-    debit = complement("5", 4, (18, "123456789"), (43, "Observacao"), (93, "001" + "0" * 14 + "1"), (231, "BD"))
+    debit = complement(
+        "5", 4, (18, "123456789"), (33, "00123"), (38, "00456"), (43, "Observacao".ljust(50)),
+        (93, "001" + "0" * 14 + "1"), (231, "BD"),
+    )
     payment = read(a(), b(), taxes, debit, z(5))
     assert payment.additional_data.income_tax == Decimal("2.35") and payment.additional_data.payment_account.startswith("01")
     assert payment.debit_list.number == "123456789" and payment.debit_list.occurrences == ("BD",)
+    assert (payment.debit_list.entry_code, payment.debit_list.statement_second_line, payment.debit_list.company_usage) == (
+        "00123", "00456", "Observacao".ljust(50),
+    )
+    assert not payment.is_settled
+
+
+def test_debit_list_preserves_judicial_tail_for_ted_deposit():
+    ted = change(change(a(), 18, "018001"), 220, "00100CC")
+    debit = complement(
+        "5", 3, (136, "Reclamante".ljust(30)), (166, "PROC-2026".ljust(25)), (191, "123456789012345"),
+    )
+
+    payment = read(ted, b(), debit, z(4), form="03")
+
+    assert payment.debit_list is not None
+    assert (
+        payment.debit_list.judicial_claimant_name,
+        payment.debit_list.judicial_process_number,
+        payment.debit_list.judicial_pis_pasep,
+    ) == ("Reclamante".ljust(30), "PROC-2026".ljust(25), "123456789012345")
     assert not payment.is_settled
 
 

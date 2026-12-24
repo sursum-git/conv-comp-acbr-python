@@ -160,7 +160,7 @@ def _payment(group: list[str], confirmed: bool, generated: date | None, form: st
         raise ValueError("Forma tributária do registro N diverge do cabeçalho do lote.")
     if form == "21":
         validate_darj_complement_order(extra)
-    tax, b, debit, auth = read_complements(extra, BradescoTaxReturnAuthentication)
+    tax, b, debit, auth = read_complements(extra, BradescoTaxReturnAuthentication, tax_form=form)
     if form == "21" and debit is not None:
         raise ValueError("Complemento 5 não é suportado no retorno DARJ Bradesco.")
     payer, ours, name = (row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87)))

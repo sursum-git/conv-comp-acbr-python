@@ -96,6 +96,37 @@ def test_extra_records_and_receipt_profile():
     assert not read(n(),z(),head=((223,"02"),)).is_settled
 
 
+def test_debit_list_preserves_tax_tail():
+    debit = complement(
+        "5", 2, (33, "00123"), (38, "00456"), (43, "USO EMPRESA".ljust(50)),
+        (136, "001" + "123456" + "1708  " + "3550" + "ABC1234" + "123456789" + "0001234567890"
+         + "2026" + "0000000010"),
+    )
+
+    item = read(n(), debit, z(3))
+
+    assert item.debit_list is not None
+    assert (
+        item.debit_list.entry_code,
+        item.debit_list.statement_second_line,
+        item.debit_list.company_usage,
+    ) == ("00123", "00456", "USO EMPRESA".ljust(50))
+    assert (
+        item.debit_list.tax_version,
+        item.debit_list.tax_effective_time,
+        item.debit_list.tax_revenue_code,
+        item.debit_list.tax_municipality_code,
+        item.debit_list.tax_plate,
+        item.debit_list.tax_aiim_number,
+        item.debit_list.tax_active_debt,
+        item.debit_list.tax_exercise,
+        item.debit_list.tax_single_installment,
+    ) == (
+        "001", "123456", "1708  ", "3550", "ABC1234", "123456789", "0001234567890", "2026", "0000000010",
+    )
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("revenue", ["001708", "1708  "])
 def test_duplicate_guides_with_independent_receipts_need_review(revenue):
     different_ids = n("16", (18, "OUTRA NF".ljust(20)), (38,"OUTRO BANCO".ljust(20)), (111, revenue))
