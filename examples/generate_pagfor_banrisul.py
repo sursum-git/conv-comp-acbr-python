@@ -23,6 +23,7 @@ def main() -> None:
     modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
     modes.add_argument("--cancelar-concessionaria", action="store_true", help="Gerar a exclusão de uma conta agendada.")
     modes.add_argument("--cancelar-transferencia", action="store_true", help="Gerar a exclusão de crédito ou Pix agendado.")
+    modes.add_argument("--cancelar-boleto", action="store_true", help="Gerar a exclusão de um boleto agendado.")
     modes.add_argument("--gps", action="store_true", help="Gerar uma GPS sem código de barras.")
     modes.add_argument("--darf", action="store_true", help="Gerar um DARF normal sem código de barras.")
     modes.add_argument("--darf-simples", action="store_true", help="Gerar um DARF Simples sem código de barras.")
@@ -30,10 +31,11 @@ def main() -> None:
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("041", "1234", "0", "5378", "6"), "0142")
     day = date(2026, 12, 15)
-    if args.boleto:
+    if args.boleto or args.cancelar_boleto:
         beneficiary = IdentifiedParty("Fornecedor Exemplo", "01234567890")
         payment = BoletoPayment(
-            "3419" + "0" * 40, beneficiary.name, day, Decimal("19.95"), Decimal("0"), Decimal("0"),
+            "34191000000000000001234567890123456789012345" if args.cancelar_boleto else "3419" + "0" * 40,
+            beneficiary.name, day, Decimal("19.95"), Decimal("0"), Decimal("0"),
             day, Decimal("19.95"), "NF-100", "", IdentifiedParty(company.name, company.tax_id), beneficiary,
         )
     elif args.op:
@@ -92,7 +94,7 @@ def main() -> None:
         beneficiary = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("041", "4321", "0", "321", "5"))
         payment = AccountPayment(beneficiary, day, Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(
-        company, 2 if args.cancelar_concessionaria or args.cancelar_transferencia else 1,
+        company, 2 if args.cancelar_concessionaria or args.cancelar_transferencia or args.cancelar_boleto else 1,
         datetime(2026, 12, 14, 10, 0), (payment,),
     )
     generator = BanrisulPagForGenerator()
@@ -102,6 +104,10 @@ def main() -> None:
         )
     elif args.cancelar_transferencia:
         result = generator.generate_transfer_cancellation(
+            remittance, original_agreement_code=company.agreement_code, last_file_sequence=1,
+        )
+    elif args.cancelar_boleto:
+        result = generator.generate_boleto_cancellation(
             remittance, original_agreement_code=company.agreement_code, last_file_sequence=1,
         )
     else:

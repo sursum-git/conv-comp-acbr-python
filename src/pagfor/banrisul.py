@@ -3,6 +3,7 @@
 from datetime import date, datetime
 from functools import partial
 
+from ._boleto_return import _valid_barcode_digit
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _text, _transfer,
@@ -328,8 +329,45 @@ def _transfer_cancellation_details(payments: tuple[object, ...], *, generated_da
     return details, form, total
 
 
+def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str], str, int]:
+    for payment in payments:
+        if not isinstance(payment, BoletoPayment):
+            error = _InvalidField("payments", "A exclusão BanriPag aceita apenas boletos convencionais.")
+            error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            raise error
+
+    barcodes: set[str] = set()
+    references: set[str] = set()
+    bank_references: set[str] = set()
+
+    def conventional(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+        if payment.dda_linked:
+            raise _InvalidField("dda_linked", "A exclusão de boleto com vínculo DDA não possui leiaute confirmado.")
+        records, form, cents = _conventional_boleto(
+            payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
+            our_number_formatter=_zero_padded_reference, j52_movement="01", movement="999",
+        )
+        barcode, reference, bank_reference = records[0][17:61], records[0][182:202], records[0][202:222]
+        if barcode[:3] == "000" or not _valid_barcode_digit(barcode):
+            raise _InvalidField("barcode", "Informe código de barras com banco e dígito verificador válidos.")
+        if not reference.strip("0 "):
+            raise _InvalidField("payer_reference", "Informe a referência identificável da inclusão original.")
+        if barcode in barcodes:
+            raise _InvalidField("barcode", "O código de barras está repetido no lote de exclusão.")
+        if reference in references:
+            raise _InvalidField("payer_reference", "A referência está repetida no lote de exclusão.")
+        if bank_reference.strip("0 ") and bank_reference in bank_references:
+            raise _InvalidField("our_number", "O Nosso Número está repetido no lote de exclusão.")
+        barcodes.add(barcode)
+        references.add(reference)
+        bank_references.add(bank_reference)
+        return records, form, cents
+
+    return _account_or_boleto_details(payments, _segments, conventional)
+
+
 def _build(remittance: PaymentRemittance | None, *, concession_cancellation: bool = False,
-           transfer_cancellation: bool = False,
+           transfer_cancellation: bool = False, boleto_cancellation: bool = False,
            original_agreement_code: str | None = None, last_file_sequence: int | None = None,
            darj: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
@@ -349,7 +387,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     prepared_segment_c = _prepare_acbr_supplier_segment_c(
         payments, name="Banrisul", supported=True, direct_account_only=True,
     )
-    if (concession_cancellation or transfer_cancellation) and any(
+    if (concession_cancellation or transfer_cancellation or boleto_cancellation) and any(
         retentions for _payment, retentions in prepared_segment_c
     ):
         payment = next(payment for payment, retentions in prepared_segment_c if retentions)
@@ -357,7 +395,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         error.reference = payment.reference
         raise error
     payments = tuple(payment for payment, _retentions in prepared_segment_c)
-    if concession_cancellation or transfer_cancellation:
+    if concession_cancellation or transfer_cancellation or boleto_cancellation:
         _validate_scheduled_cancellation(remittance, original_agreement_code, last_file_sequence)
     order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
     if order_payment is not None and not all(isinstance(payment, BanrisulOrderPayment) for payment in payments):
@@ -387,6 +425,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         batch_form = "11"
     elif transfer_cancellation:
         details, batch_form, total = _transfer_cancellation_details(payments, generated_date=generated.date())
+    elif boleto_cancellation:
+        details, batch_form, total = _boleto_cancellation_details(payments)
     elif order_payment is not None:
         details, batch_form, total = _order_payment_batch_details(payments, generated_date=generated.date())
     elif tax_batch:
@@ -450,6 +490,19 @@ class BanrisulPagForGenerator:
         try:
             return GenerationResult(content=_build(
                 remittance, transfer_cancellation=True, original_agreement_code=original_agreement_code,
+                last_file_sequence=last_file_sequence,
+            ))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_boleto_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                     last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões BanriPag J/J52 de boletos convencionais."""
+        try:
+            return GenerationResult(content=_build(
+                remittance, boleto_cancellation=True, original_agreement_code=original_agreement_code,
                 last_file_sequence=last_file_sequence,
             ))
         except _InvalidField as error:
