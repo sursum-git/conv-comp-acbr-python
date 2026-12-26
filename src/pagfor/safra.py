@@ -211,18 +211,18 @@ def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
 
 
 class SafraPagForGenerator:
-    """Gera A/B, J/J52 Safra ou O de compatibilidade explícita do ACBr."""
+    """Gera A/B, J/J52 Safra, N8 DARJ ou O de compatibilidade explícita do ACBr."""
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
-        tax_profile: str | None = None,
+        tax_profile: str | None = None, darj_profile: str | None = None,
     ) -> GenerationResult:
         return _generate_acbr_supplier_compatibility(
             _LAYOUT, remittance, dda=dda, concession_profile=concession_profile,
             concession_service=concession_service, concession_form=concession_form,
-            concession_debit_indicator=concession_debit_indicator, tax_profile=tax_profile,
+            concession_debit_indicator=concession_debit_indicator, tax_profile=tax_profile, darj_profile=darj_profile,
         )
 
     def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:

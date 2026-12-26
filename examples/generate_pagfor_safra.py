@@ -6,7 +6,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-                    IdentifiedParty, PaymentRemittance, PostalAddress, SafraPagForGenerator, SafraPayrollPayment)
+                    DarjPayment, IdentifiedParty, PaymentRemittance, PostalAddress, SafraPagForGenerator,
+                    SafraPayrollPayment)
 from _pagfor_federal_tax import federal_tax_payment
 
 
@@ -19,6 +20,7 @@ def main() -> None:
     mode.add_argument("--folha", action="store_true", help="Gerar inclusão de folha Produto 590.")
     mode.add_argument("--concessionaria", action="store_true", help="Gerar O no perfil de compatibilidade ACBr.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
+    mode.add_argument("--darj-acbr", action="store_true", help="Gera N8 DARJ de compatibilidade ACBr.")
     parser.add_argument("--servico", default="22", help="Código de serviço ACBr para --concessionaria.")
     parser.add_argument("--forma", default="11", help="Forma de lançamento ACBr para --concessionaria.")
     args = parser.parse_args()
@@ -29,6 +31,12 @@ def main() -> None:
     if args.tributo:
         payment = federal_tax_payment(args.tributo, company, payment_date)
         options = {"tax_profile": "acbr_compatibility"}
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            "59", "01234567890", "Contribuinte Exemplo", "12345678", "ABC123", Decimal("10.75"),
+            Decimal("0.22"), Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", payment_date, "", "",
+        )
+        options = {"darj_profile": "acbr_compatibility"}
     elif args.folha:
         employee = Beneficiary("Empregado Exemplo", "01234567890", BankAccount("422", "12", " ", "9876", "3"))
         payment = SafraPayrollPayment(

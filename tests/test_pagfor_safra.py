@@ -321,6 +321,7 @@ def test_dynamic_pix_keeps_thirty_position_txid():
     (["--pix"], "20", "47", "000", 7, False), (["--folha"], "30", "01", "046", 6, True),
     (["--concessionaria"], "22", "11", "000", 5, False),
     (["--concessionaria", "--servico", "20", "--forma", "13"], "20", "13", "000", 5, False),
+    (["--darj-acbr"], "22", "21", "000", 5, False),
 ])
 def test_example_writes_a_safra_remittance(tmp_path, args, service, form, version, count, sub):
     root = Path(__file__).resolve().parents[1]

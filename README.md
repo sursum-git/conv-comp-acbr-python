@@ -1277,6 +1277,8 @@ O manual FEBRABAN publicado pelo Safra especifica o lote `040` para títulos na 
 
 **Arrecadação de compatibilidade ACBr.** `SafraPagForGenerator().generate(remittance, concession_profile="acbr_compatibility", concession_service="22", concession_form="11")` gera lote exclusivo de `ConcessionPayment`, com um O `000` por conta e até 99.999 itens. O perfil aceita os códigos de serviço e forma enumerados pelo ACBr e mantém arquivo `103`, lote `000` e P014 em branco, como o escritor Delphi. A operação fica em `C`, o O em `000` e W, 5 e Z não são emitidos. O padrão FEBRABAN publicado pelo Safra prevê `C/22/11/012`, enquanto este perfil reproduz `C/22/11/000` do ACBr; portanto, ele não declara aceite bancário e exige homologação do convênio antes de produção. [Padrão FEBRABAN publicado pelo Safra, páginas 35–36 e campos G025/G029](https://www.safra.com.br/data/files/88/B0/1D/5B/F40F09108C3282097FFDF9C2/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf#page=35) · [Cabeçalho Safra no ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Safra.GravarTxtRemessa.pas#L104-L125)
 
+**DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `SafraPagForGenerator().generate(remessa, darj_profile="acbr_compatibility")`. O perfil herdado do ACBr grava `422/103/C/22/21/000`, com indicador de débito em branco e trailers Safra normais. Receita, CPF/CNPJ, inscrição estadual, documento de origem, valores, vencimento, período/parcela e referências seguem o N8 compartilhado. Ele não combina com `tax_profile`, arrecadação ou DDA; retorno N8, manutenção e baixa automática não são cobertos. Gere somente um arquivo fictício com `python examples/generate_pagfor_safra.py darj_safra.rem --darj-acbr` e homologue o convênio antes de produção. [N8 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_acbr_darj.py)
+
 No QR estático, informe até 25 letras ASCII ou dígitos em `pix_txid`. O gerador preserva maiúsculas e minúsculas. Se o BR Code trouxer o marcador `***`, ou se o TXID for omitido ou vazio, as 30 posições do J52 Pix ficam em branco. No QR dinâmico, o campo CNAB aceita até 30 posições. [Manual de Padrões para Iniciação do Pix, seção 2.6.2](https://www.bcb.gov.br/content/estabilidadefinanceira/pix/Regulamento_Pix/II_ManualdePadroesparaIniciacaodoPix.pdf)
 
 ```text
@@ -1285,6 +1287,7 @@ python examples/generate_pagfor_safra.py folha_safra.rem --folha
 python examples/generate_pagfor_safra.py boletos_safra.rem --boleto
 python examples/generate_pagfor_safra.py pix_safra.rem --pix
 python examples/generate_pagfor_safra.py contas_safra.rem --concessionaria
+python examples/generate_pagfor_safra.py darj_safra.rem --darj-acbr
 ```
 
 ## PagFor HSBC (leiaute legado)
