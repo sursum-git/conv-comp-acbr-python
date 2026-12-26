@@ -358,7 +358,7 @@ def _boleto_our_number(value: str, width: int, field: str) -> str:
     return (" " * width if value == "" else _identifier(value, 9, field).ljust(width))
 
 
-def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company) -> tuple[list[str], str, int]:
+def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company, *, movement: str = "000") -> tuple[list[str], str, int]:
     if payment.barcode in ("", " " * 44):
         payment = replace(payment, barcode="0" * 44)
     if payment.pix_txid == "***":
@@ -380,6 +380,7 @@ def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company) -> tupl
     records, cents = _boleto_segments(
         payment, sequence, "104", payer_reference_formatter=_boleto_reference,
         our_number_formatter=_boleto_our_number, j52_movement="  ", optional_txid=True, qr_blank_barcode=True,
+        movement=movement,
     )
     return records, "47", cents
 
@@ -388,9 +389,9 @@ def _boleto(payment: BoletoPayment, sequence: int, company: Company, *, cancella
     if cancellation:
         if payment.our_number != "":
             raise _InvalidField("our_number", "Deixe em branco o número do banco na exclusão de boleto.")
-    elif payment.pix_key is not None:
+    if payment.pix_key is not None:
         if _is_cobv_location(payment.pix_key):
-            return _pix_boleto(payment, sequence, company)
+            return _pix_boleto(payment, sequence, company, movement="999" if cancellation else "000")
         if payment.barcode in ("", " " * 44, "0" * 44):
             raise _InvalidField("pix_key", "Informe o endereço Pix CobV sem protocolo, de até 77 posições.")
     return _conventional_boleto(

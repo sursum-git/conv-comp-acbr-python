@@ -17,6 +17,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--boleto", action="store_true", help="Gerar boleto de outro banco com J/J52.")
+    modes.add_argument("--cancelar-pix-qr", action="store_true", help="Gerar exclusão fictícia de Pix QR agendado.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar conta de arrecadação com segmento O.")
     modes.add_argument("--fgts", action="store_true", help="Gerar guia FGTS Caixa com O/W1.")
     modes.add_argument("--gps-impressao", action="store_true", help="Gerar GPS com complemento B para impressão.")
@@ -43,7 +44,16 @@ def main() -> None:
     )
     tax_profile = None
     darj_profile = None
-    if args.boleto:
+    if args.cancelar_pix_qr:
+        payment = BoletoPayment(
+            barcode="", beneficiary_name=beneficiary.name, due_date=date(2026, 12, 18),
+            title_amount=Decimal("123.45"), discount=Decimal("0"), addition=Decimal("0"),
+            payment_date=date(2026, 12, 18), payment_amount=Decimal("123.45"),
+            payer_reference="1", our_number="", payer=IdentifiedParty(company.name, company.tax_id),
+            beneficiary=IdentifiedParty(beneficiary.name, beneficiary.tax_id),
+            pix_key="pix.exemplo.com/cobv/abc123", pix_txid="TX123",
+        )
+    elif args.boleto:
         payment = BoletoPayment(
             barcode="3419" + "0" * 40, beneficiary_name=beneficiary.name, due_date=date(2026, 12, 18),
             title_amount=Decimal("123.45"), discount=Decimal("0"), addition=Decimal("0"),
@@ -141,13 +151,16 @@ def main() -> None:
             amount=Decimal("123.45"), reference="1", clearing_house_code="000",
         )
     remittance = PaymentRemittance(
-        company=company, sequence=1, generated_at=datetime(2026, 12, 17, 9, 30),
+        company=company, sequence=2 if args.cancelar_pix_qr else 1, generated_at=datetime(2026, 12, 17, 9, 30),
         payments=(payment,), test_mode=True,
     )
     config = CaixaPagForConfig(transmission_parameter="07", environment="T")
-    result = CaixaPagForGenerator(config).generate(
+    generator = CaixaPagForGenerator(config)
+    result = (generator.generate_boleto_cancellation(
+        remittance, original_agreement_code=company.agreement_code, last_file_sequence=1,
+    ) if args.cancelar_pix_qr else generator.generate(
         remittance, tax_profile=tax_profile, darj_profile=darj_profile,
-    )
+    ))
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

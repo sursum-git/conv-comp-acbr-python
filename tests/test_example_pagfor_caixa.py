@@ -41,3 +41,20 @@ def test_caixa_example_writes_test_remittance(tmp_path, arguments, filename, for
         assert records[2][92] == "0"
         assert records[3][210:225] == "FORNECEDOR-OP".ljust(15)
         assert records[3][225:] == " " * 15
+
+
+def test_caixa_example_cancels_scheduled_pix_qr(tmp_path):
+    """Detecta exemplo sem instrução de exclusão ou com total financeiro indevido."""
+    root = Path(__file__).resolve().parents[1]
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_caixa.py"), "--cancelar-pix-qr", "pix.rem"],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    header, batch, j, j52, subtotal, trailer = (tmp_path / "pix.rem").read_bytes().decode("ascii").splitlines()
+    assert all(len(record) == 240 for record in (header, batch, j, j52, subtotal, trailer))
+    assert header[157:166] == "000002080" and header[171:174] == "PIX"
+    assert batch[:17] == "10400011C2047041 "
+    assert j[:17] == "1040001300001J999"
+    assert j52[:19] == "1040001300002J   52" and j52[131:210].strip() == "pix.exemplo.com/cobv/abc123"
+    assert subtotal[17:41] == "000004" + "0" * 18 and trailer[17:29] == "000001000006"

@@ -146,6 +146,16 @@ def test_caixa_pix_qr_j52_preserves_offsets_and_occurrences_without_automatic_se
     assert not item.is_settled
 
 
+@pytest.mark.parametrize("occurrence", ["00", "BF"])
+def test_caixa_pix_qr_cancellation_return_is_preserved_for_conference(occurrence):
+    """J999 não implica baixa nem confirmação de exclusão na aplicação."""
+    payload = content(batch(j(p15="999", p231=occurrence), pix_j52(), form="47", total=0), reserved="PIX")
+    item, = pagfor.parse_caixa_boleto_return(payload, production=True).batches[0].payments
+    assert item.movement == "999" and item.occurrences == (occurrence,)
+    assert item.pix_j52.pix_location == "Pix.Example.com/api/cobv/Ab9"
+    assert not item.is_settled
+
+
 def test_caixa_pix_qr_j52_accepts_missing_z_without_automatic_settlement():
     payload = content(batch(j(), pix_j52(), form="47"), reserved="PIX")
     item, = pagfor.parse_caixa_boleto_return(payload, production=True).batches[0].payments

@@ -1057,12 +1057,79 @@ def test_caixa_boleto_cancellation_rejects_invalid_identity_and_qr(remittance, b
     assert result.content is None and result.errors[0].field == field
 
 
-def test_caixa_boleto_cancellation_still_rejects_dynamic_qr(remittance, qr_boleto):
-    result = cancel_boleto(replace(remittance, payments=(qr_boleto,)))
-    assert result.content is None
-    error, = result.errors
-    assert (error.code, error.field, error.reference) == ("invalid_field", "pix_key", "28")
-    assert error.message == "O J52 convencional não aceita dados PIX."
+def test_caixa_pix_qr_cancellation_preserves_original_details_and_clears_total(remittance, qr_boleto):
+    """Detecta alteração indevida da identidade do Pix ou totalização financeira na exclusão."""
+    first = replace(qr_boleto, pix_txid="Tx-123")
+    second = replace(first, payer_reference="29", payment_date=date(2026, 12, 16),
+                     payment_amount=Decimal("1.01"), pix_key="pix.example.com/cobv/Outra")
+    result = cancel_boleto(replace(remittance, payments=(first, second)))
+    assert result.errors == ()
+    header, batch, j1, j52_1, j2, j52_2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(line) == 240 for line in (header, batch, j1, j52_1, j2, j52_2, subtotal, trailer))
+    assert header[157:166] == "000007080" and header[171:174] == "PIX"
+    assert batch[:17] == "10400011C2047041 " and batch[32:44] == "001234010098"
+    for sequence, item, j, complement in ((1, first, j1, j52_1), (3, second, j2, j52_2)):
+        original_j, original_j52 = generate(replace(remittance, payments=(item,))).content.decode("ascii").splitlines()[2:4]
+        assert j[:17] == f"10400013{sequence:05d}J999"
+        assert j[17:] == original_j[17:]
+        assert complement[:19] == f"10400013{sequence + 1:05d}J   52"
+        assert complement[19:] == original_j52[19:]
+        assert j[144:152] == item.payment_date.strftime("%d%m%Y")
+        assert j[152:167] == f"{int(item.payment_amount * 100):015d}"
+    assert subtotal[17:65] == "000006" + "0" * 42 and trailer[17:29] == "000001000008"
+
+
+@pytest.mark.parametrize("second,field", [
+    ("duplicate", "payer_reference"), ("boleto", "barcode"), ("invalid", "pix_key"),
+])
+def test_caixa_pix_qr_cancellation_rejects_unsafe_batches_atomically(remittance, qr_boleto, boleto, second, field):
+    """Detecta exclusões duplicadas, mistura de modalidades e dados inválidos em item posterior."""
+    if second == "duplicate":
+        item = replace(qr_boleto, payer_reference="000028", pix_key="pix.example.com/cobv/Outra")
+    elif second == "boleto":
+        item = replace(boleto, payer_reference="29")
+    else:
+        item = replace(qr_boleto, payer_reference="29", pix_key="pix.example.com/cob/Errado")
+    result = cancel_boleto(replace(remittance, payments=(qr_boleto, item)))
+    assert result.content is None and result.errors[0].field == field
+
+
+def test_caixa_pix_qr_cancellation_checks_agreement_and_sequence(remittance, qr_boleto):
+    source = replace(remittance, payments=(qr_boleto,))
+    assert cancel_boleto(source, agreement="001234010097").errors[0].field == "original_agreement_code"
+    assert cancel_boleto(source, last_sequence=7).errors[0].field == "sequence"
+
+
+def test_caixa_pix_qr_cancellation_rejects_reverse_mixed_batch(remittance, qr_boleto, boleto):
+    mixed = (boleto, replace(qr_boleto, payer_reference="29"))
+    result = cancel_boleto(replace(remittance, payments=mixed))
+    assert result.content is None and result.errors[0].field == "barcode"
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"barcode": "1049" + "1" * 40}, "barcode"),
+    ({"pix_key": None, "pix_txid": "TX-1"}, "pix_txid"),
+    ({"pix_txid": "X" * 31}, "pix_txid"),
+    ({"our_number": "1234"}, "our_number"),
+])
+def test_caixa_pix_qr_cancellation_rejects_invalid_second_record(remittance, qr_boleto, changes, field):
+    invalid = replace(qr_boleto, payer_reference="29", **changes)
+    result = cancel_boleto(replace(remittance, payments=(qr_boleto, invalid)))
+    assert result.content is None and result.errors[0].field == field
+    assert result.errors[0].reference == "29"
+
+
+def test_caixa_pix_qr_cancellation_treats_placeholder_txid_as_empty(remittance, qr_boleto):
+    payment = replace(qr_boleto, pix_txid="***")
+    result = cancel_boleto(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    j52 = result.content.decode("ascii").splitlines()[3]
+    assert j52[210:240] == " " * 30
+
+
+def test_caixa_pix_qr_cancellation_rejects_more_than_49999_pairs_before_writing(remittance, qr_boleto):
+    result = cancel_boleto(replace(remittance, payments=(qr_boleto,) * 50000))
+    assert result.content is None and result.errors[0].field == "payments"
 
 
 def test_caixa_boleto_cancellation_validates_duplicate_keys_and_mixed_forms(remittance, boleto):
