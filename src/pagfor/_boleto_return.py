@@ -80,15 +80,24 @@ class BoletoReturnParty:
                 and identifiable_text(self.name))
 
 
+def _barcode_digit(barcode: str) -> int:
+    digits = barcode[:4] + barcode[5:]
+    weighted = sum(int(digit) * (2 + index % 8) for index, digit in enumerate(reversed(digits)))
+    check = 11 - weighted % 11
+    return 1 if check > 9 else check
+
+
+def _valid_barcode_digit(barcode: str) -> bool:
+    return (len(barcode) == 44 and barcode.isascii() and barcode.isdigit()
+            and int(barcode[4]) == _barcode_digit(barcode))
+
+
 def _barcode_matches(barcode: str, form: str, due: date, amount: Decimal, *, own_bank: str) -> bool:
     bank = barcode[:3]
     if (not _positive_digits(barcode) or not _positive_digits(bank) or barcode[3] != "9"
             or (bank == own_bank) != (form == "30")):
         return False
-    digits = barcode[:4] + barcode[5:]
-    weighted = sum(int(digit) * (2 + index % 8) for index, digit in enumerate(reversed(digits)))
-    check = 11 - weighted % 11
     base = FIRST_DUE_FACTOR_DAY if due < _DUE_FACTOR_RESET_DAY else _DUE_FACTOR_RESET_DAY
     factor = (due - base).days + 1000
     return (1000 <= factor <= 9999 and int(barcode[5:9]) == factor
-            and int(barcode[4]) == (1 if check > 9 else check) and _read_amount(barcode[9:19]) == amount)
+            and int(barcode[4]) == _barcode_digit(barcode) and _read_amount(barcode[9:19]) == amount)

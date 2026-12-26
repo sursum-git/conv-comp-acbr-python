@@ -7,6 +7,7 @@ from functools import partial
 from typing import Generic, TypeVar
 
 from ._bb_return import _read_batches
+from ._boleto_return import _valid_barcode_digit
 from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _read_amount, _read_date
 from ._tax_return import valid_numeric_registration
@@ -153,7 +154,7 @@ def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoRe
         currency = row[222:224]
         barcode = row[17:61]
         matches_form = (barcode.startswith("001")) == (form == "30")
-        valid_barcode = barcode.isascii() and barcode.isdigit() and barcode[:3] != "000" and barcode[3] == "9"
+        valid_barcode = _valid_barcode_digit(barcode) and barcode[:3] != "000" and barcode[3] == "9"
         beneficiary_name = row[61:91].rstrip(" ")
         due_date = _read_date(row[91:99])
         title_amount = _read_amount(row[99:114])
