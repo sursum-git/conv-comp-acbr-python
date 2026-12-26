@@ -4,7 +4,7 @@ from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _record, _tex
 from ._santander_vehicle import (
     _DETRAN_STATES, _PLATE, _document, _normalized_renavam, _optional_identifier, _renavam_fields,
 )
-from .models import DpvatPayment, LicensingPayment
+from .models import DpvatPayment, LicensingPayment, SantanderDpvatPayment
 
 
 def _vehicle_fields(payment: DpvatPayment | LicensingPayment, guide: str) -> tuple[
@@ -41,27 +41,35 @@ def _detail_fields(payment: DpvatPayment | LicensingPayment) -> tuple[str, str, 
     )
 
 
-def _dpvat_fields(payment: DpvatPayment) -> tuple[tuple[str, str, str, str, str, str, str, str, int], tuple[str, str, str]]:
-    fields = _vehicle_fields(payment, "DPVAT")
-    if fields[5] == "PR":
-        raise _InvalidField("state", "O DPVAT Santander para PR exige opção de pagamento explícita e não é suportado.")
-    return fields, _detail_fields(payment)
+def _dpvat_fields(payment: DpvatPayment | SantanderDpvatPayment) -> tuple[tuple[str, str, str, str, str, str, str, str, int], tuple[str, str, str]]:
+    wrapped = isinstance(payment, SantanderDpvatPayment)
+    guide = payment.payment if wrapped else payment
+    if not isinstance(guide, DpvatPayment):
+        raise _InvalidField("payment", "Informe uma guia DPVAT para o Santander.")
+    fields = _vehicle_fields(guide, "DPVAT")
+    if fields[5] == "PR" and not wrapped:
+        raise _InvalidField("state", "O DPVAT Santander para PR exige SantanderDpvatPayment com opção 3 ou 4.")
+    if wrapped and (fields[5] != "PR" or payment.payment_option not in ("3", "4")):
+        raise _InvalidField("payment_option", "Informe opção 3 ou 4 exclusivamente para DPVAT do PR.")
+    return fields, _detail_fields(guide)
 
 
-def _dpvat_segment(payment: DpvatPayment, sequence: int) -> tuple[str, int]:
+def _dpvat_segment(payment: DpvatPayment | SantanderDpvatPayment, sequence: int) -> tuple[str, int]:
     """Serializa exclusivamente o N4/DPVAT Santander de 240 posições."""
     (kind, document, exercise, old_renavam, new_renavam, state, municipality, plate, cents), (reference, name, payment_date) = _dpvat_fields(payment)
     return _record(
         "03300013", f"{sequence:05d}", "N000",
         reference, " " * 20, name, payment_date,
         f"{cents:015d}", "0" * 6, kind, document, "27", exercise, old_renavam, state, municipality,
-        plate, "5", new_renavam, " " * 56, " " * 10,
+        plate, payment.payment_option if isinstance(payment, SantanderDpvatPayment) else "5", new_renavam,
+        " " * 56, " " * 10,
     ), cents
 
 
-def _dpvat_duplicate_key(payment: DpvatPayment) -> tuple[str, str, str]:
+def _dpvat_duplicate_key(payment: DpvatPayment | SantanderDpvatPayment) -> tuple[str, str, str]:
     fields, _ = _dpvat_fields(payment)
-    return "27", _normalized_renavam(payment), fields[2]
+    guide = payment.payment if isinstance(payment, SantanderDpvatPayment) else payment
+    return "27", _normalized_renavam(guide), fields[2]
 
 
 def _licensing_options(payment: LicensingPayment, state: str) -> tuple[str, str]:

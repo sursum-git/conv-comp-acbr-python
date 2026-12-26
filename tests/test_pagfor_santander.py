@@ -434,6 +434,107 @@ def test_santander_dpvat_rejects_pr_second_guide_atomically(remittance, dpvat):
     assert [(error.field, error.reference) for error in result.errors] == [("state", "DPVAT-PR")]
 
 
+@pytest.mark.parametrize("option", ["3", "4"])
+def test_santander_dpvat_pr_writes_explicit_option(remittance, dpvat, option):
+    """A opção contratada deve chegar à posição 162 sem alterar valor ou identificadores."""
+    payment = replace(dpvat, state="PR")
+    wrapped = pagfor.SantanderDpvatPayment(payment, payment_option=option)
+    result = generate(replace(remittance, payments=(wrapped,)))
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(row) == 240 for row in (header, batch, detail, subtotal, trailer))
+    assert batch[:17] == "03300011C2227010 "
+    assert detail[:17] == "0330001300001N000"
+    assert detail[110:134] == "000000010005299822472527"
+    assert detail[134:162] == "2026123456789PR12345ABC1234" + option
+    assert detail[162:174] == "0" * 12
+    assert subtotal[17:41] == "000003000000000000005975"
+
+
+@pytest.mark.parametrize("option", ["", "1", "2", "5", "9", None, 3])
+def test_santander_dpvat_pr_rejects_invalid_explicit_option_atomically(remittance, dpvat, option):
+    first = dpvat
+    second = pagfor.SantanderDpvatPayment(replace(dpvat, state="PR", renavam="987654321", payer_reference="PR-2"), option)
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payment_option", "PR-2")
+
+
+def test_santander_dpvat_pr_plain_still_rejects_missing_option(remittance, dpvat):
+    result = generate(replace(remittance, payments=(replace(dpvat, state="PR"),)))
+    assert result.content is None and result.errors[0].field in ("state", "payment_option")
+
+
+@pytest.mark.parametrize("state", ["SP", "MG"])
+def test_santander_dpvat_pr_wrapper_does_not_override_other_states(remittance, dpvat, state):
+    payment = replace(dpvat, state=state)
+    result = generate(replace(remittance, payments=(pagfor.SantanderDpvatPayment(payment, "3"),)))
+    assert result.content is None and result.errors[0].field == "payment_option"
+    plain = generate(replace(remittance, payments=(payment,)))
+    assert plain.errors == () and plain.content.decode("ascii").splitlines()[2][161] == "5"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_santander_dpvat_pr_and_sp_mix_without_losing_option(remittance, dpvat, reverse):
+    sp = replace(dpvat, state="SP")
+    pr = pagfor.SantanderDpvatPayment(replace(dpvat, state="PR", renavam="987654321", payer_reference="PR-2"), "3")
+    payments = (pr, sp) if reverse else (sp, pr)
+    result = generate(replace(remittance, payments=payments))
+    assert result.errors == ()
+    _, batch, first, second, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "03300011C2227010 "
+    assert [first[161], second[161]] == (["3", "5"] if reverse else ["5", "3"])
+    assert subtotal[17:41] == "000004000000000000011950"
+
+
+def test_santander_dpvat_pr_duplicate_renavam_rejected_across_wrapper(remittance, dpvat):
+    sp = replace(dpvat, state="SP")
+    pr = pagfor.SantanderDpvatPayment(replace(dpvat, state="PR", payer_reference="PR-DUP"), "4")
+    result = generate(replace(remittance, payments=(sp, pr)))
+    assert result.content is None and (result.errors[0].field, result.errors[0].reference) == ("payments", "PR-DUP")
+
+
+@pytest.mark.parametrize("action,movement", [("block", "510"), ("unblock", "511")])
+def test_santander_dpvat_pr_schedule_preserves_explicit_option(remittance, dpvat, action, movement):
+    wrapped = pagfor.SantanderDpvatPayment(replace(dpvat, state="PR"), "4")
+    source = generate(replace(remittance, payments=(wrapped,))).content.decode("ascii").splitlines()
+    instruction = pagfor.SantanderTaxScheduleInstruction(wrapped, "RET-PR", action)
+    result = generate(replace(remittance, payments=(instruction,)))
+    assert result.errors == ()
+    rows = result.content.decode("ascii").splitlines()
+    assert rows[1][:17] == "03300011C2227010 "
+    assert rows[2] == source[2][:14] + movement + source[2][17:37] + "RET-PR".ljust(20) + source[2][57:]
+    assert rows[2][161] == "4" and rows[3:] == source[3:]
+
+
+def test_santander_dpvat_pr_wrapper_rejected_in_other_bank(remittance, dpvat):
+    wrapped = pagfor.SantanderDpvatPayment(replace(dpvat, state="PR"), "3")
+    company = replace(remittance.company, bank_account=replace(remittance.company.bank_account, bank_code="104"))
+    result = pagfor.CaixaPagForGenerator(pagfor.CaixaPagForConfig("07", "T")).generate(
+        replace(remittance, company=company, payments=(wrapped,), test_mode=True)
+    )
+    assert result.content is None and result.errors
+
+
+def test_santander_dpvat_pr_wrapper_respects_physical_limit(remittance, dpvat):
+    wrapped = pagfor.SantanderDpvatPayment(replace(dpvat, state="PR"), "3")
+    result = generate(replace(remittance, payments=(wrapped,) * 100000))
+    assert result.content is None and result.errors[0].field == "payments"
+
+
+def test_santander_dpvat_pr_wrapper_supports_multibatch(remittance, dpvat, ipva):
+    pr = pagfor.SantanderDpvatPayment(replace(dpvat, state="PR"), "4")
+    dpvat_lot = replace(remittance, payments=(pr,))
+    ipva_lot = replace(remittance, payments=(ipva,))
+    result = pagfor.SantanderPagForGenerator().generate_batches((dpvat_lot, ipva_lot))
+    assert result.errors == ()
+    records = result.content.decode("ascii").splitlines()
+    assert records[1][:17] == "03300011C2227010 "
+    assert records[2][8:17] == "00001N000" and records[2][161] == "4"
+    assert records[4][:17] == "03300021C2225010 "
+    assert records[-1][17:29] == "000002000008"
+
+
 def test_santander_licensing_rejects_sp_mail_withdrawal_without_fee_data(remittance, licensing):
     payment = replace(licensing, withdrawal_option="1")
 

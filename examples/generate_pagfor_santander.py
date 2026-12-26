@@ -6,10 +6,10 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, FGTSPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, DpvatPayment, FGTSPayment,
     GareSpPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress, SantanderOrderPayment, SantanderPagForGenerator,
-    SantanderVehicleTaxQuery,
+    SantanderDpvatPayment, SantanderVehicleTaxQuery,
 )
 
 
@@ -26,6 +26,7 @@ def main() -> None:
     group.add_argument("--gare-sp", action="store_true", help="Gera GARE-SP ICMS no segmento N4 do ACBr.")
     group.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
     group.add_argument("--consulta-veicular", action="store_true", help="Consulta IPVA sem emitir pagamento.")
+    group.add_argument("--dpvat-pr", action="store_true", help="Gera pagamento fictício de DPVAT do Paraná.")
     group.add_argument("--folha", action="store_true", help="Gera folha Santander com segmentos A e B por empregado.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
@@ -95,6 +96,16 @@ def main() -> None:
             monetary_update_amount=Decimal("0"), mora_amount=Decimal("0"), penalty_amount=Decimal("0"),
             due_date=date(2026, 12, 18), period_or_installment="122026", payment_date=date(2026, 12, 17),
             payer_reference="DARJ-100", our_number="",
+        )
+    elif args.dpvat_pr:
+        payment = SantanderDpvatPayment(
+            DpvatPayment(
+                revenue_code="", taxpayer_tax_id="52998224725", taxpayer_name="Contribuinte Exemplo",
+                exercise="2019", renavam="123456789", state="PR", municipality="12345", plate="ABC1234",
+                new_renavam="", amount=Decimal("59.75"), payment_date=date(2026, 12, 18),
+                payer_reference="DPVAT-PR", our_number="",
+            ),
+            payment_option="4",
         )
     elif args.consulta_veicular:
         payment = SantanderVehicleTaxQuery(

@@ -16,6 +16,7 @@ import pytest
     (["--fgts", "fgts.rem"], "fgts.rem", b"2211010", b"OW"),
     (["--gare-sp", "gare-sp.rem"], "gare-sp.rem", b"2222030", b"N"),
     (["--consulta-veicular", "consulta.rem"], "consulta.rem", b"1425010", b"N"),
+    (["--dpvat-pr", "dpvat-pr.rem"], "dpvat-pr.rem", b"2227010", b"N"),
     (["--folha", "folha.rem"], "folha.rem", b"3001031", b"AB"),
 ])
 def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segments):
@@ -40,6 +41,9 @@ def test_santander_example_writes_remittance(tmp_path, args, filename, lot, segm
     if args[:1] == ["--consulta-veicular"]:
         assert records[2][95:110] == b"0" * 15
         assert records[-2][23:41] == b"0" * 18
+    if args[:1] == ["--dpvat-pr"]:
+        assert records[2][134:138] == b"2019" and records[2][147:149] == b"PR" and records[2][161:162] == b"4"
+        assert records[2][95:110] == b"000000000005975"
 
 
 def test_santander_example_writes_pix_b05_by_ispb(tmp_path):

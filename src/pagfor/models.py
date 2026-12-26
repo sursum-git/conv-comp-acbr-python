@@ -502,6 +502,14 @@ class DpvatPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderDpvatPayment:
+    """DPVAT Santander no Paraná com opção de exercício informada pelo chamador."""
+
+    payment: DpvatPayment
+    payment_option: str
+
+
+@dataclass(frozen=True, slots=True)
 class LicensingPayment:
     """Pagamento de licenciamento com os dados informados pelo chamador."""
 
@@ -604,7 +612,7 @@ class SantanderScheduleInstruction:
 class SantanderTaxScheduleInstruction:
     """Bloqueio ou desbloqueio de guia tributária já agendada no Santander."""
 
-    original_payment: GpsPayment | DarfPayment | IpvaPayment | DpvatPayment | LicensingPayment
+    original_payment: GpsPayment | DarfPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment
     our_number: str
     action: Literal["block", "unblock"]
 
@@ -792,6 +800,7 @@ class PaymentRemittance:
         | SantanderRetentionPayment
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction
+        | SantanderDpvatPayment
         | SantanderVehicleTaxQuery
         | LicensingPayment,
         ...,
