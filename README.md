@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de 
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Bradesco, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Bradesco, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
 
 `edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
@@ -41,6 +41,8 @@ pagamento = AcbrSupplierSegmentCPayment(
 O recurso reproduz o segmento C herdado do ACBr nos perfis `085/088/045`, `133/087/045` e `422/103/000`. Ele não confirma o aceite bancário: valide a remessa com o convênio antes de produção. Pix, boleto, arrecadação, tributos e cancelamento não aceitam esse wrapper.
 
 ## PagFor Banco do Brasil
+
+**Arquivo com vários lotes.** Use `PagForGenerator().generate_batches((remessa_a, remessa_b))` para reunir lotes compatíveis no mesmo arquivo. As remessas precisam compartilhar empresa, sequência, data/hora, ambiente e cabeçalho. Pix e modalidades com cabeçalhos diferentes são rejeitados no mesmo arquivo. As opções `cancel_concessions` e `cancel_scheduled` valem para todos os lotes da chamada; cada lote deve aceitar a opção selecionada. O limite é de 9.998 lotes e 999.999 registros físicos por arquivo; um erro impede a geração parcial. Homologue as combinações com o banco. [Manual BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=29)
 
 | Pagamento | Leiaute |
 | --- | --- |
@@ -862,13 +864,17 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 
 ## PagFor Sicredi
 
-**Arquivo com vários lotes.** Use `SicrediPagForGenerator().generate_batches((remessa_a, remessa_b), layout="current_089", channel="internet")`; para transmissão por VAN, informe `channel="van"`. O limite é de 30 lotes pela internet ou 70 por VAN, com até 10.000 pagamentos em cada lote. As remessas precisam compartilhar o cabeçalho do arquivo e cada lote deve conter uma modalidade compatível. A geração rejeita o arquivo inteiro se algum lote falhar. Referências iguais em lotes diferentes são permitidas: evite duplicidades na integração. Os leitores ainda não aceitam retorno com modalidades misturadas e o cancelamento exige remessa original com lote único. Homologue as combinações com a cooperativa. [Guia Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+**Arquivo com vários lotes.** Use `SicrediPagForGenerator().generate_batches((remessa_a, remessa_b), layout="current_089", channel="internet")`; para transmissão por VAN, informe `channel="van"`. O limite é de 30 lotes pela internet ou 70 por VAN, com até 10.000 pagamentos em cada lote. As remessas precisam compartilhar o cabeçalho do arquivo e cada lote deve conter uma modalidade compatível. A geração rejeita o arquivo inteiro se algum lote falhar. Referências iguais em lotes diferentes são permitidas: evite duplicidades na integração. O cancelamento exige remessa original com lote único. Homologue as combinações com a cooperativa. [Guia Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
-**Boletos no leiaute atual.** Use `generate(remessa, boleto_layout="current_089_040")` para boletos convencionais das formas `30` e `31` ou Pix QR dinâmico da forma `47`, cada forma em lote próprio. O perfil atual usa J/J52 com movimento `00` no complemento e rejeita vínculo DDA. O perfil legado permanece como padrão. O leitor atual de boletos cobre as formas convencionais; a leitura do retorno de QR Pix ainda não está disponível. O manual apresenta divergência entre as seções específicas do J52 e a nota geral de movimento: confirme o aceite do `00` na homologação. [Guia Sicredi, seções 5.7 e 5.11](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
+**Retorno com vários lotes.** Use `parse_sicredi_return(conteudo, production=True)` para ler, na ordem do arquivo, lotes de pagamentos em conta e Pix, boletos e Pix QR, arrecadação e tributos. Os objetos e critérios de baixa de cada modalidade são os mesmos dos leitores especializados. Autenticações ou protocolos repetidos entre modalidades impedem a baixa dos lançamentos envolvidos. Referências repetidas são verificadas dentro de cada modalidade; se a integração usar a referência como chave global, ela também deve verificar duplicidades entre modalidades. A opção `production=True` só deve ser usada para arquivo de produção confirmado; a homologação do retorno real continua necessária.
+
+**Boletos no leiaute atual.** Use `generate(remessa, boleto_layout="current_089_040")` para boletos convencionais das formas `30` e `31` ou Pix QR dinâmico da forma `47`, cada forma em lote próprio. O perfil atual usa J/J52 com movimento `00` no complemento e rejeita vínculo DDA. O perfil legado permanece como padrão. O manual apresenta divergência entre as seções específicas do J52 e a nota geral de movimento: confirme o aceite do `00` na homologação. [Guia Sicredi, seções 5.7 e 5.11](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 
 **Retorno de boletos.** Use `parse_sicredi_boleto_return(conteudo_em_bytes, production=True)` para arquivos de produção `089`, lote `040`, formas `30` e `31`. O Sicredi usa serviço `03` na remessa e `01` no retorno. Cada item de `resultado.batches[i].payments` reúne código de barras, Seu Número, datas, valores, partes do J52, autenticação e protocolo do Z.
 
 A baixa automática exige confirmação `00`, identificação única e valores conciliados. Agendamentos `BD`, cancelamentos `BF`, títulos com ajustes e lançamentos sem comprovante ficam para conferência. O leitor também preserva o Nosso Número quando vier preenchido. A homologação bancária está pendente. [Guia Sicredi, seções 4.4, 5.6–5.7 e 5.14](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Critérios de baixa](docs/pagfor-cobertura.md#retorno-de-boletos-no-sicredi)
+
+O mesmo leitor aceita Pix QR dinâmico na forma `47`. Cada pagamento expõe `pix_j52`, com as partes, a URL em `pix_location` e o identificador em `pix_txid`; `raw_j52` preserva o complemento recebido. Esses pagamentos ficam sempre para conferência, com `is_settled=False`, até a homologação de retorno real.
 
 **Retorno de tributos.** Use `parse_sicredi_tax_return(conteudo_em_bytes, production=True)` para o perfil atual `748/089`, lote `C/22` versão `012`: forma `17` (GPS/N1), `16` (DARF/N2) e `18` (DARF Simples/N3). Cada pagamento preserva Seu Número, Nosso Número, contribuinte, data, valor, ocorrências, complemento N bruto, comprovante Z e os campos da guia em `payment.guide`.
 

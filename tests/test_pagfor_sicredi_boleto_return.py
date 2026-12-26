@@ -97,7 +97,29 @@ def test_cross_batch_duplicates_and_independent_blank_bank_references(bank, refe
 
 
 @pytest.mark.parametrize("group", [batch(), batch(j(),j52(),z(),service="03"), batch(j(),j52(),z(),version="042"),
-                                   batch(j(),j52(),z(),form="47"), batch(j(),j52(seq=3)), batch(j(),z(2),j52(seq=3))])
+                                   batch(j(),z(2),form="47"), batch(j(),j52(seq=3)), batch(j(),z(2),j52(seq=3))])
 def test_rejects_unknown_or_invalid_layout(group):
     with pytest.raises(ValueError):
         parse(group)
+
+
+@pytest.mark.parametrize("receipt", [True, False])
+def test_pix_qr_return_exposes_j52_without_automatic_settlement(receipt):
+    location = "pix.example.com.br/qr/abc123"
+    txid = "ABC12345678901234567890123"
+    pix = j52((132, location.ljust(79) + txid.ljust(30)))
+    group = batch(j((18, " " * 44)), pix, *((z(),) if receipt else ()), form="47")
+    payment, = parse(group).batches[0].payments
+    assert not payment.is_settled
+    assert payment.j52 is None
+    assert payment.raw_j52 == pix[14:].decode()
+    assert payment.pix_j52.pix_location == location
+    assert payment.pix_j52.pix_txid == txid
+    assert payment.pix_j52.payer.name == "Empresa"
+    assert payment.pix_j52.beneficiary.name == "LOJA DO SUL"
+    assert (payment.authentication is not None) is receipt
+
+
+def test_pix_qr_requires_j52_in_order():
+    with pytest.raises(ValueError):
+        parse(batch(j(), z(2), form="47"))

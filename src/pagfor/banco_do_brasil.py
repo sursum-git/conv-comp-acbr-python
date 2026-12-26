@@ -3,8 +3,8 @@
 from datetime import datetime
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _identifier, _record, _registration, _tax_id, _text, _transfer,
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
+    _identifier, _record, _registration, _require_batch_remittances, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
@@ -26,6 +26,7 @@ from .models import (
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _FGTS_REVENUE_CODES = {"0327", "0337", "0345"}
 _MAX_DETAIL_RECORDS = 99_999
+_MAX_FILE_RECORDS = 999_999
 
 
 def _retention_payment(entry: BBRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...]]:
@@ -464,5 +465,32 @@ def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool =
         return GenerationResult(errors=(
             Diagnostic("invalid_field", str(error), error.field, error.reference),
         ))
+    except _InvalidRecordWidth as error:
+        return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+
+def generate_batches(remittances: tuple[PaymentRemittance, ...], *, cancel_concessions: bool = False,
+                     cancel_scheduled: bool = False) -> GenerationResult:
+    """Monta lotes BB com o mesmo contexto e cabeçalho, sem alterar o gerador unitário."""
+    try:
+        remittances = _require_batch_remittances(remittances)
+        header = None
+        batches = []
+        record_count = 2
+        for remittance in remittances:
+            rows = _build(remittance, cancel_concessions=cancel_concessions,
+                          cancel_scheduled=cancel_scheduled).decode("ascii").splitlines()
+            if header is None:
+                header = rows[0]
+            elif rows[0] != header:
+                raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
+            batch = rows[1:-1]
+            record_count += len(batch)
+            if record_count > _MAX_FILE_RECORDS:
+                raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+            batches.append(batch)
+        return GenerationResult(content=_assemble_batches("001", header, batches, "000000" + " " * 205))
+    except _InvalidField as error:
+        return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
     except _InvalidRecordWidth as error:
         return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))

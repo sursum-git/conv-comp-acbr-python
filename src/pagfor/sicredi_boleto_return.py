@@ -1,4 +1,4 @@
-"""Retorno Sicredi de boletos convencionais. O serviço 03 da remessa retorna como 01."""
+"""Retorno Sicredi de boletos e Pix QR. O serviço 03 da remessa retorna como 01."""
 
 from dataclasses import dataclass, replace
 from datetime import date
@@ -46,12 +46,29 @@ class SicrediBoletoReturnJ52:
 
 
 @dataclass(frozen=True, slots=True)
+class SicrediBoletoReturnPixJ52:
+    sequence: int
+    instruction: str
+    payer: SicrediBoletoReturnParty
+    beneficiary: SicrediBoletoReturnParty
+    pix_location: str
+    pix_txid: str
+
+    @classmethod
+    def _read(cls, row: str):
+        party = SicrediBoletoReturnParty._read
+        return cls(int(row[8:13]), row[15:17], party(row[19:75]), party(row[75:131]),
+                   row[131:210].rstrip(" "), row[210:240].rstrip(" "))
+
+
+@dataclass(frozen=True, slots=True)
 class SicrediBoletoReturnPayment(BoletoReturnPaymentFields):
     j52: SicrediBoletoReturnJ52 | None
     raw_j52: str | None
     authentication: SicrediReturnAuthentication | None
     is_settled: bool
     raw_occurrences: str = ""
+    pix_j52: SicrediBoletoReturnPixJ52 | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,26 +85,30 @@ def _payment(group: list[str], form: str, confirmed: bool, identity: str, genera
     row, *rest = group
     complements = {_boleto_segment(line): line for line in rest}
     raw, z = complements.get("J52"), complements.get("Z")
-    supplement = SicrediBoletoReturnJ52._read(raw) if raw else None
+    if form == "47" and raw is None:
+        raise ValueError("O retorno Sicredi Pix QR exige J52 após J.")
+    supplement = SicrediBoletoReturnJ52._read(raw) if raw and form != "47" else None
+    pix_supplement = SicrediBoletoReturnPixJ52._read(raw) if raw and form == "47" else None
     authentication = read_authentication(z, SicrediReturnAuthentication) if z else None
     fields = BoletoFields.read(row)
     raw_occurrences = row[230:240]
-    settled = (confirmed and _raw_occurrences_are_confirmed(raw_occurrences)
+    settled = (form != "47" and confirmed and _raw_occurrences_are_confirmed(raw_occurrences)
                and fields.confirmed_in_reais(row, form, generated_on, own_bank="748", blank_bank_reference=True)
                and _positive_digits(fields.barcode[19:]) and supplement is not None
                and supplement._matches(identity, fields.beneficiary_name)
                and authentication is not None and aligned_identifier(authentication.code)
                and aligned_identifier(authentication.protocol) and authentication.occurrences in ((), ("00",))
                and z[103:230] == " " * 127)
-    return SicrediBoletoReturnPayment(*fields, supplement, raw[14:] if raw else None, authentication, settled, raw_occurrences)
+    return SicrediBoletoReturnPayment(*fields, supplement, raw[14:] if raw else None, authentication, settled,
+                                      raw_occurrences, pix_supplement)
 
 
 def _batch(number: int, rows: list[str], production: bool, *, identity: str, generated_on: date | None):
     head, tail = rows[0], rows[-1]
     form = head[11:13]
-    if (len(rows) < 3 or head[7:11] != "1C01" or form not in ("30", "31") or head[13:16] != "040"
+    if (len(rows) < 3 or head[7:11] != "1C01" or form not in ("30", "31", "47") or head[13:16] != "040"
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno Sicredi de boletos C/01, formas 30/31, versão 040.")
+        raise ValueError(f"Lote {number}: esperado retorno Sicredi de boletos C/01, formas 30/31/47, versão 040.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
     confirmed = (production and head[16] == " " and head[17:102] == identity
                  and (head[57] == " " or (head[57].isascii() and head[57].isalnum()))

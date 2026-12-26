@@ -189,7 +189,7 @@ from .sicoob_concession_return import (
 )
 from .sicredi import SicrediPagForGenerator
 from .sicredi_boleto_return import (
-    SicrediBoletoReturn, SicrediBoletoReturnBatch, SicrediBoletoReturnJ52, SicrediBoletoReturnParty,
+    SicrediBoletoReturn, SicrediBoletoReturnBatch, SicrediBoletoReturnJ52, SicrediBoletoReturnParty, SicrediBoletoReturnPixJ52,
     SicrediBoletoReturnPayment, parse_sicredi_boleto_return,
 )
 from .sicredi_account_return import (
@@ -208,6 +208,7 @@ from .sicredi_tax_return import (
     SicrediTaxReturn, SicrediTaxReturnBatch, SicrediTaxReturnGuide, SicrediTaxReturnPayment,
     parse_sicredi_tax_return,
 )
+from .sicredi_return import SicrediReturn, parse_sicredi_return
 from .models import (
     AccountPayment,
     AcbrSupplierSegmentB,
@@ -619,6 +620,7 @@ __all__ = [
     "SicrediBoletoReturn",
     "SicrediBoletoReturnBatch",
     "SicrediBoletoReturnJ52",
+    "SicrediBoletoReturnPixJ52",
     "SicrediBoletoReturnParty",
     "SicrediBoletoReturnPayment",
     "parse_sicredi_boleto_return",
@@ -642,6 +644,8 @@ __all__ = [
     "SicrediTaxReturnGuide",
     "SicrediTaxReturnPayment",
     "parse_sicredi_tax_return",
+    "SicrediReturn",
+    "parse_sicredi_return",
     "parse_sicredi_historical_tax_return",
     "UnicredCooperativaPagForGenerator",
     "UnicredAccountReturn",
