@@ -19,6 +19,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gerar um boleto de outro banco.")
     modes.add_argument("--op", action="store_true", help="Gerar uma Ordem de Pagamento à disposição.")
     modes.add_argument("--pix-ispb", action="store_true", help="Gerar um Pix B05 por dados bancários e ISPB.")
+    modes.add_argument("--pix-conta-pagamento", action="store_true", help="Gerar Pix para instituição de pagamento.")
     modes.add_argument("--pix-qr", action="store_true", help="Gerar uma cobrança Pix por QR Code.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de arrecadação.")
     modes.add_argument("--cancelar-concessionaria", action="store_true", help="Gerar a exclusão de uma conta agendada.")
@@ -52,6 +53,13 @@ def main() -> None:
             payment_amount=Decimal("19.95"),
             reference="OP-100",
         )
+    elif args.pix_conta_pagamento:
+        beneficiary = Beneficiary(
+            "Fornecedor Exemplo", "01234567890",
+            BankAccount("341", "4321", "0", "321", "5", account_type="02",
+                        payment_account_number="12345678901234567890"),
+        )
+        payment = PixTransferPayment(beneficiary, day, Decimal("19.95"), "PIX-IP-100", pix_key=None)
     elif args.pix_ispb:
         beneficiary = Beneficiary(
             "Fornecedor Exemplo", "01234567890", BankAccount("341", "4321", "0", "321", "5", account_type="01"),

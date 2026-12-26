@@ -32,6 +32,8 @@ def _company_fields(company: Company) -> str:
     account = company.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária da empresa.")
+    if account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "A conta de origem Banrisul não aceita conta de pagamento.")
     if account.bank_code != _BANK:
         raise _InvalidField("bank_code", "Informe uma conta de origem Banrisul (041).")
     if account.branch_digit != "0":
@@ -70,7 +72,8 @@ def _pix_chamber_and_ispb(value: str | None) -> tuple[str, str]:
     return "888", ispb
 
 
-def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movement: str = "000") -> tuple[str, str, str, int]:
+def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movement: str = "000",
+                          allow_institution: bool = False) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido com conta bancária.")
@@ -82,6 +85,8 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movemen
     chamber, ispb = _pix_chamber_and_ispb(payment.ispb)
     destination = _digits(account.bank_code, 3, "bank_code", exact=True) + _beneficiary_account(account)
     for field in ("bank_code", "branch_number", "account_number"):
+        if field == "bank_code" and allow_institution and account.bank_code == "000" and payment.ispb is not None:
+            continue
         if not getattr(account, field).strip("0"):
             raise _InvalidField(field, "Informe os dados bancários do favorecido diferentes de zero.")
     if account.bank_code == _BANK:
@@ -105,7 +110,7 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movemen
 
 
 def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date: date,
-                  movement: str = "000") -> tuple[str, str, str, int]:
+                  movement: str = "000", allow_institution: bool = False) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, (Beneficiary, IdentifiedParty)):
         raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
@@ -115,7 +120,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     if not isinstance(payment_date, date) or payment_date < generated_date:
         raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
     if payment.pix_key is None:
-        return _pix_banking_segments(payment, sequence, movement=movement)
+        return _pix_banking_segments(payment, sequence, movement=movement, allow_institution=allow_institution)
     chamber, ispb = _pix_chamber_and_ispb(payment.ispb)
     name = " " * 30 if beneficiary.name == "" else _text(beneficiary.name, 30, "name")
     cents = _cents(payment.amount)
@@ -130,7 +135,12 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     return detail, identification, "45", cents
 
 
-def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000") -> tuple[str, str, str, int]:
+def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000",
+              ted_chambers: tuple[str, ...] = ("018",), allow_ispb: bool = False) -> tuple[str, str, str, int]:
+    if payment.ispb is not None and not allow_ispb:
+        raise _InvalidField("ispb", "O ISPB não é suportado neste perfil de transferência Banrisul.")
+    if payment.bb_conventional_b:
+        raise _InvalidField("bb_conventional_b", "O complemento exclusivo do BB não se aplica ao Banrisul.")
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -138,7 +148,7 @@ def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000") 
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
-    form, doc, ted = _transfer(payment, destination, _BANK)
+    form, doc, ted = _transfer(payment, destination, _BANK, ted_chambers=ted_chambers)
     if form == "01" and payment.clearing_house_code != "000":
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
     cents = _cents(payment.amount)
@@ -329,6 +339,84 @@ def _transfer_cancellation_details(payments: tuple[object, ...], *, generated_da
     return details, form, total
 
 
+def _institution_account(payment: object) -> BankAccount | None:
+    if not isinstance(payment, (AccountPayment, PixTransferPayment)):
+        return None
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary) or not isinstance(beneficiary.bank_account, BankAccount):
+        return None
+    account = beneficiary.bank_account
+    return account if account.payment_account_number is not None else None
+
+
+def _institution_segment_c(account: BankAccount, sequence: int) -> str:
+    if account.account_type != "02":
+        raise _InvalidField("account_type", "Informe conta de pagamento 02 para uma instituição de pagamento.")
+    number = _digits(account.payment_account_number, 20, "payment_account_number", exact=True)
+    if number == "0" * 20:
+        raise _InvalidField("payment_account_number", "Informe a conta de pagamento diferente de zero.")
+    branch = _digits(account.branch_number, 5, "branch_number")
+    account_number = _digits(account.account_number, 10, "account_number")
+    if branch == "0" * 5:
+        raise _InvalidField("branch_number", "Informe a agência da instituição diferente de zero.")
+    if account_number == "0" * 10:
+        raise _InvalidField("account_number", "Informe a conta corrente da instituição diferente de zero.")
+    return _record(
+        _BANK, "00013", f"{sequence:05d}", "C", " " * 3, "0" * 75,
+        branch, " ", "000" + account_number, " ", " " * 15, number, " " * 93,
+    )
+
+
+def _institution_payment_details(payments: tuple[object, ...], *, generated_date: date,
+                                 movement: str = "000") -> tuple[list[str], str, int]:
+    if len(payments) > 33333:
+        raise _InvalidField("payments", "O lote admite até 33.333 pagamentos A/B/C.")
+    details: list[str] = []
+    total = 0
+    first = payments[0]
+    for payment in payments:
+        reference = getattr(payment, "reference", getattr(payment, "payer_reference", None))
+        try:
+            account = _institution_account(payment)
+            if account is None or type(payment) is not type(first):
+                raise _InvalidField("payments", "Separe pagamentos por modalidade e serviço em lotes distintos.")
+            if isinstance(payment, AccountPayment):
+                if payment.transfer_method != "TED":
+                    raise _InvalidField("transfer_method", "Para conta em instituição de pagamento informe TED.")
+                if payment.bb_conventional_b:
+                    raise _InvalidField("bb_conventional_b", "O complemento exclusivo do BB não se aplica ao Banrisul.")
+                if payment.clearing_house_code == "888":
+                    ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+                    if ispb == "00000000":
+                        raise _InvalidField("ispb", "Informe um ISPB diferente de zero.")
+                else:
+                    if payment.ispb is not None:
+                        raise _InvalidField("ispb", "Informe ISPB somente com a câmara 888.")
+                    if account.bank_code == "000":
+                        raise _InvalidField("bank_code", "Informe o COMPE ou use câmara 888 com ISPB.")
+                    ispb = None
+                a, b, form, cents = _segments(
+                    payment, len(details) + 1, movement=movement, ted_chambers=("018", "888"),
+                    allow_ispb=ispb is not None,
+                )
+                if ispb is not None:
+                    b = b[:232] + ispb
+            else:
+                if payment.pix_key is not None:
+                    raise _InvalidField("pix_key", "A conta de pagamento explícita exige Pix por dados bancários.")
+                a, b, form, cents = _pix_segments(
+                    payment, len(details) + 1, generated_date=generated_date, movement=movement,
+                    allow_institution=True,
+                )
+            c = _institution_segment_c(account, len(details) + 3)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((a, b, c))
+        total += cents
+    return details, form, total
+
+
 def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str], str, int]:
     for payment in payments:
         if not isinstance(payment, BoletoPayment):
@@ -395,6 +483,21 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         error.reference = payment.reference
         raise error
     payments = tuple(payment for payment, _retentions in prepared_segment_c)
+    institution_accounts = tuple(_institution_account(payment) for payment in payments)
+    institution_batch = any(account is not None for account in institution_accounts)
+    if institution_batch and any(account is None for account in institution_accounts):
+        index = next(index for index, account in enumerate(institution_accounts) if account is None)
+        error = _InvalidField("payments", "Separe pagamentos por modalidade e serviço em lotes distintos.")
+        error.reference = getattr(payments[index], "reference", getattr(payments[index], "payer_reference", None))
+        raise error
+    if institution_batch and (concession_cancellation or boleto_cancellation):
+        error = _InvalidField("payment_account_number", "A exclusão de conta em instituição de pagamento exige homologação.")
+        error.reference = getattr(payments[0], "reference", getattr(payments[0], "payer_reference", None))
+        raise error
+    if institution_batch and any(retentions for _payment, retentions in prepared_segment_c):
+        error = _InvalidField("payment_account_number", "O segmento C da conta de pagamento não admite retenções neste perfil.")
+        error.reference = getattr(payments[0], "reference", getattr(payments[0], "payer_reference", None))
+        raise error
     if concession_cancellation or transfer_cancellation or boleto_cancellation:
         _validate_scheduled_cancellation(remittance, original_agreement_code, last_file_sequence)
     order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
@@ -423,10 +526,14 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     elif concession_cancellation:
         details, total = _concession_cancellation_details(payments)
         batch_form = "11"
+    elif transfer_cancellation and institution_batch:
+        details, batch_form, total = _institution_payment_details(payments, generated_date=generated.date(), movement="999")
     elif transfer_cancellation:
         details, batch_form, total = _transfer_cancellation_details(payments, generated_date=generated.date())
     elif boleto_cancellation:
         details, batch_form, total = _boleto_cancellation_details(payments)
+    elif institution_batch:
+        details, batch_form, total = _institution_payment_details(payments, generated_date=generated.date())
     elif order_payment is not None:
         details, batch_form, total = _order_payment_batch_details(payments, generated_date=generated.date())
     elif tax_batch:
@@ -448,7 +555,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
             pix_segments=partial(_pix_segments, generated_date=generated.date()),
             account_record_extension=append_segment_c,
         )
-    service = "22" if tax_batch or darj or batch_form == "11" else "20"
+    service = "23" if institution_batch else "22" if tax_batch or darj or batch_form == "11" else "20"
     version = "012" if tax_batch else "107"
     batch = _record(
         _BANK, "00011C", service, batch_form, version + " ", company, " " * 70,

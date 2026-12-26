@@ -1,6 +1,6 @@
 """Retorno BanriPag de fornecedores em conta. Arquivo e lote 107."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
@@ -22,6 +22,8 @@ class BanrisulReturnAuthentication:
 
 @dataclass(frozen=True, slots=True)
 class BanrisulReturnReplacementAccount:
+    """Segmento C: conta substituta ou conta de pagamento da instituição."""
+
     sequence: int
     branch: str
     branch_digit: str
@@ -61,6 +63,7 @@ class BanrisulAccountReturnPayment:
     replacement_account: BanrisulReturnReplacementAccount | None
     authentication: BanrisulReturnAuthentication | None
     is_settled: bool
+    pix_account_type: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +77,7 @@ class BanrisulAccountReturnBatch:
     trailer_occurrences: tuple[str, ...]
     total_amount: Decimal | None
     payments: tuple[BanrisulAccountReturnPayment, ...]
+    service: str = field(default="20", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,6 +158,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         BanrisulReturnReplacementAccount(int(c[8:13]), c[92:97], c[97], c[98:111], c[127:147].rstrip(" "), c[14:]) if c else None,
         _read_authentication(z) if z else None,
         settled,
+        pix_account_type=pix[67:123].rstrip(" ") if pix and pix[14:16] == "05" else None,
     )
 
 
@@ -165,19 +170,20 @@ def _batch_controls(header, trailer, origin, head_codes, tail_codes):
 
 def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None):
     header, trailer = rows[0], rows[-1]
-    form = header[11:13]
-    if (len(rows) < 3 or header[7:11] != "1C20" or form not in ("01", "03", "05", "10", "41", "43", "45")
+    service, form = header[9:11], header[11:13]
+    supported = (service == "20" and form in ("01", "03", "05", "10", "41", "43", "45")) or (service == "23" and form in ("03", "45"))
+    if (len(rows) < 3 or header[7:9] != "1C" or not supported
             or header[13:16] != "107" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno BanriPag C/20 de pagamentos em conta, versão 107.")
+        raise ValueError(f"Lote {number}: esperado retorno BanriPag C/20 ou C/23/03|45 de pagamentos em conta, versão 107.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
-    confirmed = confirmed and _batch_controls(header, trailer, origin, head_codes, tail_codes)
+    confirmed = service == "20" and confirmed and _batch_controls(header, trailer, origin, head_codes, tail_codes)
     payments = tuple(_payment(group, form, confirmed, generated) for group in _physical_groups(number, rows[1:-1], "ABCZ"))
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or sum(amounts) != total:
         payments = tuple(replace(item, is_settled=False) for item in payments)
     return BanrisulAccountReturnBatch(number, form, header[18:32], header[32:38], header[52:72],
-                                     head_codes, tail_codes, total, payments)
+                                     head_codes, tail_codes, total, payments, service=service)
 
 
 def _read_banripag_return(content: bytes, production: bool, payment_file: bool, read_batch):
@@ -204,7 +210,7 @@ def _read_banripag_return(content: bytes, production: bool, payment_file: bool, 
 
 
 def parse_banrisul_account_return(content: bytes, *, production: bool = False, payment_file: bool = False) -> BanrisulAccountReturn:
-    """Lê A/B/C/Z. Confirme produção e o arquivo de pagamentos efetuados para autorizar a baixa."""
+    """Lê A/B/C/Z dos serviços 20 e 23; este último fica sempre para conferência."""
     version, sequence, generated, message, codes, confirmed, batches = _read_banripag_return(
         content, production, payment_file, _batch,
     )

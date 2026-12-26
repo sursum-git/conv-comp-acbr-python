@@ -118,3 +118,20 @@ def test_banrisul_example_cancels_a_boleto(tmp_path):
     assert j[:17] == b"0410001300001J999" and j52[13:19] == b"J 0152"
     assert subtotal[17:41] == b"000004000000000000001995"
     assert trailer[17:29] == b"000001000006"
+
+
+def test_banrisul_example_writes_pix_payment_institution(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    output = tmp_path / "pix-instituicao.rem"
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_banrisul.py"),
+         "--pix-conta-pagamento", str(output)],
+        cwd=tmp_path, capture_output=True, env={**os.environ, "PYTHONPATH": str(root / "src")},
+    )
+    assert run.returncode == 0, run.stderr.decode(errors="replace")
+    _, batch, a, b, c, subtotal, trailer = output.read_bytes().splitlines()
+    assert batch[:17] == b"04100011C2345107 "
+    assert (a[13:14], b[13:17], c[13:14]) == (b"A", b"B05 ", b"C")
+    assert c[127:147] == b"12345678901234567890"
+    assert subtotal[17:41] == b"000005000000000000001995"
+    assert trailer[17:29] == b"000001000007"
