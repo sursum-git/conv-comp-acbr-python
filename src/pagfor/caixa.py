@@ -23,7 +23,7 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
-    CaixaOrderPayment, CaixaPayrollPayment, CaixaRetentionPayment, Cnab240Retention, Company, ConcessionPayment, DarfPayment,
+    CaixaOrderPayment, CaixaPayrollPayment, CaixaRetentionPayment, CaixaTaxPrintPayment, Cnab240Retention, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PostalAddress,
 )
@@ -440,6 +440,24 @@ def _tax_segment(
     return detail, cents, form
 
 
+def _tax_print_segment(payment: CaixaTaxPrintPayment, sequence: int) -> str:
+    address = payment.address
+    if not isinstance(address, PostalAddress):
+        raise _InvalidField("address", "Informe os dados de endereço para impressão.")
+
+    def optional_text(value: str, width: int, field: str) -> str:
+        return " " * width if value == "" else _text(value, width, field)
+
+    return _record(
+        "104", "00013", f"{sequence:05d}", "B", " " * 18,
+        optional_text(address.street, 30, "street"), _digits("0" if address.number == "" else address.number, 5, "number"),
+        optional_text(address.complement, 15, "complement"), optional_text(address.neighborhood, 15, "neighborhood"),
+        optional_text(address.city, 20, "city"), _digits("0" if address.postal_code == "" else address.postal_code, 8, "postal_code"),
+        optional_text(address.state, 2, "state"),
+        " " * 11 if payment.phone == "" else _identifier(payment.phone, 11, "phone"), " " * 102,
+    )
+
+
 def _gare_sp_segment(payment: GareSpPayment, sequence: int) -> tuple[str, int, str]:
     """Serializa a GARE-SP no N4 genérico herdado pelo escritor Caixa do ACBr."""
     if payment.receipt_messages != ():
@@ -534,6 +552,8 @@ def _with_linked_funds_beneficiary(detail: str, beneficiary_tax_id: str) -> str:
 
 def _diagnostic_reference(payment: object) -> str | None:
     """Obtém a referência também quando o pagamento está envolvido pela extensão Caixa."""
+    if isinstance(payment, CaixaTaxPrintPayment):
+        return _diagnostic_reference(payment.payment)
     original = payment.payment if isinstance(payment, (CaixaLinkedFundsPayment, CaixaOrderPayment)) else payment
     if isinstance(original, (AccountPayment, CaixaJudicialDepositPayment)):
         return original.reference
@@ -617,7 +637,22 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     entries = remittance.payments
     if not isinstance(entries, tuple) or not entries:
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
-    prepared = tuple(_unpack_caixa_payment(entry) for entry in entries)
+    print_payments = tuple(entry if isinstance(entry, CaixaTaxPrintPayment) else None for entry in entries)
+    for item in print_payments:
+        if item is not None:
+            original = item.payment.payment if isinstance(item.payment, CaixaLinkedFundsPayment) else item.payment
+            if cancellation is not None or not isinstance(original, (GpsPayment, DarfPayment)):
+                error = _InvalidField("payments", "A impressão Caixa aceita somente inclusão de GPS ou DARF.")
+                error.reference = _diagnostic_reference(item)
+                raise error
+            if isinstance(item.payment, CaixaLinkedFundsPayment) and not isinstance(original, DarfPayment):
+                error = _InvalidField("payment", "Fundos vinculados para impressão exigem DARF.")
+                error.reference = _diagnostic_reference(item)
+                raise error
+    if any(print_payments) and len(entries) + sum(item is not None for item in print_payments) > 99999:
+        raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
+    prepared = tuple(_unpack_caixa_payment(item.payment if item is not None else entry)
+                     for entry, item in zip(entries, print_payments))
     payments = tuple(payment for payment, _retentions in prepared)
     if cancellation is not None:
         for payment, retentions in prepared:
@@ -656,7 +691,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     previous_document = None
     cancellation_keys: set[tuple[str, ...]] = set()
     total = 0
-    for payment, retentions in prepared:
+    for (payment, retentions), print_payment in zip(prepared, print_payments):
         if not isinstance(payment, payment_types):
             if cancellation is not None:
                 kind = {AccountPayment: "pagamentos em conta", BoletoPayment: "boletos",
@@ -723,7 +758,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                     if number == 0 or key in cancellation_keys:
                         raise _InvalidField(field, "Informe a identidade original única: Seu Número, data e valor.")
                     cancellation_keys.add(key)
-                records = (detail,)
+                records = (detail, _tax_print_segment(print_payment, sequence + 1)) if print_payment else (detail,)
             elif isinstance(original, GareSpPayment):
                 detail, cents, form = _gare_sp_segment(original, sequence)
                 if batch_form is not None and batch_form != form:

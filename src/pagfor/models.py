@@ -365,6 +365,15 @@ class GpsPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaTaxPrintPayment:
+    """GPS ou DARF Caixa com dados opcionais de impressão no segmento B."""
+
+    payment: GpsPayment | DarfPayment | CaixaLinkedFundsPayment
+    address: PostalAddress
+    phone: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class FGTSPayment:
     """Guia de FGTS GRF, GRRF ou GRDE com código de barras de arrecadação."""
 
@@ -741,6 +750,7 @@ class PaymentRemittance:
         | CaixaLinkedFundsPayment
         | CaixaOrderPayment
         | CaixaRetentionPayment
+        | CaixaTaxPrintPayment
         | ConcessionPayment
         | DarfPayment
         | DarfSimplesPayment

@@ -1280,6 +1280,151 @@ def test_darf_writes_period_reference_and_amounts_in_order(remittance, darf):
     assert detail[204:212] == "20122026" and detail[212:230] == " " * 18
 
 
+@pytest.mark.parametrize("fixture,form,total", [
+    ("gps", "17", "000000000000012345"),
+    ("darf", "16", "000000000000010108"),
+])
+def test_caixa_tax_print_segment_follows_the_guide_and_preserves_total(remittance, request, fixture, form, total):
+    """Catches incorrect B positions, physical sequence, or double-counting the guide."""
+    guide = request.getfixturevalue(fixture)
+    address = pagfor.PostalAddress("Rua da Paz", "123", "Brasilia", "70040900", "DF", "Sala 2", "Centro")
+    payment = pagfor.CaixaTaxPrintPayment(guide, address, "6133334444")
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, n, b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert all(len(row) == 240 for row in (header, batch, n, b, subtotal, trailer))
+    assert batch[:17] == "10400011C22" + form + "041 "
+    assert n[:17] == "1040001300001N000"
+    assert b == ("1040001300002B" + " " * 18 + "RUA DA PAZ".ljust(30) + "00123" + "SALA 2".ljust(15)
+                 + "CENTRO".ljust(15) + "BRASILIA".ljust(20) + "70040900" + "DF"
+                 + "6133334444".ljust(11) + " " * 102)
+    assert subtotal[17:41] == "000004" + total
+    assert trailer[17:29] == "000001000006"
+
+
+def test_caixa_tax_print_accepts_uncritical_blank_address_fields(remittance, gps):
+    """Catches imposing address completeness although the manual does not require it."""
+    address = pagfor.PostalAddress("", "0", "", "00000000", "", "", "")
+    result = generate(replace(remittance, payments=(pagfor.CaixaTaxPrintPayment(gps, address, ""),)))
+    assert result.errors == ()
+    b = result.content.decode("ascii").splitlines()[3]
+    assert b[32:62] == " " * 30 and b[62:67] == "00000" and b[117:125] == "00000000"
+
+
+@pytest.mark.parametrize("number,postal_code,expected_number,expected_postal", [
+    ("", "", "00000", "00000000"),
+    ("12", "12345", "00012", "00012345"),
+])
+def test_caixa_tax_print_normalizes_blank_and_short_numeric_fields(
+    remittance, gps, number, postal_code, expected_number, expected_postal,
+):
+    address = pagfor.PostalAddress("", number, "", postal_code, "")
+    result = generate(replace(remittance, payments=(pagfor.CaixaTaxPrintPayment(gps, address),)))
+    assert result.errors == ()
+    b = result.content.decode("ascii").splitlines()[3]
+    assert b[62:67] == expected_number and b[117:125] == expected_postal
+
+
+@pytest.mark.parametrize("field,value", [("number", None), ("number", 0), ("postal_code", None), ("postal_code", 0)])
+def test_caixa_tax_print_rejects_non_string_numeric_fields(remittance, gps, field, value):
+    """Catches falsy non-string values silently becoming zeros in the bank file."""
+    address = replace(pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF"), **{field: value})
+    result = generate(replace(remittance, payments=(pagfor.CaixaTaxPrintPayment(gps, address),)))
+    assert result.content is None and result.errors[0].field == field
+
+
+def test_caixa_tax_print_mixes_plain_and_print_guides_in_one_homogeneous_batch(remittance, gps):
+    """Catches physical sequence and totals being confused with fiscal references."""
+    address = pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF")
+    second = replace(gps, payer_reference="29")
+    third = replace(gps, payer_reference="30")
+    payments = (pagfor.CaixaTaxPrintPayment(gps, address, ""), second,
+                pagfor.CaixaTaxPrintPayment(third, address, ""))
+    result = generate(replace(remittance, payments=payments))
+    assert result.errors == ()
+    _, _, n1, b1, n2, n3, b3, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in (n1, b1, n2, n3, b3)] == ["00001N", "00002B", "00003N", "00004N", "00005B"]
+    assert subtotal[17:41] == "000007000000000000037035"
+    assert trailer[17:29] == "000001000009"
+
+
+def test_caixa_tax_print_preserves_linked_fund_document_and_exclusivity(remittance, darf):
+    """Catches the print wrapper discarding the beneficiary or bypassing linked-funds validation."""
+    address = pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF")
+    linked = CaixaLinkedFundsPayment(replace(darf, payer_reference="28"), "52998224725")
+    ordinary_n = generate(replace(remittance, payments=(linked,))).content.decode("ascii").splitlines()[2]
+    printed = pagfor.CaixaTaxPrintPayment(linked, address, "")
+    result = generate(replace(remittance, payments=(printed,)))
+    assert result.errors == ()
+    _, _, n, b, *_ = result.content.decode("ascii").splitlines()
+    assert n == ordinary_n and n[216:230] == "00052998224725"
+    assert b[13] == "B"
+    second = replace(darf, payer_reference="29")
+    mixed = generate(replace(remittance, payments=(printed, second)))
+    assert mixed.content is None and mixed.errors[0].field == "payments"
+    reverse = generate(replace(remittance, payments=(replace(darf, payer_reference="28"),
+        pagfor.CaixaTaxPrintPayment(CaixaLinkedFundsPayment(second, "52998224725"), address))))
+    assert reverse.content is None and reverse.errors[0].field == "payments"
+
+
+def test_caixa_tax_print_allows_linked_funds_with_and_without_print_complement(remittance, darf):
+    """Catches rejecting valid linked guides or losing their beneficiary when only one has B."""
+    address = pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF")
+    first = CaixaLinkedFundsPayment(replace(darf, payer_reference="28"), "52998224725")
+    second = CaixaLinkedFundsPayment(replace(darf, payer_reference="29"), "52998224725")
+    result = generate(replace(remittance, payments=(first, pagfor.CaixaTaxPrintPayment(second, address))))
+    assert result.errors == ()
+    _, _, n1, n2, b, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in (n1, n2, b)] == ["00001N", "00002N", "00003B"]
+    assert n1[216:230] == n2[216:230] == "00052998224725"
+    assert subtotal[17:41] == "000005000000000000020216" and trailer[17:29] == "000001000007"
+
+
+def test_caixa_tax_print_rejects_unsupported_guides_and_cancellation(remittance, gps, darf_simples):
+    """Catches emission of an unsupported B for non-N1/N2 payments or cancellation."""
+    address = pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF")
+    for guide in (darf_simples, remittance.payments[0]):
+        result = generate(replace(remittance, payments=(pagfor.CaixaTaxPrintPayment(guide, address, ""),)))
+        assert result.content is None and result.errors
+    wrapped = pagfor.CaixaTaxPrintPayment(gps, address, "")
+    cancellation = CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_tax_cancellation(
+        replace(remittance, payments=(wrapped,)), original_agreement_code="001234010098", last_file_sequence=6,
+    )
+    assert cancellation.content is None and cancellation.errors
+
+
+@pytest.mark.parametrize("changes", [
+    {"street": "A" * 31}, {"number": "12A"}, {"number": "123456"},
+    {"postal_code": "7004A900"}, {"postal_code": "123456789"}, {"state": "DFX"},
+])
+def test_caixa_tax_print_rejects_late_invalid_address_atomically(remittance, gps, changes):
+    """Catches writing a partial file when a later print complement is invalid."""
+    address = pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF")
+    first = pagfor.CaixaTaxPrintPayment(gps, address, "")
+    second = pagfor.CaixaTaxPrintPayment(replace(gps, payer_reference="29"), replace(address, **changes), "")
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.content is None and result.errors
+    assert result.errors[0].reference == "29"
+
+
+@pytest.mark.parametrize("phone", ["123456789012", "61\n33334444"])
+def test_caixa_tax_print_rejects_phone_that_does_not_fit_cnab(remittance, gps, phone):
+    """Catches silently truncating the phone or writing control characters into a CNAB record."""
+    address = pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF")
+    result = generate(replace(remittance, payments=(pagfor.CaixaTaxPrintPayment(gps, address, phone),)))
+    assert result.content is None and result.errors
+
+
+def test_caixa_tax_print_rejects_too_many_physical_details_before_serializing(remittance, gps):
+    """Catches exceeding 99,999 details when every guide has a B complement."""
+    address = pagfor.PostalAddress("Rua", "1", "Brasilia", "70040900", "DF")
+    payment = pagfor.CaixaTaxPrintPayment(gps, address, "")
+    result = generate(replace(remittance, payments=(payment,) * 50000))
+    assert result.content is None and result.errors[0].field == "payments"
+
+
 def test_darf_simples_writes_n3_with_fixed_revenue_and_no_due_date(remittance, darf_simples):
     result = generate(replace(remittance, payments=(darf_simples,)))
 

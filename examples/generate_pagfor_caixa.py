@@ -7,8 +7,9 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaPagForConfig,
-    CaixaPagForGenerator, CaixaOrderPayment, Company, ConcessionPayment, FGTSPayment, GareSpPayment,
-    DarjPayment, DpvatPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance, PostalAddress,
+    CaixaPagForGenerator, CaixaOrderPayment, CaixaTaxPrintPayment, Company, ConcessionPayment, FGTSPayment,
+    GareSpPayment, GpsPayment, DarjPayment, DpvatPayment, IdentifiedParty, IpvaPayment, LicensingPayment,
+    PaymentRemittance, PostalAddress,
 )
 
 
@@ -18,6 +19,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gerar boleto de outro banco com J/J52.")
     modes.add_argument("--concessionaria", action="store_true", help="Gerar conta de arrecadação com segmento O.")
     modes.add_argument("--fgts", action="store_true", help="Gerar guia FGTS Caixa com O/W1.")
+    modes.add_argument("--gps-impressao", action="store_true", help="Gerar GPS com complemento B para impressão.")
     modes.add_argument("--gare-sp", action="store_true", help="Gerar GARE-SP ICMS no segmento N4 do ACBr.")
     modes.add_argument("--ipva", action="store_true", help="Gerar N5 estrutural de compatibilidade ACBr.")
     modes.add_argument("--dpvat", action="store_true", help="Gerar N6 estrutural de compatibilidade ACBr.")
@@ -62,6 +64,17 @@ def main() -> None:
             fgts_identifier="0000000187963460", seal_number="", seal_digit="",
             payment_date=date(2026, 12, 18), payment_amount=Decimal("36.27"), payer_reference="1",
             due_date=date(2026, 12, 18), concessionaire_name="FGTS",
+        )
+    elif args.gps_impressao:
+        payment = CaixaTaxPrintPayment(
+            GpsPayment(
+                revenue_code="2100", contributor_type="CNPJ", contributor_id=company.tax_id,
+                contributor_name=company.name, competence="112026", tax_amount=Decimal("120.00"),
+                other_entities_amount=Decimal("2.00"), monetary_update_amount=Decimal("1.45"),
+                payment_date=date(2026, 12, 18), payer_reference="1", our_number="",
+            ),
+            PostalAddress(street="Rua Exemplo", number="123", city="Brasília", postal_code="70000000", state="DF"),
+            phone="6133334444",
         )
     elif args.gare_sp:
         payment = GareSpPayment(

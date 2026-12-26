@@ -12,6 +12,7 @@ import pytest
     (["--boleto", "boleto.rem"], "boleto.rem", "31", ("J", "J")),
     (["--concessionaria", "agua.rem"], "agua.rem", "11", ("O",)),
     (["--fgts", "fgts.rem"], "fgts.rem", "11", ("O", "W")),
+    (["--gps-impressao", "gps.rem"], "gps.rem", "17", ("N", "B")),
     (["--gare-sp", "gare-sp.rem"], "gare-sp.rem", "22", ("N",)),
     (["--ipva", "ipva.rem"], "ipva.rem", "25", ("N",)),
     (["--dpvat", "dpvat.rem"], "dpvat.rem", "27", ("N",)),
