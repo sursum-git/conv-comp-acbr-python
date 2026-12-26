@@ -178,13 +178,17 @@ def _unpack_conventional_segment_b(
     if not isinstance(entry, SantanderConventionalSegmentBPayment):
         return entry, None
     payment, segments_b = entry.payment, entry.segments_b
-    if not isinstance(payment, AccountPayment):
-        error = _InvalidField("payment", "O segmento B convencional Santander exige um pagamento em conta.")
+    if not isinstance(payment, (AccountPayment, BoletoPayment, GpsPayment, DarfPayment)):
+        error = _InvalidField("payment", "O segmento B convencional Santander exige conta, boleto, GPS ou DARF.")
         error.reference = _payment_reference(payment)
         raise error
     if not isinstance(segments_b, tuple) or not all(isinstance(segment, SantanderConventionalSegmentB) for segment in segments_b):
         error = _InvalidField("segments_b", "Informe uma tupla de segmentos B convencionais Santander.")
-        error.reference = payment.reference
+        error.reference = _payment_reference(payment)
+        raise error
+    if not isinstance(payment, AccountPayment) and len(segments_b) != 1:
+        error = _InvalidField("segments_b", "Informe exatamente um segmento B adicional para boleto ou tributo.")
+        error.reference = _payment_reference(payment)
         raise error
     return payment, segments_b
 
@@ -297,6 +301,16 @@ def _conventional_segment_b_records(
     return tuple(_conventional_segment_b(segment, sequence + 1 + offset) for offset, segment in enumerate(segments_b))
 
 
+def _nonaccount_segment_b_records(segments_b: tuple[SantanderConventionalSegmentB, ...],
+                                  sequence: int) -> tuple[str, ...]:
+    for segment in segments_b:
+        if segment.credit_history_code is not None:
+            raise _InvalidField("credit_history_code", "O histórico de crédito é exclusivo de pagamentos em conta.")
+        if segment.government_unit_code != 0:
+            raise _InvalidField("government_unit_code", "A unidade gestora não é suportada neste pagamento.")
+    return _conventional_segment_b_records(segments_b, sequence)
+
+
 def _neutral_conventional_segment_b(beneficiary: Beneficiary, sequence: int) -> str:
     return _record(
         "03300013", f"{sequence:05d}", "B   ", _registration(beneficiary.tax_id),
@@ -398,6 +412,18 @@ def _preflight_account_details(
         if details > _MAX_ACCOUNT_DETAIL_RECORDS:
             error = _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
             error.reference = payment.reference
+            raise error
+
+
+def _preflight_nonaccount_details(prepared) -> None:
+    details = 0
+    for payment, segments_b, _retentions in prepared:
+        if not isinstance(payment, (BoletoPayment, GpsPayment, DarfPayment)):
+            return
+        details += (2 if isinstance(payment, BoletoPayment) else 1) + len(segments_b or ())
+        if details > _MAX_ACCOUNT_DETAIL_RECORDS:
+            error = _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
+            error.reference = _payment_reference(payment)
             raise error
 
 
@@ -556,6 +582,14 @@ def _tax_identifier(value: str, field: str) -> str:
     return " " * 20 if value == "" else _identifier(value, 20, field)
 
 
+def _santander_federal_profile(value: str | None) -> bool:
+    if value is None:
+        return False
+    if value != "santander_010":
+        raise _InvalidField("federal_tax_profile", "Informe o perfil federal Santander 010 reconhecido.")
+    return True
+
+
 def _santander_gps_contributor(payment: GpsPayment) -> None:
     if payment.contributor_type == "CNPJ":
         document, cpf = _digits(payment.contributor_id, 14, "contributor_id", exact=True), False
@@ -567,19 +601,30 @@ def _santander_gps_contributor(payment: GpsPayment) -> None:
         raise _InvalidField("contributor_id", "Informe um CPF ou CNPJ válido para a GPS Santander.")
 
 
-def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int) -> tuple[str, int, str]:
+def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int,
+                 *, manual_010: bool = False) -> tuple[str, int, str]:
     reference = _tax_identifier(payment.payer_reference, "payer_reference")
     our_number = _tax_identifier(payment.our_number, "our_number")
     if isinstance(payment, GpsPayment):
-        _santander_gps_contributor(payment)
-        revenue, form = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6), "17"
+        if not manual_010 or payment.contributor_type in ("CPF", "CNPJ"):
+            _santander_gps_contributor(payment)
+        revenue = (_digits(payment.revenue_code, 6, "revenue_code") if manual_010
+                   else _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6))
+        form = "17"
     elif isinstance(payment, DarfPayment):
-        revenue, form = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6), "16"
+        revenue = (_digits(payment.revenue_code, 6, "revenue_code") if manual_010
+                   else _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6))
+        form = "16"
     else:
         if payment.due_date is not None:
             raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
         revenue, form = "6106  ", "18"
     detail, cents = _federal_tax_segment(payment, sequence, "033", revenue, reference, our_number, " " * 10)
+    if manual_010:
+        # A tabela N003 Santander inverte CPF/CNPJ em relação ao perfil ACBr.
+        kind = detail[116:118]
+        if kind in ("01", "02"):
+            detail = detail[:116] + ("02" if kind == "01" else "01") + detail[118:]
     return detail, cents, form
 
 
@@ -686,7 +731,7 @@ def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
-def _build(remittance: PaymentRemittance | None) -> bytes:
+def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -701,6 +746,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
     order_payment = next((payment for payment in payments if isinstance(payment, SantanderOrderPayment)), None)
     if order_payment is not None:
+        if manual_010:
+            raise _InvalidField("payments", "O perfil Santander 010 federal exige lote de GPS ou DARF convencional.")
         if not all(isinstance(payment, SantanderOrderPayment) for payment in payments):
             invalid = (
                 next(payment for payment in payments if not isinstance(payment, SantanderOrderPayment))
@@ -721,6 +768,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         )
     else:
         prepared = tuple(_unpack_santander_payment(entry) for entry in payments)
+    if manual_010 and (maintenance or not all(isinstance(payment, (GpsPayment, DarfPayment))
+                                               for payment, _segments_b, _retentions in prepared)):
+        raise _InvalidField("payments", "O perfil Santander 010 federal exige lote de GPS ou DARF convencional.")
     first = prepared[0][0]
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
@@ -755,6 +805,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         physical_details = sum(3 if _uses_payment_account_segment_c(payment) else 2 for payment in payments)
         if physical_details > 99999:
             raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
+    if not maintenance and isinstance(first, (BoletoPayment, GpsPayment, DarfPayment)):
+        _preflight_nonaccount_details(prepared)
     company = _company_fields(remittance.company, pix_transfer=isinstance(first, PixTransferPayment))
     header = _record(
         "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",
@@ -774,6 +826,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
             if instruction != maintenance or (instruction and type(entry) is not instruction_type):
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment, conventional_segments_b, retentions = prepared[entry_index]
+            if isinstance(entry, SantanderTaxScheduleInstruction) and conventional_segments_b is not None:
+                raise _InvalidField("original_payment", "A manutenção tributária não aceita segmentos B adicionais.")
             if instruction and retentions:
                 reference = _payment_reference(payment)
                 error = _InvalidField("original_payment", "A manutenção Santander não aceita retenções no segmento C.")
@@ -820,7 +874,13 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
+                if conventional_segments_b is not None and payment.dda_linked is not False:
+                    raise _InvalidField("dda_linked", "O segmento B adicional não aceita vínculo DDA sem leiaute confirmado.")
                 records, cents, form = _boleto(payment, len(details) + 1)
+                if conventional_segments_b is not None:
+                    if form not in ("30", "31"):
+                        raise _InvalidField("payment", "O segmento B adicional não aceita Pix QR.")
+                    records.extend(_nonaccount_segment_b_records(conventional_segments_b, len(details) + len(records)))
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("barcode", "Separe títulos Santander, de outros bancos e QR Pix por lote.")
             elif isinstance(payment, ConcessionPayment):
@@ -878,10 +938,12 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 reference = payment.payer_reference
                 if not federal_tax_batch or not isinstance(payment, type(first)):
                     raise _InvalidField("payments", "GPS, DARF e DARF Simples exigem lotes separados no Santander.")
-                segment, cents, form = _federal_tax(payment, len(details) + 1)
+                segment, cents, form = _federal_tax(payment, len(details) + 1, manual_010=manual_010)
                 if isinstance(entry, SantanderTaxScheduleInstruction):
                     segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
+                if conventional_segments_b is not None:
+                    records += _nonaccount_segment_b_records(conventional_segments_b, len(details) + 1)
             else:
                 raise _InvalidField("payments", "Informe um pagamento em conta, boleto, arrecadação, GPS, DARF ou GARE-SP.")
         except _InvalidField as error:
@@ -894,7 +956,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
             batch_service = entry_service
     # N3/IPVA, N4/DPVAT e N5/licenciamento do manual Santander: serviço 22, versão 010.
     # O N3 DARF Simples e o N4 GARE-SP do ACBr usam a versão 030.
-    version = ("010" if fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS
+    version = ("010" if manual_010 or fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS
                else "030" if batch_form in ("11", "16", "17", "18", "22", "23", "24", "30", "31") else "031")
     service = "22" if concession_batch or fgts_batch or tax_batch else batch_service or "20"
     batch = _record(
@@ -932,9 +994,22 @@ def _build_acbr_darj(remittance: PaymentRemittance | None) -> bytes:
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
-def _build_batches(remittances: tuple[PaymentRemittance, ...]) -> bytes:
+def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bool = False) -> bytes:
     remittances = _require_batch_remittances(remittances)
-    files = [_build(remittance).decode("ascii").splitlines() for remittance in remittances]
+    def federal_batch(remittance: PaymentRemittance) -> bool:
+        if not isinstance(remittance.payments, tuple) or not remittance.payments:
+            return False
+        entry = remittance.payments[0]
+        if isinstance(entry, (SantanderScheduleInstruction, SantanderTaxScheduleInstruction)):
+            entry = entry.original_payment
+        payment, _segments_b, _retentions = _unpack_santander_payment(entry)
+        return isinstance(payment, (GpsPayment, DarfPayment))
+
+    federal_flags = tuple(federal_batch(remittance) for remittance in remittances) if manual_010 else (False,) * len(remittances)
+    if manual_010 and not any(federal_flags):
+        raise _InvalidField("federal_tax_profile", "O perfil federal 010 exige ao menos um lote GPS ou DARF.")
+    files = [_build(remittance, manual_010=flag).decode("ascii").splitlines()
+             for remittance, flag in zip(remittances, federal_flags)]
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -1002,21 +1077,26 @@ class SantanderPagForGenerator:
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
-    def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None,
+                 federal_tax_profile: str | None = None) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
             return GenerationResult(errors=(profile,))
         try:
-            return GenerationResult(content=_build_acbr_darj(remittance) if profile else _build(remittance))
+            manual_010 = _santander_federal_profile(federal_tax_profile)
+            if profile and manual_010:
+                raise _InvalidField("federal_tax_profile", "O perfil federal 010 não pode ser combinado com DARJ.")
+            return GenerationResult(content=_build_acbr_darj(remittance) if profile else _build(remittance, manual_010=manual_010))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
-    def generate_batches(self, remittances: tuple[PaymentRemittance, ...]) -> GenerationResult:
+    def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *,
+                         federal_tax_profile: str | None = None) -> GenerationResult:
         """Gera um arquivo Santander com lotes independentes de contexto comum."""
         try:
-            return GenerationResult(content=_build_batches(remittances))
+            return GenerationResult(content=_build_batches(remittances, manual_010=_santander_federal_profile(federal_tax_profile)))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

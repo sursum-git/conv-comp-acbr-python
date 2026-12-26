@@ -6,8 +6,8 @@ from datetime import datetime
 from ._account_return import aligned_identifier
 from ._cnab240_transfer_042 import _TransferBatch042
 from ._cnab240 import (
-    _InvalidField, _account, _cents, _date_field, _digits, _identifier, _record, _registration, _text,
-    _zero_padded_reference,
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits, _identifier,
+    _record, _registration, _require_batch_remittances, _text, _zero_padded_reference,
 )
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segment
@@ -29,10 +29,10 @@ def _bank_reference(value: str, width: int, field: str) -> str:
     return " " * width
 
 
-def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+def _boleto(payment: BoletoPayment, sequence: int, *, j52_movement: str = "01") -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
-            payment, sequence, "748", our_number_formatter=_bank_reference, j52_movement="01",
+            payment, sequence, "748", our_number_formatter=_bank_reference, j52_movement=j52_movement,
         )
     if _pix_address_kind(payment.pix_key, allow_https=True) != "dynamic":
         raise _InvalidField("pix_key", "Informe a URL de uma cobrança Pix dinâmica.")
@@ -45,9 +45,13 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
         raise _InvalidField("pix_txid", "Omita o TXID ou informe 26 a 30 caracteres alfanuméricos.")
     records, cents = _boleto_segments(
         payment, sequence, "748", payer_reference_formatter=_payer_reference,
-        our_number_formatter=_bank_reference, optional_txid=True, j52_movement="01", qr_blank_barcode=True,
+        our_number_formatter=_bank_reference, optional_txid=True, j52_movement=j52_movement, qr_blank_barcode=True,
     )
     return records, "47", cents
+
+
+def _current_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    return _boleto(payment, sequence, j52_movement="00")
 
 
 _TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", DarjPayment: "21"}
@@ -204,6 +208,31 @@ class _SicrediCurrentBatch(_SicrediBatch):
             if not value:
                 raise _InvalidField(field, "Informe dados de origem identificáveis no perfil atual Sicredi.")
         return fields[:15] + agreement.ljust(20) + fields[35:]
+
+
+@dataclass(frozen=True)
+class _SicrediCurrentBoletoBatch(_SicrediCurrentBatch):
+    """Perfil 089/040, com J e J52 para boleto ou QR dinâmico."""
+
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
+        if dda:
+            raise _InvalidField("dda", "O perfil atual Sicredi não possui J53 documentado.")
+        for payment in remittance.payments:
+            if not isinstance(payment, BoletoPayment):
+                raise _InvalidField("payments", "O perfil 089/040 aceita somente boletos ou QR dinâmico.")
+            try:
+                if payment.dda_linked:
+                    raise _InvalidField("dda_linked", "O perfil atual Sicredi não possui J53 documentado.")
+                _current_identifier(payment.beneficiary_name, 30, "beneficiary_name")
+                _current_payer_reference(payment.payer_reference)
+                for party, field in ((payment.payer, "payer"), (payment.beneficiary, "beneficiary")):
+                    if not isinstance(party, IdentifiedParty):
+                        raise _InvalidField(field, "Informe o nome e CPF ou CNPJ.")
+                    _current_identifier(party.name, 40, f"{field}.name")
+            except _InvalidField as error:
+                error.reference = payment.payer_reference
+                raise
+        return super()._batch_details(remittance, dda)
 
 
 @dataclass(frozen=True)
@@ -496,6 +525,11 @@ _CURRENT_ACCOUNT_GENERATOR_OPTIONS = dict(
 )
 _CURRENT_ACCOUNT_GENERATOR = _SicrediCurrentAccountBatch(**_CURRENT_ACCOUNT_GENERATOR_OPTIONS)
 _CURRENT_PIX_GENERATOR = _SicrediCurrentPixBatch(**_CURRENT_ACCOUNT_GENERATOR_OPTIONS)
+_CURRENT_BOLETO_GENERATOR = _SicrediCurrentBoletoBatch(
+    bank_code="748", bank_name="Sicredi", file_layout="089", payment_limit=10000, boleto_limit=10000,
+    boleto_segments=_current_boleto, boleto_service="03", batch_layout="040",
+    batch_reserved="0" * 18 + " " * 181,
+)
 _PAYROLL_GENERATOR = _SicrediPayrollBatch(
     bank_code="748", bank_name="Sicredi", file_layout="082", payment_limit=10000,
     batch_layout="042", batch_reserved="0" * 18 + " " * 181,
@@ -505,6 +539,8 @@ _LEGACY_CONCESSION_LAYOUT = "legacy_082_042"
 _CURRENT_CONCESSION_LAYOUT = "current_089_012"
 _LEGACY_ACCOUNT_LAYOUT = "legacy_082_042"
 _CURRENT_ACCOUNT_LAYOUT = "current_089_045"
+_LEGACY_BOLETO_LAYOUT = "legacy_082_042"
+_CURRENT_BOLETO_LAYOUT = "current_089_040"
 
 
 class SicrediPagForGenerator:
@@ -512,8 +548,19 @@ class SicrediPagForGenerator:
 
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False, historical_taxes: bool = False,
                  concession_layout: str = _LEGACY_CONCESSION_LAYOUT,
-                 account_layout: str = _LEGACY_ACCOUNT_LAYOUT) -> GenerationResult:
+                 account_layout: str = _LEGACY_ACCOUNT_LAYOUT,
+                 boleto_layout: str = _LEGACY_BOLETO_LAYOUT) -> GenerationResult:
         """Ative os perfis atuais O/N ou A/B, ou ``historical_taxes`` nos caminhos específicos."""
+        if boleto_layout == _CURRENT_BOLETO_LAYOUT:
+            if account_layout != _LEGACY_ACCOUNT_LAYOUT or concession_layout != _LEGACY_CONCESSION_LAYOUT or historical_taxes is True:
+                return GenerationResult(errors=(Diagnostic(
+                    "invalid_field", "O perfil atual de boleto não aceita outros perfis ou tributos históricos.", "boleto_layout",
+                ),))
+            return _CURRENT_BOLETO_GENERATOR.generate(remittance, dda=dda)
+        if boleto_layout != _LEGACY_BOLETO_LAYOUT:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Informe boleto_layout como legacy_082_042 ou current_089_040.", "boleto_layout",
+            ),))
         if account_layout == _CURRENT_ACCOUNT_LAYOUT:
             if historical_taxes is True:
                 return GenerationResult(errors=(Diagnostic(
@@ -549,6 +596,53 @@ class SicrediPagForGenerator:
     def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
         """Gera uma inclusão de folha Sicredi no perfil 082/C/30/01/042."""
         return _PAYROLL_GENERATOR.generate(remittance)
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *, layout: str, channel: str,
+    ) -> GenerationResult:
+        """Compõe lotes de conta, Pix, arrecadação ou tributos no arquivo Sicredi 089."""
+        try:
+            if layout != "current_089":
+                raise _InvalidField("layout", "Informe o perfil atual current_089.")
+            if channel not in ("internet", "van"):
+                raise _InvalidField("channel", "Informe o canal internet ou van.")
+            remittances = _require_batch_remittances(remittances)
+            if len(remittances) > (30 if channel == "internet" else 70):
+                raise _InvalidField("remittances", "Quantidade de lotes excede o limite do canal Sicredi.")
+            # O trailer de arquivo tem seis posições para o total de registros físicos.
+            count = 2
+            for remittance in remittances:
+                if not isinstance(remittance.payments, tuple) or not 1 <= len(remittance.payments) <= 10000:
+                    raise _InvalidField("payments", "Informe de 1 a 10000 pagamentos por lote.")
+                count += 2 + sum(2 if isinstance(payment, (AccountPayment, PixTransferPayment, BoletoPayment)) else 1
+                                 for payment in remittance.payments)
+            if count > 999999:
+                raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+            files = []
+            for remittance in remittances:
+                if not remittance.payments:
+                    raise _InvalidField("payments", "Informe ao menos um pagamento em cada lote.")
+                first = remittance.payments[0]
+                if isinstance(first, (AccountPayment, PixTransferPayment)):
+                    result = self.generate(remittance, account_layout=_CURRENT_ACCOUNT_LAYOUT)
+                elif isinstance(first, BoletoPayment):
+                    result = self.generate(remittance, boleto_layout=_CURRENT_BOLETO_LAYOUT)
+                elif isinstance(first, (ConcessionPayment, *_CURRENT_TAX_PAYMENTS)):
+                    result = self.generate(remittance, concession_layout=_CURRENT_CONCESSION_LAYOUT)
+                else:
+                    raise _InvalidField("payments", "O multilote atual aceita conta, Pix, boletos, arrecadação e tributos N1 a N3.")
+                if result.errors:
+                    return result
+                files.append(result.content.decode("ascii").splitlines())
+            header = files[0][0]
+            if any(rows[0] != header for rows in files[1:]):
+                raise _InvalidField("remittances", "As remessas devem compartilhar o cabeçalho de arquivo.")
+            return GenerationResult(content=_assemble_batches("748", header, [rows[1:-1] for rows in files],
+                                                               "000000" + " " * 205))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_payroll_cancellation(self, remittance: PaymentRemittance | None) -> GenerationResult:
         """Gera a exclusão de empregados de uma folha Sicredi ainda não debitada."""

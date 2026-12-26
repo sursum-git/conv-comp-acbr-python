@@ -575,9 +575,9 @@ class SantanderConventionalSegmentB:
 
 @dataclass(frozen=True, slots=True)
 class SantanderConventionalSegmentBPayment:
-    """Pagamento Santander em conta com lista explícita (inclusive vazia) de segmentos B."""
+    """Pagamento Santander em conta, boleto ou guia federal com segmentos B explícitos."""
 
-    payment: AccountPayment
+    payment: AccountPayment | BoletoPayment | GpsPayment | DarfPayment
     segments_b: tuple[SantanderConventionalSegmentB, ...]
 
 
