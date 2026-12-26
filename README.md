@@ -929,6 +929,8 @@ Use `production=True` quando a origem do arquivo for produção. A baixa exige i
 
 Para homologar o DARJ histórico (N8, forma `21`), passe uma tupla de `DarjPayment` em `PaymentRemittance.payments` e chame `SicrediPagForGenerator().generate(remittance, historical_taxes=True)`. Informe a receita com até seis dígitos, CPF ou CNPJ, inscrição estadual de até oito posições, documento de origem de até 16 posições, vencimento e período ou parcela de até seis dígitos. O total soma principal, atualização, mora e multa. O guia público da cooperativa omite a forma `21`. Confirme a aceitação do convênio antes de usar essa opção em produção. [Escritor N8 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L612-L647)
 
+Para conferir retornos tributários legados `748/082/C/22/042`, use `parse_sicredi_historical_tax_return(conteudo)`. A função lê GPS `17`, DARF `16`, DARF Simples `18` e DARJ `21`, preserva o complemento original e expõe os dados da guia; no DARJ, os campos específicos ficam em `payment.darj`. Todos os itens permanecem com `is_settled=False`. Esse leitor usa o perfil de compatibilidade ACBr e retorna `AcbrFederalTaxReturn`; a aceitação e os retornos reais ainda precisam de homologação. O leitor atual `parse_sicredi_tax_return` continua separado e aceita o perfil `089/012`.
+
 Os demais complementos históricos aguardam um leiaute da cooperativa que resolva as seguintes lacunas no escritor Delphi.
 
 | Complemento | Lacuna |

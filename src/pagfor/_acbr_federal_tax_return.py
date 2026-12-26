@@ -127,6 +127,7 @@ _HSBC = _Profile("269", "HSBC", "020", "020", _FORMS)
 _SAFRA = _Profile("422", "Safra", "103", "000", _FORMS)
 _UNICRED = _Profile("136", "Unicred Cooperativa", "103", "042", _FORMS)
 _INTER = _Profile("077", "Inter", "103", "000", _FEDERAL_FORMS + _DARJ_FORMS)
+_SICREDI_HISTORICAL = _Profile("748", "Sicredi histórico", "082", "042", _FEDERAL_FORMS + _DARJ_FORMS)
 
 
 def _guide(row: str, form: str, darj: DarjReturnGuide | None = None) -> AcbrFederalTaxReturnGuide:
@@ -254,3 +255,8 @@ def parse_unicred_tax_return(content: bytes) -> AcbrFederalTaxReturn:
 def parse_inter_tax_return(content: bytes) -> AcbrFederalTaxReturn:
     """Lê N1/N2/N3/N8 Inter 103/000 apenas para conferência."""
     return _parse(content, _INTER)
+
+
+def parse_sicredi_historical_tax_return(content: bytes) -> AcbrFederalTaxReturn:
+    """Lê N1/N2/N3/N8 Sicredi 082/042 somente para conferência; sem baixa automática."""
+    return _parse(content, _SICREDI_HISTORICAL)

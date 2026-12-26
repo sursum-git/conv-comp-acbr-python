@@ -25,7 +25,7 @@ from ._acbr_federal_tax_return import (
     AcbrFederalTaxReturn, AcbrFederalTaxReturnBatch, AcbrFederalTaxReturnComplement,
     AcbrFederalTaxReturnGuide, AcbrFederalTaxReturnPayment, AcbrFederalTaxReturnVehicle, parse_cecred_tax_return,
     parse_cresol_tax_return, parse_hsbc_tax_return, parse_inter_tax_return, parse_safra_tax_return,
-    parse_unicred_tax_return,
+    parse_sicredi_historical_tax_return, parse_unicred_tax_return,
 )
 from ._darj_return import DarjReturnGuide
 from ._acbr_boleto_return import (
@@ -642,6 +642,7 @@ __all__ = [
     "SicrediTaxReturnGuide",
     "SicrediTaxReturnPayment",
     "parse_sicredi_tax_return",
+    "parse_sicredi_historical_tax_return",
     "UnicredCooperativaPagForGenerator",
     "UnicredAccountReturn",
     "UnicredAccountReturnBatch",
