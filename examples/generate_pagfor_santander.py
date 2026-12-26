@@ -9,6 +9,7 @@ from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, FGTSPayment,
     GareSpPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress, SantanderOrderPayment, SantanderPagForGenerator,
+    SantanderVehicleTaxQuery,
 )
 
 
@@ -24,6 +25,7 @@ def main() -> None:
     group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
     group.add_argument("--gare-sp", action="store_true", help="Gera GARE-SP ICMS no segmento N4 do ACBr.")
     group.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
+    group.add_argument("--consulta-veicular", action="store_true", help="Consulta IPVA sem emitir pagamento.")
     group.add_argument("--folha", action="store_true", help="Gera folha Santander com segmentos A e B por empregado.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
@@ -94,6 +96,13 @@ def main() -> None:
             due_date=date(2026, 12, 18), period_or_installment="122026", payment_date=date(2026, 12, 17),
             payer_reference="DARJ-100", our_number="",
         )
+    elif args.consulta_veicular:
+        payment = SantanderVehicleTaxQuery(
+            tax_kind="IPVA", taxpayer_tax_id="52998224725", taxpayer_name="Contribuinte Exemplo",
+            exercise="2026", renavam="123456789", new_renavam="", state="SP", municipality="00001",
+            plate="ABC1234", payment_option="1", withdrawal_option="", query_date=date(2026, 12, 18),
+            payer_reference="CONSULTA-100",
+        )
     elif args.folha:
         beneficiary = Beneficiary("Empregado Exemplo", "52998224725", BankAccount("033", "9876", " ", "456", "4"))
         payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "FOLHA-100", "000")
@@ -105,7 +114,12 @@ def main() -> None:
     )
     options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
     generator = SantanderPagForGenerator()
-    result = generator.generate_payroll(remittance) if args.folha else generator.generate(remittance, **options)
+    if args.folha:
+        result = generator.generate_payroll(remittance)
+    elif args.consulta_veicular:
+        result = generator.generate_vehicle_tax_query(remittance)
+    else:
+        result = generator.generate(remittance, **options)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

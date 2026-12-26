@@ -21,6 +21,7 @@ from ._cnab240_supplier import _concession_segment
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields
 from ._santander_account import _destination
 from ._santander_ipva import _ipva_segment
+from ._santander_vehicle_query import _vehicle_query_segment
 from ._santander_vehicle_taxes import (
     _dpvat_duplicate_key, _dpvat_segment, _licensing_duplicate_key, _licensing_segment,
 )
@@ -31,7 +32,7 @@ from .models import (
     IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
     SantanderConventionalSegmentBPayment, SantanderOrderPayment, SantanderScheduleInstruction,
-    SantanderRetentionPayment, SantanderTaxScheduleInstruction,
+    SantanderRetentionPayment, SantanderTaxScheduleInstruction, SantanderVehicleTaxQuery,
 )
 
 
@@ -922,8 +923,57 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...]) -> bytes:
     return _assemble_batches("033", header, [rows[1:-1] for rows in files], " " * 211)
 
 
+def _build_vehicle_tax_query(remittance: PaymentRemittance | None) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O processamento em teste depende do convênio Santander.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    queries = remittance.payments
+    if not isinstance(queries, tuple) or not 1 <= len(queries) <= 99999:
+        raise _InvalidField("payments", "Informe de 1 a 99999 consultas veiculares.")
+    details = []
+    form = None
+    for query in queries:
+        reference = getattr(query, "payer_reference", getattr(query, "reference", None))
+        try:
+            if not isinstance(query, SantanderVehicleTaxQuery):
+                raise _InvalidField("payments", "Envie somente consultas de tributos veiculares neste lote.")
+            detail, current_form = _vehicle_query_segment(query, len(details) + 1)
+            if form is not None and current_form != form:
+                raise _InvalidField("payments", "Separe as modalidades de consulta em lotes distintos.")
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.append(detail)
+        form = current_form
+    company = _company_fields(remittance.company)
+    header = _record(
+        "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "06001600", " " * 69,
+    )
+    batch = _record(
+        "03300011C", "14", form, "010", " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+    )
+    return _finish_transfer_file("033", header, batch, details, 0, file_reserved=" " * 211)
+
+
 class SantanderPagForGenerator:
     """Gera remessas Santander de pagamentos em conta, transferências Pix, boletos, QR ou arrecadação."""
+
+    def generate_vehicle_tax_query(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera consultas veiculares Santander sem efetuar pagamento."""
+        try:
+            return GenerationResult(content=_build_vehicle_tax_query(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
         """Gera uma folha Santander exclusiva, com segmentos A e B por empregado."""

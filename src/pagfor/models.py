@@ -610,6 +610,25 @@ class SantanderTaxScheduleInstruction:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderVehicleTaxQuery:
+    """Consulta de tributo veicular, sem autorização ou valor de pagamento."""
+
+    tax_kind: Literal["IPVA", "DPVAT", "LICENSING"]
+    taxpayer_tax_id: str
+    taxpayer_name: str
+    exercise: str
+    renavam: str
+    new_renavam: str
+    state: str
+    municipality: str
+    plate: str
+    payment_option: str
+    withdrawal_option: str
+    query_date: date
+    payer_reference: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class AcbrSupplierSegmentB:
     """Segmento B rico da compatibilidade ACBr para fornecedores Safra e Cresol."""
 
@@ -773,6 +792,7 @@ class PaymentRemittance:
         | SantanderRetentionPayment
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction
+        | SantanderVehicleTaxQuery
         | LicensingPayment,
         ...,
     ]
