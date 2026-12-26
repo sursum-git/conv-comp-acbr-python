@@ -1312,8 +1312,11 @@ O J reserva espaços para o nosso número. O O aceita `our_number` opcional de a
 
 Este adaptador gera remessas do leiaute legado com `test_mode=False`. A homologação bancária e o suporte a Pix seguem pendentes.
 
+**DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `HsbcPagForGenerator().generate(remessa, darj_profile="acbr_compatibility")`. O perfil reproduz o writer genérico do ACBr em `269/020/C/22/21/020`, com indicador de débito em branco e a reserva HSBC `00000000  S` no lote. Receita, CPF/CNPJ, inscrição estadual, documento de origem, valores, vencimento, período/parcela e referências seguem o N8 compartilhado. Ele não combina com `tax_profile`; retorno N8, manutenção e baixa automática não são cobertos. Gere somente um arquivo fictício com `python examples/generate_pagfor_hsbc.py --darj-acbr darj_hsbc.rem` e homologue o convênio antes de produção. [N8 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_acbr_darj.py)
+
 ```text
 python examples/generate_pagfor_hsbc.py concessionaria_hsbc.rem
+python examples/generate_pagfor_hsbc.py --darj-acbr darj_hsbc.rem
 ```
 
 ## Executar os exemplos

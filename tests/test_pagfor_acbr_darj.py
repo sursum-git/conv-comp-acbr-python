@@ -29,13 +29,14 @@ _GENERATORS = (
     (pagfor.SafraPagForGenerator, "422", "103", "000", "0" * 8 + " " * 20, True),
     (pagfor.CecredPagForGenerator, "085", "088", "045", "0" * 8 + " " * 20, True),
     (pagfor.UnicredCooperativaPagForGenerator, "136", "103", "042", "0" * 8 + " " * 20, True),
+    (pagfor.HsbcPagForGenerator, "269", "020", "020", "0" * 8 + "  S" + " " * 17, False),
 )
 
 
 def _remittance(bank: str, *payments: DarjPayment | DarfPayment) -> PaymentRemittance:
     agreement = {
         "033": "00331234000000000007", "237": "CONVENIO123", "756": "3984", "133": "CRESOL", "422": "SAFRA",
-        "085": "CECRED", "136": "UNICRED",
+        "085": "CECRED", "136": "UNICRED", "269": "HSBC",
     }[bank]
     account = BankAccount(bank, "1234", "5" if bank != "033" else " ", "123456", "7")
     if bank == "422":
@@ -108,7 +109,8 @@ def test_acbr_darj_profile_writes_the_source_envelope_and_n8(
         "0059  0200001234567890123456780000000000ABC123"
         "00000000000107500000000000002200000000000010300000000000003420122026000003" + " " * 10
     )
-    assert subtotal[17:41] == "000003000000000000001234"
+    expected_subtotal = "000003   000000000001234" if bank == "269" else "000003000000000000001234"
+    assert subtotal[17:41] == expected_subtotal
     assert trailer[17:29] == "000001000005"
     if bank == "756":
         assert trailer[41:240] == " " * 199
@@ -131,7 +133,8 @@ def test_acbr_darj_profile_sequences_two_guides_and_supports_cnpj(
     assert second_detail[8:17] == "00002N000"
     assert second_detail[17:57] == "DARJ-200".ljust(20) + " " * 20
     assert second_detail[116:132] == "01" + CNPJ
-    assert subtotal[17:41] == "000004000000000000001334"
+    expected_subtotal = "000004   000000000001334" if bank == "269" else "000004000000000000001334"
+    assert subtotal[17:41] == expected_subtotal
     assert trailer[17:29] == "000001000006"
 
 
@@ -188,6 +191,7 @@ def test_acbr_darj_profile_rejects_dda(generator, bank):
     ("generate_pagfor_safra.py", "422", "103", "000", "0" * 8 + " " * 20),
     ("generate_pagfor_cecred.py", "085", "088", "045", "0" * 8 + " " * 20),
     ("generate_pagfor_unicred_cooperativa.py", "136", "103", "042", "0" * 8 + " " * 20),
+    ("generate_pagfor_hsbc.py", "269", "020", "020", "0" * 8 + "  S" + " " * 17),
 ])
 def test_acbr_darj_examples_write_source_compatible_n8(
     tmp_path, script, bank, file_layout, batch_layout, batch_tail,

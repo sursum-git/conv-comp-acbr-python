@@ -10,6 +10,9 @@ from ._cnab240_boleto import _j52_segments
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
+from ._cnab240_darj import (
+    _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
+)
 from ._cnab240_supplier import _append_acbr_supplier_segment_c, _prepare_acbr_supplier_segment_c
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -194,17 +197,59 @@ def _build_acbr_tax(remittance: PaymentRemittance | None) -> bytes:
     return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
 
 
+def _build_acbr_darj(remittance: PaymentRemittance | None) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa.")
+    if remittance.test_mode is not False:
+        raise _InvalidField("test_mode", "O leiaute legado HSBC não identifica o ambiente de teste.")
+    if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
+        raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
+    generated = remittance.generated_at
+    if not isinstance(generated, datetime):
+        raise _InvalidField("generated_at", "Informe a data e a hora de geração.")
+    payments = _require_acbr_darj_payments(
+        remittance.payments, mixed_message="Informe DARJ exclusivamente no lote HSBC.",
+    )
+
+    company = _company_fields(remittance.company)
+    header = _record(
+        _BANK, "00000", " " * 9, company, "HSBC BANCO DE INVESTIMENTO".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), f"{remittance.sequence:06d}",
+        "02001600CPGY2K", " " * 63,
+    )
+    details, batch_form, total = _acbr_darj_batch_details(
+        payments, _BANK, mixed_message="Informe DARJ exclusivamente no lote HSBC.",
+    )
+    if total >= 10**15:
+        raise _InvalidField("total", "Total do lote HSBC excede 15 posições em centavos.")
+    batch = _record(
+        _BANK, "00011C22", batch_form, "020 ", company, " " * 70, "00000", " " * 35, "00000000  S", " " * 17,
+    )
+    subtotal = _record(_BANK, "00015", " " * 9, f"{len(details) + 2:06d}   {total:015d}", " " * 199)
+    trailer = _record(_BANK, "99999", " " * 9, "000001", f"{len(details) + 4:06d}", " " * 211)
+    return "\r\n".join((header, batch, *details, subtotal, trailer, "")).encode("ascii")
+
+
 class HsbcPagForGenerator:
-    """Gera um lote de fornecedores no leiaute HSBC 020."""
+    """Gera um lote de fornecedores ou DARJ no leiaute HSBC 020."""
 
     def generate(
         self, remittance: PaymentRemittance | None, *, tax_profile: str | None = None,
+        darj_profile: str | None = None,
     ) -> GenerationResult:
         tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
+        if tax and darj:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
+            ),))
         try:
-            return GenerationResult(content=_build_acbr_tax(remittance) if tax else _build(remittance))
+            build = _build_acbr_tax if tax else _build_acbr_darj if darj else _build
+            return GenerationResult(content=build(remittance))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

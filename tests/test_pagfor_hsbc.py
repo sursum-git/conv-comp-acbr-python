@@ -11,7 +11,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, PaymentRemittance,
+    DarjPayment, IdentifiedParty, PaymentRemittance,
 )
 
 
@@ -26,14 +26,19 @@ BOLETO = BoletoPayment(
     IdentifiedParty("Loja São José", "01234567890"),
 )
 UTILITY = ConcessionPayment("8" + "0" * 43, "Agua Sul", DAY, DAY, Decimal("6.47"), "cOn-03", "Nosso-01")
+DARJ = DarjPayment(
+    "59", "01234567890", "Contribuinte Exemplo", "12345678", "ABC123", Decimal("10.75"),
+    Decimal("0.22"), Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", DAY,
+    "DARJ-100", "NOSSO-100",
+)
 
 
 def remittance(*payments):
     return PaymentRemittance(COMPANY, 57, datetime(2026, 12, 10, 8, 9, 2), payments)
 
 
-def generate(envelope):
-    return pagfor.HsbcPagForGenerator().generate(envelope)
+def generate(envelope, **options):
+    return pagfor.HsbcPagForGenerator().generate(envelope, **options)
 
 
 def records(*payments):
@@ -105,6 +110,20 @@ def test_concession_uses_15_digit_amount_and_19_character_bank_reference():
     assert o2[142:162] == " " * 19 + "N"
     assert subtotal[17:41] == "000004   123456789012992"
     assert trailer[17:29] == "000001000006"
+
+
+def test_darj_acbr_serializes_the_source_envelope():
+    result = generate(remittance(DARJ), darj_profile="acbr_compatibility")
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, detail, subtotal, trailer))
+    assert header[163:177] == "02001600CPGY2K"
+    assert batch[:17] == "26900011C2221020 "
+    assert batch[212:240] == "00000000  S" + " " * 17
+    assert detail[:17] == "2690001300001N000"
+    assert subtotal[17:41] == "000003   000000000001234"
+    assert trailer[17:29] == "000001000005"
 
 
 @pytest.mark.parametrize("first,second,field,reference", [
