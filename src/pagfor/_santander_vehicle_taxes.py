@@ -4,7 +4,7 @@ from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _record, _tex
 from ._santander_vehicle import (
     _DETRAN_STATES, _PLATE, _document, _normalized_renavam, _optional_identifier, _renavam_fields,
 )
-from .models import DpvatPayment, LicensingPayment, SantanderDpvatPayment
+from .models import DpvatPayment, LicensingPayment, SantanderDpvatPayment, SantanderLicensingPayment
 
 
 def _vehicle_fields(payment: DpvatPayment | LicensingPayment, guide: str) -> tuple[
@@ -72,7 +72,7 @@ def _dpvat_duplicate_key(payment: DpvatPayment | SantanderDpvatPayment) -> tuple
     return "27", _normalized_renavam(guide), fields[2]
 
 
-def _licensing_options(payment: LicensingPayment, state: str) -> tuple[str, str]:
+def _licensing_options(payment: LicensingPayment, state: str, *, with_shipping: bool = False) -> tuple[str, str]:
     option = payment.payment_option
     withdrawal = payment.withdrawal_option
     if state in ("SP", "MG"):
@@ -83,12 +83,12 @@ def _licensing_options(payment: LicensingPayment, state: str) -> tuple[str, str]
         raise _InvalidField("payment_option", "Licenciamento Santander no PR exige opção de pagamento 1 ou 2.")
 
     if state == "SP":
-        if withdrawal == "1":
+        if withdrawal == "1" and not with_shipping:
             raise _InvalidField(
                 "withdrawal_option",
-                "A retirada de CRLV pelos Correios exige taxa de expedição, indisponível no modelo.",
+                "A retirada de CRLV pelos Correios exige taxa de expedição; use SantanderLicensingPayment.",
             )
-        if withdrawal != "2":
+        if withdrawal not in (("1", "2") if with_shipping else ("2",)):
             raise _InvalidField("withdrawal_option", "Licenciamento Santander em SP exige retirada de CRLV 2.")
     elif withdrawal != "0":
         raise _InvalidField("withdrawal_option", "Licenciamento Santander em MG ou PR exige retirada de CRLV 0.")
@@ -96,16 +96,28 @@ def _licensing_options(payment: LicensingPayment, state: str) -> tuple[str, str]
 
 
 def _licensing_fields(
-    payment: LicensingPayment,
+    payment: LicensingPayment | SantanderLicensingPayment,
 ) -> tuple[tuple[str, str, str, str, str, str, str, str, int], tuple[str, str, str], str, str]:
-    if payment.due_date is not None:
+    wrapped = isinstance(payment, SantanderLicensingPayment)
+    guide = payment.payment if wrapped else payment
+    if not isinstance(guide, LicensingPayment):
+        raise _InvalidField("payment", "Informe uma guia de licenciamento para o Santander.")
+    if guide.due_date is not None:
         raise _InvalidField("due_date", "O N5 Santander não possui campo de vencimento.")
-    fields = _vehicle_fields(payment, "licenciamento")
-    option, withdrawal = _licensing_options(payment, fields[5])
-    return fields, _detail_fields(payment), option, withdrawal
+    fields = _vehicle_fields(guide, "licenciamento")
+    if wrapped:
+        if fields[5] != "SP" or guide.withdrawal_option != "1":
+            raise _InvalidField("withdrawal_option", "A taxa de expedição exige retirada 1 em SP.")
+        shipping = _cents(payment.shipping_fee, "shipping_fee")
+        total = fields[8] + shipping
+        if total >= 10**15:
+            raise _InvalidField("amount", "O total com taxa excede o campo de 15 posições.")
+        fields = (*fields[:8], total)
+    option, withdrawal = _licensing_options(guide, fields[5], with_shipping=wrapped)
+    return fields, _detail_fields(guide), option, withdrawal
 
 
-def _licensing_segment(payment: LicensingPayment, sequence: int) -> tuple[str, int]:
+def _licensing_segment(payment: LicensingPayment | SantanderLicensingPayment, sequence: int) -> tuple[str, int]:
     """Serializa exclusivamente o N5/licenciamento Santander de 240 posições."""
     (kind, document, exercise, old_renavam, new_renavam, state, municipality, plate, cents), (reference, name, payment_date), option, withdrawal = _licensing_fields(payment)
     return _record(
@@ -116,6 +128,6 @@ def _licensing_segment(payment: LicensingPayment, sequence: int) -> tuple[str, i
     ), cents
 
 
-def _licensing_duplicate_key(payment: LicensingPayment) -> tuple[str, str]:
+def _licensing_duplicate_key(payment: LicensingPayment | SantanderLicensingPayment) -> tuple[str, str]:
     _licensing_fields(payment)
-    return "26", _normalized_renavam(payment)
+    return "26", _normalized_renavam(payment.payment if isinstance(payment, SantanderLicensingPayment) else payment)

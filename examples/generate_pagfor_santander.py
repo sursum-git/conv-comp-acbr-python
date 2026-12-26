@@ -1,4 +1,4 @@
-"""Gera uma remessa Santander de crédito, folha, OP, TED, boleto, Pix, concessionária, FGTS, GARE-SP ou DARJ fictício."""
+"""Gera remessas Santander fictícias, inclusive licenciamento e outras guias."""
 
 import argparse
 from datetime import date, datetime
@@ -7,9 +7,9 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, DpvatPayment, FGTSPayment,
-    GareSpPayment,
+    GareSpPayment, LicensingPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress, SantanderOrderPayment, SantanderPagForGenerator,
-    SantanderDpvatPayment, SantanderVehicleTaxQuery,
+    SantanderDpvatPayment, SantanderLicensingPayment, SantanderVehicleTaxQuery,
 )
 
 
@@ -27,6 +27,7 @@ def main() -> None:
     group.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 no perfil compatível com ACBr.")
     group.add_argument("--consulta-veicular", action="store_true", help="Consulta IPVA sem emitir pagamento.")
     group.add_argument("--dpvat-pr", action="store_true", help="Gera pagamento fictício de DPVAT do Paraná.")
+    group.add_argument("--licenciamento-correios", action="store_true", help="Gera licenciamento fictício SP com envio de CRLV.")
     group.add_argument("--folha", action="store_true", help="Gera folha Santander com segmentos A e B por empregado.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
@@ -106,6 +107,16 @@ def main() -> None:
                 payer_reference="DPVAT-PR", our_number="",
             ),
             payment_option="4",
+        )
+    elif args.licenciamento_correios:
+        payment = SantanderLicensingPayment(
+            LicensingPayment(
+                revenue_code="", taxpayer_tax_id="52998224725", taxpayer_name="Contribuinte Exemplo",
+                exercise="2026", renavam="123456789", state="SP", municipality="00001", plate="ABC1234",
+                withdrawal_option="1", new_renavam="", amount=Decimal("60.25"),
+                payment_date=date(2026, 12, 18), payer_reference="LIC-SP", our_number="",
+            ),
+            shipping_fee=Decimal("12.50"),  # Valor fictício: informe a taxa real aplicável.
         )
     elif args.consulta_veicular:
         payment = SantanderVehicleTaxQuery(

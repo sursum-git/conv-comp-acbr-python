@@ -532,6 +532,14 @@ class LicensingPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderLicensingPayment:
+    """Licenciamento SP com valor de expedição do CRLV pelos Correios."""
+
+    payment: LicensingPayment
+    shipping_fee: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoScheduleInstruction:
     """Manutenção Multipag identificada pelo Nosso Número retornado pelo banco.
 
@@ -612,7 +620,7 @@ class SantanderScheduleInstruction:
 class SantanderTaxScheduleInstruction:
     """Bloqueio ou desbloqueio de guia tributária já agendada no Santander."""
 
-    original_payment: GpsPayment | DarfPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment
+    original_payment: GpsPayment | DarfPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment | SantanderLicensingPayment
     our_number: str
     action: Literal["block", "unblock"]
 
@@ -801,6 +809,7 @@ class PaymentRemittance:
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction
         | SantanderDpvatPayment
+        | SantanderLicensingPayment
         | SantanderVehicleTaxQuery
         | LicensingPayment,
         ...,

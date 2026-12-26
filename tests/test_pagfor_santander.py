@@ -546,6 +546,76 @@ def test_santander_licensing_rejects_sp_mail_withdrawal_without_fee_data(remitta
     assert "taxa de expedição" in error.message
 
 
+def test_santander_licensing_mail_total_contains_shipping_fee(remittance, licensing):
+    wrapper = getattr(pagfor, "SantanderLicensingPayment", None)
+    assert wrapper is not None, "O perfil Santander de licenciamento com taxa deve existir."
+    payment = wrapper(replace(licensing, withdrawal_option="1"), Decimal("12.50"))
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.errors == ()
+    _, batch, n, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[:17] == "03300011C2226010 "
+    assert n[95:110] == "000000000007275" and n[161:163] == "51"
+    assert subtotal[17:41] == "000003000000000000007275"
+
+
+@pytest.mark.parametrize("fee", [Decimal("0"), Decimal("-1"), Decimal("NaN"), Decimal("0.001"), "1.00"])
+def test_santander_licensing_mail_rejects_invalid_shipping_fee(remittance, licensing, fee):
+    payment = pagfor.SantanderLicensingPayment(replace(licensing, withdrawal_option="1"), fee)
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.content is None
+    error, = result.errors
+    assert (error.field, error.reference) == ("shipping_fee", "LIC-01")
+
+
+@pytest.mark.parametrize("state,withdrawal", [("SP", "2"), ("MG", "0"), ("PR", "0")])
+def test_santander_licensing_shipping_only_applies_to_sp_postal_delivery(remittance, licensing, state, withdrawal):
+    guide = replace(licensing, state=state, withdrawal_option=withdrawal, payment_option="1" if state == "PR" else "")
+    result = generate(replace(remittance, payments=(pagfor.SantanderLicensingPayment(guide, Decimal("1")),)))
+    assert result.content is None
+    assert result.errors[0].field == "withdrawal_option"
+
+
+def test_santander_licensing_mail_rejects_total_overflow(remittance, licensing):
+    guide = replace(licensing, withdrawal_option="1", amount=Decimal("9999999999999.99"))
+    result = generate(replace(remittance, payments=(pagfor.SantanderLicensingPayment(guide, Decimal("0.01")),)))
+    assert result.content is None
+    assert result.errors[0].field == "amount"
+
+
+@pytest.mark.parametrize("action,movement", [("block", "510"), ("unblock", "511")])
+def test_santander_licensing_mail_schedule_preserves_total(remittance, licensing, action, movement):
+    guide = replace(licensing, withdrawal_option="1")
+    payment = pagfor.SantanderLicensingPayment(guide, Decimal("12.50"))
+    instruction = pagfor.SantanderTaxScheduleInstruction(payment, "RET-LIC", action)
+    result = generate(replace(remittance, payments=(instruction,)))
+    assert result.errors == ()
+    _, _, n, subtotal, _ = result.content.decode("ascii").splitlines()
+    assert n[14:17] == movement and n[37:57] == "RET-LIC".ljust(20)
+    assert n[95:110] == "000000000007275" and n[161:163] == "51"
+    assert subtotal[17:41] == "000003000000000000007275"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_santander_licensing_mixed_with_and_without_shipping(remittance, licensing, reverse):
+    first = pagfor.SantanderLicensingPayment(replace(licensing, withdrawal_option="1"), Decimal("12.50"))
+    second = replace(licensing, renavam="123456780", payer_reference="LIC-02")
+    payments = (second, first) if reverse else (first, second)
+    result = generate(replace(remittance, payments=payments))
+    assert result.errors == ()
+    _, _, n1, n2, subtotal, _ = result.content.decode("ascii").splitlines()
+    values = (n1[95:110], n2[95:110])
+    assert values == (("000000000006025", "000000000007275") if reverse else ("000000000007275", "000000000006025"))
+    assert subtotal[17:41] == "000004000000000000013300"
+
+
+def test_santander_licensing_shipping_duplicate_renavam_is_rejected(remittance, licensing):
+    first = pagfor.SantanderLicensingPayment(replace(licensing, withdrawal_option="1"), Decimal("12.50"))
+    second = replace(licensing, payer_reference="LIC-02")
+    result = generate(replace(remittance, payments=(first, second)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("payments", "LIC-02")
+
+
 @pytest.mark.parametrize("fixture_name,guide", [
     ("dpvat", "DPVAT"),
     ("licensing", "licenciamento"),
