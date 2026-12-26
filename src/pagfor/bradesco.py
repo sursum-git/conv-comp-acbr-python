@@ -6,7 +6,7 @@ from functools import partial
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
-    _require_batch_remittances, _zero_padded_reference,
+    _require_account_representation, _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
@@ -423,6 +423,7 @@ def _segments(
     account = beneficiary.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Conta do favorecido obrigatória.")
+    _require_account_representation(account, allowed_types=("01", "02", "03") if pix else (None, "01", "03"))
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     account_fields = _account(account, account.branch_account_digit)
     pix_by_bank_data = pix and payment.pix_key is None

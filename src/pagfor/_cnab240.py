@@ -188,6 +188,15 @@ def _require_batch_remittances(remittances: tuple[PaymentRemittance, ...]) -> tu
     return remittances
 
 
+def _require_account_representation(account: BankAccount, *, allowed_types: tuple[str | None, ...],
+                                    allow_payment_account_number: bool = False) -> None:
+    """Evita aceitar dados de conta que o perfil não representa na remessa."""
+    if account.account_type not in allowed_types:
+        raise _InvalidField("account_type", "O tipo de conta informado não é representado neste perfil.")
+    if not allow_payment_account_number and account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "O perfil não representa o número da conta de pagamento.")
+
+
 def _account(
     account: BankAccount, combined_digit: str | None, *,
     allow_blank_branch_digit: bool = False, allow_blank_account_digit: bool = False,

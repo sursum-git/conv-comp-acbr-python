@@ -139,6 +139,7 @@ from .itau_account_return import (
 from .itau_payroll_return import (
     ItauPayrollReturn, ItauPayrollReturnBatch, parse_itau_payroll_return,
 )
+from .itau_return import ItauReturn, parse_itau_return
 from .itau_dda_return import (
     ItauDdaReturn, ItauDdaReturnBatch, ItauDdaReturnH, ItauDdaReturnParty, ItauDdaReturnTitle,
     parse_itau_dda_return,
@@ -672,4 +673,6 @@ __all__ = [
     "parse_itau_concession_return",
     "parse_itau_payroll_return",
     "parse_itau_tax_return",
+    "ItauReturn",
+    "parse_itau_return",
 ]

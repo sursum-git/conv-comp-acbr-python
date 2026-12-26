@@ -6,7 +6,7 @@ from functools import partial
 from ._boleto_return import _valid_barcode_digit
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _require_account_representation, _required_postal_address, _text, _transfer,
     _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
@@ -136,7 +136,8 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
 
 
 def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000",
-              ted_chambers: tuple[str, ...] = ("018",), allow_ispb: bool = False) -> tuple[str, str, str, int]:
+              ted_chambers: tuple[str, ...] = ("018",), allow_ispb: bool = False,
+              institution: bool = False) -> tuple[str, str, str, int]:
     if payment.ispb is not None and not allow_ispb:
         raise _InvalidField("ispb", "O ISPB não é suportado neste perfil de transferência Banrisul.")
     if payment.bb_conventional_b:
@@ -147,6 +148,8 @@ def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000",
     account = beneficiary.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+    _require_account_representation(account, allowed_types=("02",) if institution else (None, "01"),
+                                    allow_payment_account_number=institution)
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     form, doc, ted = _transfer(payment, destination, _BANK, ted_chambers=ted_chambers)
     if form == "01" and payment.clearing_house_code != "000":
@@ -397,7 +400,7 @@ def _institution_payment_details(payments: tuple[object, ...], *, generated_date
                     ispb = None
                 a, b, form, cents = _segments(
                     payment, len(details) + 1, movement=movement, ted_chambers=("018", "888"),
-                    allow_ispb=ispb is not None,
+                    allow_ispb=ispb is not None, institution=True,
                 )
                 if ispb is not None:
                     b = b[:232] + ispb

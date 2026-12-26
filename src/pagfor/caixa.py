@@ -4,9 +4,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _tax_id, _text, _transfer,
-    _zero_padded_reference,
+    _require_account_representation, _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
 from ._cnab240_darj import (
@@ -24,7 +24,7 @@ from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
     CaixaOrderPayment, CaixaPayrollPayment, CaixaRetentionPayment, CaixaTaxPrintPayment, Cnab240Retention, Company, ConcessionPayment, DarfPayment,
-    DarfSimplesPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PostalAddress,
 )
 
@@ -42,6 +42,7 @@ _CAIXA_JUDICIAL_IDENTIFIER_PREFIXES = frozenset(("03", "04", "05", "07", "12"))
 
 
 _MAX_ACCOUNT_DETAIL_RECORDS = 99999
+_MAX_FILE_RECORDS = 999999
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,6 +219,10 @@ def _account_segments(payment: AccountPayment, sequence: int, document: str, *, 
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "O perfil Caixa não possui campo para ISPB.")
+    if isinstance(beneficiary.bank_account, BankAccount):
+        _require_account_representation(beneficiary.bank_account, allowed_types=(None, "01", "03"))
     account = _account_fields(beneficiary.bank_account)
     destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
     payment_date = _date_field(payment.payment_date, "payment_date")
@@ -854,6 +859,72 @@ class CaixaPagForGenerator:
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
         return self._generate(remittance, acbr_vehicle_tax=tax, acbr_darj=darj)
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *,
+        tax_profile: str | None = None, darj_profile: str | None = None,
+    ) -> GenerationResult:
+        """Reúne lotes Caixa válidos em um arquivo com cabeçalho e convênio comuns."""
+        try:
+            remittances = _require_batch_remittances(remittances)
+            tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
+            if isinstance(tax, Diagnostic):
+                return GenerationResult(errors=(tax,))
+            darj = _resolve_acbr_darj_compatibility(darj_profile)
+            if isinstance(darj, Diagnostic):
+                return GenerationResult(errors=(darj,))
+            def first_payment(remittance):
+                return remittance.payments[0] if isinstance(remittance.payments, tuple) and remittance.payments else None
+            if tax and not any(isinstance(first_payment(remittance), _VEHICLE_TAX_PAYMENTS) for remittance in remittances):
+                raise _InvalidField("tax_profile", "O perfil tributário exige um lote de tributo veicular.")
+            if darj and not any(isinstance(first_payment(remittance), DarjPayment) for remittance in remittances):
+                raise _InvalidField("darj_profile", "O perfil DARJ exige ao menos um lote DARJ.")
+            header = None
+            batches = []
+            record_count = 2
+            previous_document = None
+            for remittance in remittances:
+                first = first_payment(remittance)
+                result = self.generate(
+                    remittance,
+                    tax_profile=tax_profile if tax and isinstance(first, _VEHICLE_TAX_PAYMENTS) else None,
+                    darj_profile=darj_profile if darj and isinstance(first, DarjPayment) else None,
+                )
+                if result.errors:
+                    return result
+                rows = result.content.decode("ascii").splitlines()
+                if header is None:
+                    header = rows[0]
+                elif rows[0] != header:
+                    raise _InvalidField("remittances", "Os lotes devem compartilhar o cabeçalho; Pix exige arquivo separado.")
+                batch = rows[1:-1]
+                for row in batch[1:-1]:
+                    segment = row[13]
+                    if segment == "A":
+                        reference, field = row[73:79], "reference"
+                    elif segment == "J" and row[14] != " ":
+                        reference, field = row[182:188], "payer_reference"
+                    elif segment == "O":
+                        reference, field = row[122:142].strip(), "payer_reference"
+                    elif segment == "N":
+                        reference, field = row[17:37].strip(), "payer_reference"
+                    else:
+                        continue
+                    if not reference.isascii() or not reference.isdigit() or int(reference) == 0:
+                        raise _InvalidField(field, "Informe número de documento positivo para cada pagamento.")
+                    number = int(reference)
+                    if previous_document is not None and number != previous_document + 1:
+                        raise _InvalidField(field, "Use números de documento consecutivos em todos os lotes do arquivo.")
+                    previous_document = number
+                record_count += len(batch)
+                if record_count > _MAX_FILE_RECORDS:
+                    raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+                batches.append(batch)
+            return GenerationResult(content=_assemble_batches("104", header, batches, "000000" + " " * 205))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
         """Gera a inclusão de folha Caixa em ``104/080/C/30/01/041``."""

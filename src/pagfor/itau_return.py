@@ -1,0 +1,85 @@
+"""Leitor de retornos SISPAG com modalidades financeiras em lotes separados."""
+
+from dataclasses import dataclass, replace
+from datetime import date
+from operator import attrgetter
+
+from ._cnab240_return import _check_duplicate_keys
+from .itau_account_return import ItauAccountReturnBatch, _parse_batch as _account_batch, _read_itau_file
+from .itau_boleto_tax_return import ItauPaymentReturnBatch, _parse_batch as _payment_batch
+from .itau_concession_return import ItauConcessionReturnBatch, _batch as _concession_batch
+from .itau_payroll_return import ItauPayrollReturnBatch, _parse_batch as _payroll_batch
+
+
+@dataclass(frozen=True, slots=True)
+class ItauReturn:
+    """Retorno financeiro SISPAG; batch_types identifica cada lote em ordem física."""
+
+    file_version: str
+    generated_on: date | None
+    batches: tuple[ItauAccountReturnBatch | ItauPayrollReturnBatch | ItauPaymentReturnBatch |
+                   ItauConcessionReturnBatch, ...]
+    batch_types: tuple[str, ...]
+
+
+def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer):
+    head = rows[0]
+    if head[7:9] == "1I":
+        raise ValueError("Captura DDA Itaú exige parse_itau_dda_return.")
+    if head[7:9] != "1C":
+        raise ValueError(f"Lote {number}: retorno financeiro Itaú não suportado.")
+    service, form, version = head[9:11], head[11:13], head[13:16]
+    if service == "20" and form == "45":
+        raise ValueError("Retorno Itaú de transferência Pix forma 45 ainda não é suportado.")
+    if service == "20" and form in ("01", "03", "05", "06", "07", "10", "11", "41", "43") and version == "040":
+        family, batch = "account", _account_batch(number, rows, confirmed, generated_on=generated_on)
+    elif service == "30" and form in ("01", "60") and version == "040":
+        family = "payroll"
+        batch = _payroll_batch(number, rows, confirmed, generated_on=generated_on,
+                               file_header=file_header, file_trailer=file_trailer)
+    elif service == "20" and form in ("30", "31", "47") and version == "030":
+        family, batch = "boleto", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=False)
+    elif service == "22" and form in ("16", "17", "18", "21", "22", "25", "26", "27", "35") and version == "030":
+        family, batch = "tax", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=True)
+    elif (service, form) in (("20", "13"), ("98", "13"), ("22", "19"), ("22", "91")) and version == "030":
+        family, batch = "concession", _concession_batch(number, rows, confirmed, generated_on=generated_on)
+    else:
+        raise ValueError(f"Lote {number}: retorno financeiro Itaú não suportado.")
+    return family, batch
+
+
+def _replace_family(tagged, family, transform):
+    indexes = tuple(index for index, (tag, _) in enumerate(tagged) if tag == family)
+    if not indexes:
+        return tagged
+    batches = transform(tuple(tagged[index][1] for index in indexes))
+    result = list(tagged)
+    for index, batch in zip(indexes, batches):
+        result[index] = family, batch
+    return tuple(result)
+
+
+def _post_process(tagged):
+    batches = tuple(batch for _, batch in tagged)
+    batches = _check_duplicate_keys(batches, lambda payment: (
+        payment.authentication.code.lstrip(" ") or None if payment.authentication else None))
+    tagged = tuple((tag, batch) for (tag, _), batch in zip(tagged, batches))
+    for family in ("account", "boleto", "concession", "tax"):
+        tagged = _replace_family(tagged, family, lambda items: _check_duplicate_keys(
+            items, lambda payment: payment.our_number.lstrip(" ") or None))
+    tagged = _replace_family(tagged, "boleto", lambda items: _check_duplicate_keys(items, attrgetter("barcode")))
+    tagged = _replace_family(tagged, "concession", lambda items: _check_duplicate_keys(items, attrgetter("barcode")))
+    if any(family == "boleto" and batch.form == "47" for family, batch in tagged):
+        tagged = tuple((family, replace(batch, payments=tuple(replace(payment, is_settled=False)
+                                                              for payment in batch.payments)))
+                       for family, batch in tagged)
+    return tuple(batch for _, batch in tagged)
+
+
+def parse_itau_return(content: bytes, *, production: bool = False) -> ItauReturn:
+    """Lê conta, folha, boleto, arrecadação e tributos. Transferência Pix 45 não é suportada."""
+    if isinstance(content, bytes) and content[:8] == b"34100000" and content[14:17] == b"084":
+        raise ValueError("Captura DDA Itaú exige parse_itau_dda_return.")
+    version, generated_on, tagged = _read_itau_file(content, production, _batch, "retorno financeiro", file_controls=True)
+    batches = _post_process(tagged) if production and version == "080" else tuple(batch for _, batch in tagged)
+    return ItauReturn(version, generated_on, batches, tuple(family for family, _ in tagged))

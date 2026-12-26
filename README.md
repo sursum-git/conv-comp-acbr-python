@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de 
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Bradesco, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Bradesco, Caixa, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
 
 `edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
@@ -44,6 +44,8 @@ O recurso reproduz o segmento C herdado do ACBr nos perfis `085/088/045`, `133/0
 
 Em boletos com Pix, `sacador_avalista` não pode ser informado: os dados Pix ocupam o mesmo complemento J52. A combinação é recusada para evitar perda de informação.
 
+Para crédito em poupança do próprio BB, informe `account_type="03"`, banco `001` e câmara `"000"`, em lote separado. Conta de pagamento e poupança em outro banco ainda não são representadas nessa rota e são rejeitadas. Homologue o convênio antes de produção. [Manual BB, segmento A](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=9)
+
 **Arquivo com vários lotes.** Use `PagForGenerator().generate_batches((remessa_a, remessa_b))` para reunir lotes compatíveis no mesmo arquivo. As remessas precisam compartilhar empresa, sequência, data/hora, ambiente e cabeçalho. Pix e modalidades com cabeçalhos diferentes são rejeitados no mesmo arquivo. As opções `cancel_concessions` e `cancel_scheduled` valem para todos os lotes da chamada; cada lote deve aceitar a opção selecionada. O limite é de 9.998 lotes e 999.999 registros físicos por arquivo; um erro impede a geração parcial. Homologue as combinações com o banco. [Manual BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=29)
 
 **Retorno com vários lotes.** Use `parse_bb_return(conteudo_em_bytes)` para ler lotes de conta, boleto, arrecadação e tributos na ordem do arquivo. Os leitores existentes continuam disponíveis por modalidade. Referências e comprovantes duplicados entre modalidades impedem a baixa dos lançamentos envolvidos. Quando o retorno traz o marcador J, conta e tributos permanecem para conferência; o retorno Pix forma `45` ainda não é suportado. A homologação com arquivos reais continua necessária.
@@ -51,6 +53,7 @@ Em boletos com Pix, `sacador_avalista` não pode ser informado: os dados Pix ocu
 | Pagamento | Leiaute |
 | --- | --- |
 | Crédito em conta | Segmento A, B convencional opcional e C de retenções opcional |
+| Crédito em poupança BB | Forma `05`, segmento A com indicador `11` nas posições 178–179; lote separado |
 | Transferência Pix por chave | Serviço `20`, forma `45`, segmentos A e B |
 | Boleto de outro banco | Serviço `98`, forma `31`, segmentos J e J52 |
 | Conta de concessionária ou tributo com código de barras | Serviço `98`, forma `11`, um segmento O por pagamento |
@@ -354,6 +357,8 @@ Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no
 
 ## PagFor Caixa
 
+**Arquivo com vários lotes.** Use `CaixaPagForGenerator(config).generate_batches((remessa_a, remessa_b))` para reunir lotes de inclusão compatíveis no mesmo arquivo. Empresa, convênio, sequência, data/hora e ambiente devem coincidir; os números de documento devem ser consecutivos ao longo do arquivo. Pix QR exige arquivo separado das demais modalidades. Os perfis opcionais `tax_profile` e `darj_profile` são aplicados aos lotes tributários correspondentes. No multilote, até o DARJ de compatibilidade precisa de referência numérica positiva e consecutiva, embora a API unitária aceite outros valores. O limite é de 9.998 lotes e 999.999 registros físicos, com rejeição integral em caso de erro. Folha e cancelamentos permanecem nas APIs específicas de lote único. Homologue as combinações com a Caixa. [Manual Caixa, seções 3.2–3.3](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=6)
+
 `CaixaPagForGenerator(config).generate(remittance)` gera um lote de pagamentos em conta (A/B), guia de depósito judicial (A/B), Ordem de Pagamento à disposição (A/B), boletos (J/J52), Pix QR dinâmico com vencimento (J/J52 Pix), arrecadação com código de barras (O), FGTS (O/W1), ou GPS, DARF e GARE-SP sem código de barras (N). O arquivo usa o leiaute `080` e o lote usa o leiaute `041`. Informe o parâmetro de transmissão de dois dígitos fornecido pela Caixa em `CaixaPagForConfig(transmission_parameter="07", environment="T")`. O exemplo usa um parâmetro fictício. Combine `T` com `test_mode=True` e `P` com `test_mode=False`.
 
 Em `Company.agreement_code`, informe os 12 dígitos do convênio no formato `CCCCCCTTNNNN`, com seis dígitos de identificação, tipo de compromisso `01` (fornecedor) e quatro dígitos do compromisso. Use banco de origem `104`. Para contas Caixa com operação, componha `account_number` com quatro dígitos de operação e oito de conta. Para contas sem operação, informe o número da conta. Omita o DV combinado de agência/conta. Use `AccountPayment.reference` como número de agendamento positivo de até seis dígitos e incremente-o de um em um dentro do arquivo.
@@ -436,6 +441,8 @@ Para gerar uma exclusão Pix fictícia, execute `python examples/generate_pagfor
 O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite reproduzir o leiaute histórico. [Febraban](https://portal.febraban.org.br/noticia/4069/pt-br/)
 
 ## PagFor Itaú
+
+**Retorno com vários lotes.** Use `parse_itau_return(conteudo, production=True)` para ler conta, folha, boletos, arrecadação e tributos na ordem do arquivo. `batch_types` identifica a modalidade de cada lote. Autenticações repetidas entre modalidades impedem a baixa dos itens envolvidos; se houver boleto Pix QR, o arquivo inteiro fica para conferência. Transferência Pix forma `45` ainda não é aceita nesse leitor, e a captura DDA continua em `parse_itau_dda_return`. Homologue os retornos com o banco.
 
 **Manter um pagamento agendado.** Informe a forma original e o Nosso Número atribuído pelo Itaú no retorno em `ItauScheduleInstruction`. `action="change_amount"` exige somente `new_payment_amount=Decimal(...)` para alteração de valor (517); `action="reschedule"`, somente `new_payment_date` para alteração da data (519); e `action="cancel"` para exclusão (999) rejeita ambos. Envie um lote de instruções da mesma forma, separado das inclusões; os detalhes contam nos trailers, mas os totais financeiros ficam zerados. O banco confirma o resultado no arquivo de retorno. [Manual SISPAG v086, notas 10 e 17](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=57)
 

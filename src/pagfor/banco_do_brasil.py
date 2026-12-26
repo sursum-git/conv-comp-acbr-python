@@ -4,7 +4,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _identifier, _record, _registration, _require_batch_remittances, _tax_id, _text, _transfer,
+    _identifier, _record, _registration, _require_account_representation, _require_batch_remittances, _tax_id, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
@@ -102,10 +102,17 @@ def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> t
     account = beneficiary.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Conta do favorecido obrigatória.")
+    _require_account_representation(account, allowed_types=(None, "01", "03"))
     _tax_id(beneficiary.tax_id)
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     if destination == "001" and account.branch_account_digit is not None:
         raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
+    savings = account.account_type == "03"
+    if savings and (destination != "001" or payment.transfer_method is not None
+                    or payment.transfer_code is not None or payment.ispb is not None):
+        raise _InvalidField("account_type", "A poupança BB exige crédito interno sem TED, DOC ou ISPB.")
+    if savings and payment.clearing_house_code != "000":
+        raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em poupança BB.")
     if type(payment.bb_conventional_b) is not bool:
         raise _InvalidField("bb_conventional_b", "A opção de segmento B convencional deve ser booleana.")
     ispb_ted = payment.clearing_house_code == "988"
@@ -114,6 +121,8 @@ def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> t
     if ispb_ted and payment.transfer_method != "TED":
         raise _InvalidField("transfer_method", "A câmara 988 exige TED.")
     method, doc, ted = _transfer(payment, destination, "001", ted_chambers=("018", "988"))
+    if savings:
+        method = "05"
     if ispb_ted and payment.bb_conventional_b:
         raise _InvalidField("bb_conventional_b", "TED pela câmara 988 já utiliza o segmento B com ISPB.")
     if ispb_ted and payment.ispb is None:
@@ -130,7 +139,7 @@ def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> t
         destination, _account(account, account.branch_account_digit),
         _text(beneficiary.name, 30, "name"), _text(payment.reference, 20, "reference"),
         _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
-        " " * 20, "0" * 23, " " * 40, doc, ted,
+        " " * 20, "0" * 23, ("11" + " " * 38 if savings else " " * 40), doc, ted,
         " " * 5, "0" * 11,
     )
     if not include_b:

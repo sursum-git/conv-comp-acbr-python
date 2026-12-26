@@ -33,13 +33,18 @@ def test_payment_institution_uses_service23_and_sends_full_account(remittance, p
     assert trailer[17:29] == "000001000007"
 
 
-@pytest.mark.parametrize("kind", ["ted", "pix"])
-def test_account_type02_without_institution_number_preserves_original_service20(remittance, pix_by_account, kind):
-    payment = make_payment(remittance, pix_by_account, kind, account_number=None)
+def test_pix_account_type02_without_institution_number_preserves_service20(remittance, pix_by_account):
+    payment = make_payment(remittance, pix_by_account, "pix", account_number=None)
     result = generate(replace(remittance, payments=(payment,)))
     assert result.errors == ()
     _, batch, a, b, _, _ = result.content.decode("ascii").splitlines()
     assert batch[9:11] == "20" and (a[13], b[13]) == ("A", "B")
+
+
+def test_ted_account_type02_without_institution_number_is_not_lost(remittance, pix_by_account):
+    payment = make_payment(remittance, pix_by_account, "ted", account_number=None)
+    result = generate(replace(remittance, payments=(payment,)))
+    assert result.content is None and result.errors[0].field == "account_type"
 
 
 @pytest.mark.parametrize("account_number,account_type", [
