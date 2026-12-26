@@ -1103,6 +1103,8 @@ CecredPagForGenerator().generate(
 
 O perfil aceita os códigos de serviço e forma enumerados pelo ACBr, gera um O `000` por conta e aceita até 99.999 itens. Mantém arquivo `088`, lote `C/<serviço>/<forma>/045` e P014 em branco; não aceita `concession_debit_indicator`, DDA nem emite W, 5 ou Z. A operação fica em `C`. É paridade posicional com o ACBr, não confirmação de aceite da Ailos: homologue serviço e forma com o convênio antes de produção. [Segmento O base do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas#L932) · [Escritor CECRED](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)
 
+**DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `CecredPagForGenerator().generate(remessa, darj_profile="acbr_compatibility")`. O perfil herdado do ACBr grava `085/088/C/22/21/045`, com débito em branco e trailers Ailos normais. Receita, CPF/CNPJ, inscrição estadual, documento de origem, valores, vencimento, período/parcela e referências seguem o N8 compartilhado. Ele não combina com `tax_profile`, arrecadação ou DDA; retorno N8, manutenção e baixa automática não são cobertos. Gere somente um arquivo fictício com `python examples/generate_pagfor_cecred.py --darj-acbr darj_cecred.rem` e homologue o convênio antes de produção. [N8 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_acbr_darj.py)
+
 Com `PYTHONPATH=src`, use o exemplo para gerar remessas fictícias.
 
 ```bash
@@ -1111,6 +1113,7 @@ python examples/generate_pagfor_cecred.py --boleto boleto.rem
 python examples/generate_pagfor_cecred.py --dda dda.rem
 python examples/generate_pagfor_cecred.py --dda-misto dda_misto.rem
 python examples/generate_pagfor_cecred.py --concessionaria conta.rem
+python examples/generate_pagfor_cecred.py --darj-acbr darj_cecred.rem
 ```
 
 Os comandos geram, na ordem, crédito em conta, boleto convencional, boleto vinculado, dois boletos no mesmo lote com vínculo DDA apenas no primeiro e uma conta de arrecadação de compatibilidade ACBr.

@@ -168,6 +168,21 @@ def test_acbr_compatibility_checks_the_o_limit_before_writing(remittance, conces
     assert result.errors[0].field == "payments"
 
 
+def test_cecred_darj_profile_cannot_combine_with_concession_options(remittance):
+    darj = pagfor.DarjPayment(
+        "59", "01234567890", "José", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+        Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 15), "DARJ-100", "",
+    )
+
+    result = pagfor.CecredPagForGenerator().generate(
+        replace(remittance, payments=(darj,)), darj_profile="acbr_compatibility",
+        concession_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert result.errors[0].field == "darj_profile"
+
+
 def test_boleto_dda_writes_and_counts_each_j53(remittance, boleto):
     result = pagfor.CecredPagForGenerator().generate(replace(remittance, payments=(boleto, boleto)), dda=True)
     assert result.errors == ()

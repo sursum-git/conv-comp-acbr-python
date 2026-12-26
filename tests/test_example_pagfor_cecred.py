@@ -38,20 +38,21 @@ def test_cecred_example_writes_acbr_compatibility_concession(tmp_path, service, 
     assert records[2][13:17] == b"O000"
 
 
-@pytest.mark.parametrize("args,filename,form,segments", [
-    ([], "pagamentos_cecred.rem", b"01", b"AB"),
-    (["exemplo.rem"], "exemplo.rem", b"01", b"AB"),
-    (["--boleto", "boleto.rem"], "boleto.rem", b"31", b"JJ"),
-    (["--dda", "dda.rem"], "dda.rem", b"31", b"JJJ"),
-    (["--dda-misto", "dda_misto.rem"], "dda_misto.rem", b"31", b"JJJJJ"),
+@pytest.mark.parametrize("args,filename,service,form,segments", [
+    ([], "pagamentos_cecred.rem", b"20", b"01", b"AB"),
+    (["exemplo.rem"], "exemplo.rem", b"20", b"01", b"AB"),
+    (["--boleto", "boleto.rem"], "boleto.rem", b"20", b"31", b"JJ"),
+    (["--dda", "dda.rem"], "dda.rem", b"20", b"31", b"JJJ"),
+    (["--dda-misto", "dda_misto.rem"], "dda_misto.rem", b"20", b"31", b"JJJJJ"),
+    (["--darj-acbr", "darj.rem"], "darj.rem", b"22", b"21", b"N"),
 ])
-def test_cecred_example_writes_remittance(tmp_path, args, filename, form, segments):
+def test_cecred_example_writes_remittance(tmp_path, args, filename, service, form, segments):
     run_example(tmp_path, *args)
     *records, end = (tmp_path / filename).read_bytes().split(b"\r\n")
     assert end == b""
     assert [len(record) for record in records] == [240] * (4 + len(segments))
     assert records[0][163:166] == b"088"
-    assert records[1][:17] == b"08500011C20" + form + b"045 "
+    assert records[1][:17] == b"08500011C" + service + form + b"045 "
     assert b"".join(r[13:14] for r in records[2:-2]) == segments
     if "--dda" in args:
         assert records[4][13:19] == b"J 0053"

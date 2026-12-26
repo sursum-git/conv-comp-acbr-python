@@ -371,6 +371,7 @@ def test_acbr_tax_profile_rejects_more_than_99999_guides(generator, bank, _suppo
 
 @pytest.mark.parametrize(("generator", "bank", "options"), [
     (pagfor.CecredPagForGenerator, "085", {"concession_profile": "acbr_compatibility"}),
+    (pagfor.CecredPagForGenerator, "085", {"darj_profile": "acbr_compatibility"}),
     (pagfor.CresolPagForGenerator, "133", {"concession_profile": "acbr_compatibility"}),
     (pagfor.CresolPagForGenerator, "133", {"darj_profile": "acbr_compatibility"}),
     (pagfor.SafraPagForGenerator, "422", {"concession_profile": "acbr_compatibility"}),

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, CecredPagForGenerator,
-    Company, ConcessionPayment, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, DarjPayment, IdentifiedParty, PaymentRemittance,
 )
 from _pagfor_federal_tax import federal_tax_payment
 
@@ -21,6 +21,7 @@ def main() -> None:
     mode.add_argument("--dda-misto", action="store_true", help="Gera dois boletos, com DDA apenas no primeiro.")
     mode.add_argument("--concessionaria", action="store_true", help="Gera uma conta de arrecadação no perfil ACBr.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
+    mode.add_argument("--darj-acbr", action="store_true", help="Gera N8 DARJ de compatibilidade ACBr.")
     parser.add_argument("--servico", default="22", help="Código de serviço ACBr para --concessionaria (padrão: 22).")
     parser.add_argument("--forma", default="11", help="Forma de lançamento ACBr para --concessionaria (padrão: 11).")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_cecred.rem"))
@@ -31,6 +32,14 @@ def main() -> None:
         payment = federal_tax_payment(args.tributo, company, date(2026, 12, 15))
         payments = (payment,)
         options = {"tax_profile": "acbr_compatibility"}
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            "59", "01234567890", "Contribuinte Exemplo", "12345678", "ABC123", Decimal("10.75"),
+            Decimal("0.22"), Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3",
+            date(2026, 12, 15), "", "",
+        )
+        payments = (payment,)
+        options = {"darj_profile": "acbr_compatibility"}
     elif args.concessionaria:
         payment = ConcessionPayment(
             "82680000000180700010000000000000000000000001", "Águas Exemplo",
