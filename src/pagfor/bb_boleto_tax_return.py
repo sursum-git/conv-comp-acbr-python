@@ -158,10 +158,12 @@ def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoRe
         beneficiary_name = row[61:91].rstrip(" ")
         due_date = _read_date(row[91:99])
         title_amount = _read_amount(row[99:114])
+        barcode_amount = _read_amount(barcode[9:19])
         discount = _read_amount(row[114:129])
         addition = _read_amount(row[129:144])
         consistent = (bool(beneficiary_name.strip()) and beneficiary_name.isprintable() and due_date is not None
-                      and title_amount is not None and title_amount > 0 and discount is not None
+                      and title_amount is not None and title_amount > 0
+                      and barcode_amount in (Decimal("0"), title_amount) and discount is not None
                       and addition is not None and title_amount - discount + addition == amount)
         return BBBoletoReturnPayment(
             sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount,

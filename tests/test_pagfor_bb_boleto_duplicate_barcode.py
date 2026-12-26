@@ -26,6 +26,6 @@ def test_distinct_barcodes_remain_eligible_for_settlement():
     """Evita bloquear títulos diferentes quando não há colisão de identificadores."""
     first = _references(boleto(), 182, 202, "PAYER-1", "BANK-1")
     second = _references(boleto(seq=2), 182, 202, "PAYER-2", "BANK-2")
-    second = second[:21] + b"4" + second[22:60] + b"7" + second[61:]
+    second = second[:21] + b"3" + second[22:60] + b"7" + second[61:]
     result = parse_bb_boleto_return(contents(lot(first, second)))
     assert [payment.is_settled for payment in result.batches[0].payments] == [True, True]
