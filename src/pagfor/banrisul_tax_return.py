@@ -1,11 +1,12 @@
-"""Retorno BanriPag de GPS, DARF e DARF Simples para conferência manual."""
+"""Retorno BanriPag de tributos para conferência manual."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
 from ._account_return import AccountReturnBatch
 from ._cnab240_return import _occurrences, _physical_groups, _read_amount, _read_date
+from ._darj_return import DarjReturnGuide, read_darj_return_guide
 from ._tax_return import read_federal_tax_guide
 from .banrisul_account_return import BanrisulReturnAuthentication, _read_authentication, _read_banripag_return
 
@@ -52,6 +53,7 @@ class BanrisulTaxReturnPayment:
     authentication: BanrisulReturnAuthentication | None
     raw_z_occurrences: str | None
     is_settled: bool
+    darj: DarjReturnGuide | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,12 +81,21 @@ def _payment(group: list[str], form: str) -> BanrisulTaxReturnPayment:
     payer_reference, our_number, taxpayer_name = (
         row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87))
     )
+    darj = read_darj_return_guide(row) if form == "21" else None
+    if darj is None:
+        guide = read_federal_tax_guide(row, form, BanrisulTaxReturnGuide)
+    else:
+        guide = BanrisulTaxReturnGuide(
+            darj.revenue_code, darj.registration_type, darj.registration_number, "21",
+            darj.period_or_installment, darj.principal_amount, due_date=darj.due_date,
+            penalty=darj.penalty_amount, interest=darj.mora_amount, monetary_update=darj.monetary_update_amount,
+        )
     return BanrisulTaxReturnPayment(
         int(row[8:13]), row[14:17], payer_reference, our_number, taxpayer_name,
         _read_date(row[87:95]), _read_amount(row[95:110]),
-        read_federal_tax_guide(row, form, BanrisulTaxReturnGuide), row[110:230],
+        guide, row[110:230],
         _occurrences(row), row[230:], tax_complements, _read_authentication(z) if z else None,
-        z[230:] if z else None, False,
+        z[230:] if z else None, False, darj=darj,
     )
 
 
@@ -92,18 +103,20 @@ def _batch(number: int, rows: list[str], _confirmed: bool, *, origin: str,
            generated: date | None) -> BanrisulTaxReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
-    if (len(rows) < 3 or header[7:11] != "1C22" or form not in ("16", "17", "18") or header[13:16] != "012"
+    version = header[13:16]
+    allowed = (form in ("16", "17", "18") and version == "012") or (form == "21" and version == "107")
+    if (len(rows) < 3 or header[7:11] != "1C22" or not allowed
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
-        raise ValueError(f"Lote {number}: esperado retorno BanriPag C/22 de tributos, formas 16/17/18, versão 012.")
+        raise ValueError(f"Lote {number}: esperado retorno BanriPag C/22 de tributos 16/17/18 versão 012 ou DARJ 21 versão 107.")
     payments = tuple(_payment(group, form) for group in _physical_groups(number, rows[1:-1], "NWZ", repeatable=("W",)))
     return BanrisulTaxReturnBatch(
-        number, form, "012", header[18:32], header[32:38], header[52:72], _occurrences(header),
+        number, form, version, header[18:32], header[32:38], header[52:72], _occurrences(header),
         _occurrences(trailer), _read_amount(trailer[23:41]), payments,
     )
 
 
 def parse_banrisul_tax_return(content: bytes) -> BanrisulTaxReturn:
-    """Lê N1/N2/N3 BanriPag 107/012 para conferência, sem baixa automática."""
+    """Lê N1/N2/N3 107/012 e N8 107/107 para conferência manual."""
     version, sequence, generated, message, codes, _confirmed, batches = _read_banripag_return(
         content, False, False, _batch,
     )
