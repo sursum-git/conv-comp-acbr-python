@@ -1,4 +1,4 @@
-"""Gera uma remessa fictícia de conta, Pix, concessionária ou tributo federal do Banco Inter."""
+"""Gera uma remessa fictícia de conta, Pix, concessionária ou tributo do Banco Inter."""
 
 import argparse
 from datetime import date, datetime
@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
-    GpsPayment, InterPagForGenerator, PaymentRemittance, PixTransferPayment,
+    DarjPayment, GpsPayment, InterPagForGenerator, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -18,6 +18,7 @@ def main() -> None:
     mode.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de água no segmento O.")
     mode.add_argument("--pix-dados-bancarios", action="store_true", help="Gerar um Pix B05 por dados bancários.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gerar uma guia N1, N2 ou N3.")
+    mode.add_argument("--darj-acbr", action="store_true", help="Gerar uma guia DARJ N8 de compatibilidade ACBr.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("077", "1", "9", "12345", "6"), "")
     if args.tributo == "gps":
@@ -35,6 +36,11 @@ def main() -> None:
         payment = DarfSimplesPayment(
             "12345678000195", "Empresa Exemplo", date(2026, 11, 30), Decimal("10000.00"), Decimal("6.00"),
             Decimal("600.00"), Decimal("1.20"), Decimal("0.80"), date(2026, 12, 15), "DAS-100", "BANCO-102",
+        )
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            "59", "01234567890", "Empresa Exemplo", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+            Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 15), "DARJ-100", "BANCO-103",
         )
     elif args.pix_dados_bancarios:
         supplier = Beneficiary(
@@ -56,6 +62,7 @@ def main() -> None:
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
     result = InterPagForGenerator().generate(
         remittance, tax_profile="acbr_compatibility" if args.tributo else None,
+        darj_profile="acbr_compatibility" if args.darj_acbr else None,
     )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))

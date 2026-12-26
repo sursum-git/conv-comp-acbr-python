@@ -10,7 +10,7 @@ import pytest
 
 import pagfor
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, GpsPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment,
     IdentifiedParty, IpvaPayment, PaymentRemittance,
 )
 
@@ -69,6 +69,13 @@ def darf_simples():
     return DarfSimplesPayment(
         "12345678000195", "Comércio Sul", date(2026, 11, 30), Decimal("10000.00"), Decimal("6.00"),
         Decimal("600.00"), Decimal("1.20"), Decimal("0.80"), DAY, "DAS-100", "BANCO-102",
+    )
+
+
+def darj():
+    return DarjPayment(
+        "59", "01234567890", "Comércio Sul", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+        Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", DAY, "DARJ-100", "BANCO-100",
     )
 
 
@@ -285,6 +292,61 @@ def test_acbr_federal_tax_profile_writes_inter_n1_n2_and_n3(
     assert detail[230:] == " " * 10
     assert subtotal[17:41] == f"000003{total:018d}"
     assert trailer[17:29] == "000001000005"
+
+
+def test_inter_acbr_darj_profile_writes_inherited_n8_envelope():
+    """Catches DARJ falling through the regular supplier route instead of inherited C/22/N8."""
+    payment = darj()
+
+    result = pagfor.InterPagForGenerator().generate(
+        remittance(payment), darj_profile="acbr_compatibility",
+    )
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(row) == 240 for row in (header, batch, detail, subtotal, trailer))
+    assert header[163:166] == "103"
+    assert batch[:17] == "07700011C2221000 "
+    assert detail[:110] == (
+        "0770001300001N000" + "DARJ-100".ljust(20) + "BANCO-100".ljust(20) + "COMERCIO SUL".ljust(30)
+        + "15122026" + "000000000001234"
+    )
+    assert detail[110:240] == (
+        "0059  0200001234567890123456780000000000ABC123"
+        "00000000000107500000000000002200000000000010300000000000003420122026000003" + " " * 10
+    )
+    assert subtotal[17:41] == "000003000000000000001234"
+    assert trailer[17:29] == "000001000005"
+
+
+def test_inter_acbr_darj_profile_rejects_tax_profile():
+    """Catches two incompatible Inter tax profiles silently selecting one output."""
+    result = pagfor.InterPagForGenerator().generate(
+        remittance(darj()), tax_profile="acbr_compatibility", darj_profile="acbr_compatibility",
+    )
+
+    assert result.content is None
+    assert [(error.field, error.message) for error in result.errors] == [
+        ("tax_profile", "Não combine tax_profile com darj_profile."),
+    ]
+
+
+@pytest.mark.parametrize(
+    "tax_profile,darj_profile,field",
+    [
+        ("manual", "acbr_compatibility", "tax_profile"),
+        ("acbr_compatibility", "manual", "darj_profile"),
+    ],
+)
+def test_inter_validates_each_profile_before_reporting_a_conflict(tax_profile, darj_profile, field):
+    """Catches an invalid profile being hidden by the mutually-exclusive profile check."""
+    result = pagfor.InterPagForGenerator().generate(
+        remittance(darj()), tax_profile=tax_profile, darj_profile=darj_profile,
+    )
+
+    assert result.content is None
+    assert len(result.errors) == 1
+    assert result.errors[0].field == field
 
 
 def test_acbr_federal_tax_profile_is_explicit_and_preserves_default_inter_routes():
@@ -505,6 +567,24 @@ def test_example_creates_inter_federal_tax_remittance(tmp_path, tax_kind, form):
     assert [len(line) for line in lines] == [240] * 5
     assert lines[0][163:166] == b"103"
     assert lines[1][:17] == f"07700011C22{form}000 ".encode("ascii")
+
+
+def test_example_creates_inter_acbr_darj_remittance(tmp_path):
+    """Catches the example omitting the Inter N8 opt-in."""
+    root = Path(__file__).resolve().parents[1]
+    path = tmp_path / "darj.rem"
+
+    run = subprocess.run(
+        [sys.executable, str(root / "examples" / "generate_pagfor_inter.py"), "--darj-acbr", str(path)],
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": str(root / "src")}, capture_output=True,
+    )
+
+    assert run.returncode == 0, run.stderr.decode()
+    lines = path.read_bytes().splitlines()
+    assert [len(line) for line in lines] == [240] * 5
+    assert lines[0][163:166] == b"103"
+    assert lines[1][:17] == b"07700011C2221000 "
+    assert lines[2][13:14] == b"N" and lines[2][110:116] == b"0059  "
 
 
 def concession():

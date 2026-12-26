@@ -1,12 +1,15 @@
 """Remessa Banco Inter CNAB 240 para pagamentos em conta, cobranças e concessionárias."""
 
+from dataclasses import replace
 from functools import partial
 import re
 
 from ._cnab240 import _InvalidField, _account, _cents, _date_field, _digits, _finish_transfer_file, _identifier, _record, _text
 from ._cnab240_boleto import _boleto_segments
+from ._cnab240_darj import _resolve_acbr_darj_compatibility
+from ._cnab240_federal_tax import _resolve_acbr_federal_tax_compatibility
 from ._cnab240_supplier import _SupplierBatch, _generate_acbr_federal_tax_compatibility
-from .diagnostics import GenerationResult
+from .diagnostics import Diagnostic, GenerationResult
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_banking_data, _pix_registration, _transfer_b_fields
 from .models import BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance, PixTransferPayment
 
@@ -124,11 +127,24 @@ _PIX_LAYOUT = _InterPixBatch(bank="077", name="Banco Inter", file_version="107",
 
 
 class InterPagForGenerator:
-    """Remessa Banco Inter CNAB 240 para pagamentos, cobrança, arrecadação e tributos federais."""
+    """Remessa Banco Inter CNAB 240 para pagamentos, cobrança, arrecadação e tributos."""
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, tax_profile: str | None = None,
+        darj_profile: str | None = None,
     ) -> GenerationResult:
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
+        if tax and darj:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
+            ),))
+        if darj:
+            return replace(_LAYOUT, acbr_darj_only=True, service="22").generate(remittance, dda=dda)
         tax_result = _generate_acbr_federal_tax_compatibility(
             _LAYOUT, remittance, dda=dda, tax_profile=tax_profile,
         )

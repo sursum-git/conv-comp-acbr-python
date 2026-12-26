@@ -30,13 +30,14 @@ _GENERATORS = (
     (pagfor.CecredPagForGenerator, "085", "088", "045", "0" * 8 + " " * 20, True),
     (pagfor.UnicredCooperativaPagForGenerator, "136", "103", "042", "0" * 8 + " " * 20, True),
     (pagfor.HsbcPagForGenerator, "269", "020", "020", "0" * 8 + "  S" + " " * 17, False),
+    (pagfor.InterPagForGenerator, "077", "103", "000", "0" * 8 + " " * 20, False),
 )
 
 
 def _remittance(bank: str, *payments: DarjPayment | DarfPayment) -> PaymentRemittance:
     agreement = {
         "033": "00331234000000000007", "237": "CONVENIO123", "756": "3984", "133": "CRESOL", "422": "SAFRA",
-        "085": "CECRED", "136": "UNICRED", "269": "HSBC",
+        "085": "CECRED", "136": "UNICRED", "269": "HSBC", "077": "",
     }[bank]
     account = BankAccount(bank, "1234", "5" if bank != "033" else " ", "123456", "7")
     if bank == "422":
@@ -176,6 +177,7 @@ def test_acbr_darj_profile_rejects_more_than_99999_guides(generator, bank, _file
     (pagfor.SafraPagForGenerator, "422"),
     (pagfor.CecredPagForGenerator, "085"),
     (pagfor.UnicredCooperativaPagForGenerator, "136"),
+    (pagfor.InterPagForGenerator, "077"),
 ])
 def test_acbr_darj_profile_rejects_dda(generator, bank):
     result = _generate(generator, bank, DARJ, darj_profile="acbr_compatibility", dda=True)
@@ -192,6 +194,7 @@ def test_acbr_darj_profile_rejects_dda(generator, bank):
     ("generate_pagfor_cecred.py", "085", "088", "045", "0" * 8 + " " * 20),
     ("generate_pagfor_unicred_cooperativa.py", "136", "103", "042", "0" * 8 + " " * 20),
     ("generate_pagfor_hsbc.py", "269", "020", "020", "0" * 8 + "  S" + " " * 17),
+    ("generate_pagfor_inter.py", "077", "103", "000", "0" * 8 + " " * 20),
 ])
 def test_acbr_darj_examples_write_source_compatible_n8(
     tmp_path, script, bank, file_layout, batch_layout, batch_tail,
