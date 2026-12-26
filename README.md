@@ -952,7 +952,7 @@ O leitor verifica a baixa de crédito em conta corrente Banrisul (01) pela ocorr
 
 **Retorno de arrecadação.** Use `parse_banrisul_concession_return(conteudo)` para ler contas e tributos com código de barras no lote `C/22/11/107`. O resultado expõe O, os complementos W repetíveis em bruto e a autenticação Z opcional; `is_settled` é sempre `False`, inclusive com ocorrência `00`. O manual BanriPag não descreve a semântica de W nesse retorno, portanto use-o somente para conferência. [Manual BanriPag, O/Z e trailer](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf#page=22)
 
-`BanrisulPagForGenerator().generate(remittance)` gera um lote de fornecedores, arrecadação ou tributos federais para o banco `041`. O arquivo usa a versão `107`; os lotes usuais usam `107` e os tributários N usam `012`. Cada `AccountPayment` gera um segmento A com a referência de até 20 caracteres ASCII e um B com o CPF ou CNPJ do favorecido. Informe o convênio numérico de até seis dígitos e use `"0"` para o DV da agência da empresa. O gerador completa o convênio com zeros à esquerda.
+`BanrisulPagForGenerator().generate(remittance)` gera um lote de fornecedores, arrecadação ou tributos para o banco `041`. O arquivo usa a versão `107`; os lotes usuais e o perfil DARJ usam `107`, enquanto N1/N2/N3 usam `012`. Cada `AccountPayment` gera um segmento A com a referência de até 20 caracteres ASCII e um B com o CPF ou CNPJ do favorecido. Informe o convênio numérico de até seis dígitos e use `"0"` para o DV da agência da empresa. O gerador completa o convênio com zeros à esquerda.
 
 | Modalidade | Forma do lote | Câmara | Finalidade |
 | --- | --- | --- | --- |
@@ -967,6 +967,7 @@ O leitor verifica a baixa de crédito em conta corrente Banrisul (01) pela ocorr
 | GPS sem código de barras | `17` | — | Use `GpsPayment` em lote exclusivo `C/22/17/012`. |
 | DARF normal sem código de barras | `16` | — | Use `DarfPayment` em lote exclusivo `C/22/16/012`. |
 | DARF Simples sem código de barras | `18` | — | Use `DarfSimplesPayment` em lote exclusivo `C/22/18/012`. |
+| DARJ | `21` | — | Use `DarjPayment` em lote exclusivo com `darj_profile="acbr_compatibility"`, em `C/22/21/107`. |
 
 Use uma forma de lote por arquivo e `test_mode=False`. O DOC existe para reproduzir arquivos históricos. A homologação com o Banrisul está pendente. [Manual BanriPag CNAB 240](https://www.banrisul.com.br/bob/site/link/midias/46936_Contas-a-Pagar-BRR-Layout-FEBRABAN-CNAB-240.pdf)
 
@@ -994,7 +995,11 @@ Para incluir contas ou tributos com código de barras de arrecadação, passe um
 
 **Tributos federais sem código de barras.** Use uma tupla exclusiva de `GpsPayment`, `DarfPayment` ou `DarfSimplesPayment`. Cada guia gera uma única linha N de 240 posições: GPS usa N1/forma `17`, DARF normal N2/forma `16` e DARF Simples N3/forma `18`. O arquivo continua `107`, mas o lote é `C/22/<forma>/012`. A receita tem quatro dígitos e dois espaços; `6106` é reservada ao DARF Simples. GPS aceita os tipos CNAB de contribuinte, incluindo CNPJ, CPF, NIT/PIS/PASEP, CEI, NB, título, DEBCAD e referência. No DARF Simples, `due_date` deve ficar `None`, pois N3 não possui essa posição. A manutenção segue fora da cobertura; o retorno está disponível somente para conferência e não faz baixa automática. Homologue o convênio e a modalidade antes de produção. [Manual BanriPag, N1–N3](https://banrisul.com.br/bob/data/Contas_a_Pagar_BanriPag_-_Layout_FEBRABAN_CNAB_240_versao_29012025.pdf?cache=56#page=25) · [regra de versão do ACBr](https://www.projetoacbr.com.br/forum/topic/76046-pagfor-subir-novos-fontes/)
 
+**DARJ N8 de compatibilidade ACBr.** Use um lote exclusivo de `DarjPayment` e `BanrisulPagForGenerator().generate(remittance, darj_profile="acbr_compatibility")`. O arquivo `041/107` usa lote `C/22/21/107` e o segmento N8 herdado da base ACBr. A fonte Banrisul define a versão de lote `107`; serviço `22` e forma `21` são escolhas deste perfil, sem confirmação no manual ou de aceite pelo banco. A leitura do retorno N8 e a manutenção não fazem parte deste perfil. Homologue o convênio antes de produção. [Escritor Banrisul](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Banrisul.GravarTxtRemessa.pas) · [Escritor N8 da base](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas)
+
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_banrisul.py` para gravar a remessa de crédito em conta, `python examples/generate_pagfor_banrisul.py --op op.rem` para uma OP à disposição, `python examples/generate_pagfor_banrisul.py --pix-ispb pix-ispb.rem` para um Pix B05 por ISPB, `python examples/generate_pagfor_banrisul.py --boleto boleto.rem` para um boleto convencional, `python examples/generate_pagfor_banrisul.py --pix-qr pix.rem` para uma cobrança Pix por QR Code, `python examples/generate_pagfor_banrisul.py --cancelar-concessionaria exclusao.rem` para a exclusão fictícia de uma conta agendada, `python examples/generate_pagfor_banrisul.py --cancelar-transferencia exclusao-transferencia.rem` para a exclusão fictícia de um crédito em conta, ou `--gps`, `--darf` e `--darf-simples` para as respectivas guias fictícias.
+
+Para uma DARJ fictícia, execute `python examples/generate_pagfor_banrisul.py --darj-acbr darj.rem`.
 
 ### Tributos de compatibilidade ACBr: CECRED, Cresol, Safra, Unicred, HSBC e Inter
 

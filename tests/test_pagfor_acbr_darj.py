@@ -31,16 +31,19 @@ _GENERATORS = (
     (pagfor.UnicredCooperativaPagForGenerator, "136", "103", "042", "0" * 8 + " " * 20, True),
     (pagfor.HsbcPagForGenerator, "269", "020", "020", "0" * 8 + "  S" + " " * 17, False),
     (pagfor.InterPagForGenerator, "077", "103", "000", "0" * 8 + " " * 20, False),
+    (pagfor.BanrisulPagForGenerator, "041", "107", "107", "0" * 8 + " " * 20, False),
 )
 
 
 def _remittance(bank: str, *payments: DarjPayment | DarfPayment) -> PaymentRemittance:
     agreement = {
         "033": "00331234000000000007", "237": "CONVENIO123", "756": "3984", "133": "CRESOL", "422": "SAFRA",
-        "085": "CECRED", "136": "UNICRED", "269": "HSBC", "077": "",
+        "085": "CECRED", "136": "UNICRED", "269": "HSBC", "077": "", "041": "0042",
     }[bank]
     account = BankAccount(bank, "1234", "5" if bank != "033" else " ", "123456", "7")
-    if bank == "422":
+    if bank == "041":
+        account = replace(account, branch_digit="0")
+    elif bank == "422":
         account = replace(account, account_type="000001")
     elif bank == "085":
         account = replace(account, branch_account_digit=" ")
@@ -170,6 +173,33 @@ def test_acbr_darj_profile_rejects_more_than_99999_guides(generator, bank, _file
     assert result.content is None and result.errors[0].field == "payments"
 
 
+def test_banrisul_darj_profile_requires_darj_and_keeps_existing_tax_layout():
+    darf = DarfPayment(
+        "0561", "01234567890", "José", date(2026, 11, 30), "23", D("10"), D("0"), D("0"),
+        date(2026, 12, 18), DAY, "DARF-200", "",
+    )
+    generator = pagfor.BanrisulPagForGenerator()
+
+    rejected = generator.generate(_remittance("041", darf), darj_profile="acbr_compatibility")
+    existing = generator.generate(_remittance("041", darf))
+
+    assert rejected.content is None and rejected.errors[0].field == "payments"
+    assert existing.errors == ()
+    assert existing.content.decode("ascii").split("\r\n")[1][:17] == "04100011C2216012 "
+
+
+@pytest.mark.parametrize("darj_first", [True, False])
+def test_banrisul_darj_profile_rejects_mixed_guides_in_either_order(darj_first):
+    darf = DarfPayment(
+        "561", "01234567890", "José", date(2026, 11, 30), "23", D("10"), D("0"), D("0"),
+        date(2026, 12, 18), DAY, "DARF-200", "",
+    )
+    payments = (DARJ, darf) if darj_first else (darf, DARJ)
+    result = _generate(pagfor.BanrisulPagForGenerator, "041", *payments, darj_profile="acbr_compatibility")
+
+    assert result.content is None and result.errors[0].field == "payments"
+
+
 @pytest.mark.parametrize(("generator", "bank"), [
     (pagfor.BradescoPagForGenerator, "237"),
     (pagfor.SicoobPagForGenerator, "756"),
@@ -195,6 +225,7 @@ def test_acbr_darj_profile_rejects_dda(generator, bank):
     ("generate_pagfor_unicred_cooperativa.py", "136", "103", "042", "0" * 8 + " " * 20),
     ("generate_pagfor_hsbc.py", "269", "020", "020", "0" * 8 + "  S" + " " * 17),
     ("generate_pagfor_inter.py", "077", "103", "000", "0" * 8 + " " * 20),
+    ("generate_pagfor_banrisul.py", "041", "107", "107", "0" * 8 + " " * 20),
 ])
 def test_acbr_darj_examples_write_source_compatible_n8(
     tmp_path, script, bank, file_layout, batch_layout, batch_tail,

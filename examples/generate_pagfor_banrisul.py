@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulPagForGenerator, Beneficiary, BoletoPayment,
-    Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
+    Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PixTransferPayment, PostalAddress,
 )
 
@@ -26,6 +26,7 @@ def main() -> None:
     modes.add_argument("--gps", action="store_true", help="Gerar uma GPS sem código de barras.")
     modes.add_argument("--darf", action="store_true", help="Gerar um DARF normal sem código de barras.")
     modes.add_argument("--darf-simples", action="store_true", help="Gerar um DARF Simples sem código de barras.")
+    modes.add_argument("--darj-acbr", action="store_true", help="Gerar DARJ no perfil de compatibilidade ACBr, sujeito a homologação.")
     args = parser.parse_args()
     company = Company("Empresa Exemplo", "12345678000195", BankAccount("041", "1234", "0", "5378", "6"), "0142")
     day = date(2026, 12, 15)
@@ -77,6 +78,11 @@ def main() -> None:
             company.tax_id, company.name, date(2026, 11, 30), Decimal("1000.00"), Decimal("6.00"),
             Decimal("60.00"), Decimal("0"), Decimal("0"), day, "DAS-100", "",
         )
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            "59", "01234567890", "Contribuinte Exemplo", "12345678", "ABC123", Decimal("10.75"),
+            Decimal("0.22"), Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", day, "DARJ-100", "",
+        )
     elif args.concessionaria or args.cancelar_concessionaria:
         payment = ConcessionPayment(
             "8263" + "00000001995" + "0" * 29, "Companhia de Água", day, day, Decimal("19.95"), "AGUA-100",
@@ -99,7 +105,7 @@ def main() -> None:
             remittance, original_agreement_code=company.agreement_code, last_file_sequence=1,
         )
     else:
-        result = generator.generate(remittance)
+        result = generator.generate(remittance, darj_profile="acbr_compatibility") if args.darj_acbr else generator.generate(remittance)
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

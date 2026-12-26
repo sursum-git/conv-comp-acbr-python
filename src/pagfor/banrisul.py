@@ -9,6 +9,7 @@ from ._cnab240 import (
     _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
+from ._cnab240_darj import _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility
 from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
 from ._cnab240_supplier import (
     _append_acbr_supplier_segment_c, _concession_segment, _prepare_acbr_supplier_segment_c,
@@ -329,7 +330,8 @@ def _transfer_cancellation_details(payments: tuple[object, ...], *, generated_da
 
 def _build(remittance: PaymentRemittance | None, *, concession_cancellation: bool = False,
            transfer_cancellation: bool = False,
-           original_agreement_code: str | None = None, last_file_sequence: int | None = None) -> bytes:
+           original_agreement_code: str | None = None, last_file_sequence: int | None = None,
+           darj: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -342,6 +344,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    if darj:
+        _require_acbr_darj_payments(payments, mixed_message="Informe somente guias DARJ no lote Banrisul.")
     prepared_segment_c = _prepare_acbr_supplier_segment_c(
         payments, name="Banrisul", supported=True, direct_account_only=True,
     )
@@ -365,7 +369,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         error.reference = getattr(invalid, "reference", getattr(invalid, "payer_reference", None))
         raise error
     tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
-    limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch else 49999
+    limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch or darj else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     company = _company_fields(remittance.company)
@@ -374,7 +378,11 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "10701600", " " * 69,
     )
-    if concession_cancellation:
+    if darj:
+        details, batch_form, total = _acbr_darj_batch_details(
+            payments, _BANK, mixed_message="Informe somente guias DARJ no lote Banrisul.",
+        )
+    elif concession_cancellation:
         details, total = _concession_cancellation_details(payments)
         batch_form = "11"
     elif transfer_cancellation:
@@ -400,7 +408,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
             pix_segments=partial(_pix_segments, generated_date=generated.date()),
             account_record_extension=append_segment_c,
         )
-    service = "22" if tax_batch or batch_form == "11" else "20"
+    service = "22" if tax_batch or darj or batch_form == "11" else "20"
     version = "012" if tax_batch else "107"
     batch = _record(
         _BANK, "00011C", service, batch_form, version + " ", company, " " * 70,
@@ -412,9 +420,12 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
 class BanrisulPagForGenerator:
     """Gera um lote Banrisul de pagamentos, arrecadação ou tributos federais."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None) -> GenerationResult:
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
         try:
-            return GenerationResult(content=_build(remittance))
+            return GenerationResult(content=_build(remittance, darj=darj))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
