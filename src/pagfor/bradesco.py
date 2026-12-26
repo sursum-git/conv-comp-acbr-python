@@ -133,13 +133,18 @@ def _segment_5_time(value: str) -> str:
     return raw
 
 
-def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: AccountPayment | BoletoPayment, form: str) -> str:
+def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: object, form: str) -> str:
     if not isinstance(segment_5, BradescoSegment5):
         raise _InvalidField("segment_5", "Informe o complemento Bradesco do segmento 5.")
-    if not isinstance(payment, (AccountPayment, BoletoPayment)):
-        raise _InvalidField("payment", "Informe um pagamento em conta ou boleto para o segmento 5.")
-    if form not in ("01", "03", "31"):
-        raise _InvalidField("payment", "O segmento 5 Bradesco aceita somente as formas 01, 03 ou 31.")
+    valid_form = ((isinstance(payment, AccountPayment) and form in ("01", "03"))
+                  or (isinstance(payment, BoletoPayment) and form in ("30", "31"))
+                  or (isinstance(payment, ConcessionPayment) and form == "11")
+                  or (isinstance(payment, GpsPayment) and form == "17")
+                  or (isinstance(payment, DarfPayment) and form == "16")
+                  or (isinstance(payment, DarfSimplesPayment) and form == "18")
+                  or (isinstance(payment, GareSpPayment) and form in ("22", "23", "24")))
+    if not valid_form:
+        raise _InvalidField("payment", "O segmento 5 exige modalidade e forma Bradesco compatíveis.")
     values = (
         segment_5.debit_list, segment_5.debit_time, segment_5.entry_code, segment_5.statement_second_line,
         segment_5.company_usage, segment_5.document_type, segment_5.document_number, segment_5.document_series,
@@ -159,9 +164,12 @@ def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: AccountPayme
     judicial = (
         segment_5.judicial_claimant_name, segment_5.judicial_process_number, segment_5.judicial_pis_pasep,
     )
-    if form == "31":
+    if not isinstance(payment, AccountPayment):
         if any(judicial):
-            raise _InvalidField("judicial_claimant_name", "Dados judiciais são exclusivos da TED de depósito judicial.")
+            field = next(name for name, value in zip(
+                ("judicial_claimant_name", "judicial_process_number", "judicial_pis_pasep"), judicial,
+            ) if value)
+            raise _InvalidField(field, "Dados judiciais são exclusivos da TED de depósito judicial.")
         tail = " " * 95
     else:
         if any(judicial) and not (
@@ -212,6 +220,10 @@ def _unpack_tax_segment_b(entry: object) -> tuple[object, tuple[BradescoTaxSegme
     if not isinstance(entry, BradescoTaxSegmentBPayment):
         return entry, ()
     payment, segments_b = entry.payment, entry.segments_b
+    if isinstance(payment, BradescoSegment5Payment):
+        error = _InvalidField("payment", "A combinação do segmento B tributário com o segmento 5 não é suportada.")
+        error.reference = _payment_reference(payment.payment)
+        raise error
     if not isinstance(payment, _TAX_SEGMENT_B_PAYMENTS):
         error = _InvalidField("payment", "O segmento B tributário Bradesco exige uma guia N1 a N4.")
         error.reference = _payment_reference(payment)
@@ -303,8 +315,20 @@ def _unpack_bradesco_payment(entry: object) -> tuple[object, tuple[Cnab240Retent
     if isinstance(payment, BradescoRetentionPayment):
         base, retentions = _retention_payment(payment)
         return base, retentions, segment_5
-    if segment_5 is not None and not isinstance(payment, (AccountPayment, BoletoPayment)):
-        error = _InvalidField("payment", "O segmento 5 Bradesco aceita pagamento em conta ou boleto externo.")
+    if segment_5 is not None and isinstance(payment, BradescoSegment5Payment):
+        error = _InvalidField("segment_5", "Informe apenas um segmento 5 por pagamento.")
+        error.reference = _payment_reference(payment.payment)
+        raise error
+    if segment_5 is not None and isinstance(payment, BradescoTaxSegmentBPayment):
+        error = _InvalidField("payment", "A combinação do segmento B tributário com o segmento 5 não é suportada.")
+        error.reference = _payment_reference(payment.payment)
+        raise error
+    if segment_5 is not None and isinstance(payment, FGTSPayment):
+        error = _InvalidField("payment", "A combinação de FGTS com segmento 5 e W não é suportada.")
+        error.reference = _payment_reference(payment)
+        raise error
+    if segment_5 is not None and not isinstance(payment, (AccountPayment, BoletoPayment, ConcessionPayment, *_TAX_SEGMENT_B_PAYMENTS)):
+        error = _InvalidField("payment", "O segmento 5 Bradesco exige conta, boleto, arrecadação ou guia tributária compatível.")
         error.reference = _payment_reference(payment)
         raise error
     return payment, (), segment_5
@@ -361,12 +385,12 @@ def _preflight_tax_segment_b_details(
         tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None, tuple[BradescoTaxSegmentB, ...]], ...
     ],
 ) -> None:
-    """Conta N/B antes da formatação do lote tributário Bradesco."""
+    """Conta O/N e complementos antes da formatação do lote tributário."""
     detail_count = 0
-    for payment, _retentions, _segment_5, tax_segments_b in payments:
-        if not isinstance(payment, _TAX_SEGMENT_B_PAYMENTS):
+    for payment, _retentions, segment_5, tax_segments_b in payments:
+        if not isinstance(payment, (ConcessionPayment, *_TAX_SEGMENT_B_PAYMENTS)):
             continue
-        detail_count += 1 + len(tax_segments_b)
+        detail_count += 1 + len(tax_segments_b) + (segment_5 is not None)
         if detail_count > _MAX_ACCOUNT_DETAIL_RECORDS:
             error = _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
             error.reference = payment.payer_reference
@@ -845,7 +869,7 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
             _preflight_account_details(prepared)
         elif isinstance(first, BoletoPayment):
             _preflight_boleto_details(prepared, dda)
-        elif isinstance(first, _TAX_SEGMENT_B_PAYMENTS):
+        elif isinstance(first, (ConcessionPayment, *_TAX_SEGMENT_B_PAYMENTS)):
             _preflight_tax_segment_b_details(prepared)
     company = _company_fields(remittance.company)
     company_registration = _registration(remittance.company.tax_id)
@@ -923,8 +947,8 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 if not instruction and method in ("30", "31"):
                     _append_j53(records, payment, sequence, "237", remittance.company, dda)
                 if segment_5_data is not None:
-                    if method != "31":
-                        raise _InvalidField("payment", "O segmento 5 Bradesco exige boleto convencional de outro banco.")
+                    if method not in ("30", "31"):
+                        raise _InvalidField("payment", "O segmento 5 Bradesco exige boleto convencional.")
                     records.append(_segment_5(segment_5_data, sequence + len(records), payment, method))
                 if batch_method is not None and method != batch_method:
                     raise _InvalidField("barcode", "Separe os títulos próprios, de outros bancos e Pix em lotes distintos.")
@@ -968,6 +992,8 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 records = _tax_segment_b_records(detail, tax_segments_b, sequence)
             else:
                 raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto, concessionária, FGTS, GARE-SP, GPS ou DARF.")
+            if segment_5_data is not None and isinstance(payment, (ConcessionPayment, *_TAX_SEGMENT_B_PAYMENTS)):
+                records = (*records, _segment_5(segment_5_data, sequence + len(records), payment, method))
             if instruction:
                 records = (_schedule_record(entry, records[0], len(details) + 1, seen_numbers),)
         except _InvalidField as error:

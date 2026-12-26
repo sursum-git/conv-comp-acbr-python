@@ -324,17 +324,14 @@ def test_segment5_counts_global_and_inline_dda_only_once(remittance, boleto, seg
     assert (j[13:17], j52[13:19], j53[13:19], five[13:17]) == ("J000", "J 0052", "J 0053", "5   ")
 
 
-@pytest.mark.parametrize("kind", ["pix", "own_boleto", "concession", "gps", "maintenance"])
+@pytest.mark.parametrize("kind", ["pix", "maintenance"])
 def test_segment5_rejects_unsupported_parent_payment_atomically(
-    remittance, segment5, boleto, pix, concession, gps, kind,
+    remittance, segment5, pix, kind,
 ):
     """Catches a wrapper silently enabling a form for which ACBr has no valid 240-byte 5 record."""
     account, = remittance.payments
     payment = {
         "pix": pix,
-        "own_boleto": boleto,
-        "concession": concession,
-        "gps": gps,
         "maintenance": BradescoScheduleInstruction(account, "RET-5-01", "cancel"),
     }[kind]
     wrapped = BradescoSegment5Payment(payment, segment5)
