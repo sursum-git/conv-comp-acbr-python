@@ -23,7 +23,7 @@ def boleto(seq=1, batch=1, code="00", movement="000", date_field="10122026", amo
 
 def j52(seq=2, batch=1, instruction="00", extra=None):
     return record((1, f"001{batch:04d}3{seq:05d}J {instruction}52"),
-                  (20, "1000012345678901"), (36, "Pagador"), (76, "2012345678000195"), (92, "Beneficiário"),
+                  (20, "1000052998224725"), (36, "Pagador"), (76, "2012345678000195"), (92, "Beneficiário"),
                   (132, "2012345678000195" + "Avalista".ljust(40) if extra is None else extra))
 
 
@@ -108,6 +108,8 @@ def test_bb_boleto_tax_collisions_are_not_settled(
         detail(seq=1 if cross_batch else 2, batch=2 if cross_batch else 1),
         payer_offset, bank_offset, second_payer, second_bank,
     )
+    if reader is parse_bb_boleto_return:
+        second = second[:60] + b"7" + second[61:]
     batches = (lot(first, form=form), lot(second, form=form, number=2)) if cross_batch else (lot(first, second, form=form),)
     result = reader(contents(*batches, stage="PROCESSAMEN"))
 
@@ -136,6 +138,8 @@ def test_bb_boleto_tax_without_useful_identifiers_stays_for_conference(
 def test_bb_boleto_tax_zero_space_reference_does_not_collide(reader, detail, form, payer_offset, bank_offset):
     first = _references(detail(), payer_offset, bank_offset, " 00 00 ", "BANK-1")
     second = _references(detail(seq=2), payer_offset, bank_offset, " 00 00 ", "BANK-2")
+    if reader is parse_bb_boleto_return:
+        second = second[:60] + b"7" + second[61:]
     items = reader(contents(lot(first, second, form=form), stage="PROCESSAMEN")).batches[0].payments
     assert [item.is_settled for item in items] == [True, True]
 
@@ -160,6 +164,7 @@ def test_bb_boleto_tax_control_character_reference_stays_for_conference(
 
 def test_boleto_return_preserves_fields_and_optional_physical_complements():
     cancelled = _references(boleto(seq=4, movement="999", code="BF"), 182, 202, "CANCELLED", "CANCEL-BANK")
+    cancelled = cancelled[:60] + b"7" + cancelled[61:]
     one = lot(boleto(), j52(), z(sequence=3), cancelled, j52(seq=5, instruction="99"))
     bb_line = _references(boleto(batch=2, code="03"), 182, 202, "SECOND-PAYER", "SECOND-BANK")
     two = lot(bb_line[:17] + b"001" + bb_line[20:], form="30", number=2)

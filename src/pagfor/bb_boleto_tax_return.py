@@ -8,7 +8,7 @@ from typing import Generic, TypeVar
 
 from ._bb_return import _read_batches
 from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES
-from ._cnab240_return import _occurrences, _read_amount, _read_date
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _read_amount, _read_date
 from ._tax_return import valid_numeric_registration
 from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
 
@@ -154,12 +154,19 @@ def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoRe
         barcode = row[17:61]
         matches_form = (barcode.startswith("001")) == (form == "30")
         valid_barcode = barcode.isascii() and barcode.isdigit() and barcode[:3] != "000" and barcode[3] == "9"
+        beneficiary_name = row[61:91].rstrip(" ")
+        due_date = _read_date(row[91:99])
+        title_amount = _read_amount(row[99:114])
+        discount = _read_amount(row[114:129])
+        addition = _read_amount(row[129:144])
+        consistent = (bool(beneficiary_name.strip()) and beneficiary_name.isprintable() and due_date is not None
+                      and title_amount is not None and title_amount > 0 and discount is not None
+                      and addition is not None and title_amount - discount + addition == amount)
         return BBBoletoReturnPayment(
             sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount,
-            occurrences=codes, is_settled=eligible and currency == "09" and matches_form and valid_barcode,
-            barcode=barcode.rstrip(" "), beneficiary_name=row[61:91].rstrip(" "), due_date=_read_date(row[91:99]),
-            title_amount=_read_amount(row[99:114]), discount=_read_amount(row[114:129]),
-            addition=_read_amount(row[129:144]), currency_code=currency,
+            occurrences=codes, is_settled=eligible and currency == "09" and matches_form and valid_barcode and consistent,
+            barcode=barcode.rstrip(" "), beneficiary_name=beneficiary_name, due_date=due_date,
+            title_amount=title_amount, discount=discount, addition=addition, currency_code=currency,
             payer_reference=row[182:202].rstrip(" "), our_number=row[202:222].rstrip(" "),
         )
     described = form not in ("25", "26", "27")
@@ -183,6 +190,13 @@ def _identified(party: BBReturnParty) -> bool:
             and party.registration_number.isdigit() and int(party.registration_number) > 0 and bool(party.name))
 
 
+def _identified_for_settlement(party: BBReturnParty) -> bool:
+    return (party.registration_type in ("1", "2") and len(party.registration_number) == 15
+            and party.registration_number.startswith("0")
+            and valid_numeric_registration(party.registration_number[1:], cpf=party.registration_type == "1")
+            and bool(party.name.strip()) and party.name.isprintable())
+
+
 def _add_j52(payment: BBBoletoReturnPayment, sequence: int, row: str) -> BBBoletoReturnPayment:
     instruction = row[15:17]
     if instruction != payment.movement[1:]:
@@ -194,7 +208,8 @@ def _add_j52(payment: BBBoletoReturnPayment, sequence: int, row: str) -> BBBolet
     conventional = guarantor is not None or raw == "0" * 16 + " " * 93
     complement = BBBoletoReturnJ52(sequence, instruction, payer, beneficiary, guarantor, raw)
     return replace(payment, j52=complement, is_settled=payment.is_settled and conventional
-                   and _identified(payer) and _identified(beneficiary))
+                   and _identified_for_settlement(payer) and _identified_for_settlement(beneficiary)
+                   and (guarantor is None or _identified_for_settlement(guarantor)))
 
 
 def _parse_batch(number: int, records: list[str], processing: bool, *, principal: str) -> BBPaymentReturnBatch:
@@ -236,7 +251,7 @@ def parse_bb_boleto_return(content: bytes) -> BBPaymentReturn[BBBoletoReturnPaym
     """Lê arquivo de boletos do BB (C/98/30 ou 31) com J e complementos opcionais J52/Z."""
     kind, batches = _read_batches(content, partial(_parse_batch, principal="J"), allow_j_marker=True,
                                   empty_message="Esperado ao menos um lote de boletos.")
-    return BBPaymentReturn(kind, batches)
+    return BBPaymentReturn(kind, _check_duplicate_keys(batches, lambda payment: payment.barcode or None))
 
 
 def parse_bb_tax_return(content: bytes) -> BBPaymentReturn[BBTaxReturnPayment]:
