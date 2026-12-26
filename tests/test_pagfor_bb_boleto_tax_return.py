@@ -48,9 +48,86 @@ def tax(seq=1, batch=1, form="16", movement="000", code="00", amount="0000000000
                   (111, revenue + "01" + "12345678000190" + complement), (231, code))
 
 
+def _references(row, payer_offset, bank_offset, payer, bank):
+    row = bytearray(row)
+    row[payer_offset:payer_offset + 20] = payer.encode("ascii").ljust(20)
+    row[bank_offset:bank_offset + 20] = bank.encode("ascii").ljust(20)
+    return bytes(row)
+
+
+@pytest.mark.parametrize("reader,detail,form,payer_offset,bank_offset", [
+    (parse_bb_boleto_return, boleto, "31", 182, 202),
+    (parse_bb_tax_return, tax, "16", 17, 37),
+])
+@pytest.mark.parametrize("cross_batch", [False, True])
+@pytest.mark.parametrize("second_payer,second_bank,expected", [
+    ("PAYER-1", "BANK-2", False),
+    ("PAYER-2", "BANK-1", False),
+    ("PAYER-2", "BANK-2", True),
+])
+def test_bb_boleto_tax_collisions_are_not_settled(
+    reader, detail, form, payer_offset, bank_offset, cross_batch, second_payer, second_bank, expected,
+):
+    """Catches duplicate company or bank references producing two automatic settlements."""
+    first = _references(detail(), payer_offset, bank_offset, "PAYER-1", "BANK-1")
+    second = _references(
+        detail(seq=1 if cross_batch else 2, batch=2 if cross_batch else 1),
+        payer_offset, bank_offset, second_payer, second_bank,
+    )
+    batches = (lot(first, form=form), lot(second, form=form, number=2)) if cross_batch else (lot(first, second, form=form),)
+    result = reader(contents(*batches, stage="PROCESSAMEN"))
+
+    payments = [payment for batch in result.batches for payment in batch.payments]
+    assert [payment.is_settled for payment in payments] == [expected, expected]
+
+
+@pytest.mark.parametrize("reader,detail,form,payer_offset,bank_offset", [
+    (parse_bb_boleto_return, boleto, "31", 182, 202),
+    (parse_bb_tax_return, tax, "16", 17, 37),
+])
+@pytest.mark.parametrize("reference", ["", "0" * 20, " 00 00 "])
+def test_bb_boleto_tax_without_useful_identifiers_stays_for_conference(
+    reader, detail, form, payer_offset, bank_offset, reference,
+):
+    """Catches settlement of a guide or boleto with no meaningful identifier."""
+    row = _references(detail(), payer_offset, bank_offset, reference, reference)
+    item = reader(contents(lot(row, form=form), stage="PROCESSAMEN")).batches[0].payments[0]
+    assert not item.is_settled
+
+
+@pytest.mark.parametrize("reader,detail,form,payer_offset,bank_offset", [
+    (parse_bb_boleto_return, boleto, "31", 182, 202),
+    (parse_bb_tax_return, tax, "16", 17, 37),
+])
+def test_bb_boleto_tax_zero_space_reference_does_not_collide(reader, detail, form, payer_offset, bank_offset):
+    first = _references(detail(), payer_offset, bank_offset, " 00 00 ", "BANK-1")
+    second = _references(detail(seq=2), payer_offset, bank_offset, " 00 00 ", "BANK-2")
+    items = reader(contents(lot(first, second, form=form), stage="PROCESSAMEN")).batches[0].payments
+    assert [item.is_settled for item in items] == [True, True]
+
+
+@pytest.mark.parametrize("reader,detail,form,payer_offset,bank_offset", [
+    (parse_bb_boleto_return, boleto, "31", 182, 202),
+    (parse_bb_tax_return, tax, "16", 17, 37),
+])
+@pytest.mark.parametrize("invalid_field", ["payer", "bank"])
+@pytest.mark.parametrize("control", ["\x00", "\t", "\x7f"])
+def test_bb_boleto_tax_control_character_reference_stays_for_conference(
+    reader, detail, form, payer_offset, bank_offset, invalid_field, control,
+):
+    """Catches a malformed reference confirming a payment despite a second valid reference."""
+    invalid = "REF" + control + "123"
+    payer, bank = (invalid, "BANK-1") if invalid_field == "payer" else ("PAYER-1", invalid)
+    row = _references(detail(), payer_offset, bank_offset, payer, bank)
+    item = reader(contents(lot(row, form=form), stage="PROCESSAMEN")).batches[0].payments[0]
+    assert (item.payer_reference, item.our_number) == (payer, bank)
+    assert not item.is_settled
+
+
 def test_boleto_return_preserves_fields_and_optional_physical_complements():
-    one = lot(boleto(), j52(), z(sequence=3), boleto(seq=4, movement="999", code="BF"), j52(seq=5, instruction="99"))
-    bb_line = boleto(batch=2, code="03")
+    cancelled = _references(boleto(seq=4, movement="999", code="BF"), 182, 202, "CANCELLED", "CANCEL-BANK")
+    one = lot(boleto(), j52(), z(sequence=3), cancelled, j52(seq=5, instruction="99"))
+    bb_line = _references(boleto(batch=2, code="03"), 182, 202, "SECOND-PAYER", "SECOND-BANK")
     two = lot(bb_line[:17] + b"001" + bb_line[20:], form="30", number=2)
     result = parse_bb_boleto_return(contents(one, two))
     assert result.kind == "PROCESSAMEN" and [b.form for b in result.batches] == ["31", "30"]

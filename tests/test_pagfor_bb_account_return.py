@@ -38,8 +38,10 @@ def c_retention(sequence="00002", codes=""):
 
 
 def test_returns_beneficiary_scheduled_and_effective_values_and_physical_sequence():
-    all_details = batch(account(), b(), c(sequence="     "), z(sequence=4), account(sequence=5, codes="02"))
-    result = parse_bb_account_return(contents(all_details, batch(account(batch=2), number=2, form="01"), stage="PROCESSAMEN"))
+    cancelled = account_with_references(5, 1, "CANCELLED", "CANCEL-BANK", codes="02")
+    another = account_with_references(1, 2, "SECOND-PAYER", "SECOND-BANK")
+    all_details = batch(account(), b(), c(sequence="     "), z(sequence=4), cancelled)
+    result = parse_bb_account_return(contents(all_details, batch(another, number=2, form="01"), stage="PROCESSAMEN"))
     assert result.kind == "PROCESSAMEN"
     first, second = result.batches
     assert (first.number, first.form, second.number, second.form) == (1, "03", 2, "01")
@@ -59,6 +61,109 @@ def test_returns_beneficiary_scheduled_and_effective_values_and_physical_sequenc
     assert paid.authentication.bank_protocol == "P" * 25
     assert cancelled.sequence == 5 and not cancelled.is_settled and cancelled.authentication is None
     assert cancelled.registration_type is cancelled.credited_payment_account is None
+
+
+def account_with_references(sequence, batch, payer_reference, our_number, *, codes="00"):
+    row = account(sequence=sequence, batch=batch, codes=codes)
+    return row[:73] + payer_reference.encode("ascii").ljust(20) + row[93:134] + our_number.encode("ascii").ljust(20) + row[154:]
+
+
+@pytest.mark.parametrize("second_payer,second_bank", [
+    ("PAYER-1", "BANK-2"),
+    ("PAYER-2", "BANK-1"),
+])
+def test_duplicate_identifiers_in_batch_remain_for_manual_conference(second_payer, second_bank):
+    """Catches the same company or bank reference automatically settling two payments."""
+    first = account_with_references(1, 1, "PAYER-1", "BANK-1")
+    second = account_with_references(2, 1, second_payer, second_bank)
+    result = parse_bb_account_return(contents(batch(first, second), stage="PROCESSAMEN"))
+
+    assert [payment.is_settled for payment in result.batches[0].payments] == [False, False]
+
+
+def test_duplicate_identifiers_across_batches_remain_for_manual_conference():
+    """Catches collisions missed when each batch is checked in isolation."""
+    first = account_with_references(1, 1, "PAYER-1", "BANK-1")
+    second = account_with_references(1, 2, "PAYER-2", "BANK-1")
+    result = parse_bb_account_return(contents(batch(first), batch(second, number=2), stage="PROCESSAMEN"))
+
+    assert [batch.payments[0].is_settled for batch in result.batches] == [False, False]
+
+
+def test_distinct_identifiers_across_batches_can_still_settle():
+    """Catches collision detection suppressing independent payments."""
+    first = account_with_references(1, 1, "PAYER-1", "BANK-1")
+    second = account_with_references(1, 2, "PAYER-2", "BANK-2")
+    result = parse_bb_account_return(contents(batch(first), batch(second, number=2), stage="PROCESSAMEN"))
+
+    assert [batch.payments[0].is_settled for batch in result.batches] == [True, True]
+
+
+def test_unsettled_duplicate_still_blocks_other_payment():
+    """Catches a rejected record being ignored when detecting an ambiguous reference."""
+    first = account_with_references(1, 1, "PAYER-1", "BANK-1")
+    rejected = account_with_references(2, 1, "PAYER-2", "BANK-1", codes="02")
+    result = parse_bb_account_return(contents(batch(first, rejected), stage="PROCESSAMEN"))
+
+    assert [payment.is_settled for payment in result.batches[0].payments] == [False, False]
+
+
+@pytest.mark.parametrize("empty", ["", "0" * 20])
+@pytest.mark.parametrize("missing_field", ["payer", "bank"])
+def test_empty_or_zero_references_do_not_create_false_collisions(empty, missing_field):
+    """Catches absent identifiers blocking otherwise distinct payments as duplicates."""
+    first_payer, second_payer = (empty, empty) if missing_field == "payer" else ("PAYER-1", "PAYER-2")
+    first_bank, second_bank = (empty, empty) if missing_field == "bank" else ("BANK-1", "BANK-2")
+    first = account_with_references(1, 1, first_payer, first_bank)
+    second = account_with_references(2, 1, second_payer, second_bank)
+    result = parse_bb_account_return(contents(batch(first, second), stage="PROCESSAMEN"))
+
+    assert [payment.is_settled for payment in result.batches[0].payments] == [True, True]
+
+
+@pytest.mark.parametrize("payer,bank", [("", ""), ("0" * 20, "0" * 20), (" 00 00 ", " 0 0 ")])
+def test_account_without_useful_identifiers_remains_for_conference(payer, bank):
+    """Catches settling an account payment with no meaningful identifier."""
+    row = account_with_references(1, 1, payer, bank)
+    item = parse_bb_account_return(contents(batch(row), stage="PROCESSAMEN")).batches[0].payments[0]
+    assert not item.is_settled
+
+
+def test_account_zeros_and_spaces_do_not_collide_as_identifiers():
+    """Catches treating only spaces and zeros as the same meaningful reference."""
+    first = account_with_references(1, 1, " 00 00 ", "BANK-1")
+    second = account_with_references(2, 1, " 00 00 ", "BANK-2")
+    items = parse_bb_account_return(contents(batch(first, second), stage="PROCESSAMEN")).batches[0].payments
+    assert [item.is_settled for item in items] == [True, True]
+
+
+@pytest.mark.parametrize("invalid_field", ["payer", "bank"])
+@pytest.mark.parametrize("control", ["\x00", "\t", "\x7f"])
+def test_account_reference_with_control_character_is_preserved_for_conference(invalid_field, control):
+    """Catches a malformed reference confirming a payment despite a second valid reference."""
+    invalid = "REF" + control + "123"
+    payer, bank = (invalid, "BANK-1") if invalid_field == "payer" else ("PAYER-1", invalid)
+    item = parse_bb_account_return(contents(
+        batch(account_with_references(1, 1, payer, bank)), stage="PROCESSAMEN",
+    )).batches[0].payments[0]
+    assert (item.payer_reference, item.our_number) == (payer, bank)
+    assert not item.is_settled
+
+
+@pytest.mark.parametrize("duplicate_field", ["authentication", "protocol"])
+def test_repeated_z_authentication_or_protocol_blocks_automatic_settlement(duplicate_field):
+    """Catches the same bank receipt being used to settle separate account payments."""
+    first = account_with_references(1, 1, "PAYER-1", "BANK-1")
+    second = account_with_references(3, 1, "PAYER-2", "BANK-2")
+    first_z = z(sequence=2)
+    second_z = bytearray(z(sequence=4))
+    if duplicate_field == "authentication":
+        second_z[78:103] = b"Q" * 25
+    else:
+        second_z[14:78] = b"B" * 64
+    result = parse_bb_account_return(contents(batch(first, first_z, second, bytes(second_z)), stage="PROCESSAMEN"))
+
+    assert [payment.is_settled for payment in result.batches[0].payments] == [False, False]
 
 
 def test_reads_bb_c_retention_values_and_keeps_it_for_manual_conference():

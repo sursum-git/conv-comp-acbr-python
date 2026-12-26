@@ -1,13 +1,41 @@
 """Envelope de arquivo de retorno CNAB 240 do Banco do Brasil."""
 
 from collections.abc import Callable
+from dataclasses import replace
 from typing import TypeVar
 
-from ._cnab240_return import _read_lots, _read_rows
+from ._cnab240_return import _check_duplicate_keys, _read_lots, _read_rows
 
 
 _Batch = TypeVar("_Batch")
 _RETURN_KINDS = ("PREVIA", "PROCESSAMEN", "CONSOLIDADO", "RECUSADO", "ESPORADICO", "INTRADIA")
+
+
+def _meaningful_identifier(value: str) -> str | None:
+    value = value.strip()
+    return value if value.strip(" 0") else None
+
+
+def _check_duplicate_identifiers(batches: tuple[_Batch, ...]) -> tuple[_Batch, ...]:
+    """Mantenha colisões de identificadores do arquivo para conferência manual."""
+    batches = tuple(replace(batch, payments=tuple(
+        replace(payment, is_settled=False)
+        if payment.is_settled and (
+            any(value and not value.isprintable() for value in (payment.payer_reference, payment.our_number))
+            or not (_meaningful_identifier(payment.payer_reference) or _meaningful_identifier(payment.our_number))
+        ) else payment
+        for payment in batch.payments
+    )) for batch in batches)
+    for key in (
+        lambda payment: _meaningful_identifier(payment.payer_reference),
+        lambda payment: _meaningful_identifier(payment.our_number),
+        lambda payment: _meaningful_identifier(payment.authentication.legal_authentication)
+        if payment.authentication else None,
+        lambda payment: _meaningful_identifier(payment.authentication.bank_protocol)
+        if payment.authentication else None,
+    ):
+        batches = _check_duplicate_keys(batches, key)
+    return batches
 
 
 def _return_kind(field: str, allow_j_marker: bool) -> str:
@@ -25,4 +53,5 @@ def _read_batches(content: bytes, parse_batch: Callable[[int, list[str], bool], 
         raise ValueError("Esperados cabeçalho de retorno do BB e trailer de arquivo.")
     kind = _return_kind(rows[0][180:191], allow_j_marker)
     processing = kind == "PROCESSAMEN" and rows[0][50:52] == "  "
-    return kind, _read_lots(rows, parse_batch, processing, empty_message)
+    batches = _read_lots(rows, parse_batch, processing, empty_message)
+    return kind, _check_duplicate_identifiers(batches)

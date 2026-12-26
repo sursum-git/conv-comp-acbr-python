@@ -27,6 +27,59 @@ def fgts_w1(batch=1, sequence=2, tax_identifier="01", revenue="0418  ", contribu
     )
 
 
+@pytest.mark.parametrize("cross_batch", [False, True])
+@pytest.mark.parametrize("second_payer,second_bank,expected", [
+    ("PAYER-1", "BANK-2", False),
+    ("PAYER-2", "BANK-1", False),
+    ("PAYER-2", "BANK-2", True),
+])
+def test_concession_duplicate_identifiers_are_not_settled(cross_batch, second_payer, second_bank, expected):
+    """Catches repeated company or bank references confirming two O records."""
+    def with_refs(row, payer, bank):
+        return row[:122] + payer.encode("ascii").ljust(20) + bank.encode("ascii").ljust(20) + row[162:]
+
+    first = with_refs(payment(), "PAYER-1", "BANK-1")
+    second = with_refs(payment(batch=2 if cross_batch else 1, sequence=1 if cross_batch else 2),
+                       second_payer, second_bank)
+    batches = (lot(first), lot(second, batch=2)) if cross_batch else (lot(first, second),)
+    result = parse_bb_concession_return(contents(*batches, stage="PROCESSAMEN"))
+
+    payments = [item for batch in result.batches for item in batch.payments]
+    assert [item.is_settled for item in payments] == [expected, expected]
+
+
+def _concession_references(row, payer, bank):
+    return row[:122] + payer.encode("ascii").ljust(20) + bank.encode("ascii").ljust(20) + row[162:]
+
+
+@pytest.mark.parametrize("reference", ["", "0" * 20, " 00 00 "])
+def test_concession_without_useful_identifiers_stays_for_conference(reference):
+    """Catches settlement of an O without a meaningful identifier."""
+    row = _concession_references(payment(), reference, reference)
+    item = parse_bb_concession_return(contents(lot(row), stage="PROCESSAMEN")).batches[0].payments[0]
+    assert not item.is_settled
+
+
+def test_concession_zero_space_reference_does_not_collide():
+    first = _concession_references(payment(), " 00 00 ", "BANK-1")
+    second = _concession_references(payment(sequence=2), " 00 00 ", "BANK-2")
+    items = parse_bb_concession_return(contents(lot(first, second), stage="PROCESSAMEN")).batches[0].payments
+    assert [item.is_settled for item in items] == [True, True]
+
+
+@pytest.mark.parametrize("invalid_field", ["payer", "bank"])
+@pytest.mark.parametrize("control", ["\x00", "\t", "\x7f"])
+def test_concession_control_character_reference_stays_for_conference(invalid_field, control):
+    """Catches a malformed reference confirming an O despite a second valid reference."""
+    invalid = "REF" + control + "123"
+    payer, bank = (invalid, "BANK-1") if invalid_field == "payer" else ("PAYER-1", invalid)
+    item = parse_bb_concession_return(contents(
+        lot(_concession_references(payment(), payer, bank)), stage="PROCESSAMEN",
+    )).batches[0].payments[0]
+    assert (item.payer_reference, item.our_number) == (payer, bank)
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("data,error,message", [
     ("", TypeError, "Informe o conteúdo do arquivo de retorno em bytes."),
     (b"001", ValueError, "Linha 1: esperado registro BB de 240 bytes."),
@@ -44,8 +97,12 @@ def test_preserves_concession_envelope_errors(data, error, message):
 
 
 def test_reads_two_batches_and_associates_optional_z_with_only_the_preceding_payment():
-    first = lot(payment(), z(), payment(sequence=3, movement="999", codes="BF", reference="00002"))
-    second = lot(payment(batch=2), batch=2)
+    cancelled = payment(sequence=3, movement="999", codes="BF", reference="00002")
+    cancelled = cancelled[:142] + b"CANCEL-BANK".ljust(20) + cancelled[162:]
+    next_payment = payment(batch=2, reference="SECOND-PAYER")
+    next_payment = next_payment[:142] + b"SECOND-BANK".ljust(20) + next_payment[162:]
+    first = lot(payment(), z(), cancelled)
+    second = lot(next_payment, batch=2)
     result = parse_bb_concession_return(contents(first, second, sep=b"\n"))
     assert result.kind == "PROCESSAMEN"
     batch_one, batch_two = result.batches
