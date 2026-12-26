@@ -12,6 +12,10 @@ A comparação cobre os 14 escritores bancários de remessa do ACBr na revisão 
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
+O Banrisul oferece `generate_batches`, com uma operação por lote para inclusão ou os cancelamentos já suportados. Cancelamentos exigem convênio e último NSA; DARJ depende de perfil explícito e é somente inclusão. Cada lote é validado com o gerador unitário e o arquivo é montado apenas se todos passarem. A combinação de serviços exige homologação. [Manual BanriPag](https://banrisul.com.br/BOB/data/Contas_a_Pagar_BRR_-_Layout_FEBRABAN_CNAB_240_versao_14_06_24.pdf?cache=0#page=4) · [Testes](../tests/test_pagfor_banrisul_multilot.py)
+
+`parse_caixa_return` lê retornos financeiros mistos de conta, OP, folha, boleto/QR, arrecadação e tributos; `parse_sicoob_return` cobre conta, folha, boleto/QR, arrecadação e tributos. Em ambos, `batch_types` indica a modalidade na ordem do arquivo, e a conferência de comprovantes alcança diferentes modalidades. No Sicoob, referências e Nosso Número são comparados por modalidade; a integração deve conferir duplicidades quando usar referência como chave global. Os perfis Pix e a folha Caixa permanecem para conferência. A homologação bancária continua pendente. [Testes Caixa](../tests/test_pagfor_caixa_return.py) · [Testes Sicoob](../tests/test_pagfor_sicoob_return.py)
+
 `parse_bradesco_return` lê lotes de conta, folha, boleto, arrecadação e tributos, expondo `batch_types` na ordem física para distinguir modalidades que compartilham o mesmo tipo de objeto. Autenticações ou protocolos repetidos entre modalidades bloqueiam a baixa; a presença de Pix mantém o arquivo para conferência. Captura DDA permanece no leitor próprio. [Testes](../tests/test_pagfor_bradesco_return.py)
 
 `parse_itau_return` reúne retornos SISPAG de conta, folha, boletos, arrecadação e tributos, mantendo a ordem e identificando as modalidades em `batch_types`. Autenticações duplicadas entre modalidades bloqueiam a baixa; um lote Pix QR mantém todo o arquivo para conferência. Transferência Pix `45` e captura DDA não fazem parte desse leitor. [Testes](../tests/test_pagfor_itau_return.py)

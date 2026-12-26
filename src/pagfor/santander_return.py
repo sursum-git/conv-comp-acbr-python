@@ -6,7 +6,7 @@ from functools import partial
 from operator import attrgetter
 
 from ._account_return import unique_account_identities
-from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _read_lots
+from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _read_lots, _replace_typed_family as _replace_family
 from ._santander_financial_return import _financial_return_confirmed
 from .santander_account_return import (
     SantanderAccountReturnBatch, _parse_batch as _account_batch, _read_santander_file,
@@ -66,17 +66,6 @@ def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confir
     if service == "22" and form == "11":
         return _concession_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
     raise ValueError(f"Lote {number}: não é um retorno financeiro Santander suportado.")
-
-
-def _replace_family(batches, family, transform):
-    indexes = tuple(index for index, batch in enumerate(batches) if isinstance(batch, family))
-    if not indexes:
-        return batches
-    replacement = transform(tuple(batches[index] for index in indexes))
-    result = list(batches)
-    for index, batch in zip(indexes, replacement):
-        result[index] = batch
-    return tuple(result)
 
 
 def _post_process(batches, account_confirmed: bool):

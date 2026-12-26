@@ -5,9 +5,9 @@ from functools import partial
 
 from ._boleto_return import _valid_barcode_digit
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _require_account_representation, _required_postal_address, _text, _transfer,
-    _zero_padded_reference,
+    _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
 from ._cnab240_darj import _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility
@@ -19,11 +19,12 @@ from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fiel
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, BanrisulOrderPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    IdentifiedParty, DarfPayment, DarfSimplesPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
 _BANK = "041"
+_MAX_FILE_RECORDS = 999_999
 
 
 def _company_fields(company: Company) -> str:
@@ -420,6 +421,25 @@ def _institution_payment_details(payments: tuple[object, ...], *, generated_date
     return details, form, total
 
 
+def _check_boleto_cancellation_identity(row: str, barcodes: set[str], references: set[str],
+                                        bank_references: set[str]) -> None:
+    """Verifica identificadores após a normalização efetiva do segmento J."""
+    barcode, reference, bank_reference = row[17:61], row[182:202], row[202:222]
+    if barcode[:3] == "000" or not _valid_barcode_digit(barcode):
+        raise _InvalidField("barcode", "Informe código de barras com banco e dígito verificador válidos.")
+    if not reference.strip("0 "):
+        raise _InvalidField("payer_reference", "Informe a referência identificável da inclusão original.")
+    if barcode in barcodes:
+        raise _InvalidField("barcode", "O código de barras está repetido na exclusão.")
+    if reference in references:
+        raise _InvalidField("payer_reference", "A referência está repetida na exclusão.")
+    if bank_reference.strip("0 ") and bank_reference in bank_references:
+        raise _InvalidField("our_number", "O Nosso Número está repetido na exclusão.")
+    barcodes.add(barcode)
+    references.add(reference)
+    bank_references.add(bank_reference)
+
+
 def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str], str, int]:
     for payment in payments:
         if not isinstance(payment, BoletoPayment):
@@ -438,20 +458,7 @@ def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str
             payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
             our_number_formatter=_zero_padded_reference, j52_movement="01", movement="999",
         )
-        barcode, reference, bank_reference = records[0][17:61], records[0][182:202], records[0][202:222]
-        if barcode[:3] == "000" or not _valid_barcode_digit(barcode):
-            raise _InvalidField("barcode", "Informe código de barras com banco e dígito verificador válidos.")
-        if not reference.strip("0 "):
-            raise _InvalidField("payer_reference", "Informe a referência identificável da inclusão original.")
-        if barcode in barcodes:
-            raise _InvalidField("barcode", "O código de barras está repetido no lote de exclusão.")
-        if reference in references:
-            raise _InvalidField("payer_reference", "A referência está repetida no lote de exclusão.")
-        if bank_reference.strip("0 ") and bank_reference in bank_references:
-            raise _InvalidField("our_number", "O Nosso Número está repetido no lote de exclusão.")
-        barcodes.add(barcode)
-        references.add(reference)
-        bank_references.add(bank_reference)
+        _check_boleto_cancellation_identity(records[0], barcodes, references, bank_references)
         return records, form, cents
 
     return _account_or_boleto_details(payments, _segments, conventional)
@@ -569,6 +576,67 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
 
 class BanrisulPagForGenerator:
     """Gera um lote Banrisul de pagamentos, arrecadação ou tributos federais."""
+
+    def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *,
+                         operations: tuple[str, ...] | None = None, darj_profile: str | None = None,
+                         original_agreement_code: str | None = None,
+                         last_file_sequence: int | None = None) -> GenerationResult:
+        """Reúne lotes BanriPag; operações de exclusão exigem convênio e NSA originais."""
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
+        try:
+            remittances = _require_batch_remittances(remittances)
+            actions = ("include",) * len(remittances) if operations is None else operations
+            allowed = ("include", "cancel_concession", "cancel_transfer", "cancel_boleto")
+            if (not isinstance(actions, tuple) or len(actions) != len(remittances)
+                    or any(action not in allowed for action in actions)):
+                raise _InvalidField("operations", "Informe uma operação válida para cada lote.")
+            if all(action == "include" for action in actions) and (
+                    original_agreement_code is not None or last_file_sequence is not None):
+                raise _InvalidField("operations", "Os parâmetros de cancelamento exigem ao menos um lote de exclusão.")
+            darj_lots = tuple(bool(isinstance(remittance.payments, tuple) and remittance.payments
+                                   and isinstance(remittance.payments[0], DarjPayment))
+                              for remittance in remittances)
+            if darj and not any(darj_lots):
+                raise _InvalidField("darj_profile", "O perfil DARJ exige ao menos um lote DARJ.")
+            if any(is_darj and action != "include" for is_darj, action in zip(darj_lots, actions)):
+                raise _InvalidField("operations", "O perfil DARJ não aceita cancelamento.")
+            header = None
+            batches = []
+            barcodes: set[str] = set()
+            references: set[str] = set()
+            bank_references: set[str] = set()
+            record_count = 2
+            for remittance, action, is_darj in zip(remittances, actions, darj_lots):
+                rows = _build(
+                    remittance, concession_cancellation=action == "cancel_concession",
+                    transfer_cancellation=action == "cancel_transfer", boleto_cancellation=action == "cancel_boleto",
+                    original_agreement_code=original_agreement_code, last_file_sequence=last_file_sequence,
+                    darj=bool(darj and is_darj),
+                ).decode("ascii").splitlines()
+                if header is None:
+                    header = rows[0]
+                elif rows[0] != header:
+                    raise _InvalidField("remittances", "As remessas devem compartilhar o header de arquivo.")
+                batch = rows[1:-1]
+                if action == "cancel_boleto":
+                    details = (row for row in batch if row[7] == "3" and row[13:17] == "J999")
+                    for payment, detail in zip(remittance.payments, details):
+                        try:
+                            _check_boleto_cancellation_identity(detail, barcodes, references, bank_references)
+                        except _InvalidField as error:
+                            error.reference = payment.payer_reference
+                            raise
+                record_count += len(batch)
+                if record_count > _MAX_FILE_RECORDS:
+                    raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+                batches.append(batch)
+            return GenerationResult(content=_assemble_batches(_BANK, header, batches, "000000" + " " * 205))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None) -> GenerationResult:
         darj = _resolve_acbr_darj_compatibility(darj_profile)

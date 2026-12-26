@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from operator import attrgetter
 
-from ._cnab240_return import _check_duplicate_keys
+from ._cnab240_return import _check_duplicate_keys, _replace_tagged_family as _replace_family
 from .itau_account_return import ItauAccountReturnBatch, _parse_batch as _account_batch, _read_itau_file
 from .itau_boleto_tax_return import ItauPaymentReturnBatch, _parse_batch as _payment_batch
 from .itau_concession_return import ItauConcessionReturnBatch, _batch as _concession_batch
@@ -46,17 +46,6 @@ def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer):
     else:
         raise ValueError(f"Lote {number}: retorno financeiro Itaú não suportado.")
     return family, batch
-
-
-def _replace_family(tagged, family, transform):
-    indexes = tuple(index for index, (tag, _) in enumerate(tagged) if tag == family)
-    if not indexes:
-        return tagged
-    batches = transform(tuple(tagged[index][1] for index in indexes))
-    result = list(tagged)
-    for index, batch in zip(indexes, batches):
-        result[index] = family, batch
-    return tuple(result)
 
 
 def _post_process(tagged):

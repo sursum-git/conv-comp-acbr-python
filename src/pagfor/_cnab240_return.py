@@ -16,6 +16,30 @@ _RAW_OCCURRENCES_BLANK = " " * 10
 _RAW_OCCURRENCES_CONFIRMED = "00" + " " * 8
 
 
+def _replace_typed_family(batches, family, transform):
+    """Aplica a transformação aos lotes do tipo indicado, mantendo a ordem."""
+    indexes = tuple(index for index, batch in enumerate(batches) if isinstance(batch, family))
+    if not indexes:
+        return batches
+    replacement = transform(tuple(batches[index] for index in indexes))
+    result = list(batches)
+    for index, batch in zip(indexes, replacement):
+        result[index] = batch
+    return tuple(result)
+
+
+def _replace_tagged_family(tagged, family, transform):
+    """Aplica a transformação aos lotes identificados pela mesma modalidade."""
+    indexes = tuple(index for index, (tag, _) in enumerate(tagged) if tag == family)
+    if not indexes:
+        return tagged
+    replacement = transform(tuple(tagged[index][1] for index in indexes))
+    result = list(tagged)
+    for index, batch in zip(indexes, replacement):
+        result[index] = (family, batch)
+    return tuple(result)
+
+
 def _read_rows(content: bytes, bank: bytes, name: str) -> list[str]:
     if not isinstance(content, bytes):
         raise TypeError("Informe o conteúdo do arquivo de retorno em bytes.")

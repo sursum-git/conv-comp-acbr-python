@@ -7,7 +7,7 @@ from operator import attrgetter
 
 from ._account_return import unique_account_identities
 from ._bradesco_collection_return import read_collection_batch
-from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys
+from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _replace_tagged_family as _replace_family
 from .bradesco_account_return import BradescoAccountReturnBatch, _batch as _account_batch, _read_multipag_return
 from .bradesco_boleto_return import BradescoBoletoReturnBatch, _batch as _boleto_batch
 from .bradesco_concession_return import BradescoConcessionReturnBatch, _payment as _concession_payment
@@ -55,17 +55,6 @@ def _batch(number, rows, confirmed, *, file_header, generated_on):
     else:
         raise ValueError(f"Lote {number}: retorno financeiro Bradesco não suportado.")
     return family, parser(number, rows, confirmed, file_header=file_header, generated_on=generated_on)
-
-
-def _replace_family(tagged, family, transform):
-    indexes = tuple(index for index, (tag, _batch) in enumerate(tagged) if tag == family)
-    if not indexes:
-        return tagged
-    replacement = transform(tuple(tagged[index][1] for index in indexes))
-    result = list(tagged)
-    for index, batch in zip(indexes, replacement):
-        result[index] = (family, batch)
-    return tuple(result)
 
 
 def _post_process(tagged):

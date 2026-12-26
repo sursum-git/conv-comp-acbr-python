@@ -93,6 +93,7 @@ from .caixa_order_return import (
     CaixaOrderReturn, CaixaOrderReturnBatch, CaixaOrderReturnPayment, parse_caixa_order_return,
 )
 from .caixa_payroll_return import parse_caixa_payroll_return
+from .caixa_return import CaixaReturn, parse_caixa_return
 from .caixa_boleto_return import (
     CaixaBoletoReturn, CaixaBoletoReturnBatch, CaixaBoletoReturnJ52, CaixaBoletoReturnParty,
     CaixaBoletoReturnPayment, CaixaBoletoReturnPixJ52, parse_caixa_boleto_return,
@@ -186,6 +187,7 @@ from .sicoob_tax_return import (
     SicoobTaxReturn, SicoobTaxReturnBatch, SicoobTaxReturnComplement, SicoobTaxReturnGuide,
     SicoobTaxReturnPayment, parse_sicoob_tax_return,
 )
+from .sicoob_return import SicoobReturn, parse_sicoob_return
 from .sicoob_concession_return import (
     SicoobConcessionReturn, SicoobConcessionReturnBatch, SicoobConcessionReturnComplement,
     SicoobConcessionReturnPayment, parse_sicoob_concession_return,
@@ -421,6 +423,8 @@ __all__ = [
     "CaixaLinkedFundsPayment",
     "CaixaTaxPrintPayment",
     "CaixaOrderPayment",
+    "CaixaReturn",
+    "parse_caixa_return",
     "CaixaBoletoReturn",
     "CaixaBoletoReturnBatch",
     "CaixaBoletoReturnJ52",
@@ -621,6 +625,8 @@ __all__ = [
     "SicoobTaxReturnGuide",
     "SicoobTaxReturnPayment",
     "parse_sicoob_tax_return",
+    "SicoobReturn",
+    "parse_sicoob_return",
     "SicrediPagForGenerator",
     "SicrediBoletoReturn",
     "SicrediBoletoReturnBatch",

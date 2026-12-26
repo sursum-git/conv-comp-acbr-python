@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de 
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Bradesco, Caixa, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Banrisul, Bradesco, Caixa, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
 
 `edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
@@ -356,6 +356,8 @@ Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no
 **DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `BradescoPagForGenerator().generate(remittance, darj_profile="acbr_compatibility")`. O perfil reproduz o writer ACBr em `089/C/22/21/040`, com indicador de débito em branco — deliberadamente diferente do `012/01` de N1--N4. `parse_bradesco_tax_return(conteudo, production=True)` lê o mesmo envelope para conferência e expõe `payment.darj` com receita, inscrição, IE, origem, valores, vencimento e período/parcela; B, W e Z permanecem disponíveis nos campos brutos. Mesmo com confirmação de produção, `is_settled` é sempre `False` para DARJ. Ele rejeita `dda=True`; não inclui manutenção nem baixa automática. É necessário homologar a remessa e o retorno do convênio antes de produção. Gere o arquivo fictício com `python examples/generate_pagfor_bradesco.py --darj-acbr darj_bradesco.rem`.
 
 ## PagFor Caixa
+
+**Retorno com vários lotes.** Use `parse_caixa_return(conteudo, production=True)` para ler conta, ordem de pagamento, folha, boletos, arrecadação e tributos na ordem do arquivo. `batch_types` identifica a modalidade de cada lote. Referências e protocolos duplicados são conferidos entre modalidades. Folha, ordem de pagamento e Pix QR permanecem para conferência; o arquivo Pix deve conter apenas lotes Pix. Homologue os retornos com a Caixa.
 
 **Arquivo com vários lotes.** Use `CaixaPagForGenerator(config).generate_batches((remessa_a, remessa_b))` para reunir lotes de inclusão compatíveis no mesmo arquivo. Empresa, convênio, sequência, data/hora e ambiente devem coincidir; os números de documento devem ser consecutivos ao longo do arquivo. Pix QR exige arquivo separado das demais modalidades. Os perfis opcionais `tax_profile` e `darj_profile` são aplicados aos lotes tributários correspondentes. No multilote, até o DARJ de compatibilidade precisa de referência numérica positiva e consecutiva, embora a API unitária aceite outros valores. O limite é de 9.998 lotes e 999.999 registros físicos, com rejeição integral em caso de erro. Folha e cancelamentos permanecem nas APIs específicas de lote único. Homologue as combinações com a Caixa. [Manual Caixa, seções 3.2–3.3](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=6)
 
@@ -822,6 +824,8 @@ O arquivo usa `033/060/C/14/<25|27|26>/010`, um N por consulta, valor e total ze
 
 ## PagFor Sicoob
 
+**Retorno com vários lotes.** Use `parse_sicoob_return(conteudo, production=True)` para ler conta, folha, boletos, arrecadação e tributos na ordem do arquivo. `batch_types` identifica cada modalidade. Comprovantes repetidos entre modalidades impedem a baixa dos itens envolvidos; referências e Nosso Número são comparados dentro de cada modalidade, portanto a integração deve conferir referências usadas como chave global. Pix permanece para conferência. Homologue os retornos com o Sicoob.
+
 Para ler retornos de pagamentos em conta, use `parse_sicoob_account_return(conteudo_em_bytes)`. O resultado expõe lotes em `batches` e lançamentos em `batch.payments`, com Seu Número, Nosso Número, CPF/CNPJ, datas e valores previstos e efetivos. O leitor aceita arquivo `087`, lotes `C/20` de fornecedores e `C/30/01` de folha, versão `045`, registros A/B obrigatórios e Z opcional. `batch.service` identifica o serviço; na folha, `batch.payroll_name` expõe o G031. Em Z, `payment.authentication` contém o código e o protocolo. No Pix `45`, `payment.pix` expõe a iniciação, inscrição, TXID, mensagem, chave ou o tipo de conta do B05, sem descartar `raw_b_complement`.
 
 Ao receber um arquivo pelo canal de produção, informe `production=True`. A baixa por `payment.is_settled` exige `00` isolado em A, identidades, datas, valores e totais coerentes. As formas admitidas para baixa são conta corrente `01`, poupança `05` e TED comum `41/43`. `BD` representa agendamento e `PD` indica assinatura pendente. Pix `45`, TED especial e lançamentos com identificadores repetidos ficam disponíveis para conferência; Pix nunca recebe baixa automática nesta rota. A homologação com arquivo real do Sicoob permanece pendente. [Condições para conciliação do retorno](docs/pagfor-cobertura.md#retorno-em-conta-no-sicoob)
@@ -983,6 +987,8 @@ python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 ```
 
 ## PagFor Banrisul
+
+**Arquivo com vários lotes.** Use `BanrisulPagForGenerator().generate_batches((remessa_a, remessa_b))` para reunir lotes compatíveis da mesma empresa, convênio, sequência, data/hora e ambiente. Para combinar inclusões e exclusões, informe uma tupla `operations` por lote, usando `"include"`, `"cancel_concession"`, `"cancel_transfer"` ou `"cancel_boleto"`; cancelamentos também exigem `original_agreement_code` e `last_file_sequence`. DARJ requer `darj_profile="acbr_compatibility"` e não aceita cancelamento. O limite é de 9.998 lotes e 999.999 registros físicos; qualquer erro impede a geração parcial. Homologue as combinações com o Banrisul. [Manual BanriPag](https://banrisul.com.br/BOB/data/Contas_a_Pagar_BRR_-_Layout_FEBRABAN_CNAB_240_versao_14_06_24.pdf?cache=0#page=4)
 
 **Captura DDA.** Use `parse_banrisul_dda_return(conteudo_em_bytes)` para ler arquivos do banco `041` a partir da versão `084`, com lotes de informação `I/03` a partir da versão `022`. Cada título de `resultado.batches[i].titles` reúne G, H e Y-03, incluindo cedente, condições de cobrança e sacado. O movimento `02` informa baixa pelo cedente e serve apenas para conferência. O J53 identifica um vínculo em remessas de boletos. Homologue o convênio DDA com um retorno real anonimizado antes de usar a captura em produção. [Leiaute DDA do Banrisul](https://banrisul.com.br/bob/site/link/midias/46938_DDA_Sacado_Eletronico_leiaute_padrao_FEBRABAN_vrs28122009.pdf#page=4)
 

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from ._account_return import unique_account_identities
-from ._cnab240_return import _check_duplicate_keys
+from ._cnab240_return import _check_duplicate_keys, _replace_typed_family as _replace_family
 from .sicredi_account_return import SicrediAccountReturnBatch, _parse_batch as _account_batch, _read_sicredi_return
 from .sicredi_boleto_return import SicrediBoletoReturnBatch, _batch as _boleto_batch
 from .sicredi_concession_return import SicrediConcessionReturnBatch, _batch as _concession_batch
@@ -37,17 +37,6 @@ def _batch(number, rows, confirmed, *, generated_on, identity):
     else:
         raise ValueError(f"Lote {number}: retorno financeiro Sicredi não suportado.")
     return parser(number, rows, confirmed, generated_on=generated_on, identity=identity)
-
-
-def _replace_family(batches, family, transform):
-    indexes = tuple(index for index, batch in enumerate(batches) if isinstance(batch, family))
-    if not indexes:
-        return batches
-    replacement = transform(tuple(batches[index] for index in indexes))
-    result = list(batches)
-    for index, batch in zip(indexes, replacement):
-        result[index] = batch
-    return tuple(result)
 
 
 def _financial_identities(batches):
