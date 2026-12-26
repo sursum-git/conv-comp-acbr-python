@@ -52,6 +52,7 @@ from ._acbr_statement_return import (
     AcbrStatementReturn, parse_acbr_statement_return,
 )
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
+from .bb_return import BBReturn, parse_bb_return
 from .bb_boleto_tax_return import (
     BBBoletoReturnJ52, BBBoletoReturnPayment, BBPaymentReturn, BBPaymentReturnBatch, BBReturnParty,
     BBTaxReturnPayment, parse_bb_boleto_return, parse_bb_tax_return,
@@ -659,6 +660,8 @@ __all__ = [
     "parse_unicred_tax_return",
     "parse_bb_concession_return",
     "parse_bb_account_return",
+    "BBReturn",
+    "parse_bb_return",
     "parse_bb_boleto_return",
     "parse_bb_tax_return",
     "parse_itau_account_return",

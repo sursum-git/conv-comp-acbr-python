@@ -14,7 +14,7 @@ from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segmen
 from ._cnab240_supplier import _concession_segment
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
-from ._sicredi_cancellation import cancellation
+from ._sicredi_cancellation import cancellation, cancellation_batches
 from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -656,4 +656,14 @@ class SicrediPagForGenerator:
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field),))
         except (TypeError, ValueError) as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), "original_content"),))
+
+    def generate_cancellation_batches(self, original_content: bytes, *, selections: tuple[tuple[int, str], ...],
+                                      last_file_sequence: int, generated_at: datetime) -> GenerationResult:
+        """Exclui pagamentos selecionados pelo número do lote de origem e referência."""
+        try:
+            return GenerationResult(content=cancellation_batches(original_content, selections, last_file_sequence, generated_at))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field),))
+        except (_InvalidRecordWidth, TypeError, ValueError) as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), "original_content"),))
