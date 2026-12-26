@@ -1,6 +1,6 @@
 """Dados de pagamentos a fornecedores e de remessas."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
@@ -570,6 +570,7 @@ class SantanderConventionalSegmentB:
     interest: Decimal = Decimal("0")
     penalty: Decimal = Decimal("0")
     government_unit_code: int = 0
+    credit_history_code: int | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

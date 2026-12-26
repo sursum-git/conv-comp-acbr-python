@@ -259,6 +259,18 @@ def _conventional_b_government_unit(value: int) -> str:
     return f"{value:05d}"
 
 
+def _conventional_b_history(segment: SantanderConventionalSegmentB) -> str:
+    legacy = _conventional_b_government_unit(segment.government_unit_code)
+    code = segment.credit_history_code
+    if code is None:
+        return legacy
+    if type(code) is not int or not 0 <= code < 10000:
+        raise _InvalidField("credit_history_code", "Informe um inteiro de até 4 posições.")
+    if segment.government_unit_code != 0:
+        raise _InvalidField("credit_history_code", "Não combine o código histórico com unidade gestora não zerada.")
+    return f"{code:04d}0"
+
+
 def _conventional_segment_b(segment: SantanderConventionalSegmentB, sequence: int) -> str:
     if not isinstance(segment, SantanderConventionalSegmentB):
         raise _InvalidField("segments_b", "Informe um segmento B convencional Santander válido.")
@@ -274,7 +286,8 @@ def _conventional_segment_b(segment: SantanderConventionalSegmentB, sequence: in
         _conventional_b_amount(segment.discount, "discount"),
         _conventional_b_amount(segment.interest, "interest"),
         _conventional_b_amount(segment.penalty, "penalty"),
-        "0000", " " * 11, _conventional_b_government_unit(segment.government_unit_code), " ", "N", " " * 8,
+        "0000", " " * 11, _conventional_b_history(segment),
+        " " * 10 if segment.credit_history_code is not None else " N" + " " * 8,
     )
 
 
@@ -474,6 +487,9 @@ def _segments(
             chamber = payment.clearing_house_code
             if form == "01" and chamber != "000":
                 raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
+        if (conventional_segments_b is not None and form not in ("01", "05")
+                and any(segment.credit_history_code is not None for segment in conventional_segments_b)):
+            raise _InvalidField("credit_history_code", "O código histórico exige crédito em conta ou poupança.")
         b_records = (
             (_neutral_conventional_segment_b(beneficiary, sequence + 1),)
             if conventional_segments_b is None
