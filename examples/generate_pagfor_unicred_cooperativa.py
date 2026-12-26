@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
-    PaymentRemittance, PixTransferPayment, UnicredCooperativaPagForGenerator,
+    DarjPayment, PaymentRemittance, PixTransferPayment, UnicredCooperativaPagForGenerator,
 )
 from _pagfor_federal_tax import federal_tax_payment
 
@@ -28,6 +28,7 @@ def main() -> None:
         "--pix-acbr", action="store_true",
         help="Gera Pix por chave de compatibilidade com o ACBr.",
     )
+    mode.add_argument("--darj-acbr", action="store_true", help="Gera DARJ N8 de compatibilidade com o ACBr.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gera N1, N2 ou N3 ACBr.")
     parser.add_argument(
         "--servico-concessionaria", choices=("20", "22"), default="22",
@@ -48,6 +49,13 @@ def main() -> None:
     if args.tributo:
         payment = federal_tax_payment(args.tributo, company, date(2026, 12, 15))
         options = {"tax_profile": "acbr_compatibility"}
+    elif args.darj_acbr:
+        payment = DarjPayment(
+            "59", "01234567890", "Contribuinte Exemplo", "12345678", "ABC123", Decimal("10.75"),
+            Decimal("0.22"), Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3",
+            date(2026, 12, 15), "", "",
+        )
+        options = {"darj_profile": "acbr_compatibility"}
     elif args.boleto:
         payment = BoletoPayment(
             barcode="0019" + "0" * 40, beneficiary_name="Fornecedor Exemplo", due_date=date(2026, 12, 15),

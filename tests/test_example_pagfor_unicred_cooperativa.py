@@ -11,6 +11,7 @@ import pytest
     (["exemplo.rem"], "exemplo.rem", b"13600011C2001042 ", b"AB", b"  "),
     (["--boleto", "boleto.rem"], "boleto.rem", b"13600011C2031042 ", b"JJ", b"  "),
     (["--concessionaria", "concessionaria.rem"], "concessionaria.rem", b"13600011C2211046 ", b"O", b"01"),
+    (["--darj-acbr", "darj.rem"], "darj.rem", b"13600011C2221042 ", b"N", b"  "),
 ])
 def test_unicred_cooperativa_example_writes_remittance(tmp_path, args, filename, batch_prefix, segments, debit_indicator):
     root = Path(__file__).resolve().parents[1]

@@ -28,18 +28,21 @@ _GENERATORS = (
     (pagfor.CresolPagForGenerator, "133", "087", "012", "0" * 8 + "  " + "01" + " " * 16, True),
     (pagfor.SafraPagForGenerator, "422", "103", "000", "0" * 8 + " " * 20, True),
     (pagfor.CecredPagForGenerator, "085", "088", "045", "0" * 8 + " " * 20, True),
+    (pagfor.UnicredCooperativaPagForGenerator, "136", "103", "042", "0" * 8 + " " * 20, True),
 )
 
 
 def _remittance(bank: str, *payments: DarjPayment | DarfPayment) -> PaymentRemittance:
     agreement = {
         "033": "00331234000000000007", "237": "CONVENIO123", "756": "3984", "133": "CRESOL", "422": "SAFRA",
-        "085": "CECRED",
+        "085": "CECRED", "136": "UNICRED",
     }[bank]
     account = BankAccount(bank, "1234", "5" if bank != "033" else " ", "123456", "7")
     if bank == "422":
         account = replace(account, account_type="000001")
     elif bank == "085":
+        account = replace(account, branch_account_digit=" ")
+    elif bank == "136":
         account = replace(account, branch_account_digit=" ")
     company = Company("Empresa", CNPJ, account, agreement)
     return PaymentRemittance(company, 11, datetime(2026, 12, 1, 9, 30), payments, test_mode=False)
@@ -169,6 +172,7 @@ def test_acbr_darj_profile_rejects_more_than_99999_guides(generator, bank, _file
     (pagfor.CresolPagForGenerator, "133"),
     (pagfor.SafraPagForGenerator, "422"),
     (pagfor.CecredPagForGenerator, "085"),
+    (pagfor.UnicredCooperativaPagForGenerator, "136"),
 ])
 def test_acbr_darj_profile_rejects_dda(generator, bank):
     result = _generate(generator, bank, DARJ, darj_profile="acbr_compatibility", dda=True)
@@ -183,6 +187,7 @@ def test_acbr_darj_profile_rejects_dda(generator, bank):
     ("generate_pagfor_cresol.py", "133", "087", "012", "0" * 8 + "  " + "01" + " " * 16),
     ("generate_pagfor_safra.py", "422", "103", "000", "0" * 8 + " " * 20),
     ("generate_pagfor_cecred.py", "085", "088", "045", "0" * 8 + " " * 20),
+    ("generate_pagfor_unicred_cooperativa.py", "136", "103", "042", "0" * 8 + " " * 20),
 ])
 def test_acbr_darj_examples_write_source_compatible_n8(
     tmp_path, script, bank, file_layout, batch_layout, batch_tail,

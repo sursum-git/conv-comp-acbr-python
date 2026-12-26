@@ -8,6 +8,9 @@ from ._cnab240_boleto import _conventional_boleto
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
+from ._cnab240_darj import (
+    _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
+)
 from ._cnab240_supplier import (
     _ACBR_CONCESSION_COMPATIBILITY_PROFILE, _AcbrConcessionCompatibilityOptions, _concession_segment,
     _resolve_acbr_concession_compatibility,
@@ -159,6 +162,26 @@ class _AcbrTaxBatch(_TransferBatch042):
         return details, "22", form, total
 
 
+@dataclass(frozen=True, slots=True)
+class _AcbrDarjBatch(_TransferBatch042):
+    """Envelope 042 do segmento N8 herdado pelo ACBr."""
+
+    def _build(self, remittance: PaymentRemittance | None, dda: bool) -> bytes:
+        if dda:
+            raise _InvalidField("dda", "O perfil DARJ de compatibilidade ACBr não usa DDA.")
+        return _TransferBatch042._build(self, remittance, dda)
+
+    def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
+        payments = _require_acbr_darj_payments(
+            remittance.payments, mixed_message="Informe DARJ exclusivamente no lote Unicred Cooperativa.",
+            limit=self.payment_limit,
+        )
+        details, form, total = _acbr_darj_batch_details(
+            payments, self.bank_code, mixed_message="Informe DARJ exclusivamente no lote Unicred Cooperativa.",
+        )
+        return details, "22", form, total
+
+
 _UNIMED_LAVRAS_CONCESSION_GENERATORS = {
     service: _UnimedLavrasConcessionBatch(
         bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
@@ -183,28 +206,44 @@ _ACBR_TAX_GENERATOR = _AcbrTaxBatch(
     payment_limit=99999,
 )
 
+_ACBR_DARJ_GENERATOR = _AcbrDarjBatch(
+    bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
+    payment_limit=99999, batch_layout="042", batch_tail=" " * 20,
+)
+
 
 class UnicredCooperativaPagForGenerator:
-    """Gera A/B, J/J52, O e Pix de perfis explícitos de compatibilidade do ACBr."""
+    """Gera A/B, J/J52, O, N8 DARJ e Pix de perfis explícitos do ACBr."""
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
-        pix_profile: str | None = None, tax_profile: str | None = None,
+        pix_profile: str | None = None, tax_profile: str | None = None, darj_profile: str | None = None,
     ) -> GenerationResult:
-        """Ative O ou Pix somente com o perfil explícito do respectivo convênio."""
+        """Ative O, Pix ou DARJ somente com o perfil explícito do respectivo convênio."""
         tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
         if tax:
+            if darj or pix_profile is not None or any(value is not None for value in (
+                concession_profile, concession_service, concession_form, concession_debit_indicator,
+            )):
+                return GenerationResult(errors=(Diagnostic(
+                    "invalid_field", "Não combine tax_profile com Pix, DARJ ou opções de arrecadação.", "tax_profile",
+                ),))
+            return _ACBR_TAX_GENERATOR.generate(remittance, dda=dda)
+        if darj:
             if pix_profile is not None or any(value is not None for value in (
                 concession_profile, concession_service, concession_form, concession_debit_indicator,
             )):
                 return GenerationResult(errors=(Diagnostic(
-                    "invalid_field", "Não combine tax_profile com Pix ou opções de arrecadação.", "tax_profile",
+                    "invalid_field", "Não combine darj_profile com Pix ou opções de arrecadação.", "darj_profile",
                 ),))
-            return _ACBR_TAX_GENERATOR.generate(remittance, dda=dda)
+            return _ACBR_DARJ_GENERATOR.generate(remittance, dda=dda)
         if pix_profile is not None:
             if pix_profile != _ACBR_PIX_COMPATIBILITY_PROFILE:
                 return GenerationResult(errors=(Diagnostic(

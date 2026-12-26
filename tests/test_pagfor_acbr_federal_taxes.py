@@ -377,6 +377,7 @@ def test_acbr_tax_profile_rejects_more_than_99999_guides(generator, bank, _suppo
     (pagfor.SafraPagForGenerator, "422", {"concession_profile": "acbr_compatibility"}),
     (pagfor.SafraPagForGenerator, "422", {"darj_profile": "acbr_compatibility"}),
     (pagfor.UnicredCooperativaPagForGenerator, "136", {"pix_profile": "acbr_compatibility"}),
+    (pagfor.UnicredCooperativaPagForGenerator, "136", {"darj_profile": "acbr_compatibility"}),
 ])
 def test_acbr_tax_profile_cannot_be_combined_with_another_compatibility_profile(generator, bank, options):
     result = generator().generate(_remittance(bank), tax_profile="acbr_compatibility", **options)

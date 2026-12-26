@@ -7,7 +7,7 @@ import pytest
 import pagfor
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, IdentifiedParty,
-    PaymentRemittance, PixTransferPayment,
+    DarjPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -59,6 +59,42 @@ def acbr_pix(remittance, **options):
     settings = {"pix_profile": "acbr_compatibility"}
     settings.update(options)
     return generate(remittance, **settings)
+
+
+@pytest.fixture
+def darj():
+    return DarjPayment(
+        "59", "01234567890", "Contribuinte Exemplo", "12345678", "ABC123", Decimal("10.75"),
+        Decimal("0.22"), Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3",
+        date(2026, 12, 15), "DARJ-100", "NOSSO-100",
+    )
+
+
+def test_unicred_darj_acbr_serializes_the_source_envelope(remittance, darj):
+    result = generate(replace(remittance, payments=(darj,)), darj_profile="acbr_compatibility")
+
+    assert result.errors == ()
+    header, batch, detail, subtotal, trailer, end = result.content.decode("ascii").split("\r\n")
+    assert end == "" and all(len(line) == 240 for line in (header, batch, detail, subtotal, trailer))
+    assert header[163:166] == "103"
+    assert batch[:17] == "13600011C2221042 "
+    assert batch[222:224] == "  "
+    assert detail[:17] == "1360001300001N000"
+    assert subtotal[17:41] == "000003000000000000001234"
+    assert trailer[17:29] == "000001000005"
+
+
+@pytest.mark.parametrize(("options", "field"), [
+    ({"pix_profile": "acbr_compatibility"}, "darj_profile"),
+    ({"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}, "darj_profile"),
+])
+def test_unicred_darj_acbr_rejects_another_compatibility_profile(remittance, darj, options, field):
+    result = generate(
+        replace(remittance, payments=(darj,)), darj_profile="acbr_compatibility", **options,
+    )
+
+    assert result.content is None
+    assert result.errors[0].field == field
 
 
 def test_unicred_pix_acbr_serializes_phone_key_and_source_envelope(remittance, pix):
