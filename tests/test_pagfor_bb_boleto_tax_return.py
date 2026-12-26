@@ -45,7 +45,41 @@ def tax(seq=1, batch=1, form="16", movement="000", code="00", amount="0000000000
         complement = "16123456" + "0000000000001234" + amount + "0" * 45 + "11122026" + "122026"
     return record((1, f"001{batch:04d}3{seq:05d}N{movement}"), (18, "0000123EmpresaABCdef"),
                   (38, "0000123BankABCdefGhi"), (58, "Contribuinte"), (88, date_field), (96, amount),
-                  (111, revenue + "01" + "12345678000190" + complement), (231, code))
+                  (111, revenue + "01" + "11222333000181" + complement), (231, code))
+
+
+@pytest.mark.parametrize("form,fields", [
+    ("17", ((140, 155), (155, 170), (170, 185))),
+    ("16", ((159, 174), (174, 189), (189, 204))),
+    ("18", ((164, 179), (179, 194), (194, 209))),
+    ("22", ((186, 201), (201, 215), (215, 229))),
+    ("23", ((186, 201), (201, 215), (215, 229))),
+    ("24", ((186, 201), (201, 215), (215, 229))),
+    ("21", ((156, 171), (171, 186), (186, 201), (201, 216))),
+])
+@pytest.mark.parametrize("mode", ["consistent", "inconsistent", "optional", "maximum", "overflow"])
+def test_bb_tax_return_reconciles_total_against_guide_components(form, fields, mode):
+    """A baixa não deve confirmar um total incompatível com os componentes da guia."""
+    row = bytearray(tax(form=form))
+    if mode == "inconsistent":
+        begin, end = fields[0]
+        row[begin:end] = b"1".zfill(end - begin)
+    elif mode == "optional":
+        begin, end = fields[0]
+        row[begin:end] = b"12300".zfill(end - begin)
+        begin, end = fields[1]
+        row[begin:end] = b"45".zfill(end - begin)
+    elif mode in ("maximum", "overflow"):
+        row[95:110] = b"9" * 15
+        begin, end = fields[0]
+        row[begin:end] = b"9" * (end - begin)
+        if mode == "overflow":
+            begin, end = fields[1]
+            row[begin:end] = b"1".zfill(end - begin)
+
+    result = parse_bb_tax_return(contents(lot(bytes(row), form=form), stage="PROCESSAMEN"))
+    payment = result.batches[0].payments[0]
+    assert payment.is_settled is (mode not in ("inconsistent", "overflow"))
 
 
 def _references(row, payer_offset, bank_offset, payer, bank):
@@ -171,7 +205,7 @@ def test_tax_forms_use_header_and_preserve_the_120_character_complement(form):
         assert not payment.is_settled and payment.revenue_code is None
     else:
         assert payment.is_settled and payment.revenue_code == ("006106" if form == "18" else "000056")
-        assert (payment.registration_type, payment.registration_number) == ("01", "12345678000190")
+        assert (payment.registration_type, payment.registration_number) == ("01", "11222333000181")
 
 
 @pytest.mark.parametrize("reader,detail,form", [(parse_bb_boleto_return, boleto, "31"), (parse_bb_tax_return, tax, "16")])

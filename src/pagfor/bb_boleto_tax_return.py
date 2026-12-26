@@ -9,6 +9,7 @@ from typing import Generic, TypeVar
 from ._bb_return import _read_batches
 from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES
 from ._cnab240_return import _occurrences, _read_amount, _read_date
+from ._tax_return import valid_numeric_registration
 from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
 
 
@@ -83,17 +84,53 @@ class BBPaymentReturn(Generic[_Item]):
 
 _FORMS = {"J": {"30", "31"}, "N": {"16", "17", "18", "21", "22", "23", "24", "25", "26", "27"}}
 _TAX_NUMERIC_END = {"16": 212, "17": 185, "18": 209, "22": 229, "23": 229, "24": 229}
+_TAX_AMOUNT_FIELDS = {
+    "17": ((140, 155), (155, 170), (170, 185)),
+    "16": ((159, 174), (174, 189), (189, 204)),
+    "18": ((164, 179), (179, 194), (194, 209)),
+    "22": ((186, 201), (201, 215), (215, 229)),
+    "23": ((186, 201), (201, 215), (215, 229)),
+    "24": ((186, 201), (201, 215), (215, 229)),
+    "21": ((156, 171), (171, 186), (186, 201), (201, 216)),
+}
 
 
 def _positive_digits(field: str) -> bool:
     return field.isascii() and field.isdigit() and int(field) > 0
 
 
+def _tax_amounts_match(row: str, form: str) -> bool:
+    fields = _TAX_AMOUNT_FIELDS.get(form)
+    total = row[95:110]
+    if fields is None or not total.isascii() or not total.isdigit():
+        return False
+    components = [row[start:end] for start, end in fields]
+    return all(value.isascii() and value.isdigit() for value in components) and sum(map(int, components)) == int(total)
+
+
+def _tax_dates_match(row: str, form: str) -> bool:
+    def competence(value: str, *, thirteenth: bool = False) -> bool:
+        return (len(value) == 6 and value.isascii() and value.isdigit() and value[2:] != "0000"
+                and "01" <= value[:2] <= ("13" if thirteenth else "12"))
+
+    if form == "17":
+        return competence(row[134:140], thirteenth=True)
+    if form == "16":
+        return _read_date(row[134:142]) is not None and _read_date(row[204:212]) is not None
+    if form == "18":
+        return _read_date(row[134:142]) is not None
+    if form in ("22", "23", "24"):
+        return _read_date(row[134:142]) is not None and competence(row[167:173])
+    if form == "21":
+        return _read_date(row[216:224]) is not None and competence(row[224:230])
+    return False
+
+
 def _matches_tax_guide(row: str, form: str) -> bool:
     revenue, kind, document = row[110:116], row[116:118], row[118:132]
     if not (_positive_digits(revenue) and kind in _GPS_CONTRIBUTOR_CODES.values() and _positive_digits(document)):
         return False
-    if kind == "02" and document[:3] != "000":
+    if kind in ("01", "02") and not valid_numeric_registration(document, cpf=kind == "02"):
         return False
     if form == "21":
         # N8 não repete a forma: a inscrição ocupa 133–140 e o período alcança a posição 230.
@@ -128,7 +165,9 @@ def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoRe
     described = form not in ("25", "26", "27")
     return BBTaxReturnPayment(
         sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount, occurrences=codes,
-        is_settled=eligible and _matches_tax_guide(row, form), payer_reference=row[17:37].rstrip(" "),
+        is_settled=eligible and _matches_tax_guide(row, form) and _tax_amounts_match(row, form)
+        and _tax_dates_match(row, form),
+        payer_reference=row[17:37].rstrip(" "),
         our_number=row[37:57].rstrip(" "), taxpayer_name=row[57:87].rstrip(" "),
         revenue_code=row[110:116] if described else None, registration_type=row[116:118] if described else None,
         registration_number=row[118:132] if described else None, raw_complement=row[110:230],
