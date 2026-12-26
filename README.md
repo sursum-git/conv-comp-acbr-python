@@ -42,6 +42,8 @@ O recurso reproduz o segmento C herdado do ACBr nos perfis `085/088/045`, `133/0
 
 ## PagFor Banco do Brasil
 
+Em boletos com Pix, `sacador_avalista` não pode ser informado: os dados Pix ocupam o mesmo complemento J52. A combinação é recusada para evitar perda de informação.
+
 **Arquivo com vários lotes.** Use `PagForGenerator().generate_batches((remessa_a, remessa_b))` para reunir lotes compatíveis no mesmo arquivo. As remessas precisam compartilhar empresa, sequência, data/hora, ambiente e cabeçalho. Pix e modalidades com cabeçalhos diferentes são rejeitados no mesmo arquivo. As opções `cancel_concessions` e `cancel_scheduled` valem para todos os lotes da chamada; cada lote deve aceitar a opção selecionada. O limite é de 9.998 lotes e 999.999 registros físicos por arquivo; um erro impede a geração parcial. Homologue as combinações com o banco. [Manual BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=29)
 
 **Retorno com vários lotes.** Use `parse_bb_return(conteudo_em_bytes)` para ler lotes de conta, boleto, arrecadação e tributos na ordem do arquivo. Os leitores existentes continuam disponíveis por modalidade. Referências e comprovantes duplicados entre modalidades impedem a baixa dos lançamentos envolvidos. Quando o retorno traz o marcador J, conta e tributos permanecem para conferência; o retorno Pix forma `45` ainda não é suportado. A homologação com arquivos reais continua necessária.
@@ -180,6 +182,8 @@ Para gerar uma remessa de licenciamento, monte um `PaymentRemittance` com um lot
 No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de retirada de uma posição e o novo RENAVAM, nessa ordem. O valor informado vai para o detalhe e compõe o total no trailer do lote. O cálculo do valor fica a cargo da integração.
 
 ## PagFor Bradesco
+
+**Retorno com vários lotes.** Use `parse_bradesco_return(conteudo, production=True)` para ler conta, folha, boletos, arrecadação e tributos na ordem do arquivo. A tupla `batch_types` identifica a modalidade correspondente a cada lote, inclusive `account` e `payroll`. Comprovantes repetidos entre modalidades impedem a baixa dos itens envolvidos; arquivos que misturam Pix com outras modalidades permanecem para conferência. Captura DDA continua em `parse_bradesco_dda_return`. Homologue os retornos com o banco.
 
 **Retorno de tributos sem código de barras.** Use `parse_bradesco_tax_return(conteudo_em_bytes, production=True)` para ler lotes de tributos Multipag `C/22` versão `012` em arquivo `089`. Cada pagamento em `resultado.batches[i].payments` traz as referências da empresa e do banco, as ocorrências, o comprovante Z e os campos específicos da guia em `payment.guide`. Informe produção apenas para arquivos recebidos pelo canal de produção do banco.
 
@@ -908,6 +912,8 @@ Use uma modalidade por lote e `test_mode=False`. O suporte a DOC reproduz o leia
 
 **Pagamentos atuais em conta.** Chame `SicrediPagForGenerator().generate(remittance, account_layout="current_089_045")` para um lote homogêneo de `AccountPayment` no arquivo `089`, lote `C/20/<01|10|41>/045`, ou de `PixTransferPayment` em `C/20/45/045`; cada item cria A+B. O crédito em conta (`01`) exige banco `748`, câmara `"000"`, sem `transfer_method`, finalidade ou ISPB; a conta Sicredi tem no máximo seis dígitos significativos. A TED COMPE (`41`) exige banco externo, câmara `"018"`, `transfer_method="TED"`, finalidade numérica oficial de cinco posições e `ispb=None`. A TED por ISPB mantém forma `41`, banco/agência/conta externos no A, usa câmara `"888"` e um `ispb` numérico de oito posições diferente de zero em B.233–240; não misture ISPB à câmara `018`. Por paridade com o ACBr, `00000000` não entra nessa rota; para Banco do Brasil, use COMPE `001` e câmara `018`. A OP à disposição (`10`) continua com `transfer_method="OP"`, câmara `"000"`, sem finalidade ou ISPB e limite de R$ 10.000,00 por item. Pix usa câmara `009`, aceita as iniciações `01`–`05` detalhadas abaixo e não pode compartilhar lote com conta, TED ou OP. DOC não entra no perfil atual. A referência empresarial é obrigatória, aceita 1–20 caracteres ASCII, começa no primeiro caractere e não pode ser formada apenas por zeros. O lote aceita até 10.000 itens; o convênio da empresa ocupa 33–36 e os campos 37–52 ficam em branco. O modo padrão continua no legado `082/042` e não aceita OP. [Guia Sicredi, G015](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Escritor ACBr](https://github.com/frones/ACBr/blob/master/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas)
 
+Para crédito, TED e OP, informe conta corrente (`account_type` ausente ou `"01"`). Conta de pagamento, poupança e o complemento exclusivo do BB são rejeitados nessas rotas, pois não são representados no perfil atual. A iniciação Pix por dados bancários tem validação própria, descrita abaixo.
+
 Use `generate_cancellation()` com as referências originais para reemitir somente A/B selecionados com movimento `999`; o arquivo de origem precisa ser uma inclusão atual aceita, e o novo NSA e horário precisam ser posteriores aos da inclusão. Isso inclui Pix `45` e TED por ISPB: o A passa a `999` e o B, inclusive B.233–240, é preservado. `parse_sicredi_account_return()` lê `C/20/01|10|41|45/045` em grupos A/B/Z. No Pix, `payment.pix` expõe iniciação, TXID, mensagem/chave ou ISPB/tipo de conta; B inválido é preservado em bruto e nunca recebe baixa. A baixa só ocorre com `production=True`, controles físicos, valores, datas, ocorrências, A/B/Z e autenticação válidos; no Pix exige ainda câmara `009`, destino canônico para B01–B04 ou banco/agência/conta identificáveis para B05. A do Pix por chave pode trazer dados do favorecido e B05.63–67 é livre, mas ambos só são aceitos para leitura/cancelamento e bloqueiam baixa automática. Na TED, exige câmara `018` com B.233–240 em branco, ou `888` com ISPB não zerado, e finalidade reconhecida. Manutenção, reagendamento e alteração de valor continuam fora do perfil. Antes de produção, homologue uma remessa e um retorno reais do convênio Sicredi. [Guia Sicredi, seções 4.3–4.4, 5.1–5.5 e G013–G016](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor) · [Cobertura e limitações](docs/pagfor-cobertura.md#remessa-atual-de-pagamentos-em-conta-no-sicredi)
 
 Gere uma remessa estrutural para validação com `python examples/generate_pagfor_sicredi.py --ted-ispb ted-ispb_sicredi.rem`. A homologação do convênio é obrigatória antes de produção.
@@ -1272,6 +1278,8 @@ Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperati
 
 ## PagFor Banco Inter
 
+Em boleto convencional, o J52 preserva o `sacador_avalista` informado. No boleto com Pix, o sacador permanece no J52 convencional e os dados Pix no J52 adicional; homologue esse formato com o banco.
+
 **Retorno de transferências.** Use `parse_inter_account_return(conteudo_em_bytes, production=True)` para ler arquivos de fornecedores do Inter. Cada lote `046` do arquivo `107` traz pares A/B. A referência da empresa, a data efetiva, o valor efetivo, as ocorrências e o indicador `is_settled` estão em `resultado.batches[i].payments[j]`. Informe produção somente quando souber a origem do arquivo. [Manual Inter V1.21, seções 4–6](https://static.bancointer.com.br/enterprise-solution/cnab240/manual/Manual_CNAB240_Pagamentos.pdf#page=10)
 
 A baixa automática cobre crédito em conta corrente Inter (forma `01`) com ocorrência exclusiva `00`, conta e documento identificados, referência única, valor integral e lote conciliado. Esse perfil exige finalidade `00005` ou `00010` e ISPB em B zerado ou correspondente ao Inter (`00416968`). TED (`03`) e Pix (`45`) ficam para conferência. O leitor rejeita arquivos com C ou Z. O manual lista C opcional, sem detalhar seus campos, e indica A/B para o retorno. A homologação com arquivo do banco permanece pendente. [Segmentos TED](https://static.bancointer.com.br/enterprise-solution/cnab240/manual/Manual_CNAB240_Pagamentos.pdf#page=13) · [Ocorrências do Inter](https://static.bancointer.com.br/enterprise-solution/cnab240/manual/Manual_CNAB240_Pagamentos.pdf#page=30)
@@ -1352,6 +1360,8 @@ python examples/generate_pagfor_safra.py darj_safra.rem --darj-acbr
 ```
 
 ## PagFor HSBC (leiaute legado)
+
+O J52 convencional preserva o `sacador_avalista` quando informado. A aceitação do leiaute legado e do complemento depende de homologação com o convênio.
 
 `HsbcPagForGenerator().generate(remittance)` usa o arquivo e o lote versão `020`, com serviço de fornecedores `20`. No ACBr, o provedor `pagHSBC` corresponde a HSBC Banco de Investimento, código `269`. O código `399` corresponde a `pagKirtonBank`. A origem deve usar o código `269`.
 

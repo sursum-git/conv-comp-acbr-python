@@ -684,6 +684,28 @@ def order_payment(remittance):
     )
 
 
+@pytest.mark.parametrize("route", ["internal", "ted", "op"])
+@pytest.mark.parametrize("change,field", [
+    ({"account_type": "02"}, "account_type"),
+    ({"account_type": "03"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+    ({"bb_conventional_b": True}, "bb_conventional_b"),
+])
+def test_current_account_rejects_unsupported_data(remittance, order_payment, route, change, field):
+    payment = remittance.payments[0] if route == "internal" else (
+        external(remittance.payments[0], "TED", "018", "00010") if route == "ted" else order_payment
+    )
+    if field == "bb_conventional_b":
+        payment = replace(payment, **change)
+    else:
+        payee = payment.beneficiary
+        payment = replace(payment, beneficiary=replace(payee, bank_account=replace(payee.bank_account, **change)))
+    result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+    assert result.content is None
+    assert result.errors[0].field == field
+    assert result.errors[0].reference == payment.reference
+
+
 @pytest.mark.parametrize(("kind", "form", "chamber", "destination", "purpose"), [
     ("internal", "01", "000", "7480432150000000001238X", " " * 5),
     ("ted", "41", "018", "34104321 0000000001238 ", "00010"),

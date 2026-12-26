@@ -112,7 +112,8 @@ def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str
 
 
 def _inter_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
-    records, cents = _boleto_segments(payment, sequence, "077", additional_pix_j52=True, optional_txid=True)
+    records, cents = _boleto_segments(payment, sequence, "077", additional_pix_j52=True, optional_txid=True,
+                                       j52_sacador_avalista=payment.sacador_avalista)
     form = "30" if payment.barcode.startswith("077") else "31"
     return records, "47" if payment.pix_key is not None else form, cents
 

@@ -6,7 +6,7 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _cents, _check_digit, _date_field, _digits, _identifier,
     _record, _registration, _text, _transfer,
 )
-from ._cnab240_boleto import _j52_segments
+from ._cnab240_boleto import _conventional_complement, _j52_segments
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
@@ -82,7 +82,8 @@ def _boleto_details(payment: BoletoPayment, seq: int) -> tuple[list[str], str, i
         _date_field(payment.payment_date, "payment_date"), f"  {amount:013d}  ", "0" * 13,
         _identifier(payment.payer_reference, 20, "payer_reference"), " " * 22, "N", " " * 15,
     )
-    return [j, *_j52_segments(payment, seq + 1, _BANK)], "30" if barcode.startswith(_BANK) else "31", amount
+    complement = _conventional_complement(payment.sacador_avalista)
+    return [j, *_j52_segments(payment, seq + 1, _BANK, (complement,))], "30" if barcode.startswith(_BANK) else "31", amount
 
 
 def _concession_detail(payment: ConcessionPayment, seq: int) -> tuple[list[str], str, int]:

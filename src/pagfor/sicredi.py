@@ -300,12 +300,18 @@ class _SicrediCurrentAccountBatch(_SicrediCurrentBatch):
     """Perfil atual Sicredi 089/045 para crédito, TED ou Ordem de Pagamento A/B."""
 
     def _beneficiary_fields(self, payment: AccountPayment) -> tuple[Beneficiary, str, str, str, str, str, int]:
+        if payment.bb_conventional_b is not False:
+            raise _InvalidField("bb_conventional_b", "O perfil Sicredi não aceita complemento exclusivo do Banco do Brasil.")
         beneficiary = payment.beneficiary
         if not isinstance(beneficiary, Beneficiary):
             raise _InvalidField("beneficiary", "Informe o favorecido.")
         account = beneficiary.bank_account
         if not isinstance(account, BankAccount):
             raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+        if account.account_type not in (None, "01"):
+            raise _InvalidField("account_type", "O perfil atual Sicredi aceita somente conta corrente.")
+        if account.payment_account_number is not None:
+            raise _InvalidField("payment_account_number", "O perfil atual Sicredi não aceita número de conta de pagamento.")
         name = _text(beneficiary.name, 30, "name")
         if not name.strip(" 0"):
             raise _InvalidField("name", "Informe o nome do favorecido.")

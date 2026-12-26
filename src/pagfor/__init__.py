@@ -75,6 +75,7 @@ from .bradesco_account_return import (
     BradescoReturnAuthentication, BradescoReturnDebitList, parse_bradesco_account_return,
 )
 from .bradesco_payroll_return import parse_bradesco_payroll_return
+from .bradesco_return import BradescoReturn, parse_bradesco_return
 from .bradesco_boleto_return import (
     BradescoBoletoReturn, BradescoBoletoReturnBatch, BradescoBoletoReturnJ52, BradescoBoletoReturnParty,
     BradescoBoletoReturnPayment, BradescoBoletoReturnPixJ52, parse_bradesco_boleto_return,
@@ -409,6 +410,8 @@ __all__ = [
     "BradescoReturnDebitList",
     "parse_bradesco_account_return",
     "parse_bradesco_payroll_return",
+    "BradescoReturn",
+    "parse_bradesco_return",
     "CaixaPagForConfig",
     "CaixaPagForGenerator",
     "CaixaPayrollPayment",

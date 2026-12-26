@@ -381,6 +381,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 batch_method = method
                 details.extend(records)
             elif isinstance(payment, BoletoPayment):
+                if payment.sacador_avalista is not None and (payment.pix_key is not None or payment.pix_txid is not None):
+                    raise _InvalidField("sacador_avalista", "O J52 Pix reserva a posição do sacador/avalista.")
                 records, cents = _boleto_segments(
                     payment, len(details) + 1, "001", other_bank_only=True,
                     occurrence="0" * 10, our_number_formatter=_identifier if cancel_scheduled else _text,
