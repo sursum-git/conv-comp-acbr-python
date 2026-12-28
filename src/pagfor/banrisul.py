@@ -17,12 +17,13 @@ from ._cnab240_federal_tax import (
     _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from ._cnab240_supplier import (
-    _append_acbr_supplier_segment_c, _concession_segment, _prepare_acbr_supplier_segment_c,
+    _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c, _concession_segment,
+    _preflight_acbr_supplier_details, _prepare_acbr_supplier_segment_c,
 )
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulPayrollPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulPayrollPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
@@ -170,6 +171,58 @@ def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000",
         " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 83, " " * 15, "0", " " * 14,
     )
     return detail, identification, form, cents
+
+
+def _regular_segments(payment: AccountPayment, sequence: int, *, movement: str = "000") -> tuple[str, str, str, int]:
+    """Conta convencional, inclusive TED via ISPB no segmento B."""
+    if payment.clearing_house_code != "888":
+        return _segments(payment, sequence, movement=movement)
+    if payment.transfer_method != "TED":
+        raise _InvalidField("transfer_method", "A câmara 888 exige TED.")
+    beneficiary = payment.beneficiary
+    if not isinstance(beneficiary, Beneficiary) or not isinstance(beneficiary.bank_account, BankAccount):
+        raise _InvalidField("beneficiary", "Informe o favorecido com conta bancária.")
+    if beneficiary.bank_account.bank_code != "000":
+        raise _InvalidField("bank_code", "Para TED via ISPB, informe banco 000 conforme o leiaute BRR.")
+    ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+    a, b, form, cents = _segments(
+        payment, sequence, movement=movement, ted_chambers=("018", "888"), allow_ispb=True,
+    )
+    return a, b[:232] + ispb, form, cents
+
+
+class _BanrisulTedBLayout:
+    bank = _BANK
+
+    def __init__(self, ispb: str):
+        self.ispb = ispb
+
+    def acbr_supplier_segment_b_tail(self, segment: AcbrSupplierSegmentB, form: str, government_unit: str) -> str:
+        if segment.beneficiary_notice != "0" or government_unit != "000000":
+            raise _InvalidField("segments_b", "O leiaute BRR exige aviso zero e reserva o campo SIAPE.")
+        if segment.ispb is not None and segment.ispb != self.ispb:
+            raise _InvalidField("ispb", "O ISPB do segmento B deve ser igual ao do pagamento.")
+        return "0" + " " * 6 + self.ispb
+
+
+def _rich_ted_b(entry: AcbrSupplierSegmentBPayment, sequence: int) -> str:
+    payment = entry.payment
+    if not isinstance(payment, AccountPayment) or not isinstance(payment.beneficiary, Beneficiary):
+        raise _InvalidField("payment", "Informe uma TED com favorecido identificado.")
+    if payment.clearing_house_code != "888" or payment.transfer_method != "TED":
+        raise _InvalidField("payment", "O segmento B detalhado Banrisul exige TED pela câmara 888.")
+    if (not isinstance(entry.segments_b, tuple) or len(entry.segments_b) != 1
+            or not isinstance(entry.segments_b[0], AcbrSupplierSegmentB)):
+        raise _InvalidField("segments_b", "Informe exatamente um segmento B para a TED.")
+    segment = entry.segments_b[0]
+    if _registration(segment.tax_id) != _registration(payment.beneficiary.tax_id):
+        raise _InvalidField("tax_id", "O documento do segmento B deve corresponder ao favorecido.")
+    address = _required_postal_address(segment.address)
+    if segment.due_date is None:
+        raise _InvalidField("due_date", "Informe o vencimento do documento no segmento B.")
+    ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+    record = _acbr_supplier_segment_b_record(segment, sequence, _BanrisulTedBLayout(ispb), "03")
+    return record[:32] + "".join(address) + record[127:]
 
 
 def _order_payment_date(value: date, field: str) -> date:
@@ -336,11 +389,12 @@ def _concession_cancellation_details(payments: tuple[object, ...]) -> tuple[list
     return details, total
 
 
-def _transfer_cancellation_details(payments: tuple[object, ...], *, generated_date: date) -> tuple[list[str], str, int]:
+def _transfer_cancellation_details(payments: tuple[object, ...], *, generated_date: date,
+                                   rich_entries: tuple[AcbrSupplierSegmentBPayment | None, ...]) -> tuple[list[str], str, int]:
     details: list[str] = []
     total = 0
     first: AccountPayment | PixTransferPayment | None = None
-    for payment in payments:
+    for index, payment in enumerate(payments):
         reference = getattr(payment, "reference", getattr(payment, "payer_reference", None))
         if not isinstance(payment, (AccountPayment, PixTransferPayment)):
             error = _InvalidField("payments", "A exclusão BanriPag aceita apenas crédito em conta, TED, DOC ou Pix.")
@@ -352,7 +406,9 @@ def _transfer_cancellation_details(payments: tuple[object, ...], *, generated_da
             if isinstance(payment, AccountPayment) and first is not None and payment.transfer_method != first.transfer_method:
                 raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
             if isinstance(payment, AccountPayment):
-                detail, identification, form, cents = _segments(payment, len(details) + 1, movement="999")
+                detail, identification, form, cents = _regular_segments(payment, len(details) + 1, movement="999")
+                if rich_entries[index] is not None:
+                    identification = _rich_ted_b(rich_entries[index], len(details) + 2)
             else:
                 detail, identification, form, cents = _pix_segments(
                     payment, len(details) + 1, generated_date=generated_date, movement="999",
@@ -510,18 +566,38 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
             raise _InvalidField("tax_profile", "O perfil tributário ACBr aceita somente inclusão de tributos.")
         _require_acbr_tax_payments(payments, mixed_message="Informe um único tipo de tributo por lote Banrisul.")
     prepared_segment_c = _prepare_acbr_supplier_segment_c(
-        payments, name="Banrisul", supported=True, direct_account_only=True,
+        payments, name="Banrisul", supported=True,
     )
+    rich_entries = tuple(entry if isinstance(entry, AcbrSupplierSegmentBPayment) else None
+                         for entry, _retentions in prepared_segment_c)
+    for entry in rich_entries:
+        if entry is not None and not isinstance(entry.payment, AccountPayment):
+            raise _InvalidField("payment", "Informe uma TED em conta para o segmento B detalhado.")
+    # Cada fornecedor desta rota possui exatamente um A e um B, inclusive
+    # quando o AccountPayment está envolvido pelo wrapper do B detalhado.
+    _preflight_acbr_supplier_details(tuple(
+        (entry.payment if isinstance(entry, AcbrSupplierSegmentBPayment) else entry, None, retentions)
+        for entry, retentions in prepared_segment_c
+    ))
     if (concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation) and any(
         retentions for _payment, retentions in prepared_segment_c
     ):
         payment = next(payment for payment, retentions in prepared_segment_c if retentions)
         error = _InvalidField("payments", "O cancelamento Banrisul não aceita segmento C de compatibilidade ACBr.")
-        error.reference = payment.reference
+        error.reference = (payment.payment if isinstance(payment, AcbrSupplierSegmentBPayment) else payment).reference
         raise error
-    payments = tuple(payment for payment, _retentions in prepared_segment_c)
+    payments = tuple(entry.payment if isinstance(entry, AcbrSupplierSegmentBPayment) else entry
+                     for entry, _retentions in prepared_segment_c)
+    for index, payment in enumerate(payments):
+        if (isinstance(payment, AccountPayment) and payment.clearing_house_code == "888"
+                and _institution_account(payment) is None and rich_entries[index] is None):
+            error = _InvalidField("segments_b", "A TED via ISPB exige endereço e vencimento no segmento B.")
+            error.reference = payment.reference
+            raise error
     institution_accounts = tuple(_institution_account(payment) for payment in payments)
     institution_batch = any(account is not None for account in institution_accounts)
+    if institution_batch and any(entry is not None for entry in rich_entries):
+        raise _InvalidField("segments_b", "O segmento B detalhado nesta rota não aceita conta de pagamento.")
     if institution_batch and any(account is None for account in institution_accounts):
         index = next(index for index, account in enumerate(institution_accounts) if account is None)
         error = _InvalidField("payments", "Separe pagamentos por modalidade e serviço em lotes distintos.")
@@ -568,7 +644,9 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     elif transfer_cancellation and institution_batch:
         details, batch_form, total = _institution_payment_details(payments, generated_date=generated.date(), movement="999")
     elif transfer_cancellation:
-        details, batch_form, total = _transfer_cancellation_details(payments, generated_date=generated.date())
+        details, batch_form, total = _transfer_cancellation_details(
+            payments, generated_date=generated.date(), rich_entries=rich_entries,
+        )
     elif boleto_cancellation:
         details, batch_form, total = _boleto_cancellation_details(payments)
     elif institution_batch:
@@ -590,12 +668,14 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
             raise error
 
         def append_segment_c(records, _payment, sequence, index):
+            if rich_entries[index] is not None:
+                records = (records[0], _rich_ted_b(rich_entries[index], sequence + 1))
             return _append_acbr_supplier_segment_c(
                 records, _BANK, sequence, prepared_segment_c[index][1],
             )
 
         details, batch_form, total = _account_or_boleto_details(
-            payments, _segments, _boleto, concession_bank=_BANK,
+            payments, _regular_segments, _boleto, concession_bank=_BANK,
             pix_segments=partial(_pix_segments, generated_date=generated.date()),
             account_record_extension=append_segment_c,
         )

@@ -113,6 +113,17 @@ def _read_amount(cents: str) -> Decimal | None:
     return Decimal(f"{cents[:-2]}.{cents[-2:]}") if cents.isascii() and cents.isdigit() else None
 
 
+def _legacy_batch_total_matches(family: str, batch) -> bool | None:
+    """Compara os valores previstos ao trailer sem concluir a liquidação."""
+    amounts = tuple(
+        payment.scheduled_amount if family == "account" else payment.payment_amount
+        for payment in batch.payments
+    )
+    if batch.total_amount is None or any(amount is None for amount in amounts):
+        return None
+    return batch.total_amount == sum(amounts, Decimal(0))
+
+
 def _read_decimal(value: str, scale: int) -> Decimal | None:
     """Lê um campo numérico fixo com a escala declarada pelo leiaute."""
     if not value.isascii() or not value.isdigit():

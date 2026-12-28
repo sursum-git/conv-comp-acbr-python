@@ -2,13 +2,12 @@
 
 from dataclasses import dataclass
 from datetime import date
-from decimal import Decimal
 
 from ._acbr_account_return import AcbrAccountReturnBatch, _INTER_LEGACY as _ACCOUNT_PROFILE, _batch as _account_batch
 from ._acbr_boleto_return import AcbrBoletoReturnBatch, _INTER_LEGACY as _BOLETO_PROFILE, _batch as _boleto_batch
 from ._acbr_federal_tax_return import AcbrFederalTaxReturnBatch, _INTER as _TAX_PROFILE, _batch as _tax_batch
 from ._acbr_legacy_concession_return import AcbrLegacyConcessionBatch, _batch as _concession_batch
-from ._cnab240_return import _occurrences, _positive_digits, _read_date, _read_lots, _read_rows
+from ._cnab240_return import _legacy_batch_total_matches, _occurrences, _positive_digits, _read_date, _read_lots, _read_rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,17 +44,6 @@ def _batch(number: int, rows: list[str], _processing: bool):
     raise ValueError(f"Lote {number}: modalidade de retorno Inter legado não suportada.")
 
 
-def _total_matches(family: str, batch) -> bool | None:
-    """Compara o trailer aos valores recebidos, sem concluir liquidação."""
-    amounts = tuple(
-        payment.scheduled_amount if family == "account" else payment.payment_amount
-        for payment in batch.payments
-    )
-    if batch.total_amount is None or any(amount is None for amount in amounts):
-        return None
-    return batch.total_amount == sum(amounts, Decimal(0))
-
-
 def parse_inter_legacy_return(content: bytes) -> InterLegacyReturn:
     """Lê lotes 077/103/000 de conta, boleto, arrecadação e tributos para conferência."""
     if isinstance(content, bytes) and content.endswith(b"\x1a"):
@@ -71,6 +59,6 @@ def parse_inter_legacy_return(content: bytes) -> InterLegacyReturn:
     return InterLegacyReturn(
         "103", int(header[157:163]), _read_date(header[143:151]),
         tuple(batch for _, batch in tagged), tuple(family for family, _ in tagged),
-        tuple(_total_matches(family, batch) for family, batch in tagged),
+        tuple(_legacy_batch_total_matches(family, batch) for family, batch in tagged),
         _occurrences(header), _occurrences(trailer), header, trailer,
     )

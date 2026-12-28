@@ -236,6 +236,7 @@ from .sicredi_tax_return import (
     parse_sicredi_tax_return,
 )
 from .sicredi_return import SicrediReturn, parse_sicredi_return
+from .sicredi_legacy_return import SicrediLegacyReturn, parse_sicredi_legacy_return
 from .models import (
     AccountPayment,
     ItauElectronicInvoicePayment,
@@ -753,6 +754,8 @@ __all__ = [
     "parse_sicredi_tax_return",
     "SicrediReturn",
     "parse_sicredi_return",
+    "SicrediLegacyReturn",
+    "parse_sicredi_legacy_return",
     "parse_sicredi_historical_tax_return",
     "UnicredCooperativaPagForGenerator",
     "UnicredAccountReturn",
