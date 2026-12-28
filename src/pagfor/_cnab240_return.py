@@ -154,6 +154,20 @@ def _check_duplicate_keys(batches: tuple[_Batch, ...], key: Callable) -> tuple[_
     )) for batch in batches)
 
 
+def _check_duplicate_multikeys(batches: tuple[_Batch, ...], keys: Callable) -> tuple[_Batch, ...]:
+    """Confere identificadores que podem aparecer em vários complementos de um pagamento."""
+    counts = Counter(value for batch in batches for payment in batch.payments
+                     for value in keys(payment) if value is not None)
+    duplicates = {value for value, count in counts.items() if count > 1}
+    if not duplicates:
+        return batches
+    return tuple(replace(batch, payments=tuple(
+        replace(payment, is_settled=False)
+        if payment.is_settled and any(value in duplicates for value in keys(payment)) else payment
+        for payment in batch.payments
+    )) for batch in batches)
+
+
 def _check_bank_numbers(batches: tuple[_Batch, ...]) -> tuple[_Batch, ...]:
     """Mantém lançamentos com Nosso Número repetido no arquivo para conferência."""
     return _check_duplicate_keys(batches, attrgetter("our_number"))

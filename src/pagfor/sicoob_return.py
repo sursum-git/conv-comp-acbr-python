@@ -5,7 +5,8 @@ from datetime import date
 from operator import attrgetter
 
 from ._account_return import aligned_identifier, identifiable_text, unique_account_identities
-from ._cnab240_return import _check_duplicate_keys, _replace_tagged_family
+from ._acbr_federal_tax_return import AcbrFederalTaxReturnBatch, _SICOOB_EXTRA, _batch as _acbr_tax_batch
+from ._cnab240_return import _check_duplicate_keys, _check_duplicate_multikeys, _replace_tagged_family
 from .sicoob_account_return import SicoobAccountReturnBatch, _parse_batch as _account_batch, _read_sicoob_return
 from .sicoob_boleto_return import SicoobBoletoReturnBatch, _batch as _boleto_batch, _commitment
 from .sicoob_concession_return import SicoobConcessionReturnBatch, _batch as _concession_batch
@@ -20,7 +21,7 @@ class SicoobReturn:
     file_sequence: int
     generated_on: date | None
     batches: tuple[SicoobAccountReturnBatch | SicoobBoletoReturnBatch |
-                   SicoobConcessionReturnBatch | SicoobTaxReturnBatch, ...]
+                   SicoobConcessionReturnBatch | SicoobTaxReturnBatch | AcbrFederalTaxReturnBatch, ...]
     batch_types: tuple[str, ...]
 
 
@@ -39,6 +40,8 @@ def _batch(number, rows, confirmed, *, origin, generated_on):
         family, parser = "concession", _concession_batch
     elif service == "22" and form in ("16", "17", "18", "21") and version == "012":
         family, parser = "tax", _tax_batch
+    elif service == "22" and form in _SICOOB_EXTRA.forms and version == _SICOOB_EXTRA.batch_version:
+        return "tax_acbr", _acbr_tax_batch(number, rows, False, profile=_SICOOB_EXTRA)
     else:
         raise ValueError(f"Lote {number}: retorno financeiro Sicoob não suportado.")
     # O leitor de boleto aceita texto Latin-1; os demais exigem nome de empresa ASCII.
@@ -46,11 +49,20 @@ def _batch(number, rows, confirmed, *, origin, generated_on):
     return family, parser(number, rows, candidate, origin=origin, generated_on=generated_on)
 
 
+def _authentication_keys(payment, field):
+    authentication = getattr(payment, "authentication", None)
+    if authentication:
+        yield getattr(authentication, field).lstrip(" ") or None
+    start, end = (0, 64) if field == "code" else (64, 89)
+    for complement in getattr(payment, "complements", ()):
+        if complement.segment == "Z":
+            yield complement.raw_fields[start:end].strip(" ") or None
+
+
 def _post_process(tagged, production):
     batches = tuple(batch for _, batch in tagged)
     for field in ("code", "protocol"):
-        batches = _check_duplicate_keys(batches, lambda payment: (
-            getattr(payment.authentication, field).lstrip(" ") or None if payment.authentication else None))
+        batches = _check_duplicate_multikeys(batches, lambda payment: _authentication_keys(payment, field))
     tagged = tuple((tag, batch) for (tag, _), batch in zip(tagged, batches))
     normalize = lambda value: value.lstrip(" ")
     tagged = _replace_tagged_family(tagged, "account",
@@ -63,6 +75,14 @@ def _post_process(tagged, production):
         tagged = _replace_tagged_family(tagged, "tax", lambda items: _check_duplicate_keys(
             _check_duplicate_keys(unique_account_identities(items, normalize=lambda value: value.lstrip(" ") or None),
                                   lambda payment: payment.payer_reference.lstrip(" ") or None), _fiscal_key))
+        indexes = tuple(index for index, (family, _) in enumerate(tagged) if family in ("tax", "tax_acbr"))
+        taxes = tuple(tagged[index][1] for index in indexes)
+        for field in ("our_number", "payer_reference"):
+            taxes = _check_duplicate_keys(taxes, lambda payment: getattr(payment, field).lstrip(" ") or None)
+        updated = list(tagged)
+        for index, batch in zip(indexes, taxes):
+            updated[index] = (tagged[index][0], batch)
+        tagged = tuple(updated)
     return tuple(batch for _, batch in tagged)
 
 

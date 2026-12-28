@@ -5,7 +5,8 @@ from datetime import date
 from operator import attrgetter
 from functools import partial
 
-from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _replace_tagged_family
+from ._acbr_federal_tax_return import AcbrFederalTaxReturnBatch, _BANRISUL_EXTRA, _batch as _acbr_tax_batch
+from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _check_duplicate_multikeys, _replace_tagged_family
 from .banrisul_account_return import BanrisulAccountReturnBatch, _batch as _account_batch, _read_banripag_return
 from .banrisul_boleto_return import BanrisulBoletoReturnBatch, _batch as _boleto_batch
 from .banrisul_concession_return import BanrisulConcessionReturnBatch, _batch as _concession_batch
@@ -20,7 +21,7 @@ class BanrisulReturn:
     bank_message: str
     header_occurrences: tuple[str, ...]
     batches: tuple[BanrisulAccountReturnBatch | BanrisulBoletoReturnBatch |
-                   BanrisulConcessionReturnBatch | BanrisulTaxReturnBatch, ...]
+                   BanrisulConcessionReturnBatch | BanrisulTaxReturnBatch | AcbrFederalTaxReturnBatch, ...]
     batch_types: tuple[str, ...]
 
 
@@ -41,17 +42,33 @@ def _batch(number, rows, confirmed, *, origin, generated):
     elif service == "22" and ((form in ("16", "17", "18") and version == "012")
                                or (form == "21" and version == "107")):
         family, reader = "tax", _tax_batch
+    elif service == "22" and form in _BANRISUL_EXTRA.forms and version == _BANRISUL_EXTRA.batch_version:
+        return "tax_acbr", _acbr_tax_batch(number, rows, False, profile=_BANRISUL_EXTRA)
     else:
         raise ValueError(f"Lote {number}: modalidade de retorno BanriPag não suportada.")
     return family, reader(number, rows, confirmed, origin=origin, generated=generated)
 
 
+def _authentication_keys(payment, field):
+    authentication = getattr(payment, "authentication", None)
+    if authentication:
+        if field == "tracking":
+            yield authentication.tracking_index.lstrip(" ")
+        else:
+            yield authentication.authentication_1, authentication.authentication_2
+    for complement in getattr(payment, "complements", ()):
+        if complement.segment == "Z":
+            if field == "tracking":
+                yield complement.raw_fields[:40].strip(" ") or None
+            else:
+                first, second = complement.raw_fields[41:59], complement.raw_fields[64:79]
+                yield (first, second) if (first + second).strip(" ") else None
+
+
 def _post_process(tagged):
     batches = tuple(batch for _, batch in tagged)
-    batches = _check_duplicate_keys(batches, lambda p: p.authentication.tracking_index.lstrip(" ")
-                                    if p.authentication else None)
-    batches = _check_duplicate_keys(batches, lambda p: (p.authentication.authentication_1, p.authentication.authentication_2)
-                                    if p.authentication else None)
+    for field in ("tracking", "authentication"):
+        batches = _check_duplicate_multikeys(batches, lambda payment: _authentication_keys(payment, field))
     tagged = tuple((tag, batch) for (tag, _), batch in zip(tagged, batches))
     tagged = _replace_tagged_family(tagged, "account", _check_bank_numbers)
     tagged = _replace_tagged_family(tagged, "boleto", lambda items: _check_duplicate_keys(

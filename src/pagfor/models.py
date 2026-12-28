@@ -697,11 +697,11 @@ class SantanderOrderPayment:
 
 @dataclass(frozen=True, slots=True)
 class SantanderScheduleInstruction:
-    """Bloqueio ou desbloqueio Santander do agendamento identificado no retorno."""
+    """Manutenção Santander identificada no retorno; cancel é exclusivo da folha."""
 
     original_payment: AccountPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment
     our_number: str
-    action: Literal["block", "unblock"]
+    action: Literal["block", "unblock", "cancel"]
 
 
 @dataclass(frozen=True, slots=True)

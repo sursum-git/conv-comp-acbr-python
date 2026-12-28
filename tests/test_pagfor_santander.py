@@ -218,6 +218,7 @@ def payroll_payment(remittance, *, account_type=None, reference="FOLHA-01"):
 
 @pytest.mark.parametrize(("action", "movement", "account_type"), [
     ("block", "510", None), ("unblock", "511", "03"),
+    ("cancel", "999", None), ("cancel", "999", "03"),
 ])
 def test_payroll_schedule_maintenance_preserves_payment_and_history(remittance, action, movement, account_type):
     payment = payroll_payment(remittance, account_type=account_type)
@@ -245,6 +246,23 @@ def test_payroll_maintenance_rejects_missing_or_duplicate_bank_number_atomically
     for instructions in ((missing,), (duplicate, duplicate), (payment,)):
         result = generator.generate_payroll_maintenance(replace(remittance, payments=instructions))
         assert result.errors and not result.content
+
+
+def test_payroll_cancellation_multibatch_preserves_value_and_rejects_duplicate_number(remittance):
+    generator = pagfor.SantanderPagForGenerator()
+    current = payroll_payment(remittance, reference="CORRENTE")
+    savings = payroll_payment(remittance, reference="POUPANCA", account_type="03")
+    first = replace(remittance, payments=(pagfor.SantanderScheduleInstruction(current, "BANCO-1", "cancel"),))
+    second = replace(remittance, payments=(pagfor.SantanderScheduleInstruction(savings, "BANCO-2", "cancel"),))
+    result = generator.generate_payroll_maintenance_batches((first, second))
+    assert not result.errors
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[14:17] for row in rows if row[7] == "3" and row[13] == "A"] == ["999", "999"]
+    assert [row[23:41] for row in rows if row[7] == "5"] == [f"{int(current.amount * 100):018d}",
+                                                                f"{int(savings.amount * 100):018d}"]
+    duplicate = replace(second, payments=(replace(second.payments[0], our_number="BANCO-1"),))
+    result = generator.generate_payroll_maintenance_batches((first, duplicate))
+    assert result.errors and result.content is None
 
 
 @pytest.fixture

@@ -5,7 +5,7 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _unique_schedule_number,
 )
 from ._cnab240_boleto import (
     _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
@@ -81,14 +81,14 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
 
 
 def _boleto(
-    payment: BoletoPayment, sequence: int, *, company: Company, dda: bool,
+    payment: BoletoPayment, sequence: int, *, company: Company, dda: bool, movement: str = "000",
 ) -> tuple[list[str], str, int]:
-    records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
+    records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00", movement=movement)
     _append_j53(records, payment, sequence, _BANK, company, dda)
     return records, form, cents
 
 
-def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+def _build(remittance: PaymentRemittance | None, dda: bool, *, boleto_cancellation: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -103,6 +103,23 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         _validate_dda_flag(dda)
         limit = _MAX_DETAILS // (3 if dda else 2)
         raise _InvalidField("payments", f"Informe um lote com 1 a {limit} pagamentos.")
+    if boleto_cancellation:
+        if dda:
+            raise _InvalidField("dda", "A exclusão de boleto CECRED não aceita vínculo DDA.")
+        seen: set[str] = set()
+        for payment in payments:
+            reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+            try:
+                if not isinstance(payment, BoletoPayment):
+                    raise _InvalidField("payments", "Informe somente boletos convencionais para exclusão.")
+                if payment.dda_linked is not False:
+                    raise _InvalidField("dda_linked", "A exclusão não aceita vínculo DDA.")
+                _unique_schedule_number(payment.our_number, seen, "Ailos")
+                if payment.our_number.startswith(" "):
+                    raise _InvalidField("our_number", "Alinhe o Nosso Número atribuído pela Ailos à esquerda.")
+            except _InvalidField as error:
+                error.reference = reference
+                raise
     prepared = tuple(
         _unpack_acbr_supplier_segment_c(payment, name="CECRED", supported=True)
         for payment in payments
@@ -125,7 +142,8 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
         f"{remittance.sequence:06d}", "088", "01600", " " * 69,
     )
-    serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
+    serialize_boleto = partial(_boleto, company=remittance.company, dda=dda,
+                               movement="999" if boleto_cancellation else "000")
 
     def append_segment_c(records, _payment, sequence, index):
         return _append_acbr_supplier_segment_c(records, _BANK, sequence, prepared[index][1])
@@ -249,6 +267,15 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
 
 class CecredPagForGenerator:
     """Gera A/B, J/J52 CECRED, N8 DARJ ou O de compatibilidade explícita do ACBr."""
+
+    def generate_boleto_cancellation(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Solicita a exclusão de boletos com Nosso Número atribuído pela Ailos."""
+        try:
+            return GenerationResult(content=_build(remittance, False, boleto_cancellation=True))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False,

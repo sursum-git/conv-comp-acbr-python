@@ -816,7 +816,7 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
         reference = _payment_reference(payment.payment) if isinstance(payment, SantanderConventionalSegmentBPayment) else _payment_reference(payment)
         try:
             if maintenance and (not isinstance(entry, SantanderScheduleInstruction) or not isinstance(payment, AccountPayment)):
-                raise _InvalidField("payments", "Informe instruções de bloqueio ou desbloqueio de folha com pagamento em conta.")
+                raise _InvalidField("payments", "Informe instruções de manutenção de folha com pagamento em conta.")
             if isinstance(payment, SantanderConventionalSegmentBPayment):
                 raise _InvalidField("payments", "A folha Santander gera o segmento B obrigatório automaticamente.")
             key = _identifier(payment.reference, 20, "reference") if codes and isinstance(payment, AccountPayment) else None
@@ -827,10 +827,10 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
             segment_a, segment_b, form, cents = _payroll_account_segments(
                 payment, len(details) + 1, credit_history_code=codes.get(key, "00000"))
             if maintenance:
-                if entry.action not in ("block", "unblock"):
-                    raise _InvalidField("action", "Informe block para bloquear ou unblock para desbloquear.")
+                if entry.action not in ("block", "unblock", "cancel"):
+                    raise _InvalidField("action", "Informe block, unblock ou cancel para a folha Santander.")
                 number = _unique_schedule_number(entry.our_number, seen_numbers, "Santander")
-                movement = "510" if entry.action == "block" else "511"
+                movement = {"block": "510", "unblock": "511", "cancel": "999"}[entry.action]
                 segment_a = segment_a[:14] + movement + segment_a[17:134] + number + segment_a[154:]
             if batch_form is not None and batch_form != form:
                 raise _InvalidField("account_type", "Separe conta corrente e poupança em lotes de folha distintos.")
@@ -1286,7 +1286,7 @@ class SantanderPagForGenerator:
 
     def generate_payroll_maintenance(self, remittance: PaymentRemittance | None, *,
                                      credit_history_codes: Mapping[str, str] | None = None) -> GenerationResult:
-        """Bloqueia ou desbloqueia agendamentos de folha Santander identificados no retorno."""
+        """Bloqueia, desbloqueia ou exclui folha; exclusão 999 requer homologação."""
         try:
             return GenerationResult(content=_build_payroll(
                 remittance, credit_history_codes=credit_history_codes, maintenance=True,
@@ -1312,7 +1312,7 @@ class SantanderPagForGenerator:
         self, remittances: tuple[PaymentRemittance, ...], *,
         credit_history_codes: tuple[Mapping[str, str] | None, ...] | None = None,
     ) -> GenerationResult:
-        """Gera lotes de bloqueio ou liberação de agendamentos de folha."""
+        """Gera lotes de manutenção de folha; exclusão 999 requer homologação."""
         try:
             return GenerationResult(content=_build_payroll_batches(
                 remittances, credit_history_codes=credit_history_codes, maintenance=True,
