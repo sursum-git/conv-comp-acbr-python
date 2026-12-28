@@ -842,6 +842,15 @@ class ItauPayrollPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauPayrollStatementInstruction:
+    """Comando para demonstrativo de pagamento Itaú já agendado ou efetuado."""
+
+    payment: ItauPayrollPayment
+    our_number: str
+    action: Literal["include", "change", "delete"]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauOrderPayment:
     """Ordem de Pagamento Itaú à disposição do favorecido em agência de saque."""
 
@@ -1003,6 +1012,7 @@ class PaymentRemittance:
         | ItauOrderPayment
         | ItauCheckPayment
         | ItauPayrollPayment
+        | ItauPayrollStatementInstruction
         | ItauSalaryCardPayment
         | ItauTaxSegmentBPayment
         | ItauScheduleInstruction

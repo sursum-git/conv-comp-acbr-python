@@ -21,7 +21,7 @@ from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, ItauElectronicInvoicePayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
     ItauTaxSegmentB, MunicipalTaxPayment,
-    ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
+    ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauPayrollStatementInstruction, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -363,24 +363,63 @@ def _address_segment_b(tax_id: str, address: object, email: str, index: int, *,
 
 
 def _salary_records(
-    payment: ItauPayrollPayment | ItauSalaryCardPayment, detail: str, index: int,
+    payment: ItauPayrollPayment | ItauSalaryCardPayment, detail: str, index: int, *,
+    require_statement_address: bool = True,
 ) -> tuple[str, ...]:
     if payment.history_code is not None:
         if payment.history_code not in tuple(f"HP{i:02d}" for i in range(1, 15)):
             raise _InvalidField("history_code", "Informe um histórico de HP01 a HP14.")
         detail = detail[:177] + payment.history_code + detail[181:]
+    records = (detail,)
     if isinstance(payment, ItauPayrollPayment):
         if payment.address is None:
             if payment.email != "":
                 raise _InvalidField("address", "Informe o endereço para gerar o segmento B com e-mail.")
-            if payment.statement is not None:
+            if payment.statement is not None and require_statement_address:
                 raise _InvalidField("address", "O holerite exige segmento B com identificação do empregado.")
         else:
-            records = (detail, _address_segment_b(payment.payment.beneficiary.tax_id, payment.address, payment.email, index))
-            if payment.statement is not None:
-                records += payroll_statement_records(payment.statement, index)
-            return records
-    return (detail,)
+            records += (_address_segment_b(payment.payment.beneficiary.tax_id, payment.address, payment.email, index),)
+        if payment.statement is not None:
+            records += payroll_statement_records(payment.statement, index)
+    return records
+
+
+def _payroll_statement_maintenance(payments: tuple, company: str, header: str, company_tax_id: str) -> bytes:
+    """Instrui mudanças no demonstrativo sem alterar o pagamento original."""
+    details = []
+    seen = set()
+    purposes = set()
+    history = False
+    movements = {"include": "004", "change": "512", "delete": "998"}
+    for index, instruction in enumerate(payments, 1):
+        try:
+            if not isinstance(instruction, ItauPayrollStatementInstruction):
+                raise _InvalidField("payments", "Separe as instruções de holerite das demais operações.")
+            if not isinstance(instruction.action, str) or instruction.action not in movements:
+                raise _InvalidField("action", "Informe include, change ou delete para o holerite.")
+            payment = instruction.payment
+            if not isinstance(payment, ItauPayrollPayment) or payment.statement is None:
+                raise _InvalidField("payment", "Informe o pagamento de folha com os dados completos do holerite.")
+            number = _identifier(instruction.our_number, 15, "our_number")
+            if not number.strip(" 0") or number in seen:
+                raise _InvalidField("our_number", "Informe Nosso Número válido e único no lote.")
+            seen.add(number)
+            a, _cents_value = _payroll_segment(payment, index, company_tax_id)
+            records = _salary_records(payment, a, index, require_statement_address=False)
+            a = records[0]
+            details.extend((a[:14] + movements[instruction.action] + a[17:134] + number + a[149:], *records[1:]))
+            purposes.add(payment.statement.purpose)
+            history = history or payment.history_code is not None
+        except _InvalidField as error:
+            error.reference = getattr(instruction, "our_number", None)
+            raise
+    if len(purposes) != 1:
+        raise _InvalidField("purpose", "Informe a mesma finalidade de holerite para todo o lote.")
+    batch = _batch_header(company, "30", "01", "040")
+    if history:
+        batch = batch[:32] + "1707" + batch[36:]
+    batch = batch[:102] + purposes.pop() + batch[104:]
+    return _finish_salary_file(header, batch, details, 0)
 
 
 def _invoice_segment(invoice: ItauInvoice, index: int) -> str:
@@ -649,6 +688,8 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
         "34100000", " " * 6, file_layout, company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), "0" * 14, " " * 69,
     )
+    if isinstance(payments[0], ItauPayrollStatementInstruction):
+        return _payroll_statement_maintenance(payments, company, header, remittance.company.tax_id)
     if isinstance(payments[0], ItauScheduleInstruction):
         details, service, form, version, totals = _schedule_details(payments)
         return _assemble_batch("341", header, _batch_header(company, service, form, version), details, totals, " " * 211)

@@ -71,11 +71,11 @@ def _payroll_payment(sequence: int, rows: list[str], form: str, generated_on: da
         if segment not in _SEGMENTS or (index == 0 and segment != "A"):
             raise ValueError(f"Pagamento {sequence}: esperado segmento A e complementos B/C/D/E/F/Z.")
         position = _SEGMENTS.index(segment)
-        if position < previous or (position == previous and segment != "C"):
+        if position < previous or (position == previous and segment not in "CEF"):
             raise ValueError(f"Pagamento {sequence}: complemento {segment!r} duplicado ou fora de ordem.")
         previous = position
         if segment in "DEF":
-            raw_complements.append(ItauReturnRawComplement(sequence, segment, row[14:]))
+            raw_complements.append(ItauReturnRawComplement(sequence, segment, row[14:], row))
         else:
             parsed_rows.append(row)
     payment = _payment(sequence, parsed_rows, form, False, generated_on)
@@ -93,7 +93,12 @@ def _parse_batch(number: int, rows: list[str], _production: bool, *, generated_o
         or form not in _FORMS
         or header[13:16] != "040"
         or header[16] != " "
-        or header[17:102] != file_header[17:102]
+        or not (header[17:102] == file_header[17:102] or (
+            header[17:32] == file_header[17:32]
+            and file_header[32:52] == " " * 20
+            and header[32:52] == "1707" + " " * 16
+            and header[52:102] == file_header[52:102]
+        ))
         or not _complete_identity(file_header)
         or file_trailer[29:] != " " * 211
         or trailer[7] != "5"

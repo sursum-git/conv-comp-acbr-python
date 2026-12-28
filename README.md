@@ -688,6 +688,8 @@ Na transferência, e-mail e chave aleatória são gravados em minúsculas. Para 
 
 **Folha por Cartão Salário.** Use `ItauSalaryCardPayment(AccountPayment(...))` em uma remessa exclusiva para gerar o lote `C/30/60/040`. O favorecido deve ser `Beneficiary` com `BankAccount` do Itaú (`341`), agência, conta e DVs estruturados. Embora A.24–43 tenha 20 posições físicas, o escritor atual do ACBr preenche agência, espaço, conta e DVs; portanto a API não aceita nem inventa um número bruto de cartão de 20 dígitos. Cada funcionário gera somente A, sem B/C/D/E/F. O trailer salarial traz o total em 14 posições e os três acumuladores seguintes zerados. Não há holerite completo ou baixa automática na remessa; o histórico variável é opcional. A aceitação exige contrato e homologação do convênio Itaú. Gere um arquivo fictício com `python examples/generate_pagfor_itau.py --cartao-salario folha_itau.rem`. [Manual SISPAG v086, tipo 30 e forma 60](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=51) · [Escritor ACBr](https://svn.code.sf.net/p/acbr/code/trunk2/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas)
 
+Para incluir, alterar ou excluir o holerite de um pagamento existente, use `ItauPayrollStatementInstruction` com os dados originais e o Nosso Número. [Uso e homologação](docs/pagfor-itau-holerite.md)
+
 **Retorno de folha Itaú.** `parse_itau_payroll_return(conteudo_em_bytes, production=True)` lê `341/080|081/C/30/01|60/040` apenas para conferência. O lote expõe o perfil de trailer `sispag_standard_18v2` (total de 18 posições) ou `acbr_salary_4x14` (quatro acumuladores de 14 posições); as duas formas preservam A, B, C e Z, e deixam D/E/F em `payment.raw_complements`. Empresa, conta, nome, sequenciais, contagens e total precisam conciliar entre arquivo e lote. `parse_itau_account_return()` continua exclusivo a C/20. Mesmo em produção, `payment.is_settled` fica `False`: use uma amostra homologada de cada forma antes de projetar baixa automática. [Manual SISPAG, estrutura e trailer](https://download.itau.com.br/bankline/SISPAG_CNAB.pdf#page=6) · [Testes posicionais](tests/test_pagfor_itau_payroll_return.py)
 
 ```python
@@ -856,6 +858,8 @@ op = SantanderOrderPayment(
 | DOC histórico | `03` | Outro banco, câmara `700`, `transfer_method="DOC"` e finalidade de dois dígitos. |
 
 O crédito em conta-poupança é somente inclusão interna em lote exclusivo da forma `05`; não misture com `01` e não o use para bloqueio, desbloqueio ou outra manutenção. O retorno existente pode ser lido para conferência, mas a remessa exige homologação do convênio Santander. [G002](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=39)
+
+Para TED a uma poupança de outro banco, informe `account_type="03"` no favorecido. A remessa usa a forma `03` e o retorno com `PP` permanece para conferência. [Uso e homologação](docs/pagfor-santander-ted-poupanca.md)
 
 Use `test_mode=False` e confirme o procedimento de homologação do seu convênio. Quando o convênio usa o sequencial para teste, o banco trata as sequências de 1 a 10 como teste e as seguintes como produção. A homologação Santander está pendente. [Manual de pagamento a fornecedores Santander, notas G009 e G010](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-de-arquivos-1/17-10-26_171722_258-37-pagamento%2Ba%2Bfornecedores%2Blayout%2Bcnab%2B240%2B-%2Bv10.pdf)
 

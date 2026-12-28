@@ -63,6 +63,7 @@ class ItauReturnRawComplement:
     sequence: int
     segment: str
     raw_complement: str
+    raw_record: str = ""
 
 
 @dataclass(frozen=True, slots=True)

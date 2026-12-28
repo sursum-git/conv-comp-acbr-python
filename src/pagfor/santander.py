@@ -550,14 +550,19 @@ def _segments(
                 raise _InvalidField("bank_code", "A conta de pagamento TED deve usar banco favorecido externo.")
             if payment.ispb is not None:
                 raise _InvalidField("ispb", "Conta de pagamento Santander não aceita ISPB nesta rota.")
-        if beneficiary_account.account_type == "03":
-            if (destination != "033" or payment.transfer_method is not None or payment.transfer_code is not None
-                    or payment.ispb is not None):
-                raise _InvalidField("account_type", "Conta poupança Santander aceita somente crédito interno na forma 05.")
+        if beneficiary_account.account_type == "03" and destination == "033":
+            if payment.transfer_method is not None or payment.transfer_code is not None or payment.ispb is not None:
+                raise _InvalidField("account_type", "Crédito em poupança interna não aceita TED, DOC ou ISPB.")
             if payment.clearing_house_code != "000":
                 raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno em poupança.")
             form, doc, ted, chamber = "05", "  ", "     ", "000"
         else:
+            if beneficiary_account.account_type == "03":
+                if payment.transfer_method != "TED" or payment.ispb is not None or judicial:
+                    raise _InvalidField("account_type", "Poupança externa exige TED convencional sem ISPB.")
+                if destination == "000":
+                    raise _InvalidField("bank_code", "Informe o código COMPE da poupança externa.")
+                complementary_purpose = "PP"
             chambers = ("018", "810", "888") if judicial else ("018",)
             form, doc, ted = _transfer(payment, destination, "033", ted_chambers=chambers)
             chamber = payment.clearing_house_code
@@ -571,6 +576,10 @@ def _segments(
             if conventional_segments_b is None
             else _conventional_segment_b_records(conventional_segments_b, sequence)
         )
+        if complementary_purpose == "PP" and (
+            not b_records or any(b[17:32] != _registration_alphanumeric(beneficiary.tax_id) for b in b_records)
+        ):
+            raise _InvalidField("segments_b", "A TED para poupança exige B com a inscrição do favorecido.")
     cents = _cents(payment.amount)
     detail = _record(
         "03300013", f"{sequence:05d}", "A000", chamber, destination, account,
@@ -749,9 +758,10 @@ def _schedule_account(instruction: SantanderScheduleInstruction, a: str, b: str 
         payment = payment.payment
     account_type = payment.beneficiary.bank_account.account_type
     destination = _destination(a, form, b) if b is not None else form in ("01", "03")
-    if (account_type not in (None, "01") or payment.ispb is not None or not destination
+    valid_account_type = account_type in (None, "01") or (account_type == "03" and form == "03" and a[224:226] == "PP")
+    if (not valid_account_type or payment.ispb is not None or not destination
             or (form == "03" and (payment.transfer_method != "TED" or a[219:224] not in _SCHEDULE_TED_PURPOSES))):
-        raise _InvalidField("original_payment", "Informe crédito em conta corrente ou TED ordinária em conta corrente.")
+        raise _InvalidField("original_payment", "Informe crédito em conta corrente ou TED ordinária em conta corrente ou poupança externa.")
     return _schedule_account_line(instruction, a, seen)
 
 

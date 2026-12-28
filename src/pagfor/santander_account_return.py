@@ -56,6 +56,7 @@ class SantanderAccountReturnPayment:
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
     judicial: SantanderJudicialTedReturn | None = None
+    purpose_complement: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +120,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and row[217:219] == "  " and row[226:229] == "   " and _destination(row, form, b)
+               and (form != "03" or row[224:226] in ("  ", "CC"))
                and len(b_rows) <= 1 and not c_rows
                and (b is None or b[14:17] == "   ")
                and (auth is None or (bool(auth.code.strip(" 0")) and z[103:230] == " " * 127
@@ -128,7 +130,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
         payer, ours, scheduled, amount, effective, paid, codes, b[17] if b else None, b[18:32] if b else None,
         b[14:] if b else None, auth, settled, c[127:147].rstrip(" ") if c else None, c[14:] if c else None,
         tuple(detail[14:] for detail in b_rows), retentions,
-        tuple(detail[14:] for detail in c_rows) if service == "20" else (), judicial,
+        tuple(detail[14:] for detail in c_rows) if service == "20" else (), judicial, row[224:226],
     )
 
 

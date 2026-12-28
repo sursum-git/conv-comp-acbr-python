@@ -134,6 +134,32 @@ def test_itau_payroll_return_preserves_d_e_f_and_reuses_b_c_z():
     assert payment.is_settled is False
 
 
+def test_itau_payroll_return_preserves_repeated_e_and_f_per_employee_in_mixed_parser():
+    first_details = [a(), b(), opaque("D"), opaque("E", text="CREDITOS"),
+                     opaque("E", text="DESCONTOS"), opaque("F", text="MENSAGEM 1"),
+                     opaque("F", text="MENSAGEM 2")]
+    second_details = [a(sequence=2), b(sequence=2), opaque("D", sequence=2),
+                      opaque("E", sequence=2, text="OUTRO EMPREGADO")]
+    payload = file(lot(*first_details, *second_details, total=24690))
+    for returned in (pagfor.parse_itau_payroll_return(payload), pagfor.parse_itau_return(payload)):
+        first, second = returned.batches[0].payments
+        assert [item.raw_record for item in first.raw_complements] == [row.decode("latin-1") for row in first_details[2:]]
+        assert [item.raw_record for item in second.raw_complements] == [row.decode("latin-1") for row in second_details[2:]]
+        assert not first.is_settled and not second.is_settled
+
+
+def test_itau_payroll_return_accepts_1707_only_in_batch_agreement_without_weakening_identity():
+    rows = lot(a())
+    rows[0] = change(rows[0], 33, "1707")
+    payload = file(rows)
+    for returned in (pagfor.parse_itau_payroll_return(payload), pagfor.parse_itau_return(payload)):
+        assert len(returned.batches[0].payments) == 1
+    bad_lot = list(rows)
+    bad_lot[0] = change(bad_lot[0], 59, "999999999999")
+    with pytest.raises(ValueError):
+        pagfor.parse_itau_payroll_return(file(bad_lot))
+
+
 def test_itau_payroll_return_keeps_supplier_parser_separate():
     payroll = file(lot(a()))
     supplier = payroll.replace(b"1C3001040", b"1C2001040")

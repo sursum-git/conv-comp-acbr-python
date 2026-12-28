@@ -1,0 +1,7 @@
+# TED Santander para poupança externa
+
+Para transferir a uma conta poupança de outro banco, use `AccountPayment` com `Beneficiary.bank_account.account_type="03"`, código COMPE do banco de destino, `transfer_method="TED"`, `clearing_house_code="018"` e finalidade TED de cinco dígitos. A remessa usa serviço `20`, forma `03` e lote `031`: o segmento A recebe `PP` nas posições 225–226 e é seguido por B com a inscrição do favorecido. Corrente e poupança externas podem compartilhar o lote de TED. O crédito em poupança do próprio Santander continua na forma `05`.
+
+Para `block`, `unblock` ou `cancel`, `SantanderScheduleInstruction` recebe o pagamento original e o Nosso Número retornado pelo banco. A operação preserva `PP` e os dados do favorecido; `cancel` usa a instrução `99` do ACBr, que não é confirmada na tabela G012 do manual Santander. Homologue as instruções e o convênio antes de produção.
+
+`parse_santander_account_return` e `parse_santander_return` expõem `purpose_complement` do segmento A. Retornos TED com `PP` permanecem para conferência, sem baixa automática; a biblioteca também não concede baixa para finalidade complementar desconhecida. A aceitação dos arquivos e a interpretação do retorno dependem de homologação com o banco. [Manual Santander, segmento A e nota G013 B](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=44) · [Testes](../tests/test_pagfor_santander_ted_savings.py)
