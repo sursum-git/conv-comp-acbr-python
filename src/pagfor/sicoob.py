@@ -32,14 +32,31 @@ from ._pix import (
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AcbrSupplierSegmentCPayment, AccountPayment, BankAccount, Beneficiary,
     BoletoPayment, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, DarjPayment, FGTSPayment, GpsPayment, PaymentRemittance, PixTransferPayment, PostalAddress,
-    SicoobSiapePayrollPayment,
+    SicoobAccountMessagePayment, SicoobSiapePayrollPayment,
 )
 
 
 _BANK = "756"
+
+
+def _account_message(entry: SicoobAccountMessagePayment) -> object:
+    """Valida a mensagem e devolve o pagamento com seus complementos."""
+    base = entry.payment
+    if isinstance(base, AcbrSupplierSegmentCPayment):
+        base = base.payment
+    if isinstance(base, AcbrSupplierSegmentBPayment):
+        base = base.payment
+    if not isinstance(base, AccountPayment):
+        raise _InvalidField("payment", "A mensagem Sicoob exige pagamento convencional em conta.")
+    _identifier(entry.message, 40, "message")
+    return entry.payment
+
+
+def _with_account_message(a: str, message: str) -> str:
+    return a[:177] + _identifier(message, 40, "message") + a[217:]
 
 
 class _SicoobRichBLayout:
@@ -317,7 +334,7 @@ def _payroll_details(payments: tuple[object, ...]) -> tuple[list[str], int]:
     details: list[str] = []
     total = 0
     for entry in payments:
-        payment = entry.payment if isinstance(entry, SicoobSiapePayrollPayment) else entry
+        payment = entry.payment if isinstance(entry, (SicoobSiapePayrollPayment, SicoobAccountMessagePayment)) else entry
         reference = getattr(payment, "reference", getattr(payment, "payer_reference", None))
         try:
             if not isinstance(payment, AccountPayment):
@@ -331,6 +348,8 @@ def _payroll_details(payments: tuple[object, ...]) -> tuple[list[str], int]:
                 raise _InvalidField("transfer_method", "A folha Sicoob aceita somente crédito interno.")
             if isinstance(entry, SicoobSiapePayrollPayment):
                 a = a[:177] + _siape_fields(entry) + a[217:]
+            elif isinstance(entry, SicoobAccountMessagePayment):
+                a = _with_account_message(a, entry.message)
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -385,6 +404,9 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    message_entries = tuple(entry if isinstance(entry, SicoobAccountMessagePayment) else None for entry in payments)
+    payments = tuple(_account_message(entry) if isinstance(entry, SicoobAccountMessagePayment) else entry
+                     for entry in payments)
     if tax_profile:
         if dda:
             raise _InvalidField("dda", "O perfil tributário ACBr não aceita DDA.")
@@ -436,6 +458,8 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
         supplier_segments = partial(_segments, company_registration=_registration_alphanumeric(remittance.company.tax_id))
 
         def append_segment_c(records, _payment, sequence, index):
+            if message_entries[index] is not None:
+                records = (_with_account_message(records[0], message_entries[index].message), *records[1:])
             rich_b = rich_b_entries[index]
             if rich_b is not None:
                 records = (records[0], *_rich_supplier_b(rich_b, sequence + 1, ""))

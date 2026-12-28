@@ -50,6 +50,7 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
     raw_b_complements: tuple[str, ...] = ()
     purpose_complement: str = ""
     requires_statement_review: bool = False
+    raw_information: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +134,7 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
         raw_c_complements=tuple(row[14:] for row in c_rows), raw_b_complements=tuple(row[14:] for row in b_rows),
         purpose_complement=a[224:226],
         requires_statement_review=service == "20" and form != "45" and "BS" in codes,
+        raw_information=a[177:217],
     )
 
 

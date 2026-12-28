@@ -68,11 +68,7 @@ class _CaixaHeaderContext:
 class _Cancellation:
     original_agreement_code: str
     last_file_sequence: int
-    payment_type: (
-        type[AccountPayment] | type[BoletoPayment] | type[ConcessionPayment] | type[CaixaOrderPayment]
-        | type[CaixaJudicialDepositPayment] | type[FGTSPayment]
-        | tuple[type[GpsPayment], type[DarfPayment], type[DarfSimplesPayment], type[GareSpPayment]]
-    )
+    payment_type: type | tuple[type, ...]
 
     def validate(self, remittance: PaymentRemittance) -> None:
         agreement = _digits(self.original_agreement_code, 12, "original_agreement_code", exact=True)
@@ -665,8 +661,9 @@ def _caixa_vehicle_tax_identifier(value: str, field: str) -> str:
     return value.ljust(20)
 
 
-def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaPagForConfig) -> bytes:
-    """Emite N5--N7 estrutural somente quando o chamador pede compatibilidade ACBr."""
+def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
+                            cancellation: _Cancellation | None = None) -> bytes:
+    """Emite N5--N7 estrutural no perfil de compatibilidade ACBr."""
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     payments = remittance.payments
@@ -674,6 +671,8 @@ def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaP
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
     if len(payments) > 99999:
         raise _InvalidField("payments", "O lote admite até 99999 pagamentos.")
+    if cancellation is not None:
+        cancellation.validate(remittance)
     payment_type = next((kind for kind in _VEHICLE_TAX_PAYMENTS if isinstance(payments[0], kind)), None)
     if payment_type is None:
         error = _InvalidField(
@@ -682,6 +681,7 @@ def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaP
         error.reference = _diagnostic_reference(payments[0])
         raise error
     previous_document = None
+    cancellation_keys: set[tuple[str, str, int]] = set()
     for payment in payments:
         reference = _diagnostic_reference(payment)
         try:
@@ -689,9 +689,14 @@ def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaP
                 raise _InvalidField("payments", "Separe os tipos de guia em lotes distintos.")
             document = _digits(reference, 20, "payer_reference")
             number = int(document)
-            if number == 0 or (previous_document is not None and number != previous_document + 1):
+            if number == 0 or (cancellation is None and previous_document is not None and number != previous_document + 1):
                 raise _InvalidField("payer_reference", "Use números de documento positivos e consecutivos no arquivo.")
             _caixa_vehicle_tax_identifier(payment.our_number, "our_number")
+            if cancellation is not None:
+                key = (document, _date_field(payment.payment_date, "payment_date"), _cents(payment.amount, "amount"))
+                if key in cancellation_keys:
+                    raise _InvalidField("payer_reference", "Informe a identidade original única: Seu Número, data e valor.")
+                cancellation_keys.add(key)
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -700,6 +705,9 @@ def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaP
         payments, "104", _caixa_vehicle_tax_identifier, allow_alphanumeric_cnpj=True,
         mixed_message="Separe os tipos de guia em lotes distintos.",
     )
+    if cancellation is not None:
+        details = [detail[:14] + "900" + detail[17:] for detail in details]
+        total = 0
     header, batch = _headers(remittance, config, form)
     return _finish_transfer_file("104", header, batch, details, total)
 
@@ -1068,6 +1076,7 @@ class CaixaPagForGenerator:
                 "concession": self.generate_concession_cancellation,
                 "fgts": self.generate_fgts_cancellation,
                 "tax": self.generate_tax_cancellation,
+                "vehicle_tax_acbr": self.generate_acbr_vehicle_tax_cancellation,
                 "payroll": self.generate_payroll_cancellation,
             }
             if (not isinstance(operations, tuple) or len(operations) != len(remittances)
@@ -1180,12 +1189,20 @@ class CaixaPagForGenerator:
                                      (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment))
         return self._generate(remittance, cancellation=cancellation)
 
+    def generate_acbr_vehicle_tax_cancellation(
+        self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+        last_file_sequence: int,
+    ) -> GenerationResult:
+        """Solicita exclusão estrutural N5--N7, sujeita a homologação Caixa."""
+        cancellation = _Cancellation(original_agreement_code, last_file_sequence, _VEHICLE_TAX_PAYMENTS)
+        return self._generate(remittance, cancellation=cancellation, acbr_vehicle_tax=True)
+
     def _generate(self, remittance: PaymentRemittance | None, *,
                   cancellation: _Cancellation | None = None, acbr_vehicle_tax: bool = False,
                   acbr_darj: bool = False) -> GenerationResult:
         try:
             content = (_build_acbr_darj(remittance, self.config) if acbr_darj
-                       else _build_acbr_vehicle_tax(remittance, self.config) if acbr_vehicle_tax
+                       else _build_acbr_vehicle_tax(remittance, self.config, cancellation=cancellation) if acbr_vehicle_tax
                        else _build(remittance, self.config, cancellation=cancellation))
             return GenerationResult(content=content)
         except _InvalidField as error:

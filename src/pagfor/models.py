@@ -147,6 +147,14 @@ class BBAccountMessagePayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SicoobAccountMessagePayment:
+    """Pagamento em conta Sicoob com informação 2 do segmento A."""
+
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment | AcbrSupplierSegmentCPayment"
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoRetentionPayment:
     """Pagamento Bradesco acompanhado de um ou mais segmentos C."""
 
@@ -1002,6 +1010,7 @@ class PaymentRemittance:
         AccountPayment
         | BBTedPayment
         | BBAccountMessagePayment
+        | SicoobAccountMessagePayment
         | SicoobSiapePayrollPayment
         | BanrisulPayrollPayment
         | BanrisulOrderPayment
