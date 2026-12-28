@@ -32,6 +32,37 @@ def generate_payroll(remittance, **options):
     return pagfor.SicoobPagForGenerator().generate_payroll(remittance, **options)
 
 
+def test_sicoob_siape_payroll_preserves_positions_and_supports_multilot(remittance):
+    first, = remittance.payments
+    siape = pagfor.SicoobSiapePayrollPayment(first, "12345", "123456789", "123456", "3")
+    payroll = replace(remittance, payments=(siape,))
+    single = generate_payroll(payroll, payroll_name="FOLHA SIAPE")
+    assert not single.errors
+    rows = single.content.decode("ascii").splitlines()
+    assert rows[2][177:217] == "12345123456789123456" + " " * 18 + "3 "
+    assert rows[2][8:13] == "00001" and rows[3][8:13] == "00002"
+    assert rows[-2][17:23] == "000004"
+    result = pagfor.SicoobPagForGenerator().generate_batches((remittance, payroll), payroll_names={2: "FOLHA SIAPE"})
+    assert not result.errors
+    details = [row for row in result.content.decode("ascii").splitlines() if row[3:8] == "00023" and row[13] == "A"]
+    assert len(details) == 1 and details[0][177:217] == rows[2][177:217]
+
+
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"agency_code": "1234"}, "agency_code"),
+    ({"uapg": "123 56789"}, "uapg"),
+    ({"management_unit": "12345é"}, "management_unit"),
+    ({"functional_status": "7"}, "functional_status"),
+])
+def test_sicoob_siape_invalid_field_rejects_complete_file(remittance, changes, field):
+    payment, = remittance.payments
+    siape = pagfor.SicoobSiapePayrollPayment(payment, "12345", "123456789", "123456", "1")
+    result = generate_payroll(replace(remittance, payments=(payment, replace(siape, **changes))), payroll_name="FOLHA")
+    assert result.content is None
+    assert result.errors[0].field == field
+    assert result.errors[0].reference == payment.reference
+
+
 @pytest.fixture
 def gps():
     return GpsPayment(

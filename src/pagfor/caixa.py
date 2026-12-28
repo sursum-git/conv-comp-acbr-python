@@ -68,7 +68,7 @@ class _Cancellation:
     original_agreement_code: str
     last_file_sequence: int
     payment_type: (
-        type[AccountPayment] | type[BoletoPayment] | type[ConcessionPayment]
+        type[AccountPayment] | type[BoletoPayment] | type[ConcessionPayment] | type[CaixaOrderPayment]
         | tuple[type[GpsPayment], type[DarfPayment], type[DarfSimplesPayment], type[GareSpPayment]]
     )
 
@@ -299,7 +299,8 @@ def _payroll_segments(entry: CaixaPayrollPayment, sequence: int, document: str, 
     )
 
 
-def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: str) -> tuple[str, str, int]:
+def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: str, *,
+                            movement: str = "000") -> tuple[str, str, int]:
     payment = order.payment
     if not isinstance(payment, AccountPayment):
         raise _InvalidField("payment", "Informe um AccountPayment para a Ordem de Pagamento Caixa.")
@@ -322,7 +323,7 @@ def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: s
         raise _InvalidField("destination_account_type", "Informe 0, 1 ou 2 para o tipo de conta da OP Caixa.")
     return _account_segments(
         payment, sequence, document, purpose="  ",
-        account_type=order.destination_account_type, beneficiary_document=beneficiary_document,
+        account_type=order.destination_account_type, beneficiary_document=beneficiary_document, movement=movement,
     )
 
 
@@ -700,7 +701,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     for (payment, retentions), print_payment in zip(prepared, print_payments):
         if not isinstance(payment, payment_types):
             if cancellation is not None:
-                kind = {AccountPayment: "pagamentos em conta", BoletoPayment: "boletos",
+                kind = {AccountPayment: "pagamentos em conta", CaixaOrderPayment: "ordens de pagamento", BoletoPayment: "boletos",
                         ConcessionPayment: "contas de arrecadação"}.get(cancellation.payment_type, "tributos federais")
                 error = _InvalidField("payments", f"A exclusão Caixa aceita apenas {kind}.")
                 if isinstance(payment, (FGTSPayment, GareSpPayment) + _VEHICLE_TAX_PAYMENTS):
@@ -730,7 +731,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
             tax_cancellation = cancellation is not None and isinstance(original, (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment))
             if cancellation is not None:
                 if not tax_cancellation:
-                    key = (document, _date_field(payment.payment_date, "payment_date"))
+                    key = ((document,) if order_payment is not None else
+                           (document, _date_field(original.payment_date, "payment_date")))
                     if number == 0 or key in cancellation_keys:
                         raise _InvalidField(field, "Informe número original positivo e sem repetição na mesma data.")
                     cancellation_keys.add(key)
@@ -768,7 +770,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                     raise _InvalidField("payments", "Guias GARE-SP de tributos diferentes exigem lotes distintos.")
                 records = (detail,)
             elif order_payment is not None:
-                a, b, cents = _order_payment_segments(order_payment, sequence, document)
+                a, b, cents = _order_payment_segments(order_payment, sequence, document,
+                                                      movement="900" if cancellation else "000")
                 records, form = (a, b), "10"
             elif isinstance(original, CaixaJudicialDepositPayment):
                 a, b, cents = _judicial_deposit_segments(original, sequence, document)
@@ -964,6 +967,11 @@ class CaixaPagForGenerator:
                                       last_file_sequence: int) -> GenerationResult:
         """Gera exclusões A com os pagamentos originais e um novo NSA após o último enviado."""
         return self._generate(remittance, cancellation=_Cancellation(original_agreement_code, last_file_sequence, AccountPayment))
+
+    def generate_order_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                    last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões de ordens de pagamento preservando os detalhes originais."""
+        return self._generate(remittance, cancellation=_Cancellation(original_agreement_code, last_file_sequence, CaixaOrderPayment))
 
     def generate_boleto_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
                                      last_file_sequence: int) -> GenerationResult:

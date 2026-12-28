@@ -30,6 +30,7 @@ from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, DarjPayment, FGTSPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
+    SicoobSiapePayrollPayment,
 )
 
 
@@ -251,10 +252,22 @@ def _payroll_name(value: str) -> str:
     return name
 
 
+def _siape_fields(entry: SicoobSiapePayrollPayment) -> str:
+    values = ((entry.agency_code, 5, "agency_code"), (entry.uapg, 9, "uapg"),
+              (entry.management_unit, 6, "management_unit"))
+    for value, width, field in values:
+        if not isinstance(value, str) or len(value) != width or not value.isascii() or not value.isalnum():
+            raise _InvalidField(field, f"Informe exatamente {width} caracteres alfanuméricos ASCII.")
+    if entry.functional_status not in (None, "1", "2", "3", "4", "5", "6"):
+        raise _InvalidField("functional_status", "Informe a situação funcional entre 1 e 6, ou omita-a.")
+    return "".join(value for value, _, _ in values) + " " * 18 + (entry.functional_status or " ") + " "
+
+
 def _payroll_details(payments: tuple[object, ...]) -> tuple[list[str], int]:
     details: list[str] = []
     total = 0
-    for payment in payments:
+    for entry in payments:
+        payment = entry.payment if isinstance(entry, SicoobSiapePayrollPayment) else entry
         reference = getattr(payment, "reference", getattr(payment, "payer_reference", None))
         try:
             if not isinstance(payment, AccountPayment):
@@ -266,6 +279,8 @@ def _payroll_details(payments: tuple[object, ...]) -> tuple[list[str], int]:
             a, b, form, cents = _segments(payment, len(details) + 1)
             if form != "01":
                 raise _InvalidField("transfer_method", "A folha Sicoob aceita somente crédito interno.")
+            if isinstance(entry, SicoobSiapePayrollPayment):
+                a = a[:177] + _siape_fields(entry) + a[217:]
         except _InvalidField as error:
             error.reference = reference
             raise

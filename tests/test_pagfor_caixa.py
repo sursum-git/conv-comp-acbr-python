@@ -911,6 +911,38 @@ def test_caixa_order_payment_requires_an_exclusive_inclusion_batch_and_rejects_c
     assert cancelled.content is None and cancelled.errors[0].field == "payments"
 
 
+def test_caixa_order_cancellation_preserves_original_payment(remittance, order_payment):
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    original = replace(remittance, payments=(order_payment,))
+    inclusion = generator.generate(original)
+    cancellation = generator.generate_order_cancellation(
+        original, original_agreement_code="001234010098", last_file_sequence=6,
+    )
+    assert inclusion.errors == cancellation.errors == ()
+    sent = inclusion.content.decode("ascii").splitlines()
+    cancelled = cancellation.content.decode("ascii").splitlines()
+    assert cancelled[1][7:16] == "1C2010041"
+    assert cancelled[2] == sent[2][:14] + "900" + sent[2][17:]
+    assert cancelled[3] == sent[3]
+    assert cancelled[-2][23:41] == "0" * 18
+    assert cancelled[-1][17:29] == "000001000006"
+
+
+def test_caixa_order_cancellation_rejects_duplicate_and_wrong_sequence(remittance, order_payment):
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    other = replace(order_payment, payment=replace(order_payment.payment, payment_date=date(2026, 12, 16)))
+    duplicated = replace(remittance, payments=(order_payment, other))
+    result = generator.generate_order_cancellation(
+        duplicated, original_agreement_code="001234010098", last_file_sequence=6,
+    )
+    assert result.content is None and result.errors[0].field == "reference"
+    wrong_nsa = generator.generate_order_cancellation(
+        replace(remittance, payments=(order_payment,)),
+        original_agreement_code="001234010098", last_file_sequence=5,
+    )
+    assert wrong_nsa.content is None and wrong_nsa.errors[0].field == "sequence"
+
+
 @pytest.mark.parametrize("cancellation_method", [
     "generate_account_cancellation",
     "generate_boleto_cancellation",

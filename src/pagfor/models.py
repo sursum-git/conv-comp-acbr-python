@@ -49,6 +49,17 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SicoobSiapePayrollPayment:
+    """Pagamento de folha com identificação SIAPE no segmento A Sicoob."""
+
+    payment: AccountPayment
+    agency_code: str
+    uapg: str
+    management_unit: str
+    functional_status: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BBAccountScheduleCancellation:
     """Exclusão BB de um agendamento em conta reproduzido do pagamento original."""
 
@@ -762,6 +773,16 @@ class ItauInvoicePayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauAccountSegmentBPayment:
+    """Pagamento em conta Itaú com endereço e e-mail no segmento B."""
+
+    payment: AccountPayment | ItauInvoicePayment
+    address: PostalAddress
+    email: str = ""
+    notice: str = "0"
+
+
+@dataclass(frozen=True, slots=True)
 class ItauTaxSegmentB:
     """Identificação e endereço adicionais do segmento B de guia SISPAG."""
 
@@ -798,6 +819,7 @@ class PaymentRemittance:
     generated_at: datetime
     payments: tuple[
         AccountPayment
+        | SicoobSiapePayrollPayment
         | BanrisulPayrollPayment
         | AcbrSupplierSegmentBPayment
         | AcbrSupplierSegmentCPayment
@@ -829,6 +851,7 @@ class PaymentRemittance:
         | GnrePayment
         | IpvaPayment
         | ItauInvoicePayment
+        | ItauAccountSegmentBPayment
         | ItauOrderPayment
         | ItauPayrollPayment
         | ItauSalaryCardPayment

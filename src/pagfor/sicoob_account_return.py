@@ -43,6 +43,7 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
     authentication: SicoobReturnAuthentication | None
     is_settled: bool
     pix: SicoobAccountReturnPix | None = None
+    payroll_information: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,8 +139,11 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
                  and tail[8:17] == " " * 9 and tail[41:59] == "0" * 18 and tail[59:65].isascii()
                  and tail[59:65].isdigit() and tail[65:230] == " " * 165 and set(head_codes + tail_codes) <= {"00"}
                  and (not payroll_form or (aligned_identifier(head[102:142]) and head[142:172] == " " * 30)))
-    items = tuple(_payment(group, form, head[17:32], confirmed, generated_on)
-                  for group in _physical_groups(number, rows[1:-1], "ABZ"))
+    items = []
+    for group in _physical_groups(number, rows[1:-1], "ABZ"):
+        item = _payment(group, form, head[17:32], confirmed, generated_on)
+        items.append(replace(item, payroll_information=group[0][177:217]) if payroll_form else item)
+    items = tuple(items)
     total = _read_amount(tail[23:41])
     amounts = tuple(item.scheduled_amount for item in items)
     if None in amounts or total != sum(amounts):

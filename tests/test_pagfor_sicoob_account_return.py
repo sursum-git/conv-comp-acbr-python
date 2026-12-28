@@ -79,6 +79,15 @@ def test_confirmed_payroll_return_uses_c30_and_exposes_the_service():
     assert lot.form == "01" and lot.payments[0].is_settled
 
 
+def test_payroll_return_preserves_siape_information_for_manual_review():
+    information = "12345123456789123456" + " " * 18 + "3 "
+    file = contents(batch(a((178, information)), b(), service="30", header=((103, "FOLHA".ljust(40)),)))
+    for reader in (pagfor.parse_sicoob_account_return, pagfor.parse_sicoob_return):
+        payment, = reader(file, production=True).batches[0].payments
+        assert payment.payroll_information == information
+        assert payment.is_settled is False
+
+
 def test_account_return_batch_keeps_its_existing_positional_constructor():
     original, = pagfor.parse_sicoob_account_return(contents(batch(a(), b()))).batches
     copied = type(original)(

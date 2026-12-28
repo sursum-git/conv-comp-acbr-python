@@ -219,6 +219,7 @@ from .sicredi_tax_return import (
 from .sicredi_return import SicrediReturn, parse_sicredi_return
 from .models import (
     AccountPayment,
+    SicoobSiapePayrollPayment,
     AcbrSupplierSegmentB,
     AcbrSupplierSegmentBPayment,
     AcbrSupplierSegmentCPayment,
@@ -257,6 +258,7 @@ from .models import (
     IpvaPayment,
     ItauInvoice,
     ItauInvoicePayment,
+    ItauAccountSegmentBPayment,
     ItauOrderPayment,
     ItauPayrollPayment,
     ItauSalaryCardPayment,
@@ -321,6 +323,7 @@ __all__ = [
     "AcbrFederalTaxReturnPayment",
     "AcbrFederalTaxReturnVehicle",
     "AccountPayment",
+    "SicoobSiapePayrollPayment",
     "AcbrSupplierSegmentB",
     "AcbrSupplierSegmentBPayment",
     "AcbrSupplierSegmentCPayment",
@@ -520,6 +523,7 @@ __all__ = [
     "IpvaPayment",
     "ItauInvoice",
     "ItauInvoicePayment",
+    "ItauAccountSegmentBPayment",
     "ItauOrderPayment",
     "ItauPayrollPayment",
     "ItauSalaryCardPayment",
