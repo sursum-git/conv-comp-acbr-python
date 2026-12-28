@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from functools import partial
 
 from ._cnab240_return import _occurrences, _read_amount, _read_date
 from ._itau_collection import _confirmed_barcode
@@ -20,6 +21,7 @@ class ItauConcessionReturnPayment(_Payment):
     currency_quantity: Decimal | None
     effective_amount: Decimal | None
     invoice_number: str
+    raw_w_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,10 +39,10 @@ def _quantity(field: str) -> Decimal | None:
     return Decimal(field).scaleb(-8) if field.isascii() and field.isdigit() else None
 
 
-def _payment(rows: list[str], sequence: int, form: str, production: bool, generated_on: date | None):
+def _payment(rows: list[str], sequence: int, form: str, production: bool, generated_on: date | None, *, acbr_w_compatibility: bool = False):
     row = rows[0]
-    if row[13] != "O" or len(rows) > 2 or (len(rows) == 2 and rows[1][13] != "Z"):
-        raise ValueError(f"Pagamento {sequence}: esperado O seguido de um Z opcional.")
+    if row[13] != "O":
+        raise ValueError(f"Pagamento {sequence}: esperado segmento O.")
     barcode, name = row[17:65].rstrip(" "), row[65:95].rstrip(" ")
     due, day = _read_date(row[95:103]), _read_date(row[136:144])
     currency, quantity = row[103:106], _quantity(row[106:121])
@@ -56,19 +58,26 @@ def _payment(rows: list[str], sequence: int, form: str, production: bool, genera
                and optical is not None and optical[1] in segments and _positive(optical[15:19])
                and row[159:162] == row[171:174] == "   " and row[194:215] == " " * 21
                and row[162:171] in (" " * 9, "0" * 9))
-    auth = None
-    if len(rows) == 2:
-        auth, valid = _authentication(rows[1], payer, ours)
-        settled = settled and valid and bool(auth.code.strip(" 0"))
+    auth, raw_w = None, []
+    for detail in rows[1:]:
+        if detail[13] == "W" and auth is None and acbr_w_compatibility:
+            raw_w.append(detail)
+            settled = False
+        elif detail[13] == "Z" and auth is None:
+            auth, valid = _authentication(detail, payer, ours)
+            settled = settled and valid and bool(auth.code.strip(" 0"))
+        else:
+            raise ValueError(f"Pagamento {sequence}: esperado O, W opcionais e Z opcional.")
     return ItauConcessionReturnPayment(
         sequence=sequence, movement=row[14:17], occurrences=_occurrences(row), payment_date=day,
         payment_amount=amount, effective_amount=paid, authentication=auth, is_settled=settled,
         payer_reference=payer, our_number=ours, barcode=barcode, concessionaire_name=name,
         due_date=due, currency=currency, currency_quantity=quantity, invoice_number=invoice,
+        raw_w_complements=tuple(raw_w),
     )
 
 
-def _batch(number: int, rows: list[str], production: bool, *, generated_on: date | None) -> ItauConcessionReturnBatch:
+def _batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, acbr_w_compatibility: bool = False) -> ItauConcessionReturnBatch:
     header, trailer = rows[0], rows[-1]
     service, form = header[9:11], header[11:13]
     if (header[7:9] != "1C" or (service, form) not in {("20", "13"), ("98", "13"), ("22", "19"), ("22", "91")}
@@ -76,7 +85,7 @@ def _batch(number: int, rows: list[str], production: bool, *, generated_on: date
         raise ValueError(f"Lote {number}: cabeçalho, forma ou trailer incompatível com arrecadação SISPAG.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     production = production and _identified_origin(header) and set(head_codes + tail_codes) <= {"00"}
-    payments = [_payment(group, seq, form, production, generated_on) for seq, group in _logical_groups(number, rows)]
+    payments = [_payment(group, seq, form, production, generated_on, acbr_w_compatibility=acbr_w_compatibility) for seq, group in _logical_groups(number, rows)]
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um segmento O.")
     total, quantity = _read_amount(trailer[23:41]), _quantity(trailer[41:56])
@@ -94,6 +103,8 @@ def _batch(number: int, rows: list[str], production: bool, *, generated_on: date
                                     total, (total,), tuple(payments), service, quantity)
 
 
-def parse_itau_concession_return(content: bytes, *, production: bool = False) -> ItauConcessionReturn:
+def parse_itau_concession_return(content: bytes, *, production: bool = False, acbr_w_compatibility: bool = False) -> ItauConcessionReturn:
     """Lê O/Z SISPAG. Identifique o canal de produção para habilitar a conferência de baixa."""
-    return ItauConcessionReturn(*_read_itau_file(content, production, _batch, "arrecadação"))
+    if not isinstance(acbr_w_compatibility, bool):
+        raise TypeError("Informe acbr_w_compatibility como booleano.")
+    return ItauConcessionReturn(*_read_itau_file(content, production, partial(_batch, acbr_w_compatibility=acbr_w_compatibility), "arrecadação"))

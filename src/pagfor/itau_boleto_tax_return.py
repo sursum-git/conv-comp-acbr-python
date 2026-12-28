@@ -71,6 +71,7 @@ class ItauTaxReturnPayment(_Payment):
     tax_totals: tuple[Decimal | None, ...]
     raw_b_complement: str | None
     raw_b_complements: tuple[str, ...] = ()
+    raw_w_complements: tuple[str, ...] = ()
 
 
 _Item = TypeVar("_Item", bound=_Payment)
@@ -174,7 +175,7 @@ def _boleto(rows: list[str], sequence: int, form: str, production: bool, generat
     )
 
 
-def _tax(rows: list[str], sequence: int, form: str, production: bool, generated_on: date | None):
+def _tax(rows: list[str], sequence: int, form: str, production: bool, generated_on: date | None, *, acbr_w_compatibility: bool = False):
     row = rows[0]
     if row[13] != "N":
         raise ValueError(f"Pagamento {sequence}: esperado segmento N.")
@@ -183,15 +184,18 @@ def _tax(rows: list[str], sequence: int, form: str, production: bool, generated_
     paid = guide.totals[3]
     settled = production and guide.identified and _eligible(row, generated_on, guide.payment_date, paid)
     raw_b = auth = None
-    all_b = []
+    all_b, all_w = [], []
     for detail in rows[1:]:
-        if detail[13] == "B" and auth is None:
+        if detail[13] == "B" and auth is None and not all_w:
             all_b.append(detail[14:])
             if raw_b is None:
                 raw_b = detail[14:]
             # Adicionais e honorários da GARE exigem conciliação com a guia.
             settled = (settled and len(all_b) == 1 and form in ("17", "22") and raw_b[:18] == " " * 18
                        and detail[138:166] == "0" * 28 and detail[166:] == " " * 74)
+        elif detail[13] == "W" and auth is None and acbr_w_compatibility:
+            all_w.append(detail)
+            settled = False
         elif detail[13] == "Z" and auth is None:
             auth, valid = _authentication(detail, payer, ours)
             settled = settled and valid
@@ -202,12 +206,13 @@ def _tax(rows: list[str], sequence: int, form: str, production: bool, generated_
         payment_amount=paid, occurrences=_occurrences(row), tax_type=row[17:19], taxpayer_document=guide.document,
         revenue_code=guide.revenue, raw_tax_data=row[17:195], tax_totals=guide.totals, raw_b_complement=raw_b,
         raw_b_complements=tuple(all_b),
+        raw_w_complements=tuple(all_w),
         authentication=auth, is_settled=settled,
     )
 
 
 def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, tax: bool,
-                 require_identification: bool = False):
+                 require_identification: bool = False, acbr_w_compatibility: bool = False):
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     allowed = ("16", "17", "18", "21", "22", "25", "26", "27", "35") if tax else ("30", "31", "47")
@@ -216,7 +221,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
         raise ValueError(f"Lote {number}: cabeçalho, forma ou trailer incompatível com retorno SISPAG.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     production = production and _identified_origin(header) and set(head_codes + tail_codes) <= {"00"}
-    read = _tax if tax else partial(_boleto, batch_has_cnpj=header[17] == "2")
+    read = partial(_tax, acbr_w_compatibility=acbr_w_compatibility) if tax else partial(_boleto, batch_has_cnpj=header[17] == "2")
     payments = [read(group, sequence, form, production, generated_on) for sequence, group in _logical_groups(number, rows)]
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento.")
@@ -260,6 +265,10 @@ def parse_itau_boleto_return(content: bytes, *, production: bool = False,
         content, production, partial(_parse_batch, tax=False, require_identification=require_identification), "boletos"))
 
 
-def parse_itau_tax_return(content: bytes, *, production: bool = False) -> ItauPaymentReturn[ItauTaxReturnPayment]:
+def parse_itau_tax_return(content: bytes, *, production: bool = False,
+                          acbr_w_compatibility: bool = False) -> ItauPaymentReturn[ItauTaxReturnPayment]:
     """Lê lotes N do SISPAG e verifica os quatro acumuladores do trailer tributário."""
-    return ItauPaymentReturn(*_read_itau_file(content, production, partial(_parse_batch, tax=True), "tributos"))
+    if not isinstance(acbr_w_compatibility, bool):
+        raise TypeError("Informe acbr_w_compatibility como booleano.")
+    return ItauPaymentReturn(*_read_itau_file(content, production,
+        partial(_parse_batch, tax=True, acbr_w_compatibility=acbr_w_compatibility), "tributos"))

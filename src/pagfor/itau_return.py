@@ -23,7 +23,7 @@ class ItauReturn:
     batch_types: tuple[str, ...]
 
 
-def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer, require_identification=False):
+def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer, require_identification=False, acbr_w_compatibility=False):
     head = rows[0]
     if head[7:9] == "1I":
         raise ValueError("Captura DDA Itaú exige parse_itau_dda_return.")
@@ -41,9 +41,11 @@ def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer, 
         family, batch = "boleto", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=False,
                                                  require_identification=require_identification)
     elif service == "22" and form in ("16", "17", "18", "21", "22", "25", "26", "27", "35") and version == "030":
-        family, batch = "tax", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=True)
+        family, batch = "tax", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=True,
+                                               acbr_w_compatibility=acbr_w_compatibility)
     elif (service, form) in (("20", "13"), ("98", "13"), ("22", "19"), ("22", "91")) and version == "030":
-        family, batch = "concession", _concession_batch(number, rows, confirmed, generated_on=generated_on)
+        family, batch = "concession", _concession_batch(number, rows, confirmed, generated_on=generated_on,
+                                                        acbr_w_compatibility=acbr_w_compatibility)
     else:
         raise ValueError(f"Lote {number}: retorno financeiro Itaú não suportado.")
     return family, batch
@@ -67,14 +69,17 @@ def _post_process(tagged):
     return tuple(batch for _, batch in tagged)
 
 
-def parse_itau_return(content: bytes, *, production: bool = False, require_identification: bool = False) -> ItauReturn:
+def parse_itau_return(content: bytes, *, production: bool = False, require_identification: bool = False,
+                      acbr_w_compatibility: bool = False) -> ItauReturn:
     """Lê retornos SISPAG; opcionalmente exige identificação nos retornos de conta e boleto."""
     if not isinstance(require_identification, bool):
         raise TypeError("Informe require_identification como booleano.")
+    if not isinstance(acbr_w_compatibility, bool):
+        raise TypeError("Informe acbr_w_compatibility como booleano.")
     if isinstance(content, bytes) and content[:8] == b"34100000" and content[14:17] == b"084":
         raise ValueError("Captura DDA Itaú exige parse_itau_dda_return.")
     version, generated_on, tagged = _read_itau_file(
-        content, production, partial(_batch, require_identification=require_identification),
+        content, production, partial(_batch, require_identification=require_identification, acbr_w_compatibility=acbr_w_compatibility),
         "retorno financeiro", file_controls=True)
     batches = _post_process(tagged) if production and version == "080" else tuple(batch for _, batch in tagged)
     return ItauReturn(version, generated_on, batches, tuple(family for family, _ in tagged))

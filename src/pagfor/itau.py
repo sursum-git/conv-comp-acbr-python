@@ -14,12 +14,12 @@ from ._itau_collection import _confirmed_barcode
 from ._pix import (
     _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields,
 )
-from ._itau_tributos import _tax_details, _tax_form, _tax_segment_b
+from ._itau_tributos import _informative_w_records, _tax_details, _tax_form, _tax_segment_b
 from ._itau_manutencao import _schedule_details
 from ._itau_payroll_statement import payroll_statement_records
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, ItauElectronicInvoicePayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
+    GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, ItauElectronicInvoicePayment, ItauInformativeWPayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
     ItauTaxSegmentB, MunicipalTaxPayment,
     ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauPayrollStatementInstruction, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
 )
@@ -447,6 +447,8 @@ def _invoice_segment(invoice: ItauInvoice, index: int) -> str:
 
 
 def _payment_reference(payment: object) -> str | None:
+    if isinstance(payment, ItauInformativeWPayment):
+        return _payment_reference(payment.payment)
     if isinstance(payment, ItauBoletoSegmentBPayment):
         return _payment_reference(payment.payment)
     if isinstance(payment, ItauAccountSegmentBPayment):
@@ -465,6 +467,8 @@ def _payment_reference(payment: object) -> str | None:
 
 
 def _payment_group(payment: object) -> str | type[object]:
+    if isinstance(payment, ItauInformativeWPayment):
+        return _payment_group(payment.payment)
     if isinstance(payment, ItauBoletoSegmentBPayment):
         return _payment_group(payment.payment)
     if isinstance(payment, (ItauInvoicePayment, ItauAccountSegmentBPayment)):
@@ -703,7 +707,7 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
     batch_form = None
     for index, payment in enumerate(payments, start=1):
         if not isinstance(payment, (
-            AccountPayment, ItauInvoicePayment, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, GnrePayment,
+            AccountPayment, ItauInvoicePayment, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, ItauInformativeWPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, GnrePayment,
             ItauOrderPayment, ItauCheckPayment, ItauElectronicInvoicePayment, ItauPayrollPayment, ItauSalaryCardPayment, MunicipalTaxPayment,
         )):
             error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
@@ -774,6 +778,17 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
                 records, form, cents = _boleto_b_records(payment, index)
             elif isinstance(payment, BoletoPayment):
                 records, form, cents = _boleto(payment, index)
+            elif isinstance(payment, ItauInformativeWPayment):
+                base = payment.payment
+                if isinstance(base, ConcessionPayment):
+                    records, form, cents = _concession(base, index)
+                elif isinstance(base, MunicipalTaxPayment):
+                    records, form, cents = _municipal_tax(base, index)
+                elif isinstance(base, GnrePayment):
+                    records, form, cents = _gnre(base, index)
+                else:
+                    raise _InvalidField("payment", "O W Itaú exige arrecadação ou guia tributária compatível.")
+                records.extend(_informative_w_records(payment.information, index))
             elif isinstance(payment, MunicipalTaxPayment):
                 records, form, cents = _municipal_tax(payment, index)
             elif isinstance(payment, GnrePayment):
@@ -786,6 +801,10 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
         except _InvalidField as error:
             error.reference = reference
             raise
+        if len(details) + len(records) > _MAX_DETAIL_RECORDS:
+            error = _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+            error.reference = reference
+            raise error
         details.extend(records)
         total += cents
         batch_form = form

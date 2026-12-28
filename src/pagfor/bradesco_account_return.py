@@ -102,6 +102,7 @@ class BradescoAccountReturnPayment:
     raw_b_complements: tuple[str, ...] = ()
     additional_data_items: tuple[BradescoReturnAdditionalData, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
+    purpose_complement: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +160,7 @@ def _destination(row: str, b: str | None, header: str) -> bool:
     purpose = row[219:224]
     if (form not in ("03", "41", "43") or b is None or chamber != "018" or not _digits(bank)
             or bank in ("000", "237") or row[217:219] != "  " or purpose not in _TED_PURPOSES_FOR_SETTLEMENT
-            or row[224:226] not in ("CC", "PP")):
+            or row[224:226] != "CC"):
         return False
     same_owner = b[17:32] == header[17:32]
     return (purpose != "00110" or same_owner) and (form == "03" or (form == "43") == same_owner)
@@ -235,6 +236,7 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
         b[17] if b else None, b[18:32] if b else None, b[14:] if b else None, additional, debit, auth, settled,
         ted_purpose=row[219:224], raw_b_complements=b_rows,
         additional_data_items=additional_items, raw_c_complements=c_rows,
+        purpose_complement=row[224:226],
     )
 
 

@@ -496,29 +496,26 @@ def _segments(
         information = banking_data + " " * 16
         identification = _record("23700013", f"{index + 1:05d}", fields, "000000", ispb)
     else:
-        if account.account_type == "03":
-            if (destination != "237" or payment.transfer_method is not None or payment.transfer_code is not None
-                    or payment.ispb is not None):
-                raise _InvalidField("account_type", "Conta poupança Bradesco aceita somente crédito interno na forma 05.")
+        if payment.ispb is not None:
+            raise _InvalidField("ispb", "O ISPB não é representado nesta rota de transferência convencional Bradesco.")
+        if account.account_type == "03" and destination == "237":
+            if payment.transfer_method is not None or payment.transfer_code is not None:
+                raise _InvalidField("account_type", "Crédito em poupança interna não aceita TED ou DOC.")
             if payment.clearing_house_code != "000":
                 raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno em poupança.")
             method, doc, ted, chamber = "05", "  ", "     ", "000"
         else:
+            if account.account_type == "03" and payment.transfer_method != "TED":
+                raise _InvalidField("account_type", "Para poupança externa informe TED.")
             method, doc, ted = _transfer(payment, destination, "237")
             chamber = payment.clearing_house_code
             if destination == "237" and chamber != "000":
                 raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
             if payment.transfer_method == "TED":
-                if account.account_type not in (None, "01"):
-                    raise _InvalidField(
-                        "account_type", "A TED Bradesco exige conta corrente do favorecido (None ou 01).",
-                    )
-                complementary_purpose = "CC" + " " * 3
+                if destination == "000":
+                    raise _InvalidField("bank_code", "A TED Bradesco exige banco COMPE externo.")
+                complementary_purpose = ("PP" if account.account_type == "03" else "CC") + " " * 3
                 if registration == company_registration:
-                    if destination == "000":
-                        raise _InvalidField("bank_code", "A TED de mesma titularidade exige banco COMPE externo.")
-                    if payment.ispb is not None:
-                        raise _InvalidField("ispb", "A TED de mesma titularidade Bradesco não aceita ISPB.")
                     method = "43"
         information = " " * 40
         identification = _record(

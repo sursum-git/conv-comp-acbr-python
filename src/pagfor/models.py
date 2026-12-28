@@ -950,6 +950,14 @@ class ItauTaxSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauInformativeWPayment:
+    """Guia ou arrecadação Itaú com registros W informativos do ACBr."""
+
+    payment: ItauTaxSegmentBPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment | FGTSPayment | ConcessionPayment | MunicipalTaxPayment | GnrePayment
+    information: tuple[tuple[str, ...], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class ItauScheduleInstruction:
     """Comando SISPAG para um pagamento já identificado pelo banco no retorno."""
 
@@ -1015,6 +1023,7 @@ class PaymentRemittance:
         | ItauPayrollStatementInstruction
         | ItauSalaryCardPayment
         | ItauTaxSegmentBPayment
+        | ItauInformativeWPayment
         | ItauScheduleInstruction
         | MunicipalTaxPayment
         | SantanderConventionalSegmentBPayment

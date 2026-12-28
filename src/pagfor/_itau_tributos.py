@@ -6,7 +6,7 @@ from ._cnab240 import (
 )
 from .models import (
     DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
-    IpvaPayment, ItauTaxSegmentB, ItauTaxSegmentBPayment, LicensingPayment, PostalAddress,
+    IpvaPayment, ItauInformativeWPayment, ItauTaxSegmentB, ItauTaxSegmentBPayment, LicensingPayment, PostalAddress,
 )
 
 
@@ -26,11 +26,15 @@ _GPS_IDS = {
 
 
 def _tax_reference(payment: object) -> str | None:
+    if isinstance(payment, ItauInformativeWPayment):
+        payment = payment.payment
     guide = payment.payment if isinstance(payment, ItauTaxSegmentBPayment) else payment
     return getattr(guide, "payer_reference", getattr(guide, "reference", None))
 
 
 def _tax_form(payment: object) -> str | None:
+    if isinstance(payment, ItauInformativeWPayment):
+        return _tax_form(payment.payment)
     if isinstance(payment, ItauTaxSegmentBPayment):
         if type(payment.payment) not in _TAX_FORMS:
             error = _InvalidField("payment", "Informe uma guia tributária Itaú para o segmento B.")
@@ -245,11 +249,19 @@ def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
     return line, totals
 
 
-def _gare_receipt_segment(messages: tuple[str, ...], seq: int) -> str:
-    if not isinstance(messages, tuple) or not 1 <= len(messages) <= 4 or not any(messages):
+def _gare_receipt_segment(messages: tuple[str, ...], seq: int, *, allow_blank: bool = False,
+                          preserve_case: bool = False) -> str:
+    if not isinstance(messages, tuple) or not 1 <= len(messages) <= 4 or (not allow_blank and not any(messages)):
         raise _InvalidField("receipt_messages", "Informe até quatro linhas, com pelo menos uma mensagem.")
-    fields = "".join(" " * 40 if msg == "" else _text(msg, 40, "receipt_messages") for msg in messages)
+    formatter = _identifier if preserve_case else _text
+    fields = "".join(" " * 40 if msg == "" else formatter(msg, 40, "receipt_messages") for msg in messages)
     return _record("34100013", f"{seq:05d}", "W  ", fields.ljust(160), " " * 64)
+
+
+def _informative_w_records(information: tuple[tuple[str, ...], ...], seq: int) -> tuple[str, ...]:
+    if not isinstance(information, tuple) or not information:
+        raise _InvalidField("information", "Informe uma tupla não vazia de registros W informativos.")
+    return tuple(_gare_receipt_segment(messages, seq, allow_blank=True, preserve_case=True) for messages in information)
 
 
 def _tax_b_optional_text(value: str, width: int, field: str) -> str:
@@ -297,7 +309,8 @@ def _tax_details(payments: tuple) -> tuple[list[str], str]:
     details = []
     totals = (0, 0, 0, 0)
     try:
-        first_guide, _ = _tax_guide_and_segments_b(payments[0])
+        first = payments[0].payment if isinstance(payments[0], ItauInformativeWPayment) else payments[0]
+        first_guide, _ = _tax_guide_and_segments_b(first)
     except _InvalidField as error:
         error.reference = _tax_reference(payments[0])
         raise
@@ -306,10 +319,13 @@ def _tax_details(payments: tuple) -> tuple[list[str], str]:
     for seq, payment in enumerate(payments, start=1):
         reference = _tax_reference(payment)
         try:
-            guide, segments_b = _tax_guide_and_segments_b(payment)
+            base = payment.payment if isinstance(payment, ItauInformativeWPayment) else payment
+            guide, segments_b = _tax_guide_and_segments_b(base)
             if type(guide) is not type(first_guide):
                 raise _InvalidField("payments", "Separe os tipos de guia em lotes distintos.")
+            informative = _informative_w_records(payment.information, seq) if isinstance(payment, ItauInformativeWPayment) else ()
             physical_records = 1 + len(segments_b)
+            physical_records += len(informative)
             if isinstance(guide, GareSpPayment) and guide.receipt_messages != ():
                 physical_records += 1
             if len(details) + physical_records > _MAX_DETAIL_RECORDS:
@@ -323,6 +339,7 @@ def _tax_details(payments: tuple) -> tuple[list[str], str]:
             details.extend(_tax_segment_b(segment, seq) for segment in segments_b)
             if isinstance(guide, GareSpPayment) and guide.receipt_messages != ():
                 details.append(_gare_receipt_segment(guide.receipt_messages, seq))
+            details.extend(informative)
         except _InvalidField as error:
             error.reference = reference
             raise

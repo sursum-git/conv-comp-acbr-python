@@ -928,7 +928,7 @@ def test_bradesco_savings_credit_uses_form_05_with_paired_details_and_totals(rem
     assert trailer[17:29] == "000001000008"
 
 
-@pytest.mark.parametrize("route", ["external", "ted", "doc"])
+@pytest.mark.parametrize("route", ["external", "doc"])
 def test_bradesco_savings_credit_rejects_external_and_transfer_routes(remittance, route):
     """Catches savings leaking into form 01 or 03 outside the internal route."""
     original, = remittance.payments

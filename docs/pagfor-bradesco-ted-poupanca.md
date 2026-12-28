@@ -1,0 +1,7 @@
+# TED Bradesco para poupança externa
+
+Use `AccountPayment` com `Beneficiary.bank_account.account_type="03"`, banco COMPE externo, câmara `"018"`, `transfer_method="TED"` e finalidade de cinco dígitos. A remessa gera A/B no lote `237/089/C/20/03|43/045` e preenche `PP` em A.225–226, conforme P013. A forma 43 indica titularidade igual à da empresa; a forma 03 indica outra titularidade. TED em conta corrente e em poupança podem compartilhar um lote da mesma forma. O crédito em poupança do próprio Bradesco continua na forma 05.
+
+As instruções `cancel`, `reschedule`, `block` e `unblock` de `BradescoScheduleInstruction` preservam `PP` e usam o Nosso Número retornado pelo banco. A inclusão na forma 03 também aceita os complementos de retenções e segmento 5 já suportados; as restrições existentes da forma 43 continuam válidas. A aceitação das inclusões, complementos e manutenções precisa de homologação.
+
+`parse_bradesco_account_return` e `parse_bradesco_return` expõem o campo `purpose_complement`; TED com `PP` permanece para conferência e não recebe baixa automática até homologação. Esta alteração também rejeita `ispb` em transferências convencionais e rejeita TED com COMPE `000`, pois antes esses valores podiam ser enviados sem representação válida. Para Pix, continuam as regras próprias de ISPB e conta. [Manual Multipag, segmento A e nota P013](https://wspf.bradesco.com.br/wsValidadorUniversal/Content/Pdf/Multipag_Bradesco_PIX_240_posicoes.pdf#page=106) · [Testes](../tests/test_pagfor_bradesco_ted_savings.py)
