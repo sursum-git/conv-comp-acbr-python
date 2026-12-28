@@ -7,8 +7,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
-    DarjPayment, GpsPayment, InterPagForGenerator, PaymentRemittance, PixTransferPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
+    DarjPayment, GpsPayment, IdentifiedParty, InterPagForGenerator, PaymentRemittance, PixTransferPayment, PostalAddress,
 )
 
 
@@ -19,6 +19,7 @@ def main() -> None:
     mode.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de água no segmento O.")
     mode.add_argument("--pix-dados-bancarios", action="store_true", help="Gerar um Pix B05 por dados bancários.")
     mode.add_argument("--multilote-pix", action="store_true", help="Gerar dois lotes Pix no mesmo arquivo.")
+    mode.add_argument("--multilote-atual", action="store_true", help="Gerar conta, boleto, arrecadação e Pix no arquivo Inter 107.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gerar uma guia N1, N2 ou N3.")
     mode.add_argument("--darj-acbr", action="store_true", help="Gerar uma guia DARJ N8 de compatibilidade ACBr.")
     args = parser.parse_args()
@@ -63,7 +64,24 @@ def main() -> None:
         payment = AccountPayment(supplier, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
     generator = InterPagForGenerator()
-    if args.multilote_pix:
+    if args.multilote_atual:
+        payer = IdentifiedParty(company.name, company.tax_id)
+        supplier = IdentifiedParty("Fornecedor", "01234567890")
+        boleto = BoletoPayment("341" + "9" * 41, "Fornecedor", date(2026, 12, 20), Decimal("20.00"),
+                               Decimal("0"), Decimal("0"), date(2026, 12, 15), Decimal("20.00"),
+                               "123", "456", payer, supplier)
+        concession = ConcessionPayment("82640000000112500000000000000000000000000001", "Agua Exemplo",
+                                       date(2026, 12, 20), date(2026, 12, 15), Decimal("11.25"), "GUIA-1")
+        pix = PixTransferPayment(supplier, date(2026, 12, 15), Decimal("10.00"), "PIX 1", "01234567890")
+        address = PostalAddress("Rua Exemplo", "10", "Sao Paulo", "01001000", "SP")
+        company_address = PostalAddress("Av Empresa", "500", "Sao Paulo", "01001000", "SP")
+        lots = (remittance, replace(remittance, payments=(boleto,)),
+                replace(remittance, payments=(concession,)), replace(remittance, payments=(pix,)))
+        result = generator.generate_batches(lots, layout="current_107",
+                                            boleto_documents=(None, ("987654321",), None, None),
+                                            beneficiary_addresses=((address,), None, None, None),
+                                            company_addresses=(company_address,) * 4)
+    elif args.multilote_pix:
         second = replace(remittance, payments=(replace(payment, reference="Pix Dados 2"),))
         result = generator.generate_batches((remittance, second))
     else:

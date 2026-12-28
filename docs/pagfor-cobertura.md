@@ -14,6 +14,10 @@ Essa matriz usa uma revisão de 2025 e não comprova paridade com o ACBr atual. 
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
+O perfil opcional Inter `layout="current_107"` gera conta/TED, boleto convencional ou QR, arrecadação e Pix em `107/046`, inclusive em lotes separados no mesmo arquivo. Boleto exige um documento J52 numérico por pagamento, independente da referência J; conta/TED permite endereço do favorecido e o header aceita endereço da empresa por lote. O formato foi comparado com uma cópia do manual Inter v1.20; o manual oficial v1.21 não estava acessível nesta revisão. A aceitação real, inclusive dos endereços omitidos, depende de homologação. [Cópia do manual](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos) · [Testes](../tests/test_pagfor_inter_current.py)
+
+
+
 `parse_banrisul_return` lê conta, boletos, arrecadação e tributos em lotes mistos. A baixa elegível exige confirmação explícita de produção e de arquivo de pagamentos; comprovantes duplicados são conferidos entre modalidades. DDA permanece no leitor próprio, e Pix e os perfis estruturais continuam para conferência. [Testes](../tests/test_pagfor_banrisul_return.py)
 
 A folha BB usa serviço `30`, formas `01` e `05`, e pode compor arquivos multilote com `payroll_batches`. O B é opcional na biblioteca; sem ele, o CPF/CNPJ do favorecido não é enviado. O retorno de folha fica para conferência. O QR estático Santander usa forma `45` e o tipo explícito `SantanderStaticQrPixPayment`, com TXID numérico opcional e segmento C para conta de pagamento. Os dois fluxos exigem homologação. [Manual BB](https://bb.com.br/docs/pub/emp/empl/dwn/PgtVer03BB.pdf#page=5) · [Manual Santander](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=40) · [Testes BB](../tests/test_pagfor_bb_payroll.py) · [Testes Santander](../tests/test_pagfor_santander_static_qr_pix.py)
