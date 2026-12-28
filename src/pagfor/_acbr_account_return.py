@@ -79,6 +79,11 @@ class AcbrAccountReturnRetention:
         """Número da conta substituta, sem agência e dígitos."""
         return self.replacement_account_number
 
+    @property
+    def credited_payment_account(self) -> str:
+        """C.128–147 do formato genérico ACBr; confirme o significado com o banco."""
+        return self.raw_fields[113:133].rstrip(" ")
+
 
 @dataclass(frozen=True, slots=True)
 class AcbrAccountReturnAuthentication:

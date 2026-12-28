@@ -121,9 +121,18 @@ def test_reads_each_acbr_account_profile(parser, bank, file_version, forms, batc
     assert (retention.income_tax, retention.social_security, retention.replacement_account) == (
         Decimal("1.00"), Decimal("6.00"), "000000123456",
     )
+    assert retention.credited_payment_account == ""
     authentication, = payment.authentications
     assert (authentication.code, authentication.reference) == ("AUTENTICACAO-0001", "REFERENCIA-RETORNO")
     assert not payment.is_settled
+
+
+def test_generic_retention_exposes_credited_payment_account_without_normalizing_zeros():
+    account = "00000000123456789012"
+    returned = parse_cecred_account_return(content(batch(a(), b(), c((128, account)), z())))
+    retention, = returned.batches[0].payments[0].retentions
+    assert retention.credited_payment_account == account
+    assert retention.raw_fields[113:133] == account
 
 
 def test_reads_cecred_pix_form_and_keeps_b_for_manual_conference():

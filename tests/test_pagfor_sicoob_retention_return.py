@@ -24,6 +24,7 @@ def test_repeated_retention_is_preserved_without_automatic_settlement(reader):
     assert tuple(item.sequence for item in payment.retentions) == (3, 4)
     assert tuple(item.income_tax for item in payment.retentions) == (Decimal("1.23"), Decimal("2.34"))
     assert payment.retentions[0].social_security == Decimal("14.15")
+    assert all(item.credited_payment_account == "CONTA-CREDITADA" for item in payment.retentions)
     assert payment.raw_c_complements == tuple(item[14:].decode("latin-1") for item in (first, second))
     assert payment.authentication.code == "A" * 64
     assert payment.is_settled is False

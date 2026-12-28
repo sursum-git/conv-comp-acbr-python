@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 from functools import partial
 
+from ._acbr_account_return import AcbrAccountReturnRetention, _retention
 from ._cnab240_return import (
     _check_bank_numbers, _check_duplicate_keys, _document, _occurrences, _physical_groups, _positive_digits, _read_amount,
     _read_date, _read_lots, _read_rows,
@@ -64,6 +65,8 @@ class BanrisulAccountReturnPayment:
     authentication: BanrisulReturnAuthentication | None
     is_settled: bool
     pix_account_type: str | None = field(default=None, kw_only=True)
+    retentions: tuple[AcbrAccountReturnRetention, ...] = field(default=(), kw_only=True)
+    raw_c_complements: tuple[str, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,10 +136,12 @@ def _read_authentication(z: str):
     return BanrisulReturnAuthentication(int(z[8:13]), z[14:54].rstrip(" "), z[55:73], z[78:93], _occurrences(z))
 
 
-def _payment(group: list[str], form: str, confirmed: bool, generated: date | None):
+def _payment(group: list[str], form: str, confirmed: bool, generated: date | None, *, retention_compatible: bool):
     row = group[0]
     complements = {line[13]: line for line in group[1:]}
-    b, c, z = (complements.get(segment) for segment in "BCZ")
+    b, z = (complements.get(segment) for segment in "BZ")
+    c_rows = tuple(line for line in group[1:] if line[13] == "C")
+    c = c_rows[0] if c_rows else None
     pix = b if form == "45" else None
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
@@ -159,6 +164,8 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         _read_authentication(z) if z else None,
         settled,
         pix_account_type=pix[67:123].rstrip(" ") if pix and pix[14:16] == "05" else None,
+        retentions=tuple(_retention(item) for item in c_rows) if retention_compatible else (),
+        raw_c_complements=tuple(item[14:] for item in c_rows) if retention_compatible else (),
     )
 
 
@@ -181,7 +188,10 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
     confirmed = service == "20" and confirmed and _batch_controls(header, trailer, origin, head_codes, tail_codes)
-    payments = tuple(_payment(group, form, confirmed, generated) for group in _physical_groups(number, rows[1:-1], "ABCZ"))
+    retention_compatible = service == "20" and form in ("01", "03", "05", "41", "43") and not payroll
+    groups = _physical_groups(number, rows[1:-1], "ABCZ", repeatable=("C",) if retention_compatible else ())
+    payments = tuple(_payment(group, form, confirmed, generated, retention_compatible=retention_compatible)
+                     for group in groups)
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or sum(amounts) != total:
         payments = tuple(replace(item, is_settled=False) for item in payments)

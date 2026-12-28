@@ -259,7 +259,7 @@ A implementação atende inclusões com CPF/CNPJ identificado, inclusive CNPJ al
 
 ### Retorno em conta no Sicoob
 
-Retenções C após A/B são aceitas em fornecedores convencionais e ficam em `retentions` e `raw_c_complements`, sem baixa automática. A conta creditada permanece no registro bruto; Pix e folha continuam rejeitando C. O retorno depende de homologação. [Testes](../tests/test_pagfor_sicoob_retention_return.py)
+Retenções C após A/B são aceitas em fornecedores convencionais e ficam em `retentions` e `raw_c_complements`, sem baixa automática. A posição de conta creditada também fica em `credited_payment_account`, sujeita à confirmação do banco; Pix e folha continuam rejeitando C. O retorno depende de homologação. [Testes](../tests/test_pagfor_sicoob_retention_return.py)
 
 Na remessa de fornecedor, `AcbrSupplierSegmentBPayment` aceita um B com endereço, vencimento, valores e aviso, mantendo o CPF/CNPJ do favorecido. O CNPJ pode ser alfanumérico, sem validação dos dígitos verificadores. Número de endereço é numérico; SIAPE, ISPB e combinação com retenções C não são aceitos nessa opção. A aceitação depende de homologação. [Manual Sicoob, segmento B](https://www.sicoob.com.br/documents/2066009/200082199/Manual_de_importacao_de_arquivos_CNAB_240%2B5.pdf/f132e689-bd2a-4001-dc57-0ecbe5e0dc78?download=true&t=1716405175833&version=1.0#page=17)
 
