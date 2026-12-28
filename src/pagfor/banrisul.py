@@ -23,7 +23,7 @@ from ._cnab240_supplier import (
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulPayrollPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulOrderScheduleInstruction, BanrisulPayrollPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
@@ -234,7 +234,7 @@ def _order_payment_date(value: date, field: str) -> date:
 
 
 def _order_payment_segments(
-    payment: BanrisulOrderPayment, sequence: int, *, generated_date: date,
+    payment: BanrisulOrderPayment, sequence: int, *, generated_date: date, movement: str = "000",
 ) -> tuple[str, str, int]:
     if not isinstance(payment, BanrisulOrderPayment):
         raise _InvalidField("payments", "Informe uma Ordem de Pagamento Banrisul.")
@@ -247,7 +247,7 @@ def _order_payment_segments(
     if not withdrawal_branch.strip("0"):
         raise _InvalidField("withdrawal_branch", "Informe a agência Banrisul de saque.")
     payment_date = _order_payment_date(payment.payment_date, "payment_date")
-    if payment_date < generated_date:
+    if movement != "999" and payment_date < generated_date:
         raise _InvalidField("payment_date", "Informe uma data de pagamento igual ou posterior à geração.")
     due_date = _order_payment_date(payment.due_date, "due_date")
     street, number, complement, neighborhood, city, postal_code, state = _required_postal_address(payment.address)
@@ -258,6 +258,7 @@ def _order_payment_segments(
     destination = _BANK + "0" + withdrawal_branch + "0" + "0" * 12 + "00"
     detail = _detail_a(
         payment, sequence, "000", destination, name, payment_cents,
+        movement=movement,
     )
     identification = _record(
         _BANK, "00013", f"{sequence + 1:05d}", "B   ", registration,
@@ -283,6 +284,42 @@ def _order_payment_batch_details(
             error.reference = reference
             raise
         details.extend((detail, identification))
+        total += cents
+    return details, "10", total
+
+
+def _order_schedule_details(entries: tuple[BanrisulOrderScheduleInstruction, ...], *,
+                            generated_date: date) -> tuple[list[str], str, int]:
+    details: list[str] = []
+    seen: set[str] = set()
+    total = 0
+    for entry in entries:
+        original = entry.original_payment if isinstance(entry, BanrisulOrderScheduleInstruction) else None
+        reference = getattr(original, "reference", None)
+        try:
+            if not isinstance(original, BanrisulOrderPayment):
+                raise _InvalidField("payments", "Informe instruções de manutenção de OP Banrisul.")
+            key = _identifier(original.reference, 20, "reference")
+            if key in seen:
+                raise _InvalidField("reference", "Referência repetida na manutenção de OP Banrisul.")
+            seen.add(key)
+            if entry.action == "reschedule":
+                day = _order_payment_date(entry.new_payment_date, "new_payment_date")
+                if day < generated_date:
+                    raise _InvalidField("new_payment_date", "Informe data igual ou posterior à geração.")
+                payment, movement = replace(original, payment_date=day), "519"
+            elif entry.action == "cancel":
+                if entry.new_payment_date is not None:
+                    raise _InvalidField("new_payment_date", "A exclusão não aceita nova data.")
+                payment, movement = original, "999"
+            else:
+                raise _InvalidField("action", "Informe reschedule ou cancel para a OP.")
+            a, b, cents = _order_payment_segments(payment, len(details) + 1,
+                                                  generated_date=generated_date, movement=movement)
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.extend((a, b))
         total += cents
     return details, "10", total
 
@@ -544,7 +581,7 @@ def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str
 
 def _build(remittance: PaymentRemittance | None, *, concession_cancellation: bool = False,
            transfer_cancellation: bool = False, boleto_cancellation: bool = False,
-           tax_cancellation: bool = False,
+           tax_cancellation: bool = False, order_maintenance: bool = False,
            original_agreement_code: str | None = None, last_file_sequence: int | None = None,
            darj: bool = False, tax_profile: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
@@ -562,7 +599,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     if darj:
         _require_acbr_darj_payments(payments, mixed_message="Informe somente guias DARJ no lote Banrisul.")
     if tax_profile:
-        if darj or concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation:
+        if darj or concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation or order_maintenance:
             raise _InvalidField("tax_profile", "O perfil tributário ACBr aceita somente inclusão de tributos.")
         _require_acbr_tax_payments(payments, mixed_message="Informe um único tipo de tributo por lote Banrisul.")
     prepared_segment_c = _prepare_acbr_supplier_segment_c(
@@ -579,7 +616,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         (entry.payment if isinstance(entry, AcbrSupplierSegmentBPayment) else entry, None, retentions)
         for entry, retentions in prepared_segment_c
     ))
-    if (concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation) and any(
+    if (concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation or order_maintenance) and any(
         retentions for _payment, retentions in prepared_segment_c
     ):
         payment = next(payment for payment, retentions in prepared_segment_c if retentions)
@@ -611,8 +648,12 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         error = _InvalidField("payment_account_number", "O segmento C da conta de pagamento não admite retenções neste perfil.")
         error.reference = getattr(payments[0], "reference", getattr(payments[0], "payer_reference", None))
         raise error
-    if concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation:
+    if concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation or order_maintenance:
         _validate_scheduled_cancellation(remittance, original_agreement_code, last_file_sequence)
+    if order_maintenance and not all(isinstance(payment, BanrisulOrderScheduleInstruction) for payment in payments):
+        raise _InvalidField("payments", "Informe somente instruções de manutenção de OP Banrisul.")
+    if not order_maintenance and any(isinstance(payment, BanrisulOrderScheduleInstruction) for payment in payments):
+        raise _InvalidField("payments", "Use a operação de manutenção de OP Banrisul.")
     order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
     if order_payment is not None and not all(isinstance(payment, BanrisulOrderPayment) for payment in payments):
         invalid = (
@@ -651,6 +692,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         details, batch_form, total = _boleto_cancellation_details(payments)
     elif institution_batch:
         details, batch_form, total = _institution_payment_details(payments, generated_date=generated.date())
+    elif order_maintenance:
+        details, batch_form, total = _order_schedule_details(payments, generated_date=generated.date())
     elif order_payment is not None:
         details, batch_form, total = _order_payment_batch_details(payments, generated_date=generated.date())
     elif tax_batch:
@@ -744,7 +787,7 @@ class BanrisulPagForGenerator:
         try:
             remittances = _require_batch_remittances(remittances)
             actions = ("include",) * len(remittances) if operations is None else operations
-            allowed = ("include", "payroll", "cancel_payroll", "cancel_concession", "cancel_transfer", "cancel_boleto", "cancel_tax")
+            allowed = ("include", "payroll", "cancel_payroll", "cancel_concession", "cancel_transfer", "cancel_boleto", "cancel_tax", "maintain_order")
             if (not isinstance(actions, tuple) or len(actions) != len(remittances)
                     or any(action not in allowed for action in actions)):
                 raise _InvalidField("operations", "Informe uma operação válida para cada lote.")
@@ -770,6 +813,7 @@ class BanrisulPagForGenerator:
             bank_references: set[str] = set()
             tax_identities: set[str] = set()
             tax_bank_numbers: set[str] = set()
+            order_references: set[str] = set()
             record_count = 2
             for remittance, action, is_darj, is_tax in zip(remittances, actions, darj_lots, tax_lots):
                 rows = (_build_payroll(remittance, cancellation=action == "cancel_payroll",
@@ -777,7 +821,7 @@ class BanrisulPagForGenerator:
                                        last_file_sequence=last_file_sequence) if action in ("payroll", "cancel_payroll") else _build(
                     remittance, concession_cancellation=action == "cancel_concession",
                     transfer_cancellation=action == "cancel_transfer", boleto_cancellation=action == "cancel_boleto",
-                    tax_cancellation=action == "cancel_tax",
+                    tax_cancellation=action == "cancel_tax", order_maintenance=action == "maintain_order",
                     original_agreement_code=original_agreement_code, last_file_sequence=last_file_sequence,
                     darj=bool(darj and is_darj), tax_profile=bool(tax and is_tax and action == "include"),
                 )).decode("ascii").splitlines()
@@ -797,6 +841,12 @@ class BanrisulPagForGenerator:
                 if action == "cancel_tax":
                     details = tuple(row for row in batch if row[7] == "3" and row[13:17] == "N999")
                     _check_tax_cancellation_identities(details, remittance.payments, tax_identities, tax_bank_numbers)
+                if action == "maintain_order":
+                    for entry in remittance.payments:
+                        key = _identifier(entry.original_payment.reference, 20, "reference")
+                        if key in order_references:
+                            raise _InvalidField("reference", "Referência de OP repetida entre lotes de manutenção.")
+                        order_references.add(key)
                 record_count += len(batch)
                 if record_count > _MAX_FILE_RECORDS:
                     raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
@@ -841,6 +891,19 @@ class BanrisulPagForGenerator:
             return GenerationResult(errors=(Diagnostic("invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile"),))
         try:
             return GenerationResult(content=_build(remittance, darj=darj, tax_profile=tax))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_order_maintenance(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                   last_file_sequence: int) -> GenerationResult:
+        """Gera alteração de data ou exclusão de OP BanriPag."""
+        try:
+            return GenerationResult(content=_build(
+                remittance, order_maintenance=True, original_agreement_code=original_agreement_code,
+                last_file_sequence=last_file_sequence,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

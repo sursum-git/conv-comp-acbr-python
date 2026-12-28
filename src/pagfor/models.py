@@ -140,9 +140,9 @@ class BBRetentionPayment:
 
 @dataclass(frozen=True, slots=True)
 class BradescoRetentionPayment:
-    """Pagamento em conta Bradesco acompanhado de um ou mais segmentos C."""
+    """Pagamento Bradesco acompanhado de um ou mais segmentos C."""
 
-    payment: "AccountPayment | AcbrSupplierSegmentBPayment"
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoAuthenticatedPayment"
     retentions: tuple[Cnab240Retention, ...]
 
 
@@ -228,6 +228,11 @@ class BradescoCheckPayment(BradescoOrderPayment):
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoAuthenticatedPayment(BradescoOrderPayment):
+    """Pagamento com autenticação, forma 20, com dados fornecidos pelo convênio."""
+
+
+@dataclass(frozen=True, slots=True)
 class SafraPayrollPayment:
     """Crédito de folha Safra com os dados adicionais do segmento B."""
 
@@ -270,6 +275,15 @@ class BanrisulOrderPayment:
     payment_date: date
     payment_amount: Decimal
     reference: str
+
+
+@dataclass(frozen=True, slots=True)
+class BanrisulOrderScheduleInstruction:
+    """Alteração de data ou exclusão de OP Banrisul originalmente agendada."""
+
+    original_payment: BanrisulOrderPayment
+    action: Literal["reschedule", "cancel"]
+    new_payment_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -981,6 +995,8 @@ class PaymentRemittance:
         | BBTedPayment
         | SicoobSiapePayrollPayment
         | BanrisulPayrollPayment
+        | BanrisulOrderPayment
+        | BanrisulOrderScheduleInstruction
         | AcbrSupplierSegmentBPayment
         | AcbrSupplierSegmentCPayment
         | BBAccountScheduleCancellation

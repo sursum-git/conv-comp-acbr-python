@@ -25,7 +25,7 @@ from ._pix import (
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoCheckPayment, BradescoOrderPayment, BradescoRetentionPayment,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoAuthenticatedPayment, BradescoCheckPayment, BradescoOrderPayment, BradescoRetentionPayment,
     BradescoScheduleInstruction,
     BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
     Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment,
@@ -139,7 +139,7 @@ def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: object, form
     if not isinstance(segment_5, BradescoSegment5):
         raise _InvalidField("segment_5", "Informe o complemento Bradesco do segmento 5.")
     valid_form = ((isinstance(payment, AccountPayment) and form in ("01", "03"))
-                  or (isinstance(payment, BradescoOrderPayment) and form in ("02", "10"))
+                  or (isinstance(payment, BradescoOrderPayment) and form in ("02", "10", "20"))
                   or (isinstance(payment, BoletoPayment) and form in ("30", "31"))
                   or (isinstance(payment, (ConcessionPayment, FGTSPayment)) and form == "11")
                   or (isinstance(payment, GpsPayment) and form == "17")
@@ -203,10 +203,12 @@ def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: object, form
     )
 
 
-def _retention_payment(entry: BradescoRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...]]:
+def _retention_payment(entry: BradescoRetentionPayment) -> tuple[AccountPayment | BradescoAuthenticatedPayment, tuple[Cnab240Retention, ...]]:
+    if isinstance(entry.payment, AcbrSupplierSegmentBPayment) and not isinstance(entry.payment.payment, AccountPayment):
+        raise _InvalidField("payment", "O segmento B convencional Bradesco exige pagamento em conta.")
     payment = entry.payment.payment if isinstance(entry.payment, AcbrSupplierSegmentBPayment) else entry.payment
-    if not isinstance(payment, AccountPayment):
-        raise _InvalidField("payment", "Informe um pagamento em conta para as retenções Bradesco.")
+    if not isinstance(payment, (AccountPayment, BradescoAuthenticatedPayment)):
+        raise _InvalidField("payment", "Informe um pagamento em conta ou com autenticação para as retenções Bradesco.")
     retentions = entry.retentions
     if (not isinstance(retentions, tuple) or not retentions
             or not all(isinstance(retention, Cnab240Retention) for retention in retentions)):
@@ -630,6 +632,12 @@ def _bradesco_order_payment_segments(payment: BradescoOrderPayment, sequence: in
     return detail, identification, cents
 
 
+def _order_form(payment: BradescoOrderPayment) -> str:
+    if isinstance(payment, BradescoAuthenticatedPayment):
+        return "20"
+    return "02" if isinstance(payment, BradescoCheckPayment) else "10"
+
+
 def _bradesco_payment_header(remittance: PaymentRemittance, company: str, *, pix: bool = False) -> str:
     return _record(
         "23700000", " " * 9, company, "BANCO BRADESCO S.A".ljust(30), " " * 10,
@@ -654,21 +662,26 @@ def _build_bradesco_order_payments(
     details: list[str] = []
     total = 0
     first_payment = payments[0].payment if isinstance(payments[0], BradescoSegment5Payment) else payments[0]
-    form = "02" if isinstance(first_payment, BradescoCheckPayment) else "10"
+    first_payment = first_payment.payment if isinstance(first_payment, BradescoRetentionPayment) else first_payment
+    form = _order_form(first_payment)
     for entry in payments:
-        payment = entry.payment if isinstance(entry, BradescoSegment5Payment) else entry
-        reference = payment.reference if isinstance(payment, BradescoOrderPayment) else None
+        base = entry.payment if isinstance(entry, BradescoSegment5Payment) else entry
+        base = base.payment if isinstance(base, BradescoRetentionPayment) else base
+        reference = base.reference if isinstance(base, BradescoOrderPayment) else None
         try:
-            _, _, segment_5 = _unpack_bradesco_payment(entry)
-            if len(details) + 2 + (segment_5 is not None) > _MAX_ACCOUNT_DETAIL_RECORDS:
+            payment, retentions, segment_5 = _unpack_bradesco_payment(entry)
+            if len(details) + 2 + len(retentions) + (segment_5 is not None) > _MAX_ACCOUNT_DETAIL_RECORDS:
                 raise _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
             a, b, cents = _bradesco_order_payment_segments(payment, len(details) + 1)
+            c_records = tuple(_segment_c("237", 1, len(details) + 3 + offset, retention)
+                              for offset, retention in enumerate(retentions))
             if segment_5 is not None:
-                five = _segment_5(segment_5, len(details) + 3, payment, form)
+                five = _segment_5(segment_5, len(details) + 3 + len(retentions), payment, form)
         except _InvalidField as error:
             error.reference = reference
             raise
         details.extend((a, b))
+        details.extend(c_records)
         if segment_5 is not None:
             details.append(five)
         total += cents
@@ -883,14 +896,15 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com pelo menos um pagamento.")
     order_bases = tuple(entry.payment if isinstance(entry, BradescoSegment5Payment) else entry for entry in payments)
+    order_bases = tuple(entry.payment if isinstance(entry, BradescoRetentionPayment) else entry for entry in order_bases)
     if any(isinstance(payment, BradescoOrderPayment) for payment in order_bases):
         first_is_order = isinstance(order_bases[0], BradescoOrderPayment)
-        first_is_check = isinstance(order_bases[0], BradescoCheckPayment)
+        first_form = _order_form(order_bases[0]) if first_is_order else None
         if not all(isinstance(payment, BradescoOrderPayment)
-                   and isinstance(payment, BradescoCheckPayment) == first_is_check for payment in order_bases):
+                   and _order_form(payment) == first_form for payment in order_bases):
             invalid = (
                 next(payment for payment in order_bases if not isinstance(payment, BradescoOrderPayment)
-                     or isinstance(payment, BradescoCheckPayment) != first_is_check)
+                     or _order_form(payment) != first_form)
                 if first_is_order
                 else next(payment for payment in order_bases if isinstance(payment, BradescoOrderPayment))
             )
@@ -979,7 +993,9 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                         or isinstance(payment, BradescoCheckPayment) != isinstance(first, BradescoCheckPayment)):
                     raise _InvalidField("payments", mixed_batch)
                 a, _b, cents = _bradesco_order_payment_segments(payment, sequence)
-                records, method = (a,), "02" if isinstance(payment, BradescoCheckPayment) else "10"
+                records, method = (a,), _order_form(payment)
+                if batch_method is not None and method != batch_method:
+                    raise _InvalidField("payments", "Separe os pagamentos por modalidade em lotes distintos.")
             elif isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
                 payment_class = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
