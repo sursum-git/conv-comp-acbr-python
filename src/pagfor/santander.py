@@ -6,7 +6,7 @@ import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _assemble_batches, _cents, _check_digit, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances, _tax_id, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _transfer,
     _unique_schedule_number, _zero_padded_reference,
 )
 from .diagnostics import Diagnostic, GenerationResult
@@ -80,7 +80,7 @@ def _company_fields(company: Company, *, pix_transfer: bool = False) -> str:
     agreement = _digits(company.agreement_code, 20, "agreement_code", exact=True)
     if not agreement.startswith("0033"):
         raise _InvalidField("agreement_code", "Informe o convênio completo com prefixo bancário 0033.")
-    registration = _pix_registration(company.tax_id) if pix_transfer else _registration(company.tax_id)
+    registration = _registration_alphanumeric(company.tax_id)
     return registration + agreement + account + _text(company.name, 30, "name")
 
 
@@ -295,12 +295,11 @@ def _conventional_b_history(segment: SantanderConventionalSegmentB) -> str:
 def _conventional_segment_b(segment: SantanderConventionalSegmentB, sequence: int) -> str:
     if not isinstance(segment, SantanderConventionalSegmentB):
         raise _InvalidField("segments_b", "Informe um segmento B convencional Santander válido.")
-    tax_id = _tax_id(segment.tax_id, "tax_id")
-    kind = "1" if len(segment.tax_id) == 11 else "2"
+    registration = _registration_alphanumeric(segment.tax_id)
     street, number, complement, neighborhood, city, postal_code, state = _conventional_b_address(segment.address)
     due_date = "0" * 8 if segment.due_date is None else _date_field(segment.due_date, "due_date")
     return _record(
-        "03300013", f"{sequence:05d}", "B", " " * 3, kind, tax_id,
+        "03300013", f"{sequence:05d}", "B", " " * 3, registration,
         street, number, complement, neighborhood, city, postal_code, state, due_date,
         _conventional_b_amount(segment.amount, "amount"),
         _conventional_b_amount(segment.abatement, "abatement"),
@@ -330,7 +329,7 @@ def _nonaccount_segment_b_records(segments_b: tuple[SantanderConventionalSegment
 
 def _neutral_conventional_segment_b(beneficiary: Beneficiary, sequence: int) -> str:
     return _record(
-        "03300013", f"{sequence:05d}", "B   ", _registration(beneficiary.tax_id),
+        "03300013", f"{sequence:05d}", "B   ", _registration_alphanumeric(beneficiary.tax_id),
         " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 8, "0" * 75,
         "0000", " " * 11, "00000", " N", " " * 8,
     )
@@ -587,7 +586,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]
         if barcode[3] != "9":
             raise _InvalidField("barcode", "Informe o código de barras do boleto em reais.")
         form = "30" if barcode.startswith("033") else "31"
-        complement = _conventional_complement(payment.sacador_avalista)
+        complement = _conventional_complement(payment.sacador_avalista, tax_id_formatter=_tax_id_alphanumeric)
         amounts, paid = _j_amounts(payment)
     else:
         if payment.barcode != "":
@@ -611,7 +610,9 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]
         if not dynamic_qr:
             raise _InvalidField("beneficiary.tax_id", "Informe o CPF ou CNPJ do recebedor.")
         beneficiary_field = "0" * 16 + _text(receiver.name, 40, "beneficiary.name")
-    j52 = _j52_segments(payment, sequence + 1, "033", (complement,), beneficiary_field=beneficiary_field)
+    j52_options = {"tax_id_formatter": _tax_id_alphanumeric} if payment.pix_key is None else {}
+    j52 = _j52_segments(payment, sequence + 1, "033", (complement,), beneficiary_field=beneficiary_field,
+                        **j52_options)
     return [detail, *j52], paid, form
 
 

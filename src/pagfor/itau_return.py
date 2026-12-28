@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from datetime import date
+from functools import partial
 from operator import attrgetter
 
 from ._cnab240_return import _check_duplicate_keys, _replace_tagged_family as _replace_family
@@ -22,7 +23,7 @@ class ItauReturn:
     batch_types: tuple[str, ...]
 
 
-def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer):
+def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer, require_identification=False):
     head = rows[0]
     if head[7:9] == "1I":
         raise ValueError("Captura DDA Itaú exige parse_itau_dda_return.")
@@ -30,13 +31,15 @@ def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer):
         raise ValueError(f"Lote {number}: retorno financeiro Itaú não suportado.")
     service, form, version = head[9:11], head[11:13], head[13:16]
     if service == "20" and form in ("01", "02", "03", "05", "06", "07", "10", "11", "41", "43", "45") and version == "040":
-        family, batch = "account", _account_batch(number, rows, confirmed, generated_on=generated_on)
+        family, batch = "account", _account_batch(number, rows, confirmed, generated_on=generated_on,
+                                                   require_identification=require_identification)
     elif service == "30" and form in ("01", "60") and version == "040":
         family = "payroll"
         batch = _payroll_batch(number, rows, confirmed, generated_on=generated_on,
                                file_header=file_header, file_trailer=file_trailer)
     elif service == "20" and form in ("30", "31", "47") and version == "030":
-        family, batch = "boleto", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=False)
+        family, batch = "boleto", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=False,
+                                                 require_identification=require_identification)
     elif service == "22" and form in ("16", "17", "18", "21", "22", "25", "26", "27", "35") and version == "030":
         family, batch = "tax", _payment_batch(number, rows, confirmed, generated_on=generated_on, tax=True)
     elif (service, form) in (("20", "13"), ("98", "13"), ("22", "19"), ("22", "91")) and version == "030":
@@ -64,10 +67,14 @@ def _post_process(tagged):
     return tuple(batch for _, batch in tagged)
 
 
-def parse_itau_return(content: bytes, *, production: bool = False) -> ItauReturn:
-    """Lê conta, Pix, folha, boleto, arrecadação e tributos; Pix permanece para conferência."""
+def parse_itau_return(content: bytes, *, production: bool = False, require_identification: bool = False) -> ItauReturn:
+    """Lê retornos SISPAG; opcionalmente exige identificação nos retornos de conta e boleto."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
     if isinstance(content, bytes) and content[:8] == b"34100000" and content[14:17] == b"084":
         raise ValueError("Captura DDA Itaú exige parse_itau_dda_return.")
-    version, generated_on, tagged = _read_itau_file(content, production, _batch, "retorno financeiro", file_controls=True)
+    version, generated_on, tagged = _read_itau_file(
+        content, production, partial(_batch, require_identification=require_identification),
+        "retorno financeiro", file_controls=True)
     batches = _post_process(tagged) if production and version == "080" else tuple(batch for _, batch in tagged)
     return ItauReturn(version, generated_on, batches, tuple(family for family, _ in tagged))

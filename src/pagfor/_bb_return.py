@@ -52,6 +52,12 @@ def _read_batches(content: bytes, parse_batch: Callable[[int, list[str], bool], 
     if len(rows) < 2 or rows[0][:8] != "00100000" or rows[0][142] != "2" or rows[-1][:8] != "00199999":
         raise ValueError("Esperados cabeçalho de retorno do BB e trailer de arquivo.")
     kind = _return_kind(rows[0][180:191], allow_j_marker)
-    processing = kind == "PROCESSAMEN" and rows[0][50:52] == "  "
-    batches = _read_lots(rows, parse_batch, processing, empty_message)
+    # CNPJ alfanumérico ainda não foi homologado para conciliação automática.
+    processing = (kind == "PROCESSAMEN" and rows[0][50:52] == "  "
+                  and not any(char.isalpha() for char in rows[0][18:32]))
+    def read_batch(number: int, records: list[str], confirmed: bool) -> _Batch:
+        # O lote também pode trazer documento da empresa, independentemente do arquivo.
+        return parse_batch(number, records, confirmed and not any(char.isalpha() for char in records[0][18:32]))
+
+    batches = _read_lots(rows, read_batch, processing, empty_message)
     return kind, _check_duplicate_identifiers(batches)

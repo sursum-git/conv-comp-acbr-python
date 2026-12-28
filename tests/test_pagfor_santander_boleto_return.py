@@ -7,8 +7,8 @@ import pytest
 from pagfor_bb_return_fixtures import record
 
 
-COMPANY = "2AB345678000195" + "00331234000000123456" + "01234 0000000005476 " + "EMPRESA"
-PAYER = "20AB345678000195" + "EMPRESA"
+COMPANY = "212345678000195" + "00331234000000123456" + "01234 0000000005476 " + "EMPRESA"
+PAYER = "2012345678000195" + "EMPRESA"
 BENEFICIARY = "1000012345678901" + "LOJA DO SUL"
 BARCODE = "03396166400000123451234567890123456789012345"
 EXTERNAL = "34196166400000123451234567890123456789012345"
@@ -67,7 +67,7 @@ def test_santander_boleto_receipt_with_j52_b_and_z(form, barcode):
     assert item.is_settled and item.payment_amount == item.title_amount == Decimal("123.45")
     assert item.payment_date == date(2026,12,15) and item.due_date == date(2026,12,18)
     assert (item.barcode, item.payer_reference, item.our_number) == (barcode, "N"*20, "B"*20)
-    assert (item.j52.payer.registration_number, item.j52.beneficiary.name) == ("0AB345678000195", "LOJA DO SUL")
+    assert (item.j52.payer.registration_number, item.j52.beneficiary.name) == ("012345678000195", "LOJA DO SUL")
     assert item.raw_b_complement == b().decode("ascii")
     assert item.authentication.protocol == "PROTOCOLO" and item.authentication.sequence == 4
     assert item.pix_txid is None and item.pix_j52 is None
@@ -164,7 +164,7 @@ def test_santander_pix_j52_fields_without_z(version, pix_key, txid):
     assert group.total_amount == Decimal("123.45")
     assert item.pix_txid == txid
     assert item.pix_j52.sequence == 2
-    assert item.pix_j52.payer == pagfor.SantanderBoletoReturnParty("2", "0AB345678000195", "EMPRESA")
+    assert item.pix_j52.payer == pagfor.SantanderBoletoReturnParty("2", "012345678000195", "EMPRESA")
     assert item.pix_j52.beneficiary == pagfor.SantanderBoletoReturnParty("1", "000012345678901", "LOJA DO SUL")
     assert item.pix_j52.pix_key == pix_key
     assert item.pix_j52.raw_reserved == reserved

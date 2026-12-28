@@ -83,6 +83,24 @@ def _registration(tax_id: str) -> str:
     return ("1" if len(tax_id) == 11 else "2") + number
 
 
+def _tax_id_alphanumeric(tax_id: str, field: str = "tax_id") -> str:
+    """Formata CPF ou CNPJ alfanumérico em campo CNAB que aceite o formato.
+
+    Valida o formato, sem conferir os dígitos verificadores; não deve ser usado
+    em campos cujo leiaute ainda exija apenas números.
+    """
+    if (isinstance(tax_id, str) and len(tax_id) == 14 and tax_id.isascii()
+            and tax_id[:12].isalnum() and tax_id[:12].upper() == tax_id[:12]
+            and tax_id[12:].isdigit()):
+        return tax_id
+    return _tax_id(tax_id, field)
+
+
+def _registration_alphanumeric(tax_id: str) -> str:
+    number = _tax_id_alphanumeric(tax_id)
+    return ("1" if len(tax_id) == 11 else "2") + number
+
+
 def _required_postal_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str]:
     """Normaliza o endereço obrigatório compartilhado por segmentos B CNAB."""
     if not isinstance(address, PostalAddress):

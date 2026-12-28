@@ -5,7 +5,8 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _tax_id, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric,
+    _required_postal_address, _tax_id, _tax_id_alphanumeric, _text, _transfer,
     _require_account_representation, _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto
@@ -140,7 +141,8 @@ def _preflight_account_details(prepared: tuple[tuple[object, tuple[Cnab240Retent
 
 
 def _header_context(remittance: PaymentRemittance, config: CaixaPagForConfig, *,
-                    commitments: tuple[str, ...], commitment_message: str) -> _CaixaHeaderContext:
+                    commitments: tuple[str, ...], commitment_message: str,
+                    account_alphanumeric: bool = False) -> _CaixaHeaderContext:
     company = remittance.company
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
@@ -150,7 +152,8 @@ def _header_context(remittance: PaymentRemittance, config: CaixaPagForConfig, *,
     agreement = _digits(company.agreement_code, 12, "agreement_code", exact=True)
     if agreement[6:8] not in commitments:
         raise _InvalidField("agreement_code", commitment_message)
-    registration = _registration(company.tax_id)
+    registration = (_registration_alphanumeric(company.tax_id) if account_alphanumeric
+                    else _registration(company.tax_id))
     name = _text(company.name, 30, "name")
     if not isinstance(config, CaixaPagForConfig):
         raise _InvalidField("config", "Informe a configuração da Caixa.")
@@ -169,9 +172,11 @@ def _header_context(remittance: PaymentRemittance, config: CaixaPagForConfig, *,
 
 def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str, *,
              service: str | None = None, commitments: tuple[str, ...] = ("01",),
-             commitment_message: str = "O tipo de compromisso deve ser 01 para fornecedores.") -> tuple[str, str]:
+             commitment_message: str = "O tipo de compromisso deve ser 01 para fornecedores.",
+             account_alphanumeric: bool = False) -> tuple[str, str]:
     context = _header_context(
         remittance, config, commitments=commitments, commitment_message=commitment_message,
+        account_alphanumeric=account_alphanumeric,
     )
     if service is None:
         service = "22" if form in ("11", "16", "17", "18", "21", "22", "23", "24", "25", "26", "27") else "20"
@@ -215,7 +220,8 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
 def _account_segments(payment: AccountPayment, sequence: int, document: str, *, purpose: str,
                       account_type: str, beneficiary_document: str = " " * 15,
                       movement: str = "000",
-                      address: tuple[str, str, str, str, str, str, str, str] | None = None) -> tuple[str, str, int]:
+                      address: tuple[str, str, str, str, str, str, str, str] | None = None,
+                      alphanumeric: bool = False) -> tuple[str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -237,7 +243,8 @@ def _account_segments(payment: AccountPayment, sequence: int, document: str, *, 
         address = (" " * 30, "00000", " " * 15, " " * 15, " " * 20, "00000", "000", "  ")
     street, number, complement, neighborhood, city, postal_code, postal_suffix, state = address
     identification = _record(
-        "10400013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+        "10400013", f"{sequence + 1:05d}", "B   ",
+        _registration_alphanumeric(beneficiary.tax_id) if alphanumeric else _registration(beneficiary.tax_id),
         street, number, complement, neighborhood, city, postal_code, postal_suffix, state,
         payment_date, "0" * 75, beneficiary_document, " " * 15,
     )
@@ -252,7 +259,7 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
     form, purpose = _transfer_fields(payment, destination)
     detail, identification, cents = _account_segments(
         payment, sequence, document, purpose=purpose,
-        account_type="2" if form == "05" or purpose == "11" else "1", movement=movement,
+        account_type="2" if form == "05" or purpose == "11" else "1", movement=movement, alphanumeric=True,
     )
     return detail, identification, form, cents
 
@@ -403,6 +410,7 @@ def _boleto(payment: BoletoPayment, sequence: int, company: Company, *, cancella
     return _conventional_boleto(
         payment, sequence, "104", payer_reference_formatter=_boleto_reference,
         our_number_formatter=_boleto_our_number, j52_movement="  ", movement="999" if cancellation else "000",
+        tax_id_formatter=_tax_id_alphanumeric,
     )
 
 
@@ -795,7 +803,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 if isinstance(original, AccountPayment) and order_payment is None:
                     if form != "41" or retentions:
                         raise _InvalidField("payments", "Autopagamento Caixa aceita somente TED sem retenções.")
-                    if _registration(original.beneficiary.tax_id) != _registration(remittance.company.tax_id):
+                    if _registration_alphanumeric(original.beneficiary.tax_id) != _registration_alphanumeric(remittance.company.tax_id):
                         raise _InvalidField("beneficiary", "A TED de autopagamento exige a mesma titularidade da empresa.")
                 elif isinstance(original, BoletoPayment) and form in ("30", "31"):
                     pass
@@ -817,7 +825,9 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         if cancellation is None:
             total += cents
     header, batch = _headers(remittance, config, batch_form, commitments=("01", "03"),
-                             commitment_message="O compromisso deve ser 01 ou 03 para pagamentos.")
+                             commitment_message="O compromisso deve ser 01 ou 03 para pagamentos.",
+                             account_alphanumeric=(batch_type is AccountPayment or
+                                                   (batch_type is BoletoPayment and batch_form in ("30", "31"))))
     return _finish_transfer_file("104", header, batch, details, total)
 
 

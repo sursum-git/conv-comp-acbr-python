@@ -533,7 +533,7 @@ def test_invalid_record_width_returns_diagnostic(remittance):
 
 @pytest.mark.parametrize("field, value", [
     ("name", " "), ("name", "Empresa\x00"), ("name", "Empresa 🧾"),
-    ("tax_id", "001A4567000189"), ("tax_id", "1234"),
+    ("tax_id", "001a4567000189"), ("tax_id", "1234"),
     ("agreement_code", ""), ("agreement_code", "0123456789"), ("bank_account", None),
 ])
 def test_invalid_company_returns_no_content(remittance, field, value):

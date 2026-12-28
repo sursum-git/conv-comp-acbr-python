@@ -1,7 +1,8 @@
 """Segmento N e trailer tributário do Itaú SISPAG."""
 
 from ._cnab240 import (
-    _InvalidField, _MAX_DETAIL_RECORDS, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
+    _InvalidField, _MAX_DETAIL_RECORDS, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits,
+    _identifier, _record, _registration_alphanumeric, _tax_id, _text,
 )
 from .models import (
     DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
@@ -275,11 +276,15 @@ def _tax_b_address(address: PostalAddress) -> tuple[str, str, str, str, str, str
     )
 
 
-def _tax_segment_b(segment: ItauTaxSegmentB, seq: int) -> str:
+def _tax_segment_b(segment: ItauTaxSegmentB, seq: int, *, allow_alphanumeric: bool = False) -> str:
     if not isinstance(segment, ItauTaxSegmentB):
         raise _InvalidField("segments_b", "Informe um segmento B Itaú válido.")
-    tax_id = _tax_id(segment.tax_id, "tax_id")
-    kind = "1" if len(segment.tax_id) == 11 else "2"
+    if allow_alphanumeric:
+        registration = _registration_alphanumeric(segment.tax_id)
+        kind, tax_id = registration[0], registration[1:]
+    else:
+        tax_id = _tax_id(segment.tax_id, "tax_id")
+        kind = "1" if len(segment.tax_id) == 11 else "2"
     street, number, complement, neighborhood, city, postal_code, state = _tax_b_address(segment.address)
     return _record(
         "34100013", f"{seq:05d}", "B", " " * 3, kind, tax_id,

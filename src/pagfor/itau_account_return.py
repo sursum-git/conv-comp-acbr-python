@@ -187,6 +187,10 @@ def _payment(sequence: int, rows: list[str], form: str, production: bool,
                and bool(ours.strip(" 0")) and _matches_account(row, form) and scheduled is not None
                and effective is not None and generated_on is not None and scheduled <= effective <= generated_on
                and amount is not None and amount > 0 and amount == paid)
+    document = row[203:217]
+    if document.strip(" 0") and not (document.isascii() and document.isdigit()):
+        # O retorno com inscrição alfanumérica exige conferência até homologação.
+        settled = False
     beneficiary, invoices, authentication, settled = _read_complements(
         rows[1:], sequence, row[17:20], row[203:217], payer, ours, amount, settled,
     )
@@ -264,7 +268,8 @@ def _pix_payment(sequence: int, rows: list[str], generated_on: date | None) -> I
     return replace(payment, pix=pix, pix_transfer_type=head[112:114], raw_pix_a=head[14:], is_settled=False)
 
 
-def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None) -> ItauAccountReturnBatch:
+def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None,
+                 require_identification: bool = False) -> ItauAccountReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT | {"45"} or header[13:16] != "040"
@@ -277,6 +282,16 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                 for sequence, records in _logical_groups(number, rows)]
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento em A.")
+    if require_identification:
+        checked = []
+        for payment in payments:
+            beneficiary = payment.beneficiary_information
+            valid_b = (beneficiary is not None and beneficiary.registration_type in ("1", "2")
+                       and _positive(beneficiary.registration_number)
+                       and (beneficiary.registration_type != "1" or beneficiary.registration_number.startswith("000")))
+            identified = (_positive(payment.registration_number) or valid_b) and (beneficiary is None or valid_b)
+            checked.append(payment if identified else replace(payment, is_settled=False))
+        payments = checked
     total = _read_amount(trailer[23:41])
     inclusions = [p.payment_amount for p in payments if p.movement in _INCLUSIONS]
     if None in inclusions or sum(inclusions) != total:
@@ -285,9 +300,13 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                                   tuple(payments))
 
 
-def parse_itau_account_return(content: bytes, *, production: bool = False) -> ItauAccountReturn:
-    """Lê C/20 em conta. Informe production=True somente para arquivo recebido no canal de produção."""
-    return ItauAccountReturn(*_read_itau_file(content, production, _parse_batch, "pagamentos em conta"))
+def parse_itau_account_return(content: bytes, *, production: bool = False,
+                              require_identification: bool = False) -> ItauAccountReturn:
+    """Lê C/20 em conta; opcionalmente exige inscrição numérica em A ou B para baixa."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
+    return ItauAccountReturn(*_read_itau_file(
+        content, production, partial(_parse_batch, require_identification=require_identification), "pagamentos em conta"))
 
 
 def _read_itau_rows(content: bytes) -> list[str]:

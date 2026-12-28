@@ -5,10 +5,10 @@ from ._cnab240_supplier import _concession_segment
 from .models import AccountPayment, BoletoPayment, Company, ConcessionPayment, IdentifiedParty, PixTransferPayment
 
 
-def _identified_party(party: IdentifiedParty, field: str) -> str:
+def _identified_party(party: IdentifiedParty, field: str, *, tax_id_formatter=_tax_id) -> str:
     if not isinstance(party, IdentifiedParty):
         raise _InvalidField(field, "Informe o nome e o CPF ou CNPJ.")
-    document = _tax_id(party.tax_id, f"{field}.tax_id")
+    document = tax_id_formatter(party.tax_id, f"{field}.tax_id")
     kind = "1" if len(party.tax_id) == 11 else "2"
     return kind + document.zfill(15) + _text(party.name, 40, f"{field}.name")
 
@@ -80,8 +80,10 @@ def _pix_field(value: str | None, width: int, field: str) -> str:
 _CONVENTIONAL_J52 = "0" * 16 + " " * 93
 
 
-def _conventional_complement(sacador: IdentifiedParty | None) -> str:
-    return _CONVENTIONAL_J52 if sacador is None else _identified_party(sacador, "sacador_avalista") + " " * 53
+def _conventional_complement(sacador: IdentifiedParty | None, *, tax_id_formatter=_tax_id) -> str:
+    return _CONVENTIONAL_J52 if sacador is None else _identified_party(
+        sacador, "sacador_avalista", tax_id_formatter=tax_id_formatter,
+    ) + " " * 53
 
 
 def _j_amounts(payment: BoletoPayment, *, qr: bool = False, allow_zero_payment: bool = False,
@@ -98,10 +100,11 @@ def _j_amounts(payment: BoletoPayment, *, qr: bool = False, allow_zero_payment: 
 
 
 def _j52_segments(payment: BoletoPayment, start: int, bank: str, complements=(_CONVENTIONAL_J52,),
-                  *, movement: str = "00", movement_type: str = " ", beneficiary_field: str | None = None) -> list[str]:
-    payer = _identified_party(payment.payer, "payer")
+                  *, movement: str = "00", movement_type: str = " ", beneficiary_field: str | None = None,
+                  tax_id_formatter=_tax_id) -> list[str]:
+    payer = _identified_party(payment.payer, "payer", tax_id_formatter=tax_id_formatter)
     if beneficiary_field is None:
-        beneficiary_field = _identified_party(payment.beneficiary, "beneficiary")
+        beneficiary_field = _identified_party(payment.beneficiary, "beneficiary", tax_id_formatter=tax_id_formatter)
     parties = payer + beneficiary_field
     return [_record(bank, "00013", f"{sequence:05d}", "J", movement_type, movement, "52", parties, complement)
             for sequence, complement in enumerate(complements, start=start)]
@@ -117,7 +120,7 @@ def _our_number(value: str, width: int, field: str) -> str:
 
 def _conventional_boleto(
     payment: BoletoPayment, sequence: int, bank: str, *, payer_reference_formatter=_payer_reference,
-    our_number_formatter=_our_number, j52_movement: str, movement: str = "000",
+    our_number_formatter=_our_number, j52_movement: str, movement: str = "000", tax_id_formatter=_tax_id,
 ) -> tuple[list[str], str, int]:
     """Serializa um boleto em reais, com J52 convencional, nas formas 30 e 31."""
     if payment.pix_key is not None or payment.pix_txid is not None:
@@ -126,7 +129,7 @@ def _conventional_boleto(
     records, cents = _boleto_segments(
         payment, sequence, bank, payer_reference_formatter=payer_reference_formatter,
         our_number_formatter=our_number_formatter, j52_movement=j52_movement,
-        j52_sacador_avalista=payment.sacador_avalista, movement=movement,
+        j52_sacador_avalista=payment.sacador_avalista, movement=movement, tax_id_formatter=tax_id_formatter,
     )
     if payment.barcode[3] != "9":
         raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")
@@ -199,6 +202,7 @@ def _boleto_segments(
     optional_txid: bool = False, payer_reference_formatter=_text, j52_movement: str = "00",
     j52_sacador_avalista: IdentifiedParty | None = None, qr_blank_barcode: bool = False,
     qr_blank_beneficiary: bool = False, qr_optional_nominal: bool = False, movement: str = "000",
+    tax_id_formatter=_tax_id,
 ) -> tuple[list[str], int]:
     if qr_blank_barcode:
         if payment.barcode not in ("", " " * 44, "0" * 44):
@@ -224,7 +228,7 @@ def _boleto_segments(
         our_number_formatter(payment.our_number, 20, "our_number"),
         "09", " " * 6, occurrence,
     )
-    conventional = _conventional_complement(j52_sacador_avalista)
+    conventional = _conventional_complement(j52_sacador_avalista, tax_id_formatter=tax_id_formatter)
     complements = [conventional]
     if payment.pix_key is not None or payment.pix_txid is not None:
         key = _pix_field(payment.pix_key, 79, "pix_key")
@@ -236,4 +240,5 @@ def _boleto_segments(
         complements = [*complements, pix] if additional_pix_j52 else [pix]
     return [detail, *_j52_segments(
         payment, index + 1, bank, complements, movement=j52_movement, beneficiary_field=beneficiary_field,
+        tax_id_formatter=tax_id_formatter,
     )], paid

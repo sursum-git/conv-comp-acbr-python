@@ -33,7 +33,7 @@ _TAX = partial(read_collection_batch, principal="N", forms=_FORMS, payment_reade
                debit_indicators={"21": "  ", "25": "01", "26": "01", "27": "01"})
 
 
-def _batch(number, rows, confirmed, *, file_header, generated_on):
+def _batch(number, rows, confirmed, *, file_header, generated_on, require_identification=False):
     head = rows[0]
     if head[7:16] == "1I03  022":
         raise ValueError("Captura DDA Bradesco exige parse_bradesco_dda_return.")
@@ -41,7 +41,7 @@ def _batch(number, rows, confirmed, *, file_header, generated_on):
         raise ValueError(f"Lote {number}: retorno financeiro Bradesco não suportado.")
     service, form, version = head[9:11], head[11:13], head[13:16]
     if service == "20" and form in ("01", "02", "03", "05", "10", "41", "43", "45") and version == "045":
-        family, parser = "account", _account_batch
+        family, parser = "account", partial(_account_batch, require_identification=require_identification)
     elif service == "30" and form == "01" and version == "045":
         if file_header[171:174] != "   ":
             raise ValueError("Esperado retorno de folha Bradesco sem marcador Pix.")
@@ -80,10 +80,14 @@ def _post_process(tagged):
     return tuple(batch for _, batch in tagged)
 
 
-def parse_bradesco_return(content: bytes, *, production: bool = False) -> BradescoReturn:
-    """Lê lotes de conta, folha, boletos, arrecadação e tributos Multipag 089."""
+def parse_bradesco_return(content: bytes, *, production: bool = False,
+                          require_identification: bool = False) -> BradescoReturn:
+    """Lê lotes Multipag; opcionalmente exige segmento B para baixa em conta."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
     version, sequence, generated_on, marker, confirmed, tagged = _read_multipag_return(
-        content, production, _batch, "Esperado ao menos um lote financeiro Bradesco.",
+        content, production, partial(_batch, require_identification=require_identification),
+        "Esperado ao menos um lote financeiro Bradesco.",
     )
     batches = _post_process(tagged) if confirmed else tuple(batch for _, batch in tagged)
     return BradescoReturn(version, sequence, generated_on, marker, batches, tuple(family for family, _ in tagged))

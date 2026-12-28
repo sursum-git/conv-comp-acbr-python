@@ -7,7 +7,7 @@ import pytest
 from pagfor_bb_return_fixtures import record
 
 
-ORIGIN = "2AB345678000195" + "COV00001".ljust(20) + "01234900000000054769" + "EMPRESA"
+ORIGIN = "212345678000195" + "COV00001".ljust(20) + "01234900000000054769" + "EMPRESA"
 CNPJ = "12345678000195"
 
 

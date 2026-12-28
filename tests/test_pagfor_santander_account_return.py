@@ -110,7 +110,7 @@ def test_credit_account_requires_a_printable_bank_check_digit(digit):
 @pytest.mark.parametrize("kind,document,settled", [
     ("0", "0" * 14, True), ("0", " " * 14, True), ("0", "12345678000195", False),
     ("1", "00012345678909", True), ("1", "12345678000195", False), ("1", "0" * 14, False),
-    ("2", "ABCDEF12345678", True), ("2", "0" * 14, False), ("2", "123456780001XX", False),
+    ("2", "ABCDEF12345678", False), ("2", "0" * 14, False), ("2", "123456780001XX", False),
     ("3", "12345678000195", False), (" ", " " * 14, False),
 ])
 def test_credit_beneficiary_b_respects_document_type_and_keeps_raw_data(kind, document, settled):

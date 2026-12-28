@@ -1,8 +1,9 @@
 """Retorno Santander de boletos convencionais e Pix QR."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from functools import partial
 
 from ._account_return import aligned_identifier, read_authentication, unique_account_identities
 from ._boleto_return import FIRST_DUE_FACTOR_DAY, _barcode_matches, _boleto_segment, _matches_name
@@ -112,12 +113,12 @@ def _pix_j52(row: str) -> SantanderBoletoReturnPixJ52:
 def _parties_match(j52: SantanderBoletoReturnJ52, raw: str, origin: str, name: str) -> bool:
     payer, receiver, guarantor = j52.payer, j52.beneficiary, j52.guarantor
     # G027 usa o cadastro do convênio quando o sacado é omitido; G028 obtém o nome do beneficiário em J.
-    return (j52.instruction == "00" and j52.raw_reserved == " " * 53 and receiver._identified()
+    return (j52.instruction == "00" and j52.raw_reserved == " " * 53 and receiver.registration_number.isdigit() and receiver._identified()
             and aligned_identifier(name) and (not receiver.name or _matches_name(receiver.name, name))
-            and (_absent_party(raw[19:75]) or (payer._identified() and payer.registration_type == origin[17]
+            and (_absent_party(raw[19:75]) or (payer.registration_number.isdigit() and payer._identified() and payer.registration_type == origin[17]
                  and payer.registration_number == "0" + origin[18:32]
                  and (not payer.name or _matches_name(payer.name, origin[72:102].rstrip(" ")))))
-            and (guarantor is None or (guarantor._identified() and aligned_identifier(guarantor.name))))
+            and (guarantor is None or (guarantor.registration_number.isdigit() and guarantor._identified() and aligned_identifier(guarantor.name))))
 
 
 def _notice_matches(b: str, receiver: SantanderBoletoReturnParty, due: date, nominal: Decimal) -> bool:
@@ -157,7 +158,8 @@ def _payment(group: list[str], form: str, confirmed: bool, origin: str, generate
                                        pix_j52=_pix_j52(supplement) if pix else None)
 
 
-def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None):
+def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None,
+           require_identification: bool = False):
     head, tail = rows[0], rows[-1]
     form = head[11:13]
     pix = form == "47"
@@ -170,10 +172,13 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
             f"Lote {number}: esperado retorno Santander C/20 de boletos, versão {expected_version} e contagem válida."
         )
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
-    confirmed = confirmed and batch_controls(head, tail, origin, head_codes, tail_codes)
+    confirmed = confirmed and head[18:32].isdigit() and batch_controls(head, tail, origin, head_codes, tail_codes)
     segments = ("J", "J52", "Z") if pix else ("J", "J52", "B", "Z")
     items = tuple(_payment(group, form, confirmed, origin, generated) for group in
                   _physical_groups(number, rows[1:-1], segments, identify=_boleto_segment))
+    if require_identification:
+        items = tuple(replace(p, is_settled=False) if p.j52 is None or not p.j52.payer._identified() else p
+                      for p in items)
     total = _read_amount(tail[23:41])
     return SantanderBoletoReturnBatch(number, form, head[18:32], head[32:52], head[52:72], tail[59:65],
                                       head_codes, tail_codes, total, check_total(items, total))
@@ -187,13 +192,16 @@ def _commitment(item: SantanderBoletoReturnPayment):
             item.payment_date, item.payment_amount)
 
 
-def parse_santander_boleto_return(content: bytes, *, production: bool = False) -> SantanderBoletoReturn:
+def parse_santander_boleto_return(content: bytes, *, production: bool = False,
+                                  require_identification: bool = False) -> SantanderBoletoReturn:
     """Lê boletos Santander 060 e mantém o Pix QR disponível para conferência manual.
 
     Informe produção somente para arquivo do canal de produção.
     """
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
     version, sequence, generated, codes, batches = read_financial_return(
-        content, production, _batch, "Esperado ao menos um lote de boletos Santander.",
+        content, production, partial(_batch, require_identification=require_identification), "Esperado ao menos um lote de boletos Santander.",
     )
     batches = unique_account_identities(batches, normalize=lambda field: field.lstrip(" "))
     batches = _check_duplicate_keys(batches, lambda item: item.barcode or None)

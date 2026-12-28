@@ -110,7 +110,7 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
     amount, paid = _read_amount(a[119:134]), _read_amount(a[162:177])
     payer, ours = a[73:93].rstrip(" "), a[134:154].rstrip(" ")
     codes = _occurrences(a)
-    settled = (form != "45" and production and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
+    settled = (form != "45" and production and b[18:32].isdigit() and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and aligned_identifier(payer) and aligned_identifier(ours) and _ordinary_transfer(a, b, form, company_id, amount)
@@ -134,7 +134,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
         raise ValueError(f"Lote {number}: esperado retorno Sicoob C/20 ou C/30 de transferência, versão 045 e contagem válida.")
     head_codes, tail_codes = _occurrences(head), _occurrences(tail)
     payroll_name = head[102:142].rstrip(" ") if payroll_form else None
-    confirmed = (production and head[16] == " " and head[17:72] == origin[:55]
+    confirmed = (production and head[18:32].isdigit() and head[16] == " " and head[17:72] == origin[:55]
                  and head[222:224] in ("01", "  ") and head[224:230] == " " * 6
                  and tail[8:17] == " " * 9 and tail[41:59] == "0" * 18 and tail[59:65].isascii()
                  and tail[59:65].isdigit() and tail[65:230] == " " * 165 and set(head_codes + tail_codes) <= {"00"}
@@ -167,7 +167,7 @@ def _read_sicoob_return(
         raise ValueError("Esperado retorno Sicoob versão 087 e sequencial válido.")
     generated = _read_date(header[143:151])
     clock = header[151:157]
-    confirmed = (production and _origin(header, valid_company_name) and header[8:17] == " " * 9
+    confirmed = (production and header[18:32].isdigit() and _origin(header, valid_company_name) and header[8:17] == " " * 9
                  and header[102:142] == "SICOOB".ljust(40) and fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]", clock)
                  is not None and header[166:171] in ("01600", "06250") and header[171:] == " " * 69
                  and trailer[8:17] == " " * 9 and trailer[29:] == "000000" + " " * 205)

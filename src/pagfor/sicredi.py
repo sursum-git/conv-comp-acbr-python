@@ -2,18 +2,19 @@
 
 from dataclasses import dataclass, replace
 from datetime import datetime
+import re
 
 from ._account_return import aligned_identifier
 from ._cnab240_transfer_042 import _TransferBatch042
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits, _identifier,
-    _record, _registration, _require_batch_remittances, _text, _zero_padded_reference,
+    _record, _registration, _registration_alphanumeric, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _zero_padded_reference,
 )
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segment
 from ._cnab240_supplier import _acbr_supplier_segment_b_address, _concession_segment
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
-from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
+from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
 from ._sicredi_cancellation import cancellation, cancellation_batches
 from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
@@ -29,10 +30,11 @@ def _bank_reference(value: str, width: int, field: str) -> str:
     return " " * width
 
 
-def _boleto(payment: BoletoPayment, sequence: int, *, j52_movement: str = "01") -> tuple[list[str], str, int]:
+def _boleto(payment: BoletoPayment, sequence: int, *, j52_movement: str = "01", tax_id_formatter=_tax_id) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
             payment, sequence, "748", our_number_formatter=_bank_reference, j52_movement=j52_movement,
+            tax_id_formatter=tax_id_formatter,
         )
     if _pix_address_kind(payment.pix_key, allow_https=True) != "dynamic":
         raise _InvalidField("pix_key", "Informe a URL de uma cobrança Pix dinâmica.")
@@ -51,11 +53,12 @@ def _boleto(payment: BoletoPayment, sequence: int, *, j52_movement: str = "01") 
 
 
 def _current_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
-    return _boleto(payment, sequence, j52_movement="00")
+    return _boleto(payment, sequence, j52_movement="00", tax_id_formatter=_tax_id_alphanumeric)
 
 
 _TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", DarjPayment: "21"}
 _CURRENT_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
+_CURRENT_PIX_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
 
 
 def _current_identifier(value: str, width: int, field: str) -> None:
@@ -117,7 +120,7 @@ def _pix_destination(account: BankAccount) -> str:
     )
 
 
-def _pix_fields(payment: PixTransferPayment) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
+def _pix_fields(payment: PixTransferPayment, *, registration_fn=_registration) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
     beneficiary = payment.beneficiary
     if (isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.bank_account, BankAccount)
             and beneficiary.bank_account.payment_account_number is not None):
@@ -127,17 +130,19 @@ def _pix_fields(payment: PixTransferPayment) -> tuple[IdentifiedParty | Benefici
             raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")
         account = beneficiary.bank_account
         destination = _pix_destination(account)
-        registration, banking_block = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type)
+        registration, banking_block = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type,
+                                                         registration_fn=registration_fn)
         return beneficiary, registration, destination, banking_block
     if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
         raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
-    return beneficiary, _registration(beneficiary.tax_id), None, None
+    return beneficiary, registration_fn(beneficiary.tax_id), None, None
 
 
-def _pix_segment_b(payment: PixTransferPayment, sequence: int, registration: str, banking_block: str | None) -> str:
+def _pix_segment_b(payment: PixTransferPayment, sequence: int, registration: str, banking_block: str | None,
+                   *, static_keys=_SISPAG_STATIC_KEY) -> str:
     if banking_block is None:
         fields = _transfer_b_fields(
-            payment, registration, static_keys=_SISPAG_STATIC_KEY, reserved_width=30,
+            payment, registration, static_keys=static_keys, reserved_width=30,
             message_width=65, key_width=99, allow_txid=True, document_in_registration_only=True,
         )
         return _record("74800013", f"{sequence + 1:05d}", fields, " " * 14)
@@ -196,6 +201,9 @@ class _SicrediBatch(_TransferBatch042):
 @dataclass(frozen=True)
 class _SicrediCurrentBatch(_SicrediBatch):
     """Campos de origem compartilhados pelos perfis atuais Sicredi."""
+
+    def _registration_field(self, tax_id: str) -> str:
+        return _registration_alphanumeric(tax_id)
 
     def _company_fields(self, company: Company) -> str:
         fields = super()._company_fields(company)
@@ -282,7 +290,7 @@ class _SicrediCurrentPixBatch(_SicrediCurrentBatch):
     """Perfil atual Sicredi 089/045 para Pix A/B por chave ou dados bancários."""
 
     def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
-        beneficiary, registration, destination, banking_block = _pix_fields(payment)
+        beneficiary, registration, destination, banking_block = _pix_fields(payment, registration_fn=_registration_alphanumeric)
         if destination is None:
             destination = "0" * 8 + " " + "0" * 13 + " "
         reference = _identifier(payment.reference, 20, "reference")
@@ -295,7 +303,8 @@ class _SicrediCurrentPixBatch(_SicrediCurrentBatch):
             _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
             " " * 20, "0" * 23, " " * 42, " " * 5, " " * 5, "0", " " * 10,
         )
-        return (a, _pix_segment_b(payment, sequence, registration, banking_block)), cents
+        return (a, _pix_segment_b(payment, sequence, registration, banking_block,
+                                  static_keys=_CURRENT_PIX_KEYS)), cents
 
 
 @dataclass(frozen=True)
@@ -342,7 +351,7 @@ class _SicrediCurrentAccountBatch(_SicrediCurrentBatch):
             " " * 20, "0" * 23, " " * 42, purpose, " " * 5, "0", " " * 10,
         )
         b = _record(
-            self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+            self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", self._registration_field(beneficiary.tax_id),
             " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, "0",
             " " * 6 + (" " * 8 if ispb is None else ispb),
         )

@@ -8,6 +8,7 @@ from typing import Generic, TypeVar
 
 from ._bb_return import _read_batches
 from ._boleto_return import _valid_barcode_digit
+from ._cnab240 import _InvalidField, _registration_alphanumeric
 from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _read_amount, _read_date
 from ._tax_return import valid_numeric_registration
@@ -191,8 +192,18 @@ def _party(field: str) -> BBReturnParty:
 
 
 def _identified(party: BBReturnParty) -> bool:
-    return (party.registration_type in ("1", "2") and party.registration_number.isascii()
-            and party.registration_number.isdigit() and int(party.registration_number) > 0 and bool(party.name))
+    if (party.registration_type in ("1", "2") and party.registration_number.isascii()
+            and party.registration_number.isdigit() and int(party.registration_number) > 0 and bool(party.name)):
+        return True
+    if (party.registration_type != "2" or len(party.registration_number) != 15
+            or not party.registration_number.startswith("0") or not party.name.strip()
+            or not any(char.isalpha() for char in party.registration_number)):
+        return False
+    try:
+        _registration_alphanumeric(party.registration_number[1:])
+    except _InvalidField:
+        return False
+    return True
 
 
 def _identified_for_settlement(party: BBReturnParty) -> bool:
@@ -217,7 +228,8 @@ def _add_j52(payment: BBBoletoReturnPayment, sequence: int, row: str) -> BBBolet
                    and (guarantor is None or _identified_for_settlement(guarantor)))
 
 
-def _parse_batch(number: int, records: list[str], processing: bool, *, principal: str) -> BBPaymentReturnBatch:
+def _parse_batch(number: int, records: list[str], processing: bool, *, principal: str,
+                 require_identification: bool = False) -> BBPaymentReturnBatch:
     header, trailer = records[0], records[-1]
     form = header[11:13]
     if header[7:11] != "1C98" or form not in _FORMS[principal] or trailer[7] != "5":
@@ -256,12 +268,16 @@ def _parse_batch(number: int, records: list[str], processing: bool, *, principal
         previous_segment = segment
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento no segmento {principal}.")
+    if principal == "J" and require_identification:
+        payments = [replace(payment, is_settled=False) if payment.j52 is None else payment for payment in payments]
     return BBPaymentReturnBatch(number, form, header_codes, trailer_codes, tuple(payments))
 
 
-def parse_bb_boleto_return(content: bytes) -> BBPaymentReturn[BBBoletoReturnPayment]:
-    """Lê arquivo de boletos do BB (C/98/30 ou 31) com J e complementos opcionais J52/Z."""
-    kind, batches = _read_batches(content, partial(_parse_batch, principal="J"), allow_j_marker=True,
+def parse_bb_boleto_return(content: bytes, *, require_identification: bool = False) -> BBPaymentReturn[BBBoletoReturnPayment]:
+    """Lê boletos BB; exija J52 para baixa com require_identification=True."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
+    kind, batches = _read_batches(content, partial(_parse_batch, principal="J", require_identification=require_identification), allow_j_marker=True,
                                   empty_message="Esperado ao menos um lote de boletos.")
     return BBPaymentReturn(kind, _check_duplicate_keys(batches, lambda payment: payment.barcode or None))
 

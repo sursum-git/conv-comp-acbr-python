@@ -3,10 +3,11 @@
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from functools import partial
 
 from ._acbr_account_return import AcbrAccountReturnRetention, _retention
 from ._bb_return import _read_batches
-from ._cnab240_return import _occurrences, _read_amount, _read_date
+from ._cnab240_return import _document, _occurrences, _read_amount, _read_date
 from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
 from .models import BankAccount
 
@@ -73,7 +74,8 @@ def _payment(row: str, sequence: int, processing: bool) -> BBAccountReturnPaymen
 def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequence: int) -> BBAccountReturnPayment:
     if segment == "B":
         return replace(payment, registration_type=row[17].rstrip(" "), registration_number=row[18:32].rstrip(" "),
-                       ispb=row[232:240].rstrip(" "))
+                       ispb=row[232:240].rstrip(" "),
+                       is_settled=payment.is_settled and not any(char.isalpha() for char in row[18:32]))
     if segment == "C":
         codes = _occurrences(row)
         incoming_account = row[127:147].rstrip(" ")
@@ -98,7 +100,7 @@ def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequ
 
 def _parse_batch(number: int, records: list[str], processing: bool, *, service: str = "20",
                  forms: tuple[str, ...] = ("01", "03", "05", "41", "43"),
-                 complement=_complement) -> BBAccountReturnBatch:
+                 complement=_complement, require_identification: bool = False) -> BBAccountReturnBatch:
     header, trailer = records[0], records[-1]
     form = header[11:13]
     if header[7:11] != "1C" + service or form not in forms or trailer[7] != "5":
@@ -143,11 +145,19 @@ def _parse_batch(number: int, records: list[str], processing: bool, *, service: 
         previous_segment = segment
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento no segmento A.")
+    if require_identification:
+        payments = [replace(payment, is_settled=False)
+                    if not (payment.registration_number and len(payment.registration_number) == 14
+                            and payment.registration_number.isascii() and payment.registration_number.isdigit()
+                            and _document(payment.registration_type, payment.registration_number)) else payment
+                    for payment in payments]
     return BBAccountReturnBatch(number, form, header_codes, trailer_codes, tuple(payments))
 
 
-def parse_bb_account_return(content: bytes) -> BBAccountReturn:
-    """Lê o arquivo completo de fornecedores em conta. Estruturas incompatíveis geram ValueError."""
-    kind, batches = _read_batches(content, _parse_batch, allow_j_marker=False,
+def parse_bb_account_return(content: bytes, *, require_identification: bool = False) -> BBAccountReturn:
+    """Lê retornos em conta; exija B para baixa com require_identification=True."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
+    kind, batches = _read_batches(content, partial(_parse_batch, require_identification=require_identification), allow_j_marker=False,
                                   empty_message="Esperado ao menos um lote de fornecedores em conta.")
     return BBAccountReturn(kind, batches)

@@ -17,7 +17,7 @@ def j(*changes, bank="756", seq=1, lot=1):
 
 def j52(*changes, seq=2, lot=1):
     return entry("J", (15, " 0152"), (20, "20" + ORIGIN[1:15] + "EMPRESA"),
-                 (76, "20CD345678000195LOJA DO SUL"), *changes, seq=seq, lot=lot)
+                 (76, "2012345678000195LOJA DO SUL"), *changes, seq=seq, lot=lot)
 
 
 def batch(*details, form="30", lot=1, header=(), trailer=()):
@@ -36,7 +36,7 @@ def test_conventional_boleto_with_receipt(form, bank):
     assert lot.version == "040" and lot.total_amount == item.payment_amount == Decimal("123.45")
     assert item.is_settled and item.payer_reference == "FAT-01" and item.our_number == "SICOOB-01"
     assert item.due_date == date(2026, 12, 18) and item.payment_date == date(2026, 12, 9)
-    assert item.j52.beneficiary.registration_number == "0CD345678000195"
+    assert item.j52.beneficiary.registration_number == "012345678000195"
     assert item.j52.payer.name == "EMPRESA" and item.j52.guarantor is None and item.authentication.protocol == "P"*25
     assert item.pix_j52 is None
 

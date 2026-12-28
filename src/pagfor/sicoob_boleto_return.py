@@ -14,7 +14,8 @@ from .sicoob_account_return import SicoobReturnAuthentication, _read_sicoob_retu
 
 @dataclass(frozen=True, slots=True)
 class SicoobBoletoReturnParty(BoletoReturnParty):
-    pass
+    def _identified(self) -> bool:
+        return self.registration_number.isdigit() and BoletoReturnParty._identified(self)
 
 
 @dataclass(frozen=True, slots=True)

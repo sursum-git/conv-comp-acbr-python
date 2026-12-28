@@ -20,8 +20,10 @@ class BBReturn:
     batches: tuple[BBAccountReturnBatch | BBPayrollReturnBatch | BBJudicialReturnBatch | BBPixReturnBatch | BBPaymentReturnBatch | BBConcessionReturnBatch, ...]
 
 
-def parse_bb_return(content: bytes) -> BBReturn:
-    """Lê conta, folha, Pix 45, boleto, arrecadação e tributo."""
+def parse_bb_return(content: bytes, *, require_identification: bool = False) -> BBReturn:
+    """Lê retornos mistos; exija B de conta e J52 para baixa com require_identification=True."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
     marked_j = isinstance(content, bytes) and content[190:191] == b"J"
     has_j_or_o = False
 
@@ -30,7 +32,7 @@ def parse_bb_return(content: bytes) -> BBReturn:
         header = records[0]
         service, form = header[9:11], header[11:13]
         if service == "20" and form in ("01", "03", "05", "41", "43"):
-            return _account_batch(number, records, processing and not marked_j)
+            return _account_batch(number, records, processing and not marked_j, require_identification=require_identification)
         if service == "20" and form == "45":
             return _pix_batch(number, records, processing)
         if service == "30" and form in ("01", "05"):
@@ -42,7 +44,7 @@ def parse_bb_return(content: bytes) -> BBReturn:
             return _concession_batch(number, records, processing)
         if service == "98" and form in _FORMS["J"]:
             has_j_or_o = True
-            return _payment_batch(number, records, processing, principal="J")
+            return _payment_batch(number, records, processing, principal="J", require_identification=require_identification)
         if service == "98" and form in _FORMS["N"]:
             return _payment_batch(number, records, processing and not marked_j, principal="N")
         raise ValueError(f"Lote {number}: modalidade de retorno BB não suportada.")

@@ -226,7 +226,8 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
     )
 
 
-def _batch(number: int, rows: list[str], production: bool, *, file_header: str, generated_on: date | None):
+def _batch(number: int, rows: list[str], production: bool, *, file_header: str, generated_on: date | None,
+           require_identification: bool = False):
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     if (len(rows) < 3 or header[7:11] != "1C20" or header[13:16] != "045"
@@ -240,6 +241,8 @@ def _batch(number: int, rows: list[str], production: bool, *, file_header: str, 
                   and trailer[65:230] == " " * 165)
     payments = tuple(_payment(group, header, production, generated_on)
                      for group in _physical_groups(number, rows[1:-1], "ABC5Z"))
+    if require_identification:
+        payments = tuple(replace(p, is_settled=False) if p.beneficiary_document is None else p for p in payments)
     total = _read_amount(trailer[23:41])
     amounts = [p.scheduled_amount for p in payments]
     if None in amounts or total != sum(amounts) or any(r[104:119] != "0" * 15 for r in rows[1:-1] if r[13] == "A"):
@@ -288,10 +291,14 @@ def _read_multipag_return(
     return version, sequence, generated_on, marker, confirmed, batches
 
 
-def parse_bradesco_account_return(content: bytes, *, production: bool = False) -> BradescoAccountReturn:
-    """Lê o retorno Multipag em bytes. Identifique o canal de produção para permitir baixa."""
+def parse_bradesco_account_return(content: bytes, *, production: bool = False,
+                                  require_identification: bool = False) -> BradescoAccountReturn:
+    """Lê o retorno Multipag; opcionalmente exige identificação no segmento B para baixa."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
     version, sequence, generated_on, marker, confirmed, batches = _read_multipag_return(
-        content, production, _batch, "Esperado ao menos um lote de pagamentos em conta Bradesco.",
+        content, production, partial(_batch, require_identification=require_identification),
+        "Esperado ao menos um lote de pagamentos em conta Bradesco.",
     )
     if confirmed:
         batches = _check_bank_numbers(batches)

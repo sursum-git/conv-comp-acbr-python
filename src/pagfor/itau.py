@@ -4,7 +4,9 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _MAX_DETAIL_RECORDS, _assemble_batch, _assemble_batches, _cents, _check_digit, _collection_barcode48,
-    _date_field, _digits, _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances, _text,
+    _date_field, _digits, _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric,
+    _tax_id_alphanumeric,
+    _require_batch_remittances, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
@@ -49,13 +51,14 @@ def _account_fields(account: BankAccount, *, pix_dict: bool = False) -> str:
     return branch + " " + number + first_digit + digit
 
 
-def _company_fields(company: Company) -> str:
+def _company_fields(company: Company, *, allow_alphanumeric: bool = False) -> str:
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
     account = _account_fields(company.bank_account)
     if company.bank_account.bank_code != "341":
         raise _InvalidField("bank_code", "A conta da empresa deve pertencer ao Itaú (341).")
-    return _registration(company.tax_id) + " " * 20 + account + _text(company.name, 30, "name")
+    registration = (_registration_alphanumeric if allow_alphanumeric else _registration)(company.tax_id)
+    return registration + " " * 20 + account + _text(company.name, 30, "name")
 
 
 def _transfer_fields(
@@ -159,6 +162,7 @@ def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str
 
 def _segments(
     payment: AccountPayment | PixTransferPayment, index: int, company_tax_id: str, *, same_holder: bool | None = None,
+    allow_alphanumeric: bool = False,
 ) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
@@ -168,7 +172,8 @@ def _segments(
     else:
         if not isinstance(beneficiary, Beneficiary) and not (pix and isinstance(beneficiary, IdentifiedParty)):
             raise _InvalidField("beneficiary", "Informe o favorecido.")
-        registration = _registration(beneficiary.tax_id)
+        formatter = _registration_alphanumeric if allow_alphanumeric and not pix else _registration
+        registration = formatter(beneficiary.tax_id)
         if isinstance(beneficiary, Beneficiary):
             account = _account_fields(beneficiary.bank_account, pix_dict=pix)
             destination = beneficiary.bank_account.bank_code
@@ -188,7 +193,8 @@ def _segments(
     else:
         form, doc, ted, transfer_identification = _transfer_fields(
             payment, destination, beneficiary.bank_account,
-            same_holder=registration == _registration(company_tax_id) if same_holder is None else same_holder,
+            same_holder=registration == (_registration_alphanumeric if allow_alphanumeric else _registration)(company_tax_id)
+            if same_holder is None else same_holder,
         )
         chamber = payment.clearing_house_code
         identification = _record(prefix, "B   ", registration, " " * 30, "00000", " " * 50,
@@ -296,8 +302,9 @@ def _payroll_segment(payment: ItauPayrollPayment, index: int, company_tax_id: st
     return _salary_segment(_payroll_payment(payment), index, company_tax_id, force_form_01=True)
 
 
-def _address_segment_b(tax_id: str, address: object, email: str, index: int) -> str:
-    b = _tax_segment_b(ItauTaxSegmentB(tax_id, address), index)
+def _address_segment_b(tax_id: str, address: object, email: str, index: int, *,
+                       allow_alphanumeric: bool = False) -> str:
+    b = _tax_segment_b(ItauTaxSegmentB(tax_id, address), index, allow_alphanumeric=allow_alphanumeric)
     email_field = " " * 100 if email == "" else _identifier(email, 100, "email")
     return b[:127] + email_field + b[227:]
 
@@ -404,7 +411,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
         if barcode[3] != "9":
             raise _InvalidField("barcode", "Informe um código de barras de boleto em reais.")
         form = "30" if barcode.startswith("341") else "31"
-        complement = _conventional_complement(payment.sacador_avalista)
+        complement = _conventional_complement(payment.sacador_avalista, tax_id_formatter=_tax_id_alphanumeric)
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
     if isinstance(payment.beneficiary, IdentifiedParty) and payment.beneficiary.tax_id in ("0" * 11, "0" * 14):
@@ -414,7 +421,11 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
         "34100013", f"{sequence:05d}", "J000", barcode, _text(payment.beneficiary_name, 30, "beneficiary_name"),
         amounts, _optional_identifier(payment.payer_reference, 20, "payer_reference"), " " * 38,
     )
-    complement_records = _j52_segments(payment, sequence, "341", (complement,), movement_type="0")
+    if qr:
+        complement_records = _j52_segments(payment, sequence, "341", (complement,), movement_type="0")
+    else:
+        complement_records = _j52_segments(payment, sequence, "341", (complement,), movement_type="0",
+                                            tax_id_formatter=_tax_id_alphanumeric)
     return [detail, *complement_records], form, paid
 
 
@@ -525,7 +536,10 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
         raise _InvalidField("payments", "Informe um lote com 1 a 99999 pagamentos.")
     if any(isinstance(payment, (ItauInvoicePayment, ItauAccountSegmentBPayment)) for payment in payments):
         _preflight_invoice_detail_limit(payments)
-    company = _company_fields(remittance.company)
+    first = payments[0]
+    conventional_boleto = (isinstance(first, BoletoPayment) and first.pix_key is None and first.pix_txid is None)
+    company = _company_fields(remittance.company,
+                              allow_alphanumeric=_payment_group(first) == "account" or conventional_boleto)
     header = _record(
         "34100000", " " * 6, file_layout, company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), "0" * 14, " " * 69,
@@ -580,7 +594,8 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
                     records = (detail,)
             elif isinstance(payment, (AccountPayment, ItauInvoicePayment, ItauAccountSegmentBPayment)):
                 account_payment, invoices = _invoice_payment(payment)
-                a, b, form, cents = _segments(account_payment, index, remittance.company.tax_id)
+                a, b, form, cents = _segments(account_payment, index, remittance.company.tax_id,
+                                              allow_alphanumeric=True)
                 if invoices and form == "05":
                     raise _InvalidField("invoices", "O segmento C não é suportado para crédito em conta-poupança Itaú.")
                 if isinstance(payment, ItauAccountSegmentBPayment):
@@ -589,7 +604,8 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
                     if payment.notice in ("5", "9") and form not in ("01", "03", "41", "43"):
                         raise _InvalidField("notice", "A forma não aceita aviso após o pagamento.")
                     a = a[:229] + payment.notice + a[230:]
-                    b = _address_segment_b(account_payment.beneficiary.tax_id, payment.address, payment.email, index)
+                    b = _address_segment_b(account_payment.beneficiary.tax_id, payment.address, payment.email, index,
+                                           allow_alphanumeric=True)
                 records = (a, b, *(_invoice_segment(invoice, index) for invoice in invoices))
             elif isinstance(payment, PixTransferPayment):
                 a, b, form, cents = _segments(payment, index, remittance.company.tax_id)

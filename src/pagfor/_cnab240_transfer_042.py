@@ -31,6 +31,9 @@ class _TransferBatch042:
     batch_reserved: str = "0" * 24 + " " * 175
     acbr_supplier_segment_c: bool = False
 
+    def _registration_field(self, tax_id: str) -> str:
+        return _registration(tax_id)
+
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
             return GenerationResult(content=self._build(remittance, dda))
@@ -50,7 +53,7 @@ class _TransferBatch042:
         if account.branch_account_digit not in (None, " "):
             raise _InvalidField("branch_account_digit", "O DV combinado da conta da empresa deve ficar em branco.")
         return "".join((
-            _registration(company.tax_id),
+            self._registration_field(company.tax_id),
             _identifier(company.agreement_code, 20, "agreement_code"),
             _account(account, None, allow_blank_branch_digit=True),
             _text(company.name, 30, "name"),
@@ -82,7 +85,7 @@ class _TransferBatch042:
         destination_fields = destination + _account(account, combined_digit, allow_blank_branch_digit=True)
         a = self._segment_a(payment, sequence, cents, payment.clearing_house_code, destination_fields, doc + ted)
         b = _record(
-            self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+            self.bank_code, "00013", f"{sequence + 1:05d}", "B   ", self._registration_field(beneficiary.tax_id),
             " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, "0",
             " " * 14,
         )

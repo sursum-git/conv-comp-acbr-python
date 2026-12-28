@@ -5,7 +5,7 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances, _tax_id, _text,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text,
     _transfer,
 )
 from ._cnab240_boleto import (
@@ -89,7 +89,7 @@ def _company_fields(company: Company) -> str:
     if company.bank_account.bank_code != _BANK:
         raise _InvalidField("bank_code", "Informe uma conta de origem Sicoob (756).")
     return "".join((
-        _registration(company.tax_id), _digits(company.agreement_code, 20, "agreement_code"),
+        _registration_alphanumeric(company.tax_id), _digits(company.agreement_code, 20, "agreement_code"),
         account, _text(company.name, 30, "name"),
     ))
 
@@ -143,7 +143,7 @@ def _conventional_transfer_fields(
     if payment.transfer_method == "TED":
         if destination == "000":
             raise _InvalidField("bank_code", "Informe um banco COMPE externo para TED.")
-        beneficiary_registration = _registration(payment.beneficiary.tax_id)
+        beneficiary_registration = _registration_alphanumeric(payment.beneficiary.tax_id)
         return ("43" if beneficiary_registration == company_registration else "41"), doc, ted
     return form, doc, ted
 
@@ -177,7 +177,7 @@ def _segments(
     )
     if isinstance(payment, AccountPayment):
         identification = _record(
-            _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+            _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration_alphanumeric(beneficiary.tax_id),
             " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 83, " " * 15, "0" * 7, " " * 8,
         )
     return detail, identification, form, cents
@@ -185,7 +185,8 @@ def _segments(
 
 def _boleto(payment: BoletoPayment, sequence: int, *, company: Company, dda: bool) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
-        records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00")
+        records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00",
+                                                    tax_id_formatter=_tax_id_alphanumeric)
         _append_j53(records, payment, sequence, _BANK, company, dda)
         return records, form, cents
     _pix_address_kind(payment.pix_key, allow_https=True)
@@ -406,7 +407,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         details, batch_form, total = _tax_batch_details(payments)
     elif not fgts_batch:
         serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
-        supplier_segments = partial(_segments, company_registration=_registration(remittance.company.tax_id))
+        supplier_segments = partial(_segments, company_registration=_registration_alphanumeric(remittance.company.tax_id))
 
         def append_segment_c(records, _payment, sequence, index):
             rich_b = rich_b_entries[index]

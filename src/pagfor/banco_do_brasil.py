@@ -4,7 +4,8 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _identifier, _record, _registration, _require_account_representation, _require_batch_remittances, _tax_id, _text, _transfer,
+    _identifier, _record, _registration, _registration_alphanumeric, _require_account_representation,
+    _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _darj_segment
@@ -72,7 +73,7 @@ def _preflight_retention_details(payments: tuple[tuple[object, tuple[Cnab240Rete
             raise error
 
 
-def _company_fields(remittance: PaymentRemittance, *, pix: bool = False) -> str:
+def _company_fields(remittance: PaymentRemittance, *, pix: bool = False, alphanumeric_registration: bool = False) -> str:
     company = remittance.company
     if not isinstance(company, Company):
         raise _InvalidField("company", "Empresa obrigatória.")
@@ -80,7 +81,8 @@ def _company_fields(remittance: PaymentRemittance, *, pix: bool = False) -> str:
         raise _InvalidField("bank_account", "Conta da empresa obrigatória.")
     if company.bank_account.bank_code != "001":
         raise _InvalidField("bank_code", "A conta de origem deve pertencer ao Banco do Brasil (001).")
-    registration = _pix_registration(company.tax_id) if pix else _registration(company.tax_id)
+    registration = (_pix_registration(company.tax_id) if pix else
+                    _registration_alphanumeric(company.tax_id) if alphanumeric_registration else _registration(company.tax_id))
     return "".join((
         registration,
         _digits(company.agreement_code, 9, "agreement_code"), "0126", " " * 5,
@@ -89,9 +91,10 @@ def _company_fields(remittance: PaymentRemittance, *, pix: bool = False) -> str:
     ))
 
 
-def _account_b_segment(tax_id: str, index: int, ispb_field: str) -> str:
+def _account_b_segment(tax_id: str, index: int, ispb_field: str, *, alphanumeric: bool = False) -> str:
     return _record(
-        "00100013", f"{index:05d}", "B   ", _registration(tax_id),
+        "00100013", f"{index:05d}", "B   ",
+        _registration_alphanumeric(tax_id) if alphanumeric else _registration(tax_id),
         " " * 30, "0" * 5, " " * 50, "0" * 5, " " * 5, "0" * 83,
         " " * 15, "0", "0" * 6, ispb_field,
     )
@@ -152,7 +155,7 @@ def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> t
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Conta do favorecido obrigatória.")
     _require_account_representation(account, allowed_types=(None, "01", "03"))
-    _tax_id(beneficiary.tax_id)
+    _registration_alphanumeric(beneficiary.tax_id)
     destination = _digits(account.bank_code, 3, "bank_code", exact=True)
     if destination == "001" and account.branch_account_digit is not None:
         raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
@@ -179,6 +182,8 @@ def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> t
     if not ispb_ted and payment.ispb is not None:
         raise _InvalidField("ispb", "O ISPB só é aceito para TED pela câmara 988.")
     include_b = ispb_ted or payment.bb_conventional_b
+    if any(char.isalpha() for char in beneficiary.tax_id) and not include_b:
+        raise _InvalidField("bb_conventional_b", "O CNPJ alfanumérico do favorecido exige segmento B convencional.")
     if index + include_b > _MAX_DETAIL_RECORDS:
         raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
     cents = _cents(payment.amount)
@@ -194,7 +199,7 @@ def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> t
     if not include_b:
         return (line,), cents, method
     ispb_field = _digits(payment.ispb, 8, "ispb", exact=True) if ispb_ted else " " * 8
-    return (line, _account_b_segment(beneficiary.tax_id, index + 1, ispb_field)), cents, method
+    return (line, _account_b_segment(beneficiary.tax_id, index + 1, ispb_field, alphanumeric=True)), cents, method
 
 
 def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
@@ -384,7 +389,14 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     if not isinstance(first_payment, (AccountPayment, BBAccountScheduleCancellation)) and len(remittance.payments) > _MAX_DETAIL_RECORDS:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
     pix = isinstance(first_payment, PixTransferPayment)
-    company_fields = _company_fields(remittance, pix=pix)
+    alphanumeric_registration = not payroll and (
+        isinstance(first_payment, (AccountPayment, BBAccountScheduleCancellation))
+        or (isinstance(first_payment, BoletoPayment) and all(
+            not isinstance(payment, BoletoPayment) or (payment.pix_key is None and payment.pix_txid is None)
+            for payment, _retentions in payments
+        ))
+    )
+    company_fields = _company_fields(remittance, pix=pix, alphanumeric_registration=alphanumeric_registration)
     bank_name = "BANCO DO BRASIL SA" if pix else "BANCO DO BRASIL"
     header = _record(
         "00100000", " " * 9, company_fields, bank_name.ljust(30),
@@ -510,6 +522,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     occurrence="0" * 10, our_number_formatter=_identifier if cancel_scheduled else _text,
                     movement=movement, j52_movement=movement[1:],
                     j52_sacador_avalista=payment.sacador_avalista if payment.pix_key is None else None,
+                    tax_id_formatter=(_tax_id_alphanumeric
+                                      if payment.pix_key is None and payment.pix_txid is None else _tax_id),
                 )
                 method = "30" if records[0][17:20] == "001" else "31"
                 if batch_method and method != batch_method:

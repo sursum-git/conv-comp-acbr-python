@@ -16,6 +16,16 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 
 O [guia CONEMB 3.1](docs/edi-proceda-conemb31.md) registra o escopo convertido do ACBrEDIConhectos, os perfis de compatibilidade e as limitações que exigem amostra homologada.
 
+## CNPJ alfanumérico no PagFor
+
+Os fluxos revisados aceitam CNPJ sem pontuação, com letras maiúsculas ou números nas 12 primeiras posições e dois dígitos numéricos ao final. A biblioteca verifica o formato nesses campos, mas não os dígitos verificadores. A alteração acompanha os escritores ACBr recentes e precisa ser homologada com cada banco.
+
+O suporte abrange remessas convencionais em conta e J52 de boleto de BB, Caixa, Itaú, Bradesco, Santander, Sicoob e Sicredi nos perfis atuais. No BB, para favorecido em conta com CNPJ com letras, informe `bb_conventional_b=True` quando o B não for gerado automaticamente pela câmara 988. O perfil atual de conta/Pix Sicredi `089/045` também aceita o formato nos campos revisados. J53 de DDA, guias e outros perfis ainda podem exigir documento numérico.
+
+Os cabeçalhos de Sicoob, Santander e do perfil atual Sicredi são compartilhados entre modalidades. A emissão com CNPJ alfanumérico de origem em outras modalidades ainda não foi verificada nem homologada. No BB, lotes com J52 Pix continuam exigindo documento numérico na origem.
+
+Documentos com letras recebidos nos campos revisados ficam para conferência, sem baixa automática. Como alguns retornos podem omitir a identificação, use `require_identification=True` nos leitores BB, Itaú e Santander de conta, boleto ou retorno misto, e nos leitores Bradesco de conta ou retorno misto. A opção exige identificação no retorno, mas não compara os dados com a remessa nem valida os dígitos verificadores: essa conciliação continua a cargo da integração. O padrão sem a opção mantém o comportamento anterior.
+
 ## Vínculo DDA em remessas de boletos
 
 Os geradores de Bradesco, CECRED/Ailos, Cresol, Inter, Safra, Sicoob, Sicredi e Unicred Cooperativa emitem J53 na inclusão de boletos convencionais. Use `BoletoPayment.dda_linked=True` em cada título vinculado e chame `generate(remittance)`. Para vincular todos os títulos do lote, chame `generate(remittance, dda=True)`. As duas opções exigem booleanos e têm `False` como padrão.
@@ -825,7 +835,7 @@ Use telefone, e-mail, CPF/CNPJ ou chave aleatória em `pix_key`. O gerador grava
 
 Para QR Pix, use `BoletoPayment` com `barcode=""`, `our_number=""` e valores zero em `title_amount`, `discount` e `addition`. Em `pix_key`, informe a chave do QR estático ou a URL do QR dinâmico no formato do BR Code (`dominio/caminho`). Omita `pix_txid` e `sacador_avalista`. Use `due_date=None` para enviar vencimento zerado. A forma `47` usa lote `031` e um par J/J52 Pix por cobrança. Informe `payment_amount` positivo para indicar o valor a pagar. **No QR dinâmico, passar zero autoriza o banco a pagar o valor registrado pelo emissor.** O ACBr grava brancos nas posições 223–224 do J, onde a tabela de QR dinâmico do manual indica zeros. Valide essa diferença na homologação. [Manual Santander, seções 3.2.1 e 3.4 e notas G036–G041](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf)
 
-No QR dinâmico, use `beneficiary=IdentifiedParty("Nome do recebedor", "")` para omitir o documento conforme a nota G040. O gerador grava zeros nas posições 76–91 do J52 e preserva o nome nas posições 92–131. Para conferir o CPF ou CNPJ no pagamento, informe o documento. No QR estático e no boleto, o documento do recebedor é obrigatório. O adaptador aceita somente CPF e CNPJ numéricos. O CNPJ alfanumérico está fora do escopo desta versão.
+No QR dinâmico, use `beneficiary=IdentifiedParty("Nome do recebedor", "")` para omitir o documento conforme a nota G040. O gerador grava zeros nas posições 76–91 do J52 e preserva o nome nas posições 92–131. Para conferir o CPF ou CNPJ no pagamento, informe o documento. No QR estático e no boleto, o documento do recebedor é obrigatório. Nos pagamentos por QR Pix, o adaptador aceita somente CPF e CNPJ numéricos. No boleto convencional, também aceita CNPJ alfanumérico nos campos revisados.
 
 ```bash
 python examples/generate_pagfor_santander.py --boleto boletos_santander.rem

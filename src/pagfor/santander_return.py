@@ -45,7 +45,8 @@ class SantanderReturn:
 
 
 def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confirmed: bool,
-                 financial_confirmed: bool, generated_on: date | None, identity: str, origin: str, file_trailer: str):
+                 financial_confirmed: bool, generated_on: date | None, identity: str, origin: str, file_trailer: str,
+                 require_identification: bool = False):
     header = rows[0]
     if header[7:16] == "1I03  020":
         raise ValueError("Lote DDA Santander I/03/020 exige parse_santander_dda_return.")
@@ -53,7 +54,8 @@ def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confir
         raise ValueError(f"Lote {number}: não é um retorno financeiro Santander suportado.")
     service, form = header[9:11], header[11:13]
     if (service == "20" and form in _ACCOUNT_FORMS) or (service == "23" and form == "03"):
-        return _account_batch(number, rows, account_confirmed, generated_on=generated_on, identity=identity[:35])
+        return _account_batch(number, rows, account_confirmed, generated_on=generated_on, identity=identity[:35],
+                              require_identification=require_identification)
     if service == "30" and form in _PAYROLL_FORMS:
         return _parse_payroll_batch(
             number, rows, False, generated_on=generated_on, identity=identity,
@@ -62,7 +64,8 @@ def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confir
     if form == "35":
         return _oct_batch(number, rows, False)
     if service == "20" and form in _BOLETO_FORMS:
-        return _boleto_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
+        return _boleto_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on,
+                             require_identification=require_identification)
     if ((service == "22" and form in _TAX_FORMS)
             or (service == "14" and form in _VEHICLE_FORMS)):
         return _tax_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
@@ -100,11 +103,14 @@ def _post_process(batches, account_confirmed: bool):
     )
 
 
-def parse_santander_return(content: bytes, *, production: bool = False) -> SantanderReturn:
+def parse_santander_return(content: bytes, *, production: bool = False,
+                           require_identification: bool = False) -> SantanderReturn:
     """Lê lotes financeiros A (conta ou folha), J, N e O Santander 060.
 
     A captura DDA I/03/020 permanece em :func:`parse_santander_dda_return`.
     """
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
     rows, version, sequence, generated_on, codes, account_confirmed = _read_santander_file(content, production)
     batches = _read_lots(
         rows,
@@ -112,6 +118,7 @@ def parse_santander_return(content: bytes, *, production: bool = False) -> Santa
             _parse_batch, account_confirmed=account_confirmed,
             financial_confirmed=_financial_return_confirmed(rows, account_confirmed, codes, sequence),
             generated_on=generated_on, identity=rows[0][17:102], origin=rows[0], file_trailer=rows[-1],
+            require_identification=require_identification,
         ),
         False,
         "Esperado ao menos um lote de retorno financeiro Santander.",

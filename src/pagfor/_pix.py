@@ -2,7 +2,7 @@
 
 import re
 
-from ._cnab240 import _InvalidField, _digits, _identifier, _registration
+from ._cnab240 import _InvalidField, _digits, _identifier, _registration, _registration_alphanumeric
 from .models import PixTransferPayment
 
 
@@ -27,13 +27,12 @@ _DYNAMIC_LOCATION = re.compile(rf"(?:{_DNS_LABEL}\.)+{_DNS_TLD}(?:/{_URL_SEGMENT
 
 
 def _pix_registration(document: str) -> str:
-    if isinstance(document, str) and _CNPJ.fullmatch(document):
-        return "2" + document
-    return _registration(document)
+    return _registration_alphanumeric(document)
 
 
-def _pix_banking_data(tax_id: str, ispb: str | None, account_type: str | None) -> tuple[str, str]:
-    registration = _registration(tax_id)
+def _pix_banking_data(tax_id: str, ispb: str | None, account_type: str | None, *,
+                      registration_fn=_registration) -> tuple[str, str]:
+    registration = registration_fn(tax_id)
     if account_type not in ("01", "02", "03"):
         raise _InvalidField("account_type", "Informe o tipo de conta 01, 02 ou 03.")
     participant = _digits(ispb, 8, "ispb", exact=True)

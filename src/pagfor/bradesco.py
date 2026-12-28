@@ -5,7 +5,9 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _tax_id, _text, _transfer, _unique_schedule_number,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _tax_id,
+    _tax_id_alphanumeric, _text,
+    _transfer, _unique_schedule_number,
     _require_account_representation, _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
@@ -399,7 +401,7 @@ def _preflight_tax_segment_b_details(
             raise error
 
 
-def _company_fields(company: Company) -> str:
+def _company_fields(company: Company, *, allow_alphanumeric: bool = False) -> str:
     if not isinstance(company, Company):
         raise _InvalidField("company", "Empresa obrigatória.")
     account = company.bank_account
@@ -408,7 +410,8 @@ def _company_fields(company: Company) -> str:
     if account.bank_code != "237":
         raise _InvalidField("bank_code", "A conta de origem deve pertencer ao Bradesco (237).")
     return "".join((
-        _registration(company.tax_id), _identifier(company.agreement_code, 20, "agreement_code"),
+        (_registration_alphanumeric if allow_alphanumeric else _registration)(company.tax_id),
+        _identifier(company.agreement_code, 20, "agreement_code"),
         _account(account, account.branch_account_digit), _text(company.name, 30, "name"),
     ))
 
@@ -431,7 +434,7 @@ def _segments(
     pix_by_bank_data = pix and payment.pix_key is None
     complementary_purpose = " " * 5
     if not pix_by_bank_data:
-        registration = _registration(beneficiary.tax_id)
+        registration = (_registration if pix else _registration_alphanumeric)(beneficiary.tax_id)
     if pix:
         if destination == "000":
             raise _InvalidField("bank_code", "Informe o banco de destino.")
@@ -739,7 +742,7 @@ def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], 
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
             payment, sequence, "237", payer_reference_formatter=_text,
-            our_number_formatter=_our_number, j52_movement="00",
+            our_number_formatter=_our_number, j52_movement="00", tax_id_formatter=_tax_id_alphanumeric,
         )
     if payment.sacador_avalista is not None:
         raise _InvalidField("sacador_avalista", "A identificação do sacador ocupa o mesmo campo da chave Pix.")
@@ -889,8 +892,12 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
             _preflight_boleto_details(prepared, dda)
         elif isinstance(first, (ConcessionPayment, *_TAX_SEGMENT_B_PAYMENTS)):
             _preflight_tax_segment_b_details(prepared)
-    company = _company_fields(remittance.company)
-    company_registration = _registration(remittance.company.tax_id)
+    conventional_boleto = (isinstance(first, BoletoPayment) and first.pix_key is None and first.pix_txid is None)
+    allow_alphanumeric = isinstance(first, AccountPayment) or conventional_boleto
+    company = _company_fields(remittance.company, allow_alphanumeric=allow_alphanumeric)
+    company_registration = (_registration_alphanumeric if allow_alphanumeric else _registration)(
+        remittance.company.tax_id
+    )
     details = []
     batch_method = None
     mixed_batch = "Separe os pagamentos por modalidade em lotes distintos."

@@ -12,7 +12,7 @@ from ._account_return import (
     read_authentication, unique_account_identities,
 )
 from ._cnab240_return import (
-    _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows,
+    _document, _occurrences, _physical_groups, _read_amount, _read_date, _read_lots, _read_rows,
 )
 from ._pix import _SISPAG_STATIC_KEY, _UUID_KEY
 
@@ -56,10 +56,6 @@ class SicrediAccountReturn(AccountReturn):
 
 def _positive_digits(field: str) -> bool:
     return field.isascii() and field.isdigit() and bool(field.strip("0"))
-
-
-def _document(kind: str, field: str) -> bool:
-    return _positive_digits(field) and (kind == "2" or (kind == "1" and field.startswith("000")))
 
 
 def _identifier(field: str) -> bool:
@@ -175,7 +171,7 @@ def _payment(rows: list[str], form: str, production: bool, generated_on: date | 
     )
     canonical_pix_b = pix is not None and (pix.initiation != "05" or b[62:67] == " " * 5)
     valid_b = pix is not None if form == "45" else b is not None and _beneficiary(b, amount, ted_ispb=ted_ispb)
-    settled = (production and row[14:17] == "000" and codes == ("00",)
+    settled = (production and b is not None and b[18:32].isdigit() and row[14:17] == "000" and codes == ("00",)
                and row[101:119] == "BRL" + "0" * 15 and _identifier(payer) and not payer.startswith(" ")
                and _identifier(ours)
                and scheduled is not None and effective is not None and generated_on is not None
@@ -200,7 +196,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
         raise ValueError(f"Lote {number}: esperado retorno Sicredi C/20 nas formas 01, 10, 41 ou 45, versão 045.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
-    production = (production and _origin(header) and header[17:72] == identity[:55] and header[16] == " "
+    production = (production and header[18:32].isdigit() and _origin(header) and header[17:72] == identity[:55] and header[16] == " "
                   and header[222:230] == " " * 8 and set(head_codes + tail_codes) <= {"00"}
                   and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and trailer[59:230] == " " * 171)
     payments = tuple(_payment(group, form, production, generated_on)
@@ -223,7 +219,7 @@ def _read_sicredi_return(content: bytes, production: bool, read_batch: Callable,
     if version != "089" or not _positive_digits(sequence):
         raise ValueError("Esperado retorno Sicredi versão 089 e sequencial de arquivo válido.")
     generated_on = _read_date(header[143:151])
-    confirmed = (production and _origin(header) and header[8:17] == " " * 9 and header[151:157] == " " * 6
+    confirmed = (production and header[18:32].isdigit() and _origin(header) and header[8:17] == " " * 9 and header[151:157] == " " * 6
                  and header[102:132] == "SICREDI".ljust(30) and header[132:142] == " " * 10
                  and header[166:171].isascii() and header[166:171].isdigit()
                  and header[171:191] == " " * 20 and header[211:] == " " * 29

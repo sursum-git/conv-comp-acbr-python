@@ -200,7 +200,8 @@ def _tax(rows: list[str], sequence: int, form: str, production: bool, generated_
     )
 
 
-def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, tax: bool):
+def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, tax: bool,
+                 require_identification: bool = False):
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
     allowed = ("16", "17", "18", "21", "22", "25", "26", "27", "35") if tax else ("30", "31", "47")
@@ -213,6 +214,9 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
     payments = [read(group, sequence, form, production, generated_on) for sequence, group in _logical_groups(number, rows)]
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento.")
+    if not tax and require_identification:
+        payments = [replace(p, is_settled=False) if p.j52 is None or not p.j52.payer._identified() else p
+                    for p in payments]
     included = [p for p in payments if p.movement in _INCLUSIONS]
     if tax:
         totals = tuple(_read_amount(trailer[pos:pos+14]) for pos in (23, 37, 51, 65))
@@ -229,9 +233,13 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                                   totals[-1], totals, tuple(payments))
 
 
-def parse_itau_boleto_return(content: bytes, *, production: bool = False) -> ItauPaymentReturn[ItauBoletoReturnPayment]:
-    """Lê lotes J de fornecedores do SISPAG, inclusive complementos J52, B, C e Z."""
-    return ItauPaymentReturn(*_read_itau_file(content, production, partial(_parse_batch, tax=False), "boletos"))
+def parse_itau_boleto_return(content: bytes, *, production: bool = False,
+                             require_identification: bool = False) -> ItauPaymentReturn[ItauBoletoReturnPayment]:
+    """Lê boletos SISPAG; opcionalmente exige pagador numérico no J52 para baixa."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
+    return ItauPaymentReturn(*_read_itau_file(
+        content, production, partial(_parse_batch, tax=False, require_identification=require_identification), "boletos"))
 
 
 def parse_itau_tax_return(content: bytes, *, production: bool = False) -> ItauPaymentReturn[ItauTaxReturnPayment]:

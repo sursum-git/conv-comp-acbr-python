@@ -95,7 +95,9 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     payer, ours = row[73:93].rstrip(" "), row[134:154].rstrip(" ")
     codes = _occurrences(row)
-    settled = (service == "20" and form != "10" and production and row[14:17] == "000" and set(codes) == {"00"}
+    settled = (service == "20" and form != "10" and production
+               and (b is None or b[18:32].isdigit() or (b[17] == "0" and b[18:32] == " " * 14))
+               and row[14:17] == "000" and set(codes) == {"00"}
                and row[101:104] == "BRL"
                and row[104:119] == "0" * 15 and bool(payer.strip()) and bool(ours.strip(" 0"))
                and scheduled is not None and effective is not None and generated_on is not None
@@ -114,7 +116,8 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
     )
 
 
-def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, identity: str):
+def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None, identity: str,
+                 require_identification: bool = False):
     header, trailer = rows[0], rows[-1]
     service, form = header[9:11], header[11:13]
     valid_route = ((service == "20" and form in ("01", "03", "05", "10", "45")) or (service == "23" and form == "03"))
@@ -123,7 +126,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
         raise ValueError(f"Lote {number}: esperado retorno Santander C/20 ou C/23 de pagamentos em conta, versão 031.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     total = _read_amount(trailer[23:41])
-    production = (production and _origin(header) and header[17:52] == identity and set(head_codes + tail_codes) <= {"00"}
+    production = (production and header[18:32].isdigit() and _origin(header) and header[17:52] == identity and set(head_codes + tail_codes) <= {"00"}
                   and trailer[41:59] == "0" * 18 and trailer[65:230] == " " * 165)
     if service == "23":
         segments, repeatable = "ABCZ", ("B",)
@@ -133,6 +136,9 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
         segments, repeatable = "ABZ", ("B",)
     payments = tuple(_payment(group, service, form, production, generated_on)
                      for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable))
+    if require_identification:
+        payments = tuple(replace(p, is_settled=False) if p.beneficiary_document_type not in ("1", "2") else p
+                         for p in payments)
     amounts = [payment.scheduled_amount for payment in payments]
     if None in amounts or total != sum(amounts):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)
@@ -151,14 +157,19 @@ def _read_santander_file(content: bytes, production: bool):
     if version != "060" or not _positive_digits(sequence):
         raise ValueError("Esperado retorno Santander versão 060 e sequencial de arquivo válido.")
     generated_on, codes = _read_date(header[143:151]), _occurrences(header)
-    confirmed = production and _origin(header) and set(codes) <= {"00"} and rows[-1][29:] == " " * 211
+    confirmed = (production and header[18:32].isdigit() and _origin(header)
+                 and set(codes) <= {"00"} and rows[-1][29:] == " " * 211)
     return rows, version, int(sequence), generated_on, codes, confirmed
 
 
-def parse_santander_account_return(content: bytes, *, production: bool = False) -> SantanderAccountReturn:
-    """Lê lotes Santander C/20 e C/23; C de retenção e conta de pagamento ficam para conferência."""
+def parse_santander_account_return(content: bytes, *, production: bool = False,
+                                   require_identification: bool = False) -> SantanderAccountReturn:
+    """Lê lotes Santander; opcionalmente exige identificação no segmento B para baixa."""
+    if not isinstance(require_identification, bool):
+        raise TypeError("Informe require_identification como booleano.")
     rows, version, sequence, generated_on, codes, confirmed = _read_santander_file(content, production)
-    batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=rows[0][17:52]), confirmed,
+    batches = _read_lots(rows, partial(_parse_batch, generated_on=generated_on, identity=rows[0][17:52],
+                                      require_identification=require_identification), confirmed,
                          "Esperado ao menos um lote de pagamentos em conta Santander.")
     if confirmed:
         batches = _check_bank_numbers(batches)
