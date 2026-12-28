@@ -364,7 +364,6 @@ def test_cecred_acbr_supplier_segment_c_rejects_rich_b_wrapper():
     ("generator_type", "remittance", "payment"),
     (
         (pagfor.BanrisulPagForGenerator, banrisul_remittance, banrisul_payment),
-        (pagfor.SicoobPagForGenerator, sicoob_remittance, sicoob_payment),
         (pagfor.HsbcPagForGenerator, hsbc_remittance, hsbc_payment),
         (pagfor.SicrediPagForGenerator, sicredi_remittance, sicredi_payment),
         (pagfor.UnicredCooperativaPagForGenerator, unicred_remittance, unicred_payment),

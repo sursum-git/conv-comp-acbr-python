@@ -47,6 +47,7 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
     payroll_information: str | None = None
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
+    raw_b_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,7 +106,10 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
              generated_on: date | None) -> SicoobAccountReturnPayment:
     if len(group) < 2 or group[1][13] != "B":
         raise ValueError("Esperado segmento B obrigatório após A no retorno Sicoob.")
-    a, b, *extra = group
+    a = group[0]
+    b_rows = tuple(row for row in group[1:] if row[13] == "B")
+    b = b_rows[0]
+    extra = group[1 + len(b_rows):]
     c_rows = tuple(row for row in extra if row[13] == "C")
     z = next((row for row in extra if row[13] == "Z"), None)
     auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
@@ -114,7 +118,7 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
     amount, paid = _read_amount(a[119:134]), _read_amount(a[162:177])
     payer, ours = a[73:93].rstrip(" "), a[134:154].rstrip(" ")
     codes = _occurrences(a)
-    settled = (form != "45" and not c_rows and production and b[18:32].isdigit() and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
+    settled = (form != "45" and len(b_rows) == 1 and not c_rows and production and b[18:32].isdigit() and codes == ("00",) and a[14:17] == "000" and a[101:119] == "BRL" + "0" * 15
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and aligned_identifier(payer) and aligned_identifier(ours) and _ordinary_transfer(a, b, form, company_id, amount)
@@ -124,7 +128,7 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
         int(a[8:13]), a[14], a[15:17], a[17:20], a[20:23], a[23:43], a[43:73].rstrip(" "), payer, ours,
         scheduled, amount, effective, paid, a[219:224], codes, b[17], b[18:32], b[14:], auth, settled,
         pix, retentions=tuple(_retention(row) for row in c_rows),
-        raw_c_complements=tuple(row[14:] for row in c_rows),
+        raw_c_complements=tuple(row[14:] for row in c_rows), raw_b_complements=tuple(row[14:] for row in b_rows),
     )
 
 
@@ -146,7 +150,8 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
                  and (not payroll_form or (aligned_identifier(head[102:142]) and head[142:172] == " " * 30)))
     items = []
     segments = "ABCZ" if service == "20" and form != "45" else "ABZ"
-    for group in _physical_groups(number, rows[1:-1], segments, repeatable=("C",)):
+    repeatable = ("B", "C") if service == "20" and form != "45" else ()
+    for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable):
         item = _payment(group, form, head[17:32], confirmed, generated_on)
         items.append(replace(item, payroll_information=group[0][177:217]) if payroll_form else item)
     items = tuple(items)

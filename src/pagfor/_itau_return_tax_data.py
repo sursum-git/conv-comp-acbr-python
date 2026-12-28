@@ -19,7 +19,7 @@ class _Guide:
     identified: bool = False
 
 
-_TYPES = {"16": "02", "17": "01", "18": "03", "21": "04", "22": "05", "25": "07", "27": "08", "35": "11"}
+_TYPES = {"16": "02", "17": "01", "18": "03", "21": "04", "22": "05", "25": "07", "26": "  ", "27": "08", "35": "11"}
 
 
 def _digits(field: str) -> bool:
@@ -53,6 +53,11 @@ def _tax_data(row: str, form: str) -> _Guide:
         return _Guide(document, revenue, _read_date(row[99:107]), totals,
                       valid and None not in totals and sum(totals[:3]) == totals[3])
     tax_id_type = row[23]
+    if form == "26":
+        # Licenciamento segue o writer ACBr, com tipo em branco; não há baixa automática.
+        principal, discount, paid = _values(row, 66, 3)
+        return _Guide(document, None, _read_date(row[116:124]),
+                      (principal, discount, Decimal(0), paid), False)
     if kind == "04":
         # DARJ segue o writer ACBr; o SISPAG consultado não confirma esse perfil.
         principal, update, mora, penalty, paid = _values(row, 63, 5)

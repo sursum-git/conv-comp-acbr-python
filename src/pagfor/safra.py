@@ -5,7 +5,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _text,
+    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _tax_id_alphanumeric, _text,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
 from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_supplier_compatibility
@@ -19,7 +19,7 @@ from ._pix import _pix_address_kind, _static_txid
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
-        return _conventional_boleto(payment, sequence, "422", j52_movement="00")
+        return _conventional_boleto(payment, sequence, "422", j52_movement="00", tax_id_formatter=_tax_id_alphanumeric)
     if _pix_address_kind(payment.pix_key, allow_https=True) == "static":
         payment = replace(payment, pix_txid=_static_txid(payment.pix_txid))
     records, cents = _boleto_segments(

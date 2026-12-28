@@ -2,7 +2,7 @@
 
 from functools import partial
 
-from ._cnab240 import _InvalidField, _digits
+from ._cnab240 import _InvalidField, _digits, _tax_id_alphanumeric
 from ._cnab240_boleto import _conventional_boleto
 from ._cnab240_supplier import _SupplierBatch, _generate_acbr_supplier_compatibility
 from .diagnostics import GenerationResult
@@ -30,7 +30,7 @@ class _CresolBatch(_SupplierBatch):
 
 _LAYOUT = _CresolBatch(
     bank="133", name="Cresol", file_version="087", batch_version="045", debit_indicator="01", ted_form="41",
-    boleto_segments=partial(_conventional_boleto, bank="133", j52_movement="00"),
+    boleto_segments=partial(_conventional_boleto, bank="133", j52_movement="00", tax_id_formatter=_tax_id_alphanumeric),
     compatibility_debit_indicators=("01", "02", "03"), acbr_supplier_segment_b=True,
     acbr_supplier_segment_c=True,
 )

@@ -1,5 +1,7 @@
 """Interoperabilidade estrutural dos complementos e do DARJ Itaú/ACBr."""
 
+from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -9,7 +11,7 @@ from pagfor_bb_return_fixtures import record
 from test_pagfor_itau_account_return import z
 from test_pagfor_itau_account_return import file
 from test_pagfor_itau_boleto_tax_return import GPS as RETURN_GPS, batch
-from test_pagfor_itau_tributos import CNPJ, DARJ, GPS, generate, tax_segment_b
+from test_pagfor_itau_tributos import CNPJ, DARJ, GPS, LICENSE, generate, tax_segment_b
 
 
 def synthetic_return(result):
@@ -22,6 +24,20 @@ def synthetic_return(result):
 
 def content(rows):
     return b"\r\n".join(rows) + b"\r\n"
+
+
+def test_licensing_structural_return_preserves_values_without_settlement():
+    rows = synthetic_return(generate(replace(LICENSE, due_date=date(2026, 12, 12))))
+    for parser in (pagfor.parse_itau_tax_return, pagfor.parse_itau_return):
+        batch, = parser(content(rows), production=True).batches
+        payment, = batch.payments
+        assert batch.form == "26" and payment.tax_type == "  "
+        assert payment.payment_date == LICENSE.payment_date
+        assert payment.payment_amount == LICENSE.amount
+        assert payment.taxpayer_document == LICENSE.taxpayer_tax_id
+        assert payment.tax_totals == (LICENSE.amount, Decimal("0"), Decimal("0"), LICENSE.amount)
+        assert payment.raw_tax_data == rows[2][17:195].decode("ascii")
+        assert not payment.is_settled
 
 
 def test_repeated_tax_b_keeps_every_complement_and_never_settles():

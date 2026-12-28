@@ -7,7 +7,7 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _tax_id_alphanumeric, _text, _transfer,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _account_or_boleto_details, _append_j53, _preflight_dda
@@ -115,7 +115,8 @@ class _TransferBatch042:
         else:
             def serialize_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
                 records, form, cents = boleto_segments(payment, sequence)
-                _append_j53(records, payment, sequence, self.bank_code, remittance.company, dda)
+                _append_j53(records, payment, sequence, self.bank_code, remittance.company, dda,
+                            tax_id_formatter=_tax_id_alphanumeric)
                 return records, form, cents
 
         if self.pix_segments is None:

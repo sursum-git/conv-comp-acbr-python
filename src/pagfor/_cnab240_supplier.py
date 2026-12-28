@@ -6,7 +6,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _zero_padded_reference,
+    _finish_transfer_file, _identifier, _record, _registration, _tax_id_alphanumeric, _text, _transfer, _zero_padded_reference,
 )
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
@@ -451,7 +451,8 @@ class _SupplierBatch:
                         if not isinstance(first_payment, BoletoPayment):
                             raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
                         records, form, cents = self.boleto_segments(payment, sequence)
-                        _append_j53(records, payment, sequence, self.bank, remittance.company, dda)
+                        _append_j53(records, payment, sequence, self.bank, remittance.company, dda,
+                                    tax_id_formatter=_tax_id_alphanumeric)
                         if batch_form is not None and form != batch_form:
                             raise _InvalidField("barcode", "Separe boletos próprios, de outros bancos e PIX em lotes distintos.")
                     elif self.allow_concession and isinstance(payment, ConcessionPayment):

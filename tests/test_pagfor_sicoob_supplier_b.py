@@ -78,12 +78,36 @@ def test_sicoob_rich_b_rejects_unsafe_fields_without_partial_output(sample, chan
 
 
 @pytest.mark.parametrize("segments", [(), (None,), (None, None)])
-def test_sicoob_rich_b_requires_exactly_one_segment(sample, segments):
+def test_sicoob_rich_b_requires_nonempty_valid_segments(sample, segments):
     remittance, payment, _ = sample
     wrapped = pagfor.AcbrSupplierSegmentBPayment(payment, segments)
     result = pagfor.SicoobPagForGenerator().generate(replace(remittance, payments=(wrapped,)))
     assert result.content is None
     assert result.errors[0].field == "segments_b"
+
+
+def test_multiple_supplier_b_and_retention_keep_physical_sequence_and_total(sample):
+    remittance, payment, segment = sample
+    second = replace(segment, document_code="NF-43")
+    rich = pagfor.AcbrSupplierSegmentBPayment(payment, (segment, second))
+    entry = pagfor.AcbrSupplierSegmentCPayment(rich, (pagfor.Cnab240Retention(income_tax=Decimal("1.23")),))
+    next_payment = replace(payment, reference="NF-2", amount=Decimal("0.05"))
+    result = pagfor.SicoobPagForGenerator().generate(replace(remittance, payments=(entry, next_payment)))
+    assert not result.errors, result.errors
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in rows[2:-2]] == ["00001A", "00002B", "00003B", "00004C", "00005A", "00006B"]
+    assert [row[210:225].rstrip() for row in rows[3:5]] == ["NF-42", "NF-43"]
+    assert rows[5][17:32] == "000000000000123"
+    assert rows[-2][17:41] == "000008000000000000002000"
+    assert rows[-1][17:29] == "000001000010"
+
+
+def test_multiple_supplier_b_enforces_the_physical_sequence_limit(sample):
+    remittance, payment, segment = sample
+    entry = pagfor.AcbrSupplierSegmentBPayment(payment, (segment,) * 99999)
+    result = pagfor.SicoobPagForGenerator().generate(replace(remittance, payments=(entry,)))
+    assert result.content is None
+    assert result.errors[0].field == "payments"
 
 
 def test_sicoob_rich_b_can_be_used_in_multilot(sample):

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from functools import partial
 
-from ._cnab240 import _InvalidField, _account, _cents, _digits, _record, _registration
+from ._cnab240 import _InvalidField, _account, _cents, _digits, _record, _registration, _tax_id_alphanumeric
 from ._cnab240_boleto import _conventional_boleto
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
@@ -25,7 +25,7 @@ from .models import (
 
 _GENERATOR = _TransferBatch042(
     bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
-    boleto_segments=partial(_conventional_boleto, bank="136", j52_movement="01"), acbr_supplier_segment_c=True,
+    boleto_segments=partial(_conventional_boleto, bank="136", j52_movement="01", tax_id_formatter=_tax_id_alphanumeric), acbr_supplier_segment_c=True,
 )
 
 _UNIMED_LAVRAS_CONCESSION_PROFILE = "unimed_lavras_2023"

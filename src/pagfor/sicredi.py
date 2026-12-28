@@ -30,7 +30,7 @@ def _bank_reference(value: str, width: int, field: str) -> str:
     return " " * width
 
 
-def _boleto(payment: BoletoPayment, sequence: int, *, j52_movement: str = "01", tax_id_formatter=_tax_id) -> tuple[list[str], str, int]:
+def _boleto(payment: BoletoPayment, sequence: int, *, j52_movement: str = "01", tax_id_formatter=_tax_id_alphanumeric) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
             payment, sequence, "748", our_number_formatter=_bank_reference, j52_movement=j52_movement,

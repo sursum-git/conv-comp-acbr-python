@@ -241,7 +241,7 @@ def test_left_aligned_identities_preserve_raw_and_prevent_ambiguous_settlement(f
 
 @pytest.mark.parametrize("data", [
     contents(), contents(batch()), contents(batch(a())), contents(batch(a(), z(seq=2))), contents(batch(b(seq=1))),
-    contents(batch(a(), b(seq=3))), contents(batch(a(), b(), b(seq=3))), contents(batch(a(), b(), form="03")),
+    contents(batch(a(), b(seq=3))), contents(batch(a(), b(), form="03")),
     contents(batch(a(), b(), header=((14, "040"),))), contents(batch(a(), b()), header=((164, "089"),)),
     contents(batch(a(), b()), header=((143, "1"),)), contents(batch(a(), b()), trailer=((24, "000001"),)),
     contents(batch(a(), b((231, "X"))))[:-3],

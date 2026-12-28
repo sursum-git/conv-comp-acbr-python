@@ -5,7 +5,7 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _text, _transfer, _unique_schedule_number,
+    _finish_transfer_file, _identifier, _record, _registration, _tax_id_alphanumeric, _text, _transfer, _unique_schedule_number,
 )
 from ._cnab240_boleto import (
     _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
@@ -83,8 +83,9 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
 def _boleto(
     payment: BoletoPayment, sequence: int, *, company: Company, dda: bool, movement: str = "000",
 ) -> tuple[list[str], str, int]:
-    records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00", movement=movement)
-    _append_j53(records, payment, sequence, _BANK, company, dda)
+    records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00", movement=movement,
+                                                tax_id_formatter=_tax_id_alphanumeric)
+    _append_j53(records, payment, sequence, _BANK, company, dda, tax_id_formatter=_tax_id_alphanumeric)
     return records, form, cents
 
 

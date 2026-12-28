@@ -23,7 +23,7 @@ from ._cnab240_federal_tax import (
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import (
     _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c, _concession_segment,
-    _prepare_acbr_supplier_segment_c,
+    _preflight_acbr_supplier_details, _prepare_acbr_supplier_segment_c,
 )
 from ._pix import (
     _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_registration, _transfer_b_fields,
@@ -56,25 +56,28 @@ class _SicoobRichBLayout:
         return segment.beneficiary_notice + government_unit + " " * 8
 
 
-def _rich_supplier_b(entry: AcbrSupplierSegmentBPayment, sequence: int, form: str) -> str:
+def _rich_supplier_b(entry: AcbrSupplierSegmentBPayment, sequence: int, form: str) -> tuple[str, ...]:
     payment = entry.payment
     if not isinstance(payment, AccountPayment) or not isinstance(payment.beneficiary, Beneficiary):
         raise _InvalidField("payment", "Informe um pagamento em conta com favorecido identificado.")
-    if (not isinstance(entry.segments_b, tuple) or len(entry.segments_b) != 1
-            or not isinstance(entry.segments_b[0], AcbrSupplierSegmentB)):
-        raise _InvalidField("segments_b", "Informe exatamente um segmento B de fornecedor Sicoob.")
-    segment = entry.segments_b[0]
-    if _registration_alphanumeric(segment.tax_id) != _registration_alphanumeric(payment.beneficiary.tax_id):
-        raise _InvalidField("tax_id", "O documento do segmento B deve corresponder ao favorecido.")
-    if segment.due_date is None:
-        raise _InvalidField("due_date", "Informe o vencimento do documento no segmento B.")
-    if isinstance(segment.address, PostalAddress):
-        number = segment.address.number
-        if number != "" and (not isinstance(number, str) or not number.isascii() or not number.isdigit()):
-            raise _InvalidField("address.number", "Informe somente dígitos no número do endereço.")
-    return _acbr_supplier_segment_b_record(
-        segment, sequence, _SicoobRichBLayout(), form, registration_fn=_registration_alphanumeric,
-    )
+    if (not isinstance(entry.segments_b, tuple) or not entry.segments_b
+            or not all(isinstance(segment, AcbrSupplierSegmentB) for segment in entry.segments_b)):
+        raise _InvalidField("segments_b", "Informe uma tupla não vazia de segmentos B de fornecedor Sicoob.")
+    records = []
+    for segment in entry.segments_b:
+        if _registration_alphanumeric(segment.tax_id) != _registration_alphanumeric(payment.beneficiary.tax_id):
+            raise _InvalidField("tax_id", "O documento do segmento B deve corresponder ao favorecido.")
+        if segment.due_date is None:
+            raise _InvalidField("due_date", "Informe o vencimento do documento no segmento B.")
+        if isinstance(segment.address, PostalAddress):
+            number = segment.address.number
+            if number != "" and (not isinstance(number, str) or not number.isascii() or not number.isdigit()):
+                raise _InvalidField("address.number", "Informe somente dígitos no número do endereço.")
+        records.append(_acbr_supplier_segment_b_record(
+            segment, sequence + len(records), _SicoobRichBLayout(), form,
+            registration_fn=_registration_alphanumeric,
+        ))
+    return tuple(records)
 
 
 def _account_fields(account: BankAccount, *, allow_blank_branch_digit: bool = False) -> str:
@@ -382,14 +385,22 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
         if dda:
             raise _InvalidField("dda", "O perfil tributário ACBr não aceita DDA.")
         _require_acbr_tax_payments(payments, mixed_message="Informe um único tipo de tributo por lote Sicoob.")
-    prepared_segment_c = _prepare_acbr_supplier_segment_c(
-        payments, name="Sicoob", supported=True, direct_account_only=True,
-    )
+    prepared_segment_c = _prepare_acbr_supplier_segment_c(payments, name="Sicoob", supported=True)
     rich_b_entries = tuple(payment if isinstance(payment, AcbrSupplierSegmentBPayment) else None
                            for payment, _retentions in prepared_segment_c)
     for entry in rich_b_entries:
         if entry is not None and not isinstance(entry.payment, AccountPayment):
             raise _InvalidField("payment", "O segmento B de fornecedor exige um pagamento em conta.")
+        if entry is not None and (not isinstance(entry.segments_b, tuple) or not entry.segments_b
+                                  or not all(isinstance(segment, AcbrSupplierSegmentB) for segment in entry.segments_b)):
+            error = _InvalidField("segments_b", "Informe uma tupla não vazia de segmentos B de fornecedor Sicoob.")
+            error.reference = entry.payment.reference
+            raise error
+    _preflight_acbr_supplier_details(tuple(
+        (entry.payment, entry.segments_b, retentions) if isinstance(entry, AcbrSupplierSegmentBPayment)
+        else (entry, None, retentions)
+        for entry, retentions in prepared_segment_c
+    ))
     payments = tuple(payment.payment if isinstance(payment, AcbrSupplierSegmentBPayment) else payment
                      for payment, _retentions in prepared_segment_c)
     fgts_batch = isinstance(payments[0], FGTSPayment)
@@ -423,7 +434,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
         def append_segment_c(records, _payment, sequence, index):
             rich_b = rich_b_entries[index]
             if rich_b is not None:
-                records = (records[0], _rich_supplier_b(rich_b, sequence + 1, ""))
+                records = (records[0], *_rich_supplier_b(rich_b, sequence + 1, ""))
             return _append_acbr_supplier_segment_c(
                 records, _BANK, sequence, prepared_segment_c[index][1],
             )
