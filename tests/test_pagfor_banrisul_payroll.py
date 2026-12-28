@@ -42,3 +42,32 @@ def test_payroll_return_remains_for_manual_reconciliation():
     mixed = pagfor.parse_banrisul_return(data, production=True, payment_file=True)
     assert mixed.batch_types == ("payroll",)
     assert not mixed.batches[0].payments[0].is_settled
+
+
+def test_payroll_cancellation_preserves_original_details(remittance):
+    generator = pagfor.BanrisulPagForGenerator()
+    item = pagfor.BanrisulPayrollPayment(remittance.payments[0], "12")
+    inclusion = replace(remittance, payments=(item,))
+    original = generator.generate_payroll(inclusion)
+    cancellation = replace(inclusion, sequence=inclusion.sequence + 1)
+    result = generator.generate_payroll_cancellation(
+        cancellation, original_agreement_code=inclusion.company.agreement_code,
+        last_file_sequence=inclusion.sequence,
+    )
+    assert not original.errors and not result.errors
+    old = original.content.decode("ascii").splitlines()
+    new = result.content.decode("ascii").splitlines()
+    assert new[1][7:16] == "1C3001107"
+    assert new[2][14:17] == "999"
+    assert new[2][:14] + "000" + new[2][17:] == old[2]
+    assert new[3:] == old[3:]
+    multi = generator.generate_batches(
+        (cancellation,), operations=("cancel_payroll",),
+        original_agreement_code=inclusion.company.agreement_code, last_file_sequence=inclusion.sequence,
+    )
+    assert not multi.errors and multi.content == result.content
+    invalid = generator.generate_payroll_cancellation(
+        cancellation, original_agreement_code=inclusion.company.agreement_code,
+        last_file_sequence=inclusion.sequence + 1,
+    )
+    assert invalid.errors and not invalid.content

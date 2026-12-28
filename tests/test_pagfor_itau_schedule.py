@@ -17,9 +17,8 @@ def generate(*instructions):
     ("05", "A", "20", "040", 94, 135, 36), ("06", "A", "20", "040", 94, 135, 36),
     ("10", "A", "20", "040", 94, 135, 36),
     ("41", "A", "20", "040", 94, 135, 36), ("43", "A", "20", "040", 94, 135, 36),
-    ("45", "A", "20", "040", 94, 135, 36),
     ("30", "J", "20", "030", 145, 216, 36), ("31", "J", "20", "030", 145, 216, 36),
-    ("47", "J", "20", "030", 145, 216, 36), ("13", "O", "20", "030", 137, 216, 33),
+    ("13", "O", "20", "030", 137, 216, 33),
     ("19", "O", "22", "030", 137, 216, 33),
     ("91", "O", "22", "030", 137, 216, 33),
     ("17", "N", "22", "030", 100, 216, 56), ("16", "N", "22", "030", 128, 216, 56),
@@ -60,6 +59,24 @@ def test_cancel_and_reschedule_have_one_physical_record_each(form, segment, serv
         assert first[17:24] == "0" * 7 and first[24:38] == " " * 14
         assert first[38:62] == "0" * 24 and first[62] == " "
         assert first[63:155] == "0" * 92 and first[155:215] == " " * 60
+
+
+@pytest.mark.parametrize("form,segment", [("45", "A"), ("47", "J")])
+def test_pix_cancellation_is_rejected_without_affecting_other_instructions(form, segment):
+    cancel = pagfor.ItauScheduleInstruction(form, "NossoNumero", "cancel")
+    result = generate(cancel)
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("action", "NossoNumero")]
+    reschedule = pagfor.ItauScheduleInstruction(form, "NossoNumero", "reschedule", date(2026, 12, 15))
+    result = generate(reschedule)
+    assert not result.errors
+    assert result.content.decode("ascii").splitlines()[2][13:17] == segment + "519"
+    changed = generate(replace(cancel, action="change_amount", new_payment_amount=Decimal("125.50")))
+    assert not changed.errors
+    detail = changed.content.decode("ascii").splitlines()[2]
+    start = 119 if form == "45" else 152
+    assert detail[13:17] == segment + "517"
+    assert detail[start:start + 15] == "000000000012550"
 
 
 @pytest.mark.parametrize("changes,field", [
@@ -106,10 +123,8 @@ def test_maintenance_requires_same_form_and_does_not_mix_inclusions():
     ("10", "A", 120, 134, 135),
     ("41", "A", 120, 134, 135),
     ("43", "A", 120, 134, 135),
-    ("45", "A", 120, 134, 135),
     ("30", "J", 153, 167, 216),
     ("31", "J", 153, 167, 216),
-    ("47", "J", 153, 167, 216),
     ("13", "O", 122, 136, 216),
     ("19", "O", 122, 136, 216),
     ("91", "O", 122, 136, 216),

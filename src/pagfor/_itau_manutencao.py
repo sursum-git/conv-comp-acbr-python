@@ -39,6 +39,8 @@ def _detail(instruction: ItauScheduleInstruction, sequence: int, layout: _Schedu
     number = _identifier(instruction.our_number, 15, "our_number")
     if not number.strip(" 0"):
         raise _InvalidField("our_number", "Informe o Nosso Número atribuído pelo Itaú no retorno.")
+    if instruction.action == "cancel" and instruction.payment_form in ("45", "47"):
+        raise _InvalidField("action", "O Itaú não permite cancelar Pix agendado por arquivo.")
     line = [" "] * 240
     for start, end in layout.numeric_fields:
         line[start - 1:end] = "0" * (end - start + 1)

@@ -598,7 +598,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
-def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
+def _build_payroll(remittance: PaymentRemittance | None, *, cancellation: bool = False,
+                   original_agreement_code: str | None = None, last_file_sequence: int | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de folha Banrisul.")
     entries = remittance.payments
@@ -623,7 +624,9 @@ def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
             raise
         payments.append(payment)
         purposes.append(entry.purpose or "  ")
-    rows = _build(replace(remittance, payments=tuple(payments))).decode("ascii").splitlines()
+    rows = _build(replace(remittance, payments=tuple(payments)), transfer_cancellation=cancellation,
+                  original_agreement_code=original_agreement_code,
+                  last_file_sequence=last_file_sequence).decode("ascii").splitlines()
     rows[1] = rows[1][:9] + "30" + rows[1][11:]
     index = 0
     for i, row in enumerate(rows):
@@ -647,7 +650,7 @@ class BanrisulPagForGenerator:
         try:
             remittances = _require_batch_remittances(remittances)
             actions = ("include",) * len(remittances) if operations is None else operations
-            allowed = ("include", "payroll", "cancel_concession", "cancel_transfer", "cancel_boleto", "cancel_tax")
+            allowed = ("include", "payroll", "cancel_payroll", "cancel_concession", "cancel_transfer", "cancel_boleto", "cancel_tax")
             if (not isinstance(actions, tuple) or len(actions) != len(remittances)
                     or any(action not in allowed for action in actions)):
                 raise _InvalidField("operations", "Informe uma operação válida para cada lote.")
@@ -670,7 +673,9 @@ class BanrisulPagForGenerator:
             tax_bank_numbers: set[str] = set()
             record_count = 2
             for remittance, action, is_darj in zip(remittances, actions, darj_lots):
-                rows = (_build_payroll(remittance) if action == "payroll" else _build(
+                rows = (_build_payroll(remittance, cancellation=action == "cancel_payroll",
+                                       original_agreement_code=original_agreement_code,
+                                       last_file_sequence=last_file_sequence) if action in ("payroll", "cancel_payroll") else _build(
                     remittance, concession_cancellation=action == "cancel_concession",
                     transfer_cancellation=action == "cancel_transfer", boleto_cancellation=action == "cancel_boleto",
                     tax_cancellation=action == "cancel_tax",
@@ -707,6 +712,19 @@ class BanrisulPagForGenerator:
         """Gera lote salarial com finalidade complementar opcional."""
         try:
             return GenerationResult(content=_build_payroll(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                      last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões de folha com os dados originais do empregado."""
+        try:
+            return GenerationResult(content=_build_payroll(
+                remittance, cancellation=True, original_agreement_code=original_agreement_code,
+                last_file_sequence=last_file_sequence,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

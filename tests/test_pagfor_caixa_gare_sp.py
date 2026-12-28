@@ -125,12 +125,36 @@ def test_caixa_gare_sp_rejects_mixed_payment_batches(remittance, gare_sp):
     assert [(error.field, error.reference) for error in result.errors] == [("payments", "29")]
 
 
-def test_caixa_tax_cancellation_rejects_gare_sp(remittance, gare_sp):
+@pytest.mark.parametrize(("tax_type", "form"), [("ICMS", "22"), ("DR", "23"), ("ITCMD", "24")])
+def test_caixa_tax_cancellation_preserves_gare_sp(remittance, gare_sp, tax_type, form):
     generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
-
+    remittance = replace(remittance, payments=(replace(gare_sp, tax_type=tax_type, our_number=""),))
+    inclusion = generator.generate(remittance)
     result = generator.generate_tax_cancellation(
-        replace(remittance, payments=(gare_sp,)), original_agreement_code="001234010098", last_file_sequence=6,
+        remittance, original_agreement_code="001234010098", last_file_sequence=6,
     )
+    assert not inclusion.errors and not result.errors
+    original, cancelled = inclusion.content.splitlines(), result.content.splitlines()
+    assert cancelled[1][9:16] == f"22{form}041".encode()
+    assert cancelled[2][:14] + b"000" + cancelled[2][17:] == original[2]
+    assert cancelled[3][23:41] == b"0" * 18
 
+
+def test_caixa_tax_cancellation_rejects_duplicate_or_mixed_gare_atomically(remittance, gare_sp):
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    gare_sp = replace(gare_sp, our_number="")
+    for second in (gare_sp, replace(gare_sp, tax_type="DR", payer_reference="29")):
+        result = generator.generate_tax_cancellation(
+            replace(remittance, payments=(gare_sp, second)),
+            original_agreement_code="001234010098", last_file_sequence=6,
+        )
+        assert result.content is None and result.errors
+
+
+def test_caixa_tax_cancellation_requires_blank_bank_reference(remittance, gare_sp):
+    result = CaixaPagForGenerator(CaixaPagForConfig("07", "T")).generate_tax_cancellation(
+        replace(remittance, payments=(gare_sp,)),
+        original_agreement_code="001234010098", last_file_sequence=6,
+    )
     assert result.content is None
-    assert [(error.field, error.reference) for error in result.errors] == [("payments", "28")]
+    assert [(error.field, error.reference) for error in result.errors] == [("our_number", "28")]

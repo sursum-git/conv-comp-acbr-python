@@ -1652,11 +1652,20 @@ def cancel_tax(remittance, *, agreement="001234010098", last_sequence=6):
     )
 
 
-def test_caixa_tax_cancellation_keeps_darf_simples_out_of_scope(remittance, darf_simples):
-    result = cancel_tax(replace(remittance, payments=(darf_simples,)))
+def test_caixa_tax_cancellation_preserves_darf_simples(remittance, darf_simples):
+    remittance = replace(remittance, payments=(darf_simples,))
+    inclusion, result = generate(remittance), cancel_tax(remittance)
+    assert not inclusion.errors and not result.errors
+    original, cancelled = inclusion.content.splitlines(), result.content.splitlines()
+    assert cancelled[1][9:16] == b"2218041"
+    assert cancelled[2][:14] + b"000" + cancelled[2][17:] == original[2]
+    assert cancelled[3][23:41] == b"0" * 18
 
+
+def test_caixa_tax_cancellation_rejects_duplicate_darf_simples(remittance, darf_simples):
+    result = cancel_tax(replace(remittance, payments=(darf_simples, darf_simples)))
     assert result.content is None
-    assert [(error.field, error.reference) for error in result.errors] == [("payments", None)]
+    assert [(error.field, error.reference) for error in result.errors] == [("payer_reference", "29")]
 
 
 def test_caixa_tax_cancellation_preserves_original_gps_identity_and_zeros_financial_total(remittance, gps):
