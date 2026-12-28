@@ -9,7 +9,7 @@ from ._cnab240 import (
     _required_postal_address, _tax_id, _tax_id_alphanumeric, _text, _transfer,
     _require_account_representation, _require_batch_remittances, _zero_padded_reference,
 )
-from ._cnab240_boleto import _boleto_segments, _conventional_boleto
+from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _reject_unsupported_dda
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
@@ -471,6 +471,7 @@ def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company, *, move
 
 
 def _boleto(payment: BoletoPayment, sequence: int, company: Company, *, cancellation: bool) -> tuple[list[str], str, int]:
+    _reject_unsupported_dda(payment, "Caixa")
     if cancellation:
         if payment.our_number != "":
             raise _InvalidField("our_number", "Deixe em branco o número do banco na exclusão de boleto.")

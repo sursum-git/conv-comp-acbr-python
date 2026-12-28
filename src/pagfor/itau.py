@@ -9,7 +9,7 @@ from ._cnab240 import (
     _require_batch_remittances, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
-from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier
+from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier, _reject_unsupported_dda
 from ._itau_collection import _confirmed_barcode
 from ._pix import (
     _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields,
@@ -449,6 +449,7 @@ def _preflight_invoice_detail_limit(payments: tuple[object, ...]) -> None:
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    _reject_unsupported_dda(payment, "Itaú")
     qr = payment.pix_key is not None or payment.pix_txid is not None
     if qr:
         _pix_address_kind(payment.pix_key, allow_https=False, static_keys=_SISPAG_STATIC_KEY)

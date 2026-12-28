@@ -18,6 +18,14 @@ def _validate_dda_flag(dda: bool) -> None:
         raise _InvalidField("dda", "Informe um booleano para o vínculo DDA.")
 
 
+def _reject_unsupported_dda(payment: BoletoPayment, bank: str) -> None:
+    """Impede a omissão silenciosa de vínculo em bancos que não emitem J53."""
+    if type(payment.dda_linked) is not bool:
+        raise _InvalidField("dda_linked", "Informe um booleano para o vínculo DDA.")
+    if payment.dda_linked:
+        raise _InvalidField("dda_linked", f"O {bank} não suporta vínculo DDA por J53 nesta rota.")
+
+
 _SEPARATE_ACCOUNT_PAYMENTS = "Separe os pagamentos em conta em um lote próprio."
 
 

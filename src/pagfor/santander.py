@@ -10,7 +10,7 @@ from ._cnab240 import (
     _unique_schedule_number, _zero_padded_reference,
 )
 from .diagnostics import Diagnostic, GenerationResult
-from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
+from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _reject_unsupported_dda
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
@@ -624,6 +624,7 @@ def _judicial_ted_records(entry: SantanderJudicialTedPayment, records: tuple[str
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]:
+    _reject_unsupported_dda(payment, "Santander")
     if payment.our_number != "":
         raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
     if payment.pix_txid not in (None, ""):

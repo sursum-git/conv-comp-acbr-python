@@ -6,7 +6,7 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _cents, _check_digit, _date_field, _digits, _identifier,
     _record, _registration, _text, _transfer,
 )
-from ._cnab240_boleto import _conventional_complement, _j52_segments
+from ._cnab240_boleto import _conventional_complement, _j52_segments, _reject_unsupported_dda
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
@@ -68,6 +68,7 @@ def _account_details(payment: AccountPayment, seq: int) -> tuple[list[str], str,
 
 
 def _boleto_details(payment: BoletoPayment, seq: int) -> tuple[list[str], str, int]:
+    _reject_unsupported_dda(payment, "HSBC")
     for field in ("pix_key", "pix_txid"):
         if getattr(payment, field) is not None:
             raise _InvalidField(field, "O adaptador legado HSBC aceita apenas o boleto convencional.")

@@ -8,7 +8,7 @@ from ._cnab240 import (
     _identifier, _record, _registration, _registration_alphanumeric, _require_account_representation,
     _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _transfer,
 )
-from ._cnab240_boleto import _boleto_segments
+from ._cnab240_boleto import _boleto_segments, _reject_unsupported_dda
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _fgts_w1_segment
@@ -640,6 +640,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     raise _InvalidField("reference", "Use o mesmo documento do pagador nas posições 80–85 em todo o lote judicial.")
                 details.extend(records)
             elif isinstance(payment, BoletoPayment):
+                _reject_unsupported_dda(payment, "Banco do Brasil")
                 if payment.sacador_avalista is not None and (payment.pix_key is not None or payment.pix_txid is not None):
                     raise _InvalidField("sacador_avalista", "O J52 Pix reserva a posição do sacador/avalista.")
                 records, cents = _boleto_segments(

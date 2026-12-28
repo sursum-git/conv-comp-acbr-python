@@ -7,7 +7,7 @@ from typing import Literal
 from ._cnab240 import _InvalidField, _InvalidRecordWidth, _identifier, _record, _text
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
+    BradescoSegment5Payment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
     GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment, PaymentRemittance,
 )
 
@@ -92,20 +92,37 @@ def _add_information(result: GenerationResult, remittances: tuple[PaymentRemitta
         if any(entry is not None and (not isinstance(entry, tuple) or not entry) for entry in infos):
             raise _InvalidField("information", "Cada pagamento deve receber tupla não vazia de W ou None.")
         details = lot[1:-1]
-        if len(details) != len(remittance.payments):
-            raise _InvalidField("information", "A associação exige O ou N isolado para cada pagamento.")
         amended = []
-        for old_index, (row, payment, entries) in enumerate(zip(details, remittance.payments, infos), 1):
-            expected = "O" if isinstance(payment, ConcessionPayment) else "N" if isinstance(payment, _TAXES) else None
+        old_index = 0
+        for payment, entries in zip(remittance.payments, infos):
+            has_five = bank == "237" and isinstance(payment, BradescoSegment5Payment)
+            base = payment.payment if has_five else payment
+            expected = "O" if isinstance(base, ConcessionPayment) else "N" if isinstance(base, _TAXES) else None
+            if old_index >= len(details):
+                raise _InvalidField("information", "A associação exige O ou N para cada pagamento.")
+            row = details[old_index]
+            old_index += 1
             if row[8:13] != f"{old_index:05d}" or row[13] != expected or row[14:17] != "000":
-                raise _InvalidField("information", "W exige pagamentos O/N simples de inclusão, sem complementos.")
+                raise _InvalidField("information", "W exige pagamentos O/N de inclusão compatíveis.")
+            if len(amended) >= 99999:
+                raise _InvalidField("information", "O lote excede 99.999 registros de detalhe.")
             amended.append(row[:8] + f"{len(amended) + 1:05d}" + row[13:])
             for info in entries or ():
                 if len(amended) >= 99999:
                     raise _InvalidField("information", "O lote excede 99.999 registros de detalhe.")
                 amended.append(_record_w(bank, number_text, len(amended) + 1, info))
-        if len(amended) > 99999:
-            raise _InvalidField("information", "O lote excede 99.999 registros de detalhe.")
+            if has_five:
+                if old_index >= len(details):
+                    raise _InvalidField("information", "Segmento 5 ausente no pagamento Bradesco.")
+                five = details[old_index]
+                old_index += 1
+                if five[8:13] != f"{old_index:05d}" or five[13] != "5":
+                    raise _InvalidField("information", "Segmento 5 incompatível no pagamento Bradesco.")
+                if len(amended) >= 99999:
+                    raise _InvalidField("information", "O lote excede 99.999 registros de detalhe.")
+                amended.append(five[:8] + f"{len(amended) + 1:05d}" + five[13:])
+        if old_index != len(details):
+            raise _InvalidField("information", "A associação exige O/N sem outros complementos.")
         out.extend((lot[0], *amended, lot[-1][:17] + f"{len(amended) + 2:06d}" + lot[-1][23:]))
     if len(out) + 1 > 999999:
         raise _InvalidField("information", "O arquivo excede 999.999 registros físicos.")

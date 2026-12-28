@@ -343,7 +343,7 @@ class BradescoSegment5:
 class BradescoSegment5Payment:
     """Pagamento Bradesco acompanhado de um segmento 5 opcional."""
 
-    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment"
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | FGTSPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment"
     segment_5: BradescoSegment5
 
 

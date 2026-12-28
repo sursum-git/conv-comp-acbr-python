@@ -1982,3 +1982,56 @@ def test_gare_sp_allows_99999_guides_but_rejects_100000(remittance, gare_sp):
     result = generate(replace(remittance, payments=payments + (gare_sp,)))
     assert result.content is None
     assert result.errors[0].field == "payments"
+
+
+def test_fgts_with_segment5_preserves_order_sequence_and_totals(remittance, fgts, segment5):
+    wrapped = BradescoSegment5Payment(fgts, segment5)
+    result = generate(replace(remittance, payments=(wrapped, fgts)))
+    assert not result.errors, result.errors
+    rows = result.content.decode('ascii').splitlines()
+    details = [row for row in rows if row[7] == '3']
+    assert [row[8:14] for row in details] == ['00001O', '00002W', '000035', '00004O', '00005W']
+    assert details[2][17:26] == '000000123'
+    assert rows[-2][17:41] == '000007000000000000002402'
+    assert rows[-1][17:29] == '000001000009'
+
+
+def test_fgts_with_segment5_preflights_physical_detail_count(remittance, fgts, segment5, monkeypatch):
+    monkeypatch.setattr(bradesco, '_MAX_ACCOUNT_DETAIL_RECORDS', 4)
+    wrapped = BradescoSegment5Payment(fgts, segment5)
+    result = generate(replace(remittance, payments=(wrapped, fgts)))
+    assert result.content is None
+    assert result.errors[0].field == 'payments'
+
+
+@pytest.mark.parametrize('kind', ['concession', 'gps'])
+def test_bradesco_informative_w_precedes_segment5(remittance, concession, gps, segment5, kind):
+    import pagfor
+
+    payment = concession if kind == 'concession' else gps
+    wrapped = BradescoSegment5Payment(payment, segment5)
+    remit = replace(remittance, payments=(wrapped, payment))
+    generator = pagfor.BradescoPagForGenerator()
+    before = generator.generate(remit)
+    info = pagfor.AcbrInformativeW(1, '1', 'Complemento')
+    result = pagfor.AcbrInformativeWGenerator(generator).generate(remit, information=((info, info), None))
+    assert not before.errors and not result.errors, result.errors
+    old = before.content.decode('ascii').splitlines()
+    rows = result.content.decode('ascii').splitlines()
+    details = [row for row in rows if row[7] == '3']
+    expected = 'O' if kind == 'concession' else 'N'
+    assert [row[13] for row in details] == [expected, 'W', 'W', '5', expected]
+    assert [row[8:13] for row in details] == [f'{n:05d}' for n in range(1, 6)]
+    old_five = next(row for row in old if row[7] == '3' and row[13] == '5')
+    assert details[3][:8] + details[3][13:] == old_five[:8] + old_five[13:]
+    assert int(rows[-2][17:23]) == 7
+    assert int(rows[-1][23:29]) == len(rows)
+
+
+def test_fgts_rejects_generic_w_adapter_for_existing_w(remittance, fgts, segment5):
+    import pagfor
+
+    remit = replace(remittance, payments=(BradescoSegment5Payment(fgts, segment5),))
+    result = pagfor.AcbrInformativeWGenerator(pagfor.BradescoPagForGenerator()).generate(
+        remit, information=((pagfor.AcbrInformativeW(1, '1', 'Detalhe'),),))
+    assert result.content is None and result.errors

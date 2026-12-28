@@ -10,7 +10,7 @@ from ._cnab240 import (
     _finish_transfer_file, _identifier, _record, _registration, _require_account_representation, _required_postal_address, _text, _transfer,
     _require_batch_remittances, _zero_padded_reference,
 )
-from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto
+from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _reject_unsupported_dda
 from ._cnab240_darj import _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility
 from ._cnab240_federal_tax import (
     _ACBR_TAX_PAYMENTS, _FEDERAL_TAX_PAYMENTS, _acbr_tax_batch_details, _federal_tax_batch_details,
@@ -235,6 +235,7 @@ def _order_payment_batch_details(
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
+    _reject_unsupported_dda(payment, "Banrisul")
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
             payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
@@ -474,8 +475,7 @@ def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str
     bank_references: set[str] = set()
 
     def conventional(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
-        if payment.dda_linked:
-            raise _InvalidField("dda_linked", "A exclusão de boleto com vínculo DDA não possui leiaute confirmado.")
+        _reject_unsupported_dda(payment, "Banrisul")
         records, form, cents = _conventional_boleto(
             payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
             our_number_formatter=_zero_padded_reference, j52_movement="01", movement="999",

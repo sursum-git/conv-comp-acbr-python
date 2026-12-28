@@ -94,10 +94,12 @@ def test_tax_segment5_rejects_nested_b_without_partial_file(remittance, gps, seg
     assert "segmento B" in result.errors[0].message
 
 
-def test_collection_segment5_rejects_fgts_without_partial_file(remittance, fgts, segment5):
+def test_collection_segment5_follows_fgts_w1(remittance, fgts, segment5):
     result = generate(replace(remittance, payments=(BradescoSegment5Payment(fgts, segment5),)))
-    assert result.content is None
-    assert "FGTS" in result.errors[0].message
+    assert not result.errors, result.errors
+    details = [row for row in result.content.decode("ascii").splitlines() if row[7] == "3"]
+    assert [row[8:14] for row in details] == ["00001O", "00002W", "000035"]
+    assert details[1][14:16] == "19"
 
 
 def test_collection_segment5_rejects_maintenance_without_partial_file(remittance, gps, segment5):
