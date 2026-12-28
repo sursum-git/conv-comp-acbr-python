@@ -144,7 +144,7 @@ from .itau_boleto_tax_return import (
 )
 from .itau_account_return import (
     ItauAccountReturn, ItauAccountReturnBatch, ItauAccountReturnPayment, ItauReturnAuthentication,
-    ItauReturnBeneficiary, ItauReturnInvoice, ItauReturnPix, ItauReturnRawComplement, parse_itau_account_return,
+    ItauReturnBeneficiary, ItauReturnElectronicInvoice, ItauReturnInvoice, ItauReturnPix, ItauReturnRawComplement, parse_itau_account_return,
 )
 from .itau_payroll_return import (
     ItauPayrollReturn, ItauPayrollReturnBatch, parse_itau_payroll_return,
@@ -226,6 +226,7 @@ from .sicredi_tax_return import (
 from .sicredi_return import SicrediReturn, parse_sicredi_return
 from .models import (
     AccountPayment,
+    ItauElectronicInvoicePayment,
     SicrediAccountDocument,
     SicoobSiapePayrollPayment,
     AcbrSupplierSegmentB,
@@ -549,6 +550,7 @@ __all__ = [
     "InterBoletoReturnPixJ52",
     "parse_inter_boleto_return",
     "IpvaPayment",
+    "ItauElectronicInvoicePayment",
     "ItauInvoice",
     "ItauInvoicePayment",
     "ItauAccountSegmentBPayment",
@@ -589,6 +591,7 @@ __all__ = [
     "ItauReturnBeneficiary",
     "ItauReturnInvoice",
     "ItauReturnPix",
+    "ItauReturnElectronicInvoice",
     "ItauReturnRawComplement",
     "ItauDdaReturn",
     "ItauDdaReturnBatch",

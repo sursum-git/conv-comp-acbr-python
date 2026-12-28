@@ -798,6 +798,18 @@ class ItauCheckPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauElectronicInvoicePayment:
+    """Pagamento SISPAG forma 32 por identificação da liquidação de nota fiscal."""
+
+    beneficiary: Beneficiary | IdentifiedParty
+    payment_date: date
+    amount: Decimal
+    reference: str
+    identification_type: Literal["1", "2", "3"]
+    identification: str = ""
+
+
+@dataclass(frozen=True, slots=True)
 class ItauInvoice:
     """Fatura e retenções complementares do segmento C SISPAG."""
 
@@ -906,6 +918,7 @@ class PaymentRemittance:
         | GpsPayment
         | GnrePayment
         | IpvaPayment
+        | ItauElectronicInvoicePayment
         | ItauInvoicePayment
         | ItauAccountSegmentBPayment
         | ItauOrderPayment

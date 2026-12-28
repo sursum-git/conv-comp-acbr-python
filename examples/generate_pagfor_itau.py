@@ -8,7 +8,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     FGTSPayment, GnrePayment, GpsPayment, IdentifiedParty, IpvaPayment, ItauPagForGenerator, ItauScheduleInstruction,
-    ItauInvoice, ItauInvoicePayment, ItauOrderPayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance,
+    ItauElectronicInvoicePayment, ItauInvoice, ItauInvoicePayment, ItauOrderPayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance,
 )
 
 
@@ -26,6 +26,7 @@ def main() -> None:
     operation.add_argument("--folha", action="store_true", help="Gerar folha convencional Itaú")
     operation.add_argument("--cartao-salario", action="store_true", help="Gerar folha Itaú por Cartão Salário")
     operation.add_argument("--faturas", action="store_true", help="Gerar pagamento com demonstrativo de faturas")
+    operation.add_argument("--liquidacao-nota", action="store_true", help="Gerar liquidação eletrônica de nota fiscal forma 32")
     operation.add_argument("--ordem-pagamento", action="store_true", help="Gerar Ordem de Pagamento à disposição")
     operation.add_argument("--ted-ispb", action="store_true", help="Gerar TED Itaú para corretora por ISPB")
     operation.add_argument("--alterar-valor", action="store_true", help="Alterar o valor de um agendamento")
@@ -81,6 +82,8 @@ def main() -> None:
             IdentifiedParty(beneficiary.name, beneficiary.tax_id),
             pix_key="pix.example.org/cob/A42" if args.pix else None,
         )
+    elif args.liquidacao_nota:
+        payment = ItauElectronicInvoicePayment(beneficiary, day, Decimal("123.45"), "NF-42", "2", "12345678")
     elif args.faturas:
         payment = ItauInvoicePayment(
             AccountPayment(beneficiary, day, Decimal("123.45"), "NF-42", "000"),

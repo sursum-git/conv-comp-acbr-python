@@ -22,7 +22,7 @@ _COLLECTION = _ScheduleLayout("O", 137, 122, 15, ((96, 103), (107, 159), (163, 1
 _VEHICLE = _ScheduleLayout("N", 117, 95, 14, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
 _DARJ = _ScheduleLayout("N", 142, 120, 14, ((18, 24), (39, 62), (64, 155)))
 _LAYOUTS = {
-    **dict.fromkeys(("01", "02", "03", "05", "06", "10", "41", "43", "45", "60"), _ACCOUNT),
+    **dict.fromkeys(("01", "02", "03", "05", "06", "10", "32", "41", "43", "45", "60"), _ACCOUNT),
     **dict.fromkeys(("30", "31", "47"), _BOLETO),
     **dict.fromkeys(("13", "19", "91"), _COLLECTION),
     "17": _ScheduleLayout("N", 100, 86, 14, ((18, 107),)),  # GPS
@@ -44,6 +44,11 @@ def _detail(instruction: ItauScheduleInstruction, sequence: int, layout: _Schedu
     line = [" "] * 240
     for start, end in layout.numeric_fields:
         line[start - 1:end] = "0" * (end - start + 1)
+    if instruction.payment_form == "32":
+        # A da liquidação eletrônica contém campos numéricos próprios.
+        line[104:119] = "0" * 15
+        line[177:191] = "0" * 14
+        line[217] = "0"
     if instruction.action == "change_amount":
         movement = "517"
         if instruction.new_payment_date is not None:

@@ -80,6 +80,15 @@ class ItauReturnPix:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauReturnElectronicInvoice:
+    """Dados de identificação da forma 32 preservados para conferência."""
+
+    identification_type: str
+    identification: str
+    raw_segment: str
+
+
+@dataclass(frozen=True, slots=True)
 class ItauAccountReturnPayment:
     sequence: int
     movement: str
@@ -105,6 +114,7 @@ class ItauAccountReturnPayment:
     pix: ItauReturnPix | None = None
     pix_transfer_type: str | None = None
     raw_pix_a: str | None = None
+    electronic_invoice: ItauReturnElectronicInvoice | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,10 +204,13 @@ def _payment(sequence: int, rows: list[str], form: str, production: bool,
     beneficiary, invoices, authentication, settled = _read_complements(
         rows[1:], sequence, row[17:20], row[203:217], payer, ours, amount, settled,
     )
+    electronic_invoice = (ItauReturnElectronicInvoice(row[217], row[177:191], row)
+                          if form == "32" else None)
     return ItauAccountReturnPayment(
         sequence, row[14:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "), payer, ours,
         scheduled, amount, row[101:104], effective, paid, row[197:203], row[203:217], codes,
-        beneficiary, invoices, authentication, settled,
+        beneficiary, invoices, authentication, settled if form != "32" else False,
+        electronic_invoice=electronic_invoice,
     )
 
 
@@ -272,7 +285,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                  require_identification: bool = False) -> ItauAccountReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
-    if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT | {"45"} or header[13:16] != "040"
+    if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT | {"32", "45"} or header[13:16] != "040"
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: cabeçalho, forma ou trailer incompatível com o retorno em conta SISPAG.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
