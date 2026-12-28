@@ -9,7 +9,7 @@ from pathlib import Path
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, DpvatPayment, FGTSPayment,
     GareSpPayment, LicensingPayment,
-    IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress, SantanderOrderPayment, SantanderPagForGenerator,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress, SantanderJudicialTedPayment, SantanderOrderPayment, SantanderPagForGenerator,
     SantanderDpvatPayment, SantanderLicensingPayment, SantanderVehicleTaxQuery,
 )
 
@@ -22,6 +22,7 @@ def main() -> None:
     group.add_argument("--pix-ispb", action="store_true", help="Gera Pix B05 por dados bancários e ISPB.")
     group.add_argument("--op-recibo", action="store_true", help="Gera Ordem de Pagamento/Recibo Santander.")
     group.add_argument("--ted-conta-pagamento", action="store_true", help="Gera TED para conta de pagamento.")
+    group.add_argument("--ted-judicial", action="store_true", help="Gera TED judicial com dados fictícios.")
     group.add_argument("--concessionaria", action="store_true", help="Gera pagamento com código de arrecadação.")
     group.add_argument("--fgts", action="store_true", help="Gera guia FGTS com os segmentos O e W1.")
     group.add_argument("--gare-sp", action="store_true", help="Gera GARE-SP ICMS no segmento N4 do ACBr.")
@@ -45,6 +46,10 @@ def main() -> None:
             address=PostalAddress("Rua Exemplo", "42", "Fortaleza", "60000000", "CE"),
             due_date=date(2026, 12, 18), document_amount=Decimal("123.45"),
         )
+    elif args.ted_judicial:
+        beneficiary = Beneficiary("Tribunal Exemplo", "12345678000195", BankAccount("001", "1234", " ", "56789", "1"))
+        account_payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "JUD-100", "018", "TED", "00012")
+        payment = SantanderJudicialTedPayment(account_payment, "123456789012345678", "52998224725")
     elif args.ted_conta_pagamento:
         beneficiary = Beneficiary(
             "Conta de Pagamento", "01234567890",

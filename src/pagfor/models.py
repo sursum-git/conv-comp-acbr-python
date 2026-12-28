@@ -49,6 +49,15 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderJudicialTedPayment:
+    """TED judicial Santander com processo e identificação do executado."""
+
+    payment: AccountPayment
+    process_number: str
+    defendant_tax_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class SicrediAccountDocument:
     """Dados opcionais do documento no segmento B de pagamento Sicredi."""
 
@@ -931,6 +940,7 @@ class PaymentRemittance:
         | SantanderConventionalSegmentBPayment
         | SantanderOctPayment
         | SantanderOrderPayment
+        | SantanderJudicialTedPayment
         | SantanderRetentionPayment
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction

@@ -19,6 +19,17 @@ class SantanderReturnAuthentication:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderJudicialTedReturn:
+    """Dados judiciais preservados para conferência, sem validar o processo."""
+
+    process_number: str
+    defendant_tax_id: str
+    reserved: str
+    beneficiary_indicator: str | None
+    raw_information: str
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderAccountReturnPayment:
     sequence: int
     movement: str
@@ -44,6 +55,7 @@ class SantanderAccountReturnPayment:
     raw_b_complements: tuple[str, ...] = ()
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
+    judicial: SantanderJudicialTedReturn | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +107,11 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     payer, ours = row[73:93].rstrip(" "), row[134:154].rstrip(" ")
     codes = _occurrences(row)
+    is_judicial = form == "03" and (row[177:180] == "JUD" or any(detail[231] == "J" for detail in b_rows))
+    judicial = (SantanderJudicialTedReturn(row[180:198], row[198:212].rstrip(" "), row[212:217],
+                                           b[231] if b else None, row[177:217]) if is_judicial else None)
     settled = (service == "20" and form != "10" and production
+               and not is_judicial
                and (b is None or b[18:32].isdigit() or (b[17] == "0" and b[18:32] == " " * 14))
                and row[14:17] == "000" and set(codes) == {"00"}
                and row[101:104] == "BRL"
@@ -112,7 +128,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
         payer, ours, scheduled, amount, effective, paid, codes, b[17] if b else None, b[18:32] if b else None,
         b[14:] if b else None, auth, settled, c[127:147].rstrip(" ") if c else None, c[14:] if c else None,
         tuple(detail[14:] for detail in b_rows), retentions,
-        tuple(detail[14:] for detail in c_rows) if service == "20" else (),
+        tuple(detail[14:] for detail in c_rows) if service == "20" else (), judicial,
     )
 
 

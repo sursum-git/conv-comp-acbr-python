@@ -54,6 +54,10 @@ from ._acbr_statement_return import (
     AcbrStatementReturn, parse_acbr_statement_return,
 )
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
+from .bb_captured_titles import (
+    BbCapturedBatch, BbCapturedH, BbCapturedParty, BbCapturedTitle, BbCapturedTitlesFile,
+    parse_bb_captured_titles_file,
+)
 from .bb_judicial_return import BBJudicialReturn, BBJudicialReturnBatch, BBJudicialReturnPayment, parse_bb_judicial_return
 from .bb_payroll_return import BBPayrollReturn, BBPayrollReturnBatch, parse_bb_payroll_return
 from .bb_pix_return import BBPixReturn, BBPixReturnBatch, BBPixReturnPayment, parse_bb_pix_return
@@ -167,7 +171,7 @@ from .santander_concession_return import (
 )
 from .santander_account_return import (
     SantanderAccountReturn, SantanderAccountReturnBatch, SantanderAccountReturnPayment,
-    SantanderReturnAuthentication, parse_santander_account_return,
+    SantanderJudicialTedReturn, SantanderReturnAuthentication, parse_santander_account_return,
 )
 from .santander_payroll_return import parse_santander_payroll_return
 from .santander_oct_return import SantanderOctReturn, SantanderOctReturnBatch, SantanderOctReturnPayment, parse_santander_oct_return
@@ -284,6 +288,7 @@ from .models import (
     SantanderConventionalSegmentBPayment,
     SantanderStaticQrPixPayment,
     SantanderOctPayment,
+    SantanderJudicialTedPayment,
     SantanderOrderPayment,
     SantanderRetentionPayment,
     SantanderScheduleInstruction,
@@ -353,6 +358,11 @@ __all__ = [
     "BBAccountReturn",
     "BBAccountReturnBatch",
     "BBAccountReturnPayment",
+    "BbCapturedBatch",
+    "BbCapturedH",
+    "BbCapturedParty",
+    "BbCapturedTitle",
+    "BbCapturedTitlesFile",
     "BBPixReturn",
     "BBPixReturnBatch",
     "BBPixReturnPayment",
@@ -568,6 +578,7 @@ __all__ = [
     "SantanderConventionalSegmentBPayment",
     "SantanderStaticQrPixPayment",
     "SantanderOctPayment",
+    "SantanderJudicialTedPayment",
     "SantanderOrderPayment",
     "SantanderRetentionPayment",
     "SantanderScheduleInstruction",
@@ -623,6 +634,7 @@ __all__ = [
     "SantanderAccountReturn",
     "SantanderAccountReturnBatch",
     "SantanderAccountReturnPayment",
+    "SantanderJudicialTedReturn",
     "SantanderPagForGenerator",
     "SantanderDdaReturn",
     "SantanderDdaReturnBatch",
@@ -727,6 +739,7 @@ __all__ = [
     "parse_unicred_tax_return",
     "parse_bb_concession_return",
     "parse_bb_account_return",
+    "parse_bb_captured_titles_file",
     "parse_bb_judicial_return",
     "BBPayrollReturn",
     "BBPayrollReturnBatch",
