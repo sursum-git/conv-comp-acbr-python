@@ -290,7 +290,7 @@ def test_errors_in_headers_trailer_or_authentication_block_automatic_settlement(
 
 @pytest.mark.parametrize("rows", [
     batch(), batch(b(sequence="00001")), batch(account(), z(), b(sequence="00003")),
-    batch(account(), b(), b(sequence="00003")), batch(account(), c(sequence="00002"), b(sequence="00003")),
+    batch(account(), c(sequence="00002"), b(sequence="00003")),
     batch(account(), b(sequence="99999")), batch(account(sequence=2)),
     batch(account(), record((1, "0010001300002W"))), batch(account(), form="11"),
 ])

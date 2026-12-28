@@ -12,7 +12,7 @@ from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
 from .models import BankAccount
 
 
-_COMPLEMENTS_AFTER = {"A": ("B", "C", "Z"), "B": ("C", "Z"), "C": ("C", "Z")}
+_COMPLEMENTS_AFTER = {"A": ("B", "C", "Z"), "B": ("B", "C", "Z"), "C": ("C", "Z")}
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +37,7 @@ class BBAccountReturnPayment:
     credited_payment_account: str | None = None
     authentication: BBReturnAuthentication | None = None
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
+    raw_b_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +76,9 @@ def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequ
     if segment == "B":
         return replace(payment, registration_type=row[17].rstrip(" "), registration_number=row[18:32].rstrip(" "),
                        ispb=row[232:240].rstrip(" "),
-                       is_settled=payment.is_settled and not any(char.isalpha() for char in row[18:32]))
+                       raw_b_complements=(*payment.raw_b_complements, row),
+                       is_settled=(payment.is_settled and not payment.raw_b_complements
+                                   and not any(char.isalpha() for char in row[18:32])))
     if segment == "C":
         codes = _occurrences(row)
         incoming_account = row[127:147].rstrip(" ")

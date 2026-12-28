@@ -126,7 +126,7 @@ class Cnab240Retention:
 class BBRetentionPayment:
     """Pagamento em conta BB acompanhado de um ou mais segmentos C de retenção."""
 
-    payment: AccountPayment
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment"
     retentions: tuple[Cnab240Retention, ...]
 
 
