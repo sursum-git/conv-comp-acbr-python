@@ -12,6 +12,7 @@ from ._cnab240_return import (
 )
 from ._collection_barcode import FIRST_BRL_DAY
 from ._darj_return import DarjReturnGuide, read_darj_return_guide, validate_darj_complement_order
+from ._gare_sp_return import GareSpReturnGuide, read_gare_sp_return_guide
 from ._santander_financial_return import batch_controls, check_total, read_financial_return, valid_receipt
 from ._tax_return import valid_numeric_registration
 from .santander_account_return import SantanderReturnAuthentication
@@ -64,6 +65,7 @@ class SantanderTaxReturnPayment:
     gross_revenue: Decimal | None = None
     percentage: Decimal | None = None
     darj: DarjReturnGuide | None = None
+    gare_sp: GareSpReturnGuide | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +150,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         tax_reference=reference, due_date=due, tax_amounts=amounts, vehicle=vehicle, raw_tax_data=row[110:230],
         occurrences=codes, raw_b_complement=b[0] if b else None, raw_w_complements=w, authentication=auth, is_settled=settled,
         gross_revenue=gross_revenue, percentage=percentage, darj=darj,
+        gare_sp=read_gare_sp_return_guide(row) if form in _GARE_FORMS and tax_type == form else None,
     )
 
 

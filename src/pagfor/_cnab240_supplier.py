@@ -122,6 +122,7 @@ def _acbr_supplier_segment_b_government_unit(value: int) -> str:
 
 def _acbr_supplier_segment_b_record(
     segment: AcbrSupplierSegmentB, sequence: int, layout: "_SupplierBatch", form: str,
+    *, registration_fn: Callable[[str], str] = _registration,
 ) -> str:
     if not isinstance(segment, AcbrSupplierSegmentB):
         raise _InvalidField("segments_b", "Informe um segmento B de compatibilidade ACBr válido.")
@@ -130,7 +131,7 @@ def _acbr_supplier_segment_b_record(
     document = " " * 15 if segment.document_code == "" else _identifier(segment.document_code, 15, "document_code")
     government_unit = _acbr_supplier_segment_b_government_unit(segment.government_unit_code)
     return _record(
-        layout.bank, "00013", f"{sequence:05d}", "B   ", _registration(segment.tax_id),
+        layout.bank, "00013", f"{sequence:05d}", "B   ", registration_fn(segment.tax_id),
         street, number, complement, neighborhood, city, postal_code, state, due_date,
         _acbr_supplier_segment_b_amount(segment.amount, "amount"),
         _acbr_supplier_segment_b_amount(segment.abatement, "abatement"),

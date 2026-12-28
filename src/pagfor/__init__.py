@@ -29,6 +29,7 @@ from ._acbr_federal_tax_return import (
     parse_sicredi_historical_tax_return, parse_unicred_tax_return,
 )
 from ._darj_return import DarjReturnGuide
+from ._gare_sp_return import GareSpReturnGuide
 from ._acbr_boleto_return import (
     AcbrBoletoReturn, AcbrBoletoReturnAuthentication, AcbrBoletoReturnBatch,
     AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnParty,
@@ -515,6 +516,7 @@ __all__ = [
     "DarfPayment",
     "DarfSimplesPayment",
     "DarjReturnGuide",
+    "GareSpReturnGuide",
     "DarjPayment",
     "Diagnostic",
     "DpvatPayment",

@@ -43,6 +43,25 @@ def test_sicoob_rich_b_preserves_a_and_writes_fields_and_totals(sample):
     assert rows[-1][17:29] == "000001000008"
 
 
+def test_sicoob_rich_b_accepts_alphanumeric_cnpj_and_checks_equality(sample):
+    remittance, payment, segment = sample
+    document = "AB345678000195"
+    payment = replace(payment, beneficiary=replace(payment.beneficiary, tax_id=document))
+    segment = replace(segment, tax_id=document)
+    wrapped = pagfor.AcbrSupplierSegmentBPayment(payment, (segment,))
+    result = pagfor.SicoobPagForGenerator().generate(replace(remittance, payments=(wrapped,)))
+    assert not result.errors
+    rows = result.content.decode("ascii").splitlines()
+    assert rows[3][17:32] == "2" + document
+    assert all(len(row) == 240 for row in rows)
+
+    different = replace(segment, tax_id="CD345678000195")
+    wrapped = pagfor.AcbrSupplierSegmentBPayment(payment, (different,))
+    result = pagfor.SicoobPagForGenerator().generate(replace(remittance, payments=(wrapped,)))
+    assert result.content is None
+    assert result.errors[0].field == "tax_id"
+
+
 @pytest.mark.parametrize(("change", "field"), [
     ({"due_date": None}, "due_date"),
     ({"tax_id": "52998224725"}, "tax_id"),

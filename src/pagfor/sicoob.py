@@ -61,7 +61,7 @@ def _rich_supplier_b(entry: AcbrSupplierSegmentBPayment, sequence: int, form: st
             or not isinstance(entry.segments_b[0], AcbrSupplierSegmentB)):
         raise _InvalidField("segments_b", "Informe exatamente um segmento B de fornecedor Sicoob.")
     segment = entry.segments_b[0]
-    if _registration(segment.tax_id) != _registration(payment.beneficiary.tax_id):
+    if _registration_alphanumeric(segment.tax_id) != _registration_alphanumeric(payment.beneficiary.tax_id):
         raise _InvalidField("tax_id", "O documento do segmento B deve corresponder ao favorecido.")
     if segment.due_date is None:
         raise _InvalidField("due_date", "Informe o vencimento do documento no segmento B.")
@@ -69,7 +69,9 @@ def _rich_supplier_b(entry: AcbrSupplierSegmentBPayment, sequence: int, form: st
         number = segment.address.number
         if number != "" and (not isinstance(number, str) or not number.isascii() or not number.isdigit()):
             raise _InvalidField("address.number", "Informe somente dígitos no número do endereço.")
-    return _acbr_supplier_segment_b_record(segment, sequence, _SicoobRichBLayout(), form)
+    return _acbr_supplier_segment_b_record(
+        segment, sequence, _SicoobRichBLayout(), form, registration_fn=_registration_alphanumeric,
+    )
 
 
 def _account_fields(account: BankAccount, *, allow_blank_branch_digit: bool = False) -> str:

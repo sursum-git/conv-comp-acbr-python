@@ -593,16 +593,16 @@ def _account_messages(result: GenerationResult, remittance: PaymentRemittance, b
         return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
 
 
-def _payroll_options(result: GenerationResult, remittance: PaymentRemittance, batch_message: str | None,
-                     payment_messages: tuple[str, ...] | None,
-                     beneficiary_addresses: tuple[PostalAddress | None, ...] | None) -> GenerationResult:
-    """Acrescenta mensagens e endereços opcionais aos registros existentes da folha."""
-    result = _account_messages(result, remittance, batch_message, payment_messages)
+def _account_addresses(result: GenerationResult, remittance: PaymentRemittance,
+                       beneficiary_addresses: tuple[PostalAddress | None, ...] | None) -> GenerationResult:
+    """Acrescenta endereços opcionais ao B convencional de conta ou folha."""
     if result.errors or beneficiary_addresses is None:
         return result
     try:
+        if not all(isinstance(payment, AccountPayment) for payment in remittance.payments):
+            raise _InvalidField("beneficiary_addresses", "Endereços exigem um lote de pagamentos convencionais em conta.")
         if not isinstance(beneficiary_addresses, tuple) or len(beneficiary_addresses) != len(remittance.payments):
-            raise _InvalidField("beneficiary_addresses", "Informe um endereço ou None para cada empregado.")
+            raise _InvalidField("beneficiary_addresses", "Informe um endereço ou None para cada pagamento.")
         rows = result.content.decode("ascii").splitlines()
         for index, (payment, address) in enumerate(zip(remittance.payments, beneficiary_addresses)):
             if address is None:
@@ -620,6 +620,14 @@ def _payroll_options(result: GenerationResult, remittance: PaymentRemittance, ba
         return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
 
 
+def _payroll_options(result: GenerationResult, remittance: PaymentRemittance, batch_message: str | None,
+                     payment_messages: tuple[str, ...] | None,
+                     beneficiary_addresses: tuple[PostalAddress | None, ...] | None) -> GenerationResult:
+    """Acrescenta mensagens e endereços opcionais aos registros existentes da folha."""
+    result = _account_messages(result, remittance, batch_message, payment_messages)
+    return _account_addresses(result, remittance, beneficiary_addresses)
+
+
 class SicrediPagForGenerator:
     """Gera um lote Sicredi de pagamentos em conta, títulos, QR dinâmico ou tributos."""
 
@@ -627,11 +635,16 @@ class SicrediPagForGenerator:
                  concession_layout: str = _LEGACY_CONCESSION_LAYOUT,
                  account_layout: str = _LEGACY_ACCOUNT_LAYOUT,
                  boleto_layout: str = _LEGACY_BOLETO_LAYOUT, batch_message: str | None = None,
-                 payment_messages: tuple[str, ...] | None = None) -> GenerationResult:
+                 payment_messages: tuple[str, ...] | None = None,
+                 beneficiary_addresses: tuple[PostalAddress | None, ...] | None = None) -> GenerationResult:
         """Ative os perfis atuais O/N ou A/B, ou ``historical_taxes`` nos caminhos específicos."""
         if (batch_message is not None or payment_messages is not None) and account_layout != _CURRENT_ACCOUNT_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Mensagens exigem account_layout=current_089_045.", "account_layout",
+            ),))
+        if beneficiary_addresses is not None and account_layout != _CURRENT_ACCOUNT_LAYOUT:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Endereços exigem account_layout=current_089_045.", "beneficiary_addresses",
             ),))
         if boleto_layout == _CURRENT_BOLETO_LAYOUT:
             if account_layout != _LEGACY_ACCOUNT_LAYOUT or concession_layout != _LEGACY_CONCESSION_LAYOUT or historical_taxes is True:
@@ -653,10 +666,15 @@ class SicrediPagForGenerator:
                     "invalid_field", "O perfil atual de pagamentos em conta não aceita concession_layout.", "concession_layout",
                 ),))
             if isinstance(remittance, PaymentRemittance) and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment):
+                if beneficiary_addresses is not None:
+                    return GenerationResult(errors=(Diagnostic(
+                        "invalid_field", "Endereços exigem pagamentos convencionais em conta.", "beneficiary_addresses",
+                    ),))
                 return _account_messages(_CURRENT_PIX_GENERATOR.generate(remittance, dda=dda), remittance,
                                          batch_message, payment_messages)
-            return _account_messages(_CURRENT_ACCOUNT_GENERATOR.generate(remittance, dda=dda), remittance,
-                                     batch_message, payment_messages)
+            result = _account_messages(_CURRENT_ACCOUNT_GENERATOR.generate(remittance, dda=dda), remittance,
+                                       batch_message, payment_messages)
+            return _account_addresses(result, remittance, beneficiary_addresses)
         if account_layout != _LEGACY_ACCOUNT_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Informe account_layout como legacy_082_042 ou current_089_045.", "account_layout",
@@ -750,6 +768,7 @@ class SicrediPagForGenerator:
         self, remittances: tuple[PaymentRemittance, ...], *, layout: str, channel: str,
         batch_messages: tuple[str | None, ...] | None = None,
         payment_messages: tuple[tuple[str, ...] | None, ...] | None = None,
+        beneficiary_addresses: tuple[tuple[PostalAddress | None, ...] | None, ...] | None = None,
     ) -> GenerationResult:
         """Compõe lotes de conta, Pix, arrecadação ou tributos no arquivo Sicredi 089."""
         try:
@@ -758,7 +777,8 @@ class SicrediPagForGenerator:
             if channel not in ("internet", "van"):
                 raise _InvalidField("channel", "Informe o canal internet ou van.")
             remittances = _require_batch_remittances(remittances)
-            for values, field in ((batch_messages, "batch_messages"), (payment_messages, "payment_messages")):
+            for values, field in ((batch_messages, "batch_messages"), (payment_messages, "payment_messages"),
+                                  (beneficiary_addresses, "beneficiary_addresses")):
                 if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
                     raise _InvalidField(field, "Informe uma entrada por lote.")
             if len(remittances) > (30 if channel == "internet" else 70):
@@ -779,14 +799,20 @@ class SicrediPagForGenerator:
                 first = remittance.payments[0]
                 batch_message = None if batch_messages is None else batch_messages[index]
                 messages = None if payment_messages is None else payment_messages[index]
+                addresses = None if beneficiary_addresses is None else beneficiary_addresses[index]
                 if isinstance(first, (AccountPayment, PixTransferPayment)):
                     result = self.generate(remittance, account_layout=_CURRENT_ACCOUNT_LAYOUT,
-                                           batch_message=batch_message, payment_messages=messages)
+                                           batch_message=batch_message, payment_messages=messages,
+                                           beneficiary_addresses=addresses)
                 elif isinstance(first, BoletoPayment):
+                    if addresses is not None:
+                        raise _InvalidField("beneficiary_addresses", "Endereços exigem um lote de pagamentos convencionais em conta.")
                     if batch_message is not None or messages is not None:
                         raise _InvalidField("payments", "As mensagens exigem um lote de pagamentos em conta ou Pix.")
                     result = self.generate(remittance, boleto_layout=_CURRENT_BOLETO_LAYOUT)
                 elif isinstance(first, (ConcessionPayment, *_CURRENT_TAX_PAYMENTS)):
+                    if addresses is not None:
+                        raise _InvalidField("beneficiary_addresses", "Endereços exigem um lote de pagamentos convencionais em conta.")
                     if batch_message is not None or messages is not None:
                         raise _InvalidField("payments", "As mensagens exigem um lote de pagamentos em conta ou Pix.")
                     result = self.generate(remittance, concession_layout=_CURRENT_CONCESSION_LAYOUT)

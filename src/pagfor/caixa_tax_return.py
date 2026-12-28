@@ -11,6 +11,7 @@ from ._cnab240_return import (
 )
 from ._collection_barcode import FIRST_BRL_DAY
 from ._darj_return import DarjReturnGuide, read_darj_return_guide
+from ._gare_sp_return import GareSpReturnGuide, read_gare_sp_return_guide
 from ._tax_return import read_acbr_vehicle_tax_guide, read_federal_tax_guide, valid_numeric_registration
 from .caixa_account_return import (
     CaixaReturnAuthentication, _digits, _file_matches_payment_profile, _positive, _read_authentication,
@@ -75,6 +76,7 @@ class CaixaTaxReturnPayment:
     is_settled: bool
     raw_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
     darj: DarjReturnGuide | None = field(default=None, kw_only=True)
+    gare_sp: GareSpReturnGuide | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +161,8 @@ def _payment(group: list[str], form: str, candidate: bool, generated_on: date | 
     return CaixaTaxReturnPayment(int(row[8:13]), row[14:17], payer_reference, our_number, taxpayer_name,
                                  day, amount, guide, row[110:230], codes, authentication, settled,
                                  raw_occurrences=raw_occurrences,
-                                 darj=read_darj_return_guide(row) if form in _DARJ_FORMS else None)
+                                 darj=read_darj_return_guide(row) if form in _DARJ_FORMS else None,
+                                 gare_sp=read_gare_sp_return_guide(row) if form in _GARE_FORMS else None)
 
 
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None,
