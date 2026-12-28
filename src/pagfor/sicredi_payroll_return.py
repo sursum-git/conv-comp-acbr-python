@@ -18,11 +18,13 @@ class SicrediPayrollReturnAuthentication(ReturnAuthentication):
 class SicrediPayrollReturnPayment(AccountReturnPayment):
     authentication: SicrediPayrollReturnAuthentication | None
     is_settled: bool
+    message: str = ""
 
 
 @dataclass(frozen=True, slots=True)
 class SicrediPayrollReturnBatch(AccountReturnBatch):
     payments: tuple[SicrediPayrollReturnPayment, ...]
+    message: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,7 +47,7 @@ def _payment(rows: list[str]) -> SicrediPayrollReturnPayment:
     return SicrediPayrollReturnPayment(
         int(a[8:13]), a[14], a[15:17], a[17:20], a[20:23], a[23:43], a[43:73].rstrip(" "),
         a[73:93].rstrip(" "), a[134:154].rstrip(" "), scheduled, amount, effective, paid, a[219:224],
-        _occurrences(a), b[17], b[18:32], b[14:], authentication, False,
+        _occurrences(a), b[17], b[18:32], b[14:], authentication, False, a[177:217].rstrip(" "),
     )
 
 
@@ -66,7 +68,7 @@ def _parse_batch(number: int, rows: list[str], _production: bool, *, identity: s
         raise ValueError(f"Lote {number}: total financeiro divergente ou inválido no trailer de folha Sicredi.")
     return SicrediPayrollReturnBatch(
         number, "01", "042", header[18:32], header[32:39].rstrip(" "), header[52:72],
-        _occurrences(header), _occurrences(trailer), total, payments,
+        _occurrences(header), _occurrences(trailer), total, payments, header[102:142].rstrip(" "),
     )
 
 

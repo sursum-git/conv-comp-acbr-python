@@ -344,7 +344,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     elif isinstance(first_payment, (BoletoPayment, PixTransferPayment)):
         if len(remittance.payments) * 2 > _MAX_DETAIL_RECORDS:
             raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
-        batch_type, batch_service, batch_method = (PixTransferPayment, "20", "45") if pix else (BoletoPayment, "98", "31")
+        batch_type, batch_service, batch_method = (PixTransferPayment, "20", "45") if pix else (BoletoPayment, "98", "")
     elif isinstance(first_payment, FGTSPayment):
         if len(remittance.payments) > _MAX_DETAIL_RECORDS // 2:
             raise _InvalidField("payments", "O lote FGTS excede 49999 guias.")
@@ -440,11 +440,15 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 if payment.sacador_avalista is not None and (payment.pix_key is not None or payment.pix_txid is not None):
                     raise _InvalidField("sacador_avalista", "O J52 Pix reserva a posição do sacador/avalista.")
                 records, cents = _boleto_segments(
-                    payment, len(details) + 1, "001", other_bank_only=True,
+                    payment, len(details) + 1, "001",
                     occurrence="0" * 10, our_number_formatter=_identifier if cancel_scheduled else _text,
                     movement=movement, j52_movement=movement[1:],
                     j52_sacador_avalista=payment.sacador_avalista if payment.pix_key is None else None,
                 )
+                method = "30" if records[0][17:20] == "001" else "31"
+                if batch_method and method != batch_method:
+                    raise _InvalidField("barcode", "Separe boletos BB e de outros bancos em lotes distintos.")
+                batch_method = method
                 details.extend(records)
             elif isinstance(payment, PixTransferPayment):
                 records, cents = _pix_segments(payment, len(details) + 1)

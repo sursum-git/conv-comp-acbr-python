@@ -11,7 +11,7 @@ from ._cnab240 import (
 )
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segment
-from ._cnab240_supplier import _concession_segment
+from ._cnab240_supplier import _acbr_supplier_segment_b_address, _concession_segment
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
 from ._sicredi_cancellation import cancellation, cancellation_batches
@@ -19,7 +19,7 @@ from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
-    DarjPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    DarjPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress,
 )
 
 
@@ -584,6 +584,33 @@ def _account_messages(result: GenerationResult, remittance: PaymentRemittance, b
         return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
 
 
+def _payroll_options(result: GenerationResult, remittance: PaymentRemittance, batch_message: str | None,
+                     payment_messages: tuple[str, ...] | None,
+                     beneficiary_addresses: tuple[PostalAddress | None, ...] | None) -> GenerationResult:
+    """Acrescenta mensagens e endereços opcionais aos registros existentes da folha."""
+    result = _account_messages(result, remittance, batch_message, payment_messages)
+    if result.errors or beneficiary_addresses is None:
+        return result
+    try:
+        if not isinstance(beneficiary_addresses, tuple) or len(beneficiary_addresses) != len(remittance.payments):
+            raise _InvalidField("beneficiary_addresses", "Informe um endereço ou None para cada empregado.")
+        rows = result.content.decode("ascii").splitlines()
+        for index, (payment, address) in enumerate(zip(remittance.payments, beneficiary_addresses)):
+            if address is None:
+                continue
+            try:
+                fields = list(_acbr_supplier_segment_b_address(address))
+                fields[1] = _digits(address.number or "0", 5, "address.number")
+            except _InvalidField as error:
+                error.reference = payment.reference
+                raise
+            row_index = 3 + index * 2
+            rows[row_index] = rows[row_index][:32] + "".join(fields) + rows[row_index][127:]
+        return GenerationResult(content=("\r\n".join(rows) + "\r\n").encode("ascii"))
+    except _InvalidField as error:
+        return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+
+
 class SicrediPagForGenerator:
     """Gera um lote Sicredi de pagamentos em conta, títulos, QR dinâmico ou tributos."""
 
@@ -641,12 +668,18 @@ class SicrediPagForGenerator:
         generator = _HISTORICAL_GENERATOR if historical_taxes is True else _GENERATOR
         return generator.generate(remittance, dda=dda)
 
-    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate_payroll(self, remittance: PaymentRemittance | None, *, batch_message: str | None = None,
+                         payment_messages: tuple[str, ...] | None = None,
+                         beneficiary_addresses: tuple[PostalAddress | None, ...] | None = None) -> GenerationResult:
         """Gera uma inclusão de folha Sicredi no perfil 082/C/30/01/042."""
-        return _PAYROLL_GENERATOR.generate(remittance)
+        return _payroll_options(_PAYROLL_GENERATOR.generate(remittance), remittance, batch_message,
+                                payment_messages, beneficiary_addresses)
 
     def generate_payroll_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, operations: tuple[str, ...] | None = None,
+        batch_messages: tuple[str | None, ...] | None = None,
+        payment_messages: tuple[tuple[str, ...] | None, ...] | None = None,
+        beneficiary_addresses: tuple[tuple[PostalAddress | None, ...] | None, ...] | None = None,
     ) -> GenerationResult:
         """Gera folha Sicredi 082 com até 70 lotes de inclusões ou exclusões."""
         try:
@@ -657,6 +690,12 @@ class SicrediPagForGenerator:
             if (not isinstance(actions, tuple) or len(actions) != len(remittances)
                     or any(action not in ("include", "cancel") for action in actions)):
                 raise _InvalidField("operations", "Informe include ou cancel para cada lote de folha.")
+            if len(set(actions)) > 1:
+                raise _InvalidField("operations", "Separe inclusões e cancelamentos em arquivos distintos.")
+            for values, field in ((batch_messages, "batch_messages"), (payment_messages, "payment_messages"),
+                                  (beneficiary_addresses, "beneficiary_addresses")):
+                if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
+                    raise _InvalidField(field, "Informe uma entrada por lote de folha.")
             count = 2
             for remittance in remittances:
                 if not isinstance(remittance.payments, tuple) or not 1 <= len(remittance.payments) <= 10000:
@@ -667,9 +706,12 @@ class SicrediPagForGenerator:
             header = None
             batches = []
             references: set[str] = set()
-            for remittance, action in zip(remittances, actions):
+            for index, (remittance, action) in enumerate(zip(remittances, actions)):
                 generator = _PAYROLL_GENERATOR if action == "include" else _PAYROLL_CANCELLATION_GENERATOR
-                result = generator.generate(remittance)
+                result = _payroll_options(generator.generate(remittance), remittance,
+                                          None if batch_messages is None else batch_messages[index],
+                                          None if payment_messages is None else payment_messages[index],
+                                          None if beneficiary_addresses is None else beneficiary_addresses[index])
                 if result.errors:
                     return result
                 rows = result.content.decode("ascii").splitlines()
@@ -754,9 +796,13 @@ class SicrediPagForGenerator:
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
-    def generate_payroll_cancellation(self, remittance: PaymentRemittance | None) -> GenerationResult:
-        """Gera a exclusão de empregados de uma folha Sicredi ainda não debitada."""
-        return _PAYROLL_CANCELLATION_GENERATOR.generate(remittance)
+    def generate_payroll_cancellation(self, remittance: PaymentRemittance | None, *,
+                                      batch_message: str | None = None,
+                                      payment_messages: tuple[str, ...] | None = None,
+                                      beneficiary_addresses: tuple[PostalAddress | None, ...] | None = None) -> GenerationResult:
+        """Gera exclusão de folha; reenvie as mesmas opções usadas na inclusão."""
+        return _payroll_options(_PAYROLL_CANCELLATION_GENERATOR.generate(remittance), remittance, batch_message,
+                                payment_messages, beneficiary_addresses)
 
     def generate_cancellation(self, original_content: bytes, *, payer_references: tuple[str, ...],
                               last_file_sequence: int, generated_at: datetime) -> GenerationResult:

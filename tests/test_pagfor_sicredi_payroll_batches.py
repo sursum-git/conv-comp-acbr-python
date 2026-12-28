@@ -21,17 +21,24 @@ def test_single_payroll_batch_matches_existing_api(remittance):
     assert generator.generate_payroll_batches((remittance,), operations=("cancel",)).content == generator.generate_payroll_cancellation(remittance).content
 
 
-def test_payroll_batches_mix_operations_and_update_trailers(remittance):
+@pytest.mark.parametrize(("operation", "movement"), [("include", "A000"), ("cancel", "A999")])
+def test_payroll_batches_same_operation_and_update_trailers(remittance, operation, movement):
     second = replace(remittance, payments=(replace(remittance.payments[0], reference="EMP002", amount=Decimal("25.00")),))
-    result = SicrediPagForGenerator().generate_payroll_batches((remittance, second), operations=("include", "cancel"))
+    result = SicrediPagForGenerator().generate_payroll_batches((remittance, second), operations=(operation, operation))
     assert not result.errors
     rows = result.content.decode("ascii").splitlines()
     assert len(rows) == 10
     assert [rows[i][3:8] for i in (1, 2, 3, 4, 5, 6, 7, 8)] == ["00011", "00013", "00013", "00015", "00021", "00023", "00023", "00025"]
-    assert rows[2][13:17] == "A000" and rows[6][13:17] == "A999"
+    assert rows[2][13:17] == movement and rows[6][13:17] == movement
     assert rows[4][17:41] == "000004000000000000001995"
     assert rows[8][17:41] == "000004000000000000002500"
     assert rows[9][17:29] == "000002000010"
+
+
+def test_payroll_batches_reject_mixed_include_and_cancel(remittance):
+    second = replace(remittance, payments=(replace(remittance.payments[0], reference="EMP002"),))
+    result = SicrediPagForGenerator().generate_payroll_batches((remittance, second), operations=("include", "cancel"))
+    assert result.content is None and result.errors[0].field == "operations"
 
 
 def test_duplicate_reference_and_invalid_later_batch_are_atomic(remittance):

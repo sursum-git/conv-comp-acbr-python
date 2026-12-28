@@ -652,7 +652,7 @@ class SantanderOrderPayment:
 class SantanderScheduleInstruction:
     """Bloqueio ou desbloqueio Santander do agendamento identificado no retorno."""
 
-    original_payment: AccountPayment | SantanderConventionalSegmentBPayment
+    original_payment: AccountPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment
     our_number: str
     action: Literal["block", "unblock"]
 

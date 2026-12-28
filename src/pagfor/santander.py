@@ -378,7 +378,9 @@ def _santander_order_payment_segments(payment: SantanderOrderPayment, sequence: 
 
 
 def _build_santander_order_payments(
-    remittance: PaymentRemittance, payments: tuple[SantanderOrderPayment, ...], generated: datetime,
+    remittance: PaymentRemittance,
+    payments: tuple[SantanderOrderPayment | SantanderScheduleInstruction, ...],
+    generated: datetime,
 ) -> bytes:
     if len(payments) > 49999:
         raise _InvalidField("payments", "O lote comporta até 49999 Ordens de Pagamento/Recibo Santander.")
@@ -390,10 +392,14 @@ def _build_santander_order_payments(
     )
     details: list[str] = []
     total = 0
-    for payment in payments:
+    seen_numbers: set[str] = set()
+    for entry in payments:
+        payment = entry.original_payment if isinstance(entry, SantanderScheduleInstruction) else entry
         reference = payment.reference if isinstance(payment, SantanderOrderPayment) else None
         try:
             a, b, cents = _santander_order_payment_segments(payment, len(details) + 1)
+            if isinstance(entry, SantanderScheduleInstruction):
+                a = _schedule_account_line(entry, a, seen_numbers)
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -696,6 +702,10 @@ def _schedule_account(instruction: SantanderScheduleInstruction, a: str, b: str 
     if (account_type not in (None, "01") or payment.ispb is not None or not destination
             or (form == "03" and (payment.transfer_method != "TED" or a[219:224] not in _SCHEDULE_TED_PURPOSES))):
         raise _InvalidField("original_payment", "Informe crédito em conta corrente ou TED ordinária em conta corrente.")
+    return _schedule_account_line(instruction, a, seen)
+
+
+def _schedule_account_line(instruction: SantanderScheduleInstruction, a: str, seen: set[str]) -> str:
     if instruction.action not in ("block", "unblock"):
         raise _InvalidField("action", "Informe block para bloquear ou unblock para desbloquear.")
     number = _unique_schedule_number(instruction.our_number, seen, "Santander")
@@ -846,17 +856,23 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
         if manual_010 or not all(isinstance(payment, SantanderOctPayment) for payment in payments):
             raise _InvalidField("payments", "OCT exige lote exclusivo e não aceita o perfil federal 010.")
         return _build_santander_oct(remittance, payments, generated)
-    order_payment = next((payment for payment in payments if isinstance(payment, SantanderOrderPayment)), None)
-    if order_payment is not None:
+    def is_order_entry(entry: object) -> bool:
+        return isinstance(entry, SantanderOrderPayment) or (
+            isinstance(entry, SantanderScheduleInstruction) and isinstance(entry.original_payment, SantanderOrderPayment)
+        )
+
+    order_entry = next((payment for payment in payments if is_order_entry(payment)), None)
+    if order_entry is not None:
         if manual_010:
             raise _InvalidField("payments", "O perfil Santander 010 federal exige lote de GPS ou DARF convencional.")
-        if not all(isinstance(payment, SantanderOrderPayment) for payment in payments):
-            invalid = (
-                next(payment for payment in payments if not isinstance(payment, SantanderOrderPayment))
-                if isinstance(payments[0], SantanderOrderPayment) else order_payment
-            )
-            error = _InvalidField("payments", "Separe as Ordens de Pagamento/Recibo Santander em um lote próprio.")
-            error.reference = _payment_reference(invalid)
+        maintenance = isinstance(payments[0], SantanderScheduleInstruction)
+        if not all(is_order_entry(entry) and isinstance(entry, SantanderScheduleInstruction) == maintenance for entry in payments):
+            invalid = (next(entry for entry in payments if not is_order_entry(entry)
+                            or isinstance(entry, SantanderScheduleInstruction) != maintenance)
+                       if is_order_entry(payments[0]) else order_entry)
+            invalid_payment = invalid.original_payment if isinstance(invalid, SantanderScheduleInstruction) else invalid
+            error = _InvalidField("payments", "Separe inclusões e instruções de OP/Recibo Santander em lotes próprios.")
+            error.reference = _payment_reference(invalid_payment)
             raise error
         return _build_santander_order_payments(remittance, payments, generated)
     maintenance = isinstance(payments[0], (SantanderScheduleInstruction, SantanderTaxScheduleInstruction))

@@ -185,3 +185,72 @@ def test_sicredi_payroll_leaves_legacy_generator_unchanged(payroll_remittance):
     assert before.content == after.content
     assert before.content.decode("ascii").splitlines()[1][:17] == "74800011C2001042 "
     assert payroll_result.content.decode("ascii").splitlines()[1][:17] == "74800011C3001042 "
+
+
+def test_payroll_messages_and_address_use_official_positions_and_preserve_cancellation(payroll_remittance):
+    payment = payroll_remittance.payments[0]
+    other = replace(payment, reference="SEGUNDO")
+    remittance = replace(payroll_remittance, payments=(payment, other))
+    address = pagfor.PostalAddress("Rua das Flores", "12", "Porto Alegre", "90000001", "RS", "AP 2", "Centro")
+    options = dict(batch_message="FOLHA DEZEMBRO", payment_messages=("PRIMEIRO", "SEGUNDO"),
+                   beneficiary_addresses=(address, None))
+    generator = pagfor.SicrediPagForGenerator()
+    inclusion = generator.generate_payroll(remittance, **options)
+    cancellation = generator.generate_payroll_cancellation(replace(remittance, sequence=79), **options)
+    assert not inclusion.errors and not cancellation.errors
+    original, excluded = inclusion.content.decode("ascii").splitlines(), cancellation.content.decode("ascii").splitlines()
+    assert original[1][102:142] == "FOLHA DEZEMBRO".ljust(40)
+    assert original[2][177:217] == "PRIMEIRO".ljust(40)
+    assert original[4][177:217] == "SEGUNDO".ljust(40)
+    b = original[3]
+    assert b[32:62] == "RUA DAS FLORES".ljust(30)
+    assert b[62:67] == "00012"
+    assert b[67:82] == "AP 2".ljust(15)
+    assert b[82:97] == "CENTRO".ljust(15)
+    assert b[97:117] == "PORTO ALEGRE".ljust(20)
+    assert b[117:127] == "90000001RS"
+    assert original[5][32:127] == " " * 30 + "00000" + " " * 50 + "00000000  "
+    assert excluded[1] == original[1] and excluded[3] == original[3] and excluded[5] == original[5]
+    assert excluded[2][:14] + "000" + excluded[2][17:] == original[2]
+    assert excluded[4][:14] + "000" + excluded[4][17:] == original[4]
+
+
+@pytest.mark.parametrize("options", [
+    {"payment_messages": ()},
+    {"payment_messages": ("X" * 41,)},
+    {"batch_message": "X" * 41},
+    {"beneficiary_addresses": ()},
+    {"beneficiary_addresses": ("endereço",)},
+    {"beneficiary_addresses": (pagfor.PostalAddress("Rua", "12A", "Cidade", "12345678", "RS"),)},
+])
+def test_payroll_invalid_options_return_no_partial_file(payroll_remittance, options):
+    result = pagfor.SicrediPagForGenerator().generate_payroll(payroll_remittance, **options)
+    assert result.errors and not result.content
+
+
+def test_payroll_multibatch_optional_messages_and_addresses(payroll_remittance):
+    payment = replace(payroll_remittance.payments[0], reference="OUTRO")
+    second = replace(payroll_remittance, payments=(payment,))
+    address = pagfor.PostalAddress("Rua", "3", "Cidade", "12345678", "RS")
+    result = pagfor.SicrediPagForGenerator().generate_payroll_batches(
+        (payroll_remittance, second), operations=("cancel", "cancel"),
+        batch_messages=("LOTE 1", "LOTE 2"), payment_messages=(("PRIMEIRO",), ("SEGUNDO",)),
+        beneficiary_addresses=((None,), (address,)),
+    )
+    assert not result.errors
+    records = result.content.decode("ascii").splitlines()
+    assert records[1][102:142].rstrip() == "LOTE 1"
+    assert records[5][102:142].rstrip() == "LOTE 2"
+    assert records[6][13:17] == "A999" and records[6][177:217].rstrip() == "SEGUNDO"
+    assert records[7][32:62].rstrip() == "RUA" and records[7][62:67] == "00003"
+    assert records[-1][17:29] == "000002000010"
+
+
+def test_payroll_multibatch_invalid_second_address_produces_no_file(payroll_remittance):
+    second = replace(payroll_remittance, payments=(replace(payroll_remittance.payments[0], reference="SEGUNDO"),))
+    invalid = pagfor.PostalAddress("Rua", "ABC", "Cidade", "12345678", "RS")
+    result = pagfor.SicrediPagForGenerator().generate_payroll_batches(
+        (payroll_remittance, second), beneficiary_addresses=((None,), (invalid,)),
+    )
+    assert result.errors and not result.content
+    assert result.errors[0].reference == "SEGUNDO"

@@ -103,6 +103,17 @@ def test_sicredi_payroll_return_accepts_a_b_without_z_for_agendamento():
     assert not payment.is_settled
 
 
+def test_sicredi_payroll_return_preserves_messages_and_address_for_review():
+    group = batch(a(p178="MENSAGEM EMPREGADO".ljust(40)), b(p33="RUA TESTE".ljust(30)))
+    header = group[0][:102] + b"MENSAGEM LOTE".ljust(40) + group[0][142:]
+    returned = pagfor.parse_sicredi_payroll_return(return_file((header, *group[1:])))
+    assert returned.batches[0].message == "MENSAGEM LOTE"
+    payment = returned.batches[0].payments[0]
+    assert payment.message == "MENSAGEM EMPREGADO"
+    assert payment.raw_b_complement[18:48] == "RUA TESTE".ljust(30)
+    assert not payment.is_settled
+
+
 def test_sicredi_payroll_return_preserves_two_employees_and_controls():
     second = a(4, amount=2500, p74="FOLHA-0002".ljust(20))
     content = return_file(batch(a(), b(), z(), second, b(5), z(6), total=14845))

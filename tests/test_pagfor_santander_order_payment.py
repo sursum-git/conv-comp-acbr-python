@@ -152,3 +152,41 @@ def test_plain_santander_account_does_not_gain_order_payment_semantics(remittanc
 
     assert result.content is None
     assert [(error.field, error.reference) for error in result.errors] == [("transfer_method", "CONTA-OP")]
+
+
+@pytest.mark.parametrize(("action", "movement"), [("block", "510"), ("unblock", "511")])
+def test_santander_order_payment_maintenance_preserves_original_data(remittance, order_payment, action, movement):
+    instruction = pagfor.SantanderScheduleInstruction(order_payment, "BANK-OP-42", action)
+    original = generate(replace(remittance, payments=(order_payment,)))
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert result.errors == ()
+    before = original.content.decode("ascii").splitlines()
+    after = result.content.decode("ascii").splitlines()
+    assert after[1] == before[1]
+    assert after[2][14:17] == movement
+    assert after[2][134:154] == "BANK-OP-42".ljust(20)
+    assert after[2][:14] == before[2][:14]
+    assert after[2][17:134] == before[2][17:134]
+    assert after[2][154:] == before[2][154:]
+    assert after[3:] == before[3:]
+
+
+def test_santander_order_payment_maintenance_rejects_duplicate_or_missing_numbers(remittance, order_payment):
+    generator = pagfor.SantanderPagForGenerator()
+    first = pagfor.SantanderScheduleInstruction(order_payment, "BANK-OP-42", "block")
+    duplicate = pagfor.SantanderScheduleInstruction(replace(order_payment, reference="OP-02"), "BANK-OP-42", "block")
+    missing = pagfor.SantanderScheduleInstruction(order_payment, "", "block")
+
+    for instructions in ((first, duplicate), (missing,)):
+        result = generator.generate(replace(remittance, payments=instructions))
+        assert result.content is None
+        assert result.errors
+
+
+def test_santander_order_payment_does_not_mix_maintenance_and_inclusion(remittance, order_payment):
+    instruction = pagfor.SantanderScheduleInstruction(order_payment, "BANK-OP-42", "block")
+    for entries in ((order_payment, instruction), (instruction, order_payment)):
+        result = generate(replace(remittance, payments=entries))
+        assert result.content is None
+        assert result.errors[0].field == "payments"

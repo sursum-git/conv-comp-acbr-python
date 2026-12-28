@@ -644,6 +644,45 @@ def test_external_boleto_layout(remittance, boleto):
     assert trailer[:29] == "00199999" + " " * 9 + "000001000006"
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+def test_bb_boleto_uses_own_bank_form_and_preserves_records(remittance, boleto, cancel):
+    payment = replace(boleto, barcode="00193373700000001000500940144816060680935031")
+    generator = PagForGenerator()
+    normal = generator.generate(replace(remittance, payments=(payment,)))
+    result = generator.generate(replace(remittance, payments=(payment,)), cancel_scheduled=cancel)
+    assert result.errors == ()
+    header, batch, detail, parties, subtotal, trailer = result.content.splitlines()
+    assert batch[:17] == b"00100011C9830003 "
+    assert detail[17:61] == payment.barcode.encode("ascii")
+    assert detail[14:17] == (b"999" if cancel else b"000")
+    assert parties[13:19] == (b"J 9952" if cancel else b"J 0052")
+    assert subtotal == normal.content.splitlines()[-2]
+    assert trailer[17:29] == b"000001000006"
+
+
+@pytest.mark.parametrize("own_first", [False, True])
+def test_bb_boleto_rejects_mixed_bank_forms(remittance, boleto, own_first):
+    own = replace(boleto, barcode="00193373700000001000500940144816060680935031", payer_reference="BB")
+    other = replace(boleto, payer_reference="OUTRO")
+    payments = (own, other) if own_first else (other, own)
+    result = PagForGenerator().generate(replace(remittance, payments=payments))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("barcode", payments[1].payer_reference)
+
+
+def test_bb_boleto_pix_and_multilot_keep_separate_forms(remittance, boleto):
+    own = replace(boleto, barcode="00193373700000001000500940144816060680935031",
+                  pix_key="destino@example.com", pix_txid="REF123")
+    generator = PagForGenerator()
+    result = generator.generate_batches((replace(remittance, payments=(own,)),
+                                         replace(remittance, payments=(boleto,))))
+    assert result.errors == ()
+    rows = result.content.splitlines()
+    assert rows[1][9:13] == b"9830" and rows[5][9:13] == b"9831"
+    assert rows[3][131:210].rstrip() == b"destino@example.com"
+    assert rows[3][210:240].rstrip() == b"REF123"
+
+
 def test_two_boletos_use_physical_sequence_and_sum_payments(remittance, boleto):
     second = replace(boleto, payment_amount=Decimal("7.01"), discount=Decimal("0"), addition=Decimal("0"))
     result = PagForGenerator().generate(replace(remittance, payments=(boleto, second)))
@@ -691,7 +730,7 @@ def test_invalid_pix_boleto_discards_entire_remittance(remittance, boleto, key, 
 
 @pytest.mark.parametrize("field, value", [
     ("barcode", "237" + "0" * 40), ("barcode", "237" + "0" * 42),
-    ("barcode", "237" + "X" * 41), ("barcode", "001" + "0" * 41),
+    ("barcode", "237" + "X" * 41),
     ("title_amount", Decimal("-1")), ("title_amount", Decimal("12.345")),
     ("payment_amount", Decimal("-1")), ("payment_amount", Decimal("4.567")),
     ("discount", Decimal("-0.01")), ("discount", Decimal("0.001")),
