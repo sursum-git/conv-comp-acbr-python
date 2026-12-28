@@ -27,6 +27,7 @@ from ._acbr_federal_tax_return import (
     AcbrFederalTaxReturn, AcbrFederalTaxReturnBatch, AcbrFederalTaxReturnComplement,
     AcbrFederalTaxReturnGuide, AcbrFederalTaxReturnPayment, AcbrFederalTaxReturnVehicle, parse_cecred_tax_return,
     parse_cresol_tax_return, parse_hsbc_tax_return, parse_inter_tax_return, parse_safra_tax_return,
+    parse_sicoob_acbr_tax_return, parse_banrisul_acbr_tax_return,
     parse_sicredi_historical_tax_return, parse_unicred_tax_return,
 )
 from ._acbr_legacy_concession_return import (
@@ -349,6 +350,8 @@ __all__ = [
     "AcbrFederalTaxReturnGuide",
     "AcbrFederalTaxReturnPayment",
     "AcbrFederalTaxReturnVehicle",
+    "parse_sicoob_acbr_tax_return",
+    "parse_banrisul_acbr_tax_return",
     "AcbrLegacyConcessionBatch",
     "AcbrLegacyConcessionComplement",
     "AcbrLegacyConcessionPayment",

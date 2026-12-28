@@ -17,13 +17,13 @@ from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_
 from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_segment_c import _segment_c
-from ._cnab240_supplier import _concession_segment
+from ._cnab240_supplier import _acbr_supplier_segment_b_record, _concession_segment
 from ._collection_barcode import _payment_value_matches
 from ._pix import _is_cobv_location
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
     CaixaOrderPayment, CaixaPayrollPayment, CaixaRetentionPayment, CaixaTaxPrintPayment, Cnab240Retention, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PostalAddress,
@@ -94,8 +94,11 @@ def _account_fields(account: BankAccount) -> str:
     return _account(account, None, allow_blank_account_digit=account.bank_code != "104")
 
 
-def _retention_payment(entry: CaixaRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...]]:
+def _retention_payment(entry: CaixaRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...], tuple[AcbrSupplierSegmentB, ...] | None]:
     payment = entry.payment
+    segments_b = None
+    if isinstance(payment, AcbrSupplierSegmentBPayment):
+        payment, segments_b = _rich_b_payment(payment)
     if not isinstance(payment, AccountPayment):
         error = _InvalidField("payment", "Informe um pagamento em conta para as retenções Caixa.")
         error.reference = _diagnostic_reference(payment)
@@ -119,22 +122,40 @@ def _retention_payment(entry: CaixaRetentionPayment) -> tuple[AccountPayment, tu
             error = _InvalidField("payment_account_number", "As retenções Caixa não aceitam conta de pagamento.")
             error.reference = payment.reference
             raise error
-    return payment, retentions
+    return payment, retentions, segments_b
 
 
-def _unpack_caixa_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...]]:
+def _rich_b_payment(entry: AcbrSupplierSegmentBPayment) -> tuple[AccountPayment, tuple[AcbrSupplierSegmentB, ...]]:
+    if not isinstance(entry.payment, AccountPayment):
+        error = _InvalidField("payment", "O segmento B Caixa exige um pagamento em conta.")
+        error.reference = _diagnostic_reference(entry.payment)
+        raise error
+    segments = entry.segments_b
+    if not isinstance(segments, tuple) or not segments or not all(isinstance(s, AcbrSupplierSegmentB) for s in segments):
+        error = _InvalidField("segments_b", "Informe uma tupla não vazia de segmentos B para a Caixa.")
+        error.reference = entry.payment.reference
+        raise error
+    return entry.payment, segments
+
+
+def _unpack_caixa_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...], tuple[AcbrSupplierSegmentB, ...] | None]:
     if isinstance(entry, CaixaRetentionPayment):
         return _retention_payment(entry)
-    return entry, ()
+    if isinstance(entry, AcbrSupplierSegmentBPayment):
+        payment, segments = _rich_b_payment(entry)
+        return payment, (), segments
+    return entry, (), None
 
 
-def _preflight_account_details(prepared: tuple[tuple[object, tuple[Cnab240Retention, ...]], ...]) -> None:
+def _preflight_account_details(
+    prepared: tuple[tuple[object, tuple[Cnab240Retention, ...], tuple[AcbrSupplierSegmentB, ...] | None], ...],
+) -> None:
     """Conta A/B/C antes de qualquer cabeçalho Caixa ser formatado."""
     details = 0
-    for payment, retentions in prepared:
+    for payment, retentions, segments_b in prepared:
         if not isinstance(payment, AccountPayment):
             return
-        details += 2 + len(retentions)
+        details += 1 + (len(segments_b) if segments_b is not None else 1) + len(retentions)
         if details > _MAX_ACCOUNT_DETAIL_RECORDS:
             error = _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
             error.reference = payment.reference
@@ -263,6 +284,32 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
         account_type="2" if form == "05" or purpose == "11" else "1", movement=movement, alphanumeric=True,
     )
     return detail, identification, form, cents
+
+
+class _CaixaRichBLayout:
+    bank = "104"
+
+    @staticmethod
+    def acbr_supplier_segment_b_tail(segment: AcbrSupplierSegmentB, form: str, government_unit: str) -> str:
+        if segment.ispb is not None:
+            raise _InvalidField("ispb", "O segmento B convencional Caixa não possui campo ISPB.")
+        if government_unit != "000000":
+            raise _InvalidField("government_unit_code", "O segmento B Caixa não possui unidade gestora.")
+        if segment.beneficiary_notice != "0":
+            raise _InvalidField("beneficiary_notice", "O segmento B Caixa não possui aviso ao favorecido.")
+        return " " * 15
+
+
+def _rich_b_records(payment: AccountPayment, segments: tuple[AcbrSupplierSegmentB, ...], sequence: int, form: str) -> tuple[str, ...]:
+    records = []
+    for segment in segments:
+        if _registration_alphanumeric(segment.tax_id) != _registration_alphanumeric(payment.beneficiary.tax_id):
+            raise _InvalidField("tax_id", "O documento do segmento B deve corresponder ao favorecido.")
+        records.append(_acbr_supplier_segment_b_record(
+            segment, sequence + 1 + len(records), _CaixaRichBLayout(), form,
+            registration_fn=_registration_alphanumeric,
+        ))
+    return tuple(records)
 
 
 def _payroll_address(address: PostalAddress) -> tuple[str, str, str, str, str, str, str, str]:
@@ -670,11 +717,11 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
     prepared = tuple(_unpack_caixa_payment(item.payment if item is not None else entry)
                      for entry, item in zip(entries, print_payments))
-    payments = tuple(payment for payment, _retentions in prepared)
+    payments = tuple(payment for payment, _retentions, _segments_b in prepared)
     if cancellation is not None:
-        for payment, retentions in prepared:
-            if retentions:
-                error = _InvalidField("payments", "A exclusão Caixa não aceita retenções no segmento C.")
+        for payment, retentions, segments_b in prepared:
+            if retentions or segments_b is not None:
+                error = _InvalidField("payments", "A exclusão Caixa não aceita complementos B ricos ou retenções C.")
                 error.reference = _diagnostic_reference(payment)
                 raise error
     linked_funds_batch = cancellation is None and isinstance(payments[0], CaixaLinkedFundsPayment)
@@ -708,7 +755,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     previous_document = None
     cancellation_keys: set[tuple[str, ...]] = set()
     total = 0
-    for (payment, retentions), print_payment in zip(prepared, print_payments):
+    for (payment, retentions, segments_b), print_payment in zip(prepared, print_payments):
         if not isinstance(payment, payment_types):
             if cancellation is not None:
                 kind = {AccountPayment: "pagamentos em conta", CaixaOrderPayment: "ordens de pagamento", BoletoPayment: "boletos",
@@ -792,9 +839,10 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000")
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
+                b_records = (b,) if segments_b is None else _rich_b_records(original, segments_b, sequence, form)
                 records = (
-                    a, b, *(
-                        _segment_c("104", 1, sequence + 2 + offset, retention)
+                    a, *b_records, *(
+                        _segment_c("104", 1, sequence + 1 + len(b_records) + offset, retention)
                         for offset, retention in enumerate(retentions)
                     ),
                 )

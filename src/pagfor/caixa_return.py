@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import date
+from functools import partial
 
 from ._cnab240_return import _check_duplicate_keys, _replace_tagged_family
 from .caixa_account_return import CaixaAccountReturnBatch, _batch as _account_batch, _read_caixa_return
@@ -24,7 +25,7 @@ class CaixaReturn:
     batch_types: tuple[str, ...]
 
 
-def _batch(number, rows, candidate, *, generated_on, file_header):
+def _batch(number, rows, candidate, *, generated_on, file_header, acbr_w_compatibility=False):
     head = rows[0]
     service, form, version = head[9:11], head[11:13], head[13:16]
     pix = file_header[171:174] == "PIX"
@@ -46,7 +47,8 @@ def _batch(number, rows, candidate, *, generated_on, file_header):
         family, reader = "payroll", _payroll_batch
     else:
         raise ValueError(f"Lote {number}: modalidade de retorno Caixa não suportada.")
-    return family, reader(number, rows, candidate, generated_on=generated_on, file_header=file_header)
+    options = {"acbr_w_compatibility": acbr_w_compatibility} if family == "tax" else {}
+    return family, reader(number, rows, candidate, generated_on=generated_on, file_header=file_header, **options)
 
 
 def _reference_key(batch, payment):
@@ -75,10 +77,14 @@ def _without_collisions(tagged):
     return _replace_tagged_family(tuple(updated), "tax", lambda batches: _check_duplicate_keys(batches, _fiscal_key))
 
 
-def parse_caixa_return(content: bytes, *, production: bool = False) -> CaixaReturn:
+def parse_caixa_return(content: bytes, *, production: bool = False,
+                       acbr_w_compatibility: bool = False) -> CaixaReturn:
     """Lê lotes financeiros Caixa e mantém Pix QR, folha e OP para conferência."""
+    if not isinstance(acbr_w_compatibility, bool):
+        raise TypeError("Informe acbr_w_compatibility como booleano.")
     version, sequence, generated_on, environment, candidate, tagged = _read_caixa_return(
-        content, production, _batch, "Esperado ao menos um lote financeiro Caixa.",
+        content, production, partial(_batch, acbr_w_compatibility=acbr_w_compatibility),
+        "Esperado ao menos um lote financeiro Caixa.",
     )
     if any(family == "payroll" for family, _ in tagged):
         rows = content.split(b"\n")

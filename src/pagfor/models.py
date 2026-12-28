@@ -171,7 +171,7 @@ class CaixaPayrollPayment:
 class CaixaRetentionPayment:
     """Pagamento Caixa em conta acompanhado de um ou mais segmentos C de retenção."""
 
-    payment: AccountPayment
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment"
     retentions: tuple[Cnab240Retention, ...]
 
 
@@ -734,7 +734,7 @@ class SantanderVehicleTaxQuery:
 
 @dataclass(frozen=True, slots=True)
 class AcbrSupplierSegmentB:
-    """Segmento B rico da compatibilidade ACBr para fornecedores Safra e Cresol."""
+    """Segmento B rico de compatibilidade ACBr para fornecedores."""
 
     tax_id: str
     address: PostalAddress

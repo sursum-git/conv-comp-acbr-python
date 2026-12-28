@@ -364,10 +364,10 @@ def test_acbr_federal_tax_profile_is_explicit_and_preserves_default_inter_routes
     assert default.content == explicit_none.content
 
 
-def test_acbr_federal_tax_profile_rejects_non_federal_modes_atomically():
-    """Catches the Inter profile inheriting N5--N7 or falling through to Pix."""
+def test_acbr_federal_tax_profile_rejects_non_tax_modes_atomically():
+    """O perfil tributário não pode gerar conta ou Pix."""
     generator = pagfor.InterPagForGenerator()
-    for payment, reference in ((ipva(), "IPVA-100"), (ACCOUNT, ACCOUNT.reference), (PIX, PIX.reference)):
+    for payment, reference in ((ACCOUNT, ACCOUNT.reference), (PIX, PIX.reference)):
         result = generator.generate(remittance(payment), tax_profile="acbr_compatibility")
 
         assert result.content is None

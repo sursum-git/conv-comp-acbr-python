@@ -61,6 +61,7 @@ class CaixaAccountReturnPayment:
     beneficiary_notice: str = "0"
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
+    raw_b_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,13 +117,16 @@ def _destination(row: str, form: str) -> bool:
 
 def _beneficiary_matches(b: str | None, scheduled: date | None) -> bool:
     return (b is not None and scheduled is not None and b[14:17] == "   " and _document(b[17:32])
+            and b[32:62] == " " * 30 and b[62:67] in (" " * 5, "0" * 5)
+            and b[67:117] == " " * 50 and b[117:125] in (" " * 8, "0" * 8) and b[125:127] == "  "
             and _read_date(b[127:135]) == scheduled and b[135:210] == "0" * 75 and b[210:] == " " * 30)
 
 
 def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | None) -> CaixaAccountReturnPayment:
     row = rows[0]
     details = rows[1:]
-    b = next((detail for detail in details if detail[13] == "B"), None)
+    b_rows = tuple(detail for detail in details if detail[13] == "B")
+    b = b_rows[0] if b_rows else None
     z = next((detail for detail in details if detail[13] == "Z"), None)
     c_rows = tuple(detail for detail in details if detail[13] == "C")
     if c_rows and b is None:
@@ -136,7 +140,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
                and row[134:146] == " " * 12 and row[146:150] == "01N1" and row[152:154] == "00"
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and row[150:152] == row[93:95]
-               and amount is not None and amount > 0 and amount == paid and _beneficiary_matches(b, scheduled)
+               and amount is not None and amount > 0 and amount == paid and len(b_rows) == 1 and _beneficiary_matches(b, scheduled)
                and row[177:217] == " " * 40 and row[217:219] == "00" and row[219:229] == " " * 10
                and row[229] in "02567"
                and (auth is None or _valid_authentication(auth)) and not c_rows)
@@ -145,7 +149,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
         row[73:79], row[134:143].rstrip(" "), row[92], scheduled, amount, row[146:148], row[152:154], effective, paid,
         row[177:217], row[217:219], codes, b[17] if b else None, b[18:32] if b else None, b[14:] if b else None,
         auth, settled, beneficiary_notice=row[229], retentions=tuple(_retention(detail) for detail in c_rows),
-        raw_c_complements=tuple(detail[14:] for detail in c_rows),
+        raw_c_complements=tuple(detail[14:] for detail in c_rows), raw_b_complements=b_rows,
     )
 
 
@@ -160,7 +164,7 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
     candidate = (candidate and commitment == "01"
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
-    segments, repeatable = ("ABCZ", ("C",)) if form != "71" else ("ABZ", ())
+    segments, repeatable = ("ABCZ", ("B", "C")) if form != "71" else ("ABZ", ())
     payments = tuple(_payment(group, form, candidate, generated_on)
                      for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable))
     amounts = [payment.scheduled_amount for payment in payments if payment.movement == "0"]

@@ -12,10 +12,9 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _boleto_segments, _validate_dda_flag
 from ._cnab240_darj import _resolve_acbr_darj_compatibility
-from ._cnab240_federal_tax import _resolve_acbr_federal_tax_compatibility
+from ._cnab240_federal_tax import _ACBR_TAX_PAYMENTS, _resolve_acbr_federal_tax_compatibility
 from ._cnab240_supplier import (
     _SupplierBatch, _acbr_supplier_segment_b_optional_text, _concession_segment,
-    _generate_acbr_federal_tax_compatibility,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_banking_data, _pix_registration, _transfer_b_fields
@@ -373,11 +372,8 @@ class InterPagForGenerator:
                 return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
         if darj:
             return replace(_LAYOUT, acbr_darj_only=True, service="22").generate(remittance, dda=dda)
-        tax_result = _generate_acbr_federal_tax_compatibility(
-            _LAYOUT, remittance, dda=dda, tax_profile=tax_profile,
-        )
-        if tax_result is not None:
-            return tax_result
+        if tax:
+            return replace(_LAYOUT, acbr_tax_only=True, service="22").generate(remittance, dda=dda)
         if (isinstance(remittance, PaymentRemittance) and isinstance(remittance.payments, tuple)
                 and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment)):
             return _PIX_LAYOUT.generate(remittance, dda=dda)
@@ -412,7 +408,7 @@ class InterPagForGenerator:
                 return (isinstance(remittance.payments, tuple) and bool(remittance.payments)
                         and isinstance(remittance.payments[0], types))
 
-            tax_types = (GpsPayment, DarfPayment, DarfSimplesPayment)
+            tax_types = _ACBR_TAX_PAYMENTS
             if tax and not any(first_is(remittance, tax_types) for remittance in remittances):
                 raise _InvalidField("tax_profile", "O perfil tributário exige um lote de GPS ou DARF.")
             if darj and not any(first_is(remittance, DarjPayment) for remittance in remittances):

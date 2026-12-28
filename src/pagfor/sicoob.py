@@ -16,7 +16,10 @@ from ._account_return import aligned_identifier
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
-from ._cnab240_federal_tax import _FEDERAL_TAX_PAYMENTS, _federal_tax_batch_details
+from ._cnab240_federal_tax import (
+    _ACBR_TAX_PAYMENTS, _FEDERAL_TAX_PAYMENTS, _acbr_tax_batch_details, _federal_tax_batch_details,
+    _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
+)
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import (
     _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c, _concession_segment,
@@ -362,7 +365,7 @@ def _build_payroll(remittance: PaymentRemittance | None, payroll_name: str, dda:
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
-def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -375,6 +378,10 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    if tax_profile:
+        if dda:
+            raise _InvalidField("dda", "O perfil tributário ACBr não aceita DDA.")
+        _require_acbr_tax_payments(payments, mixed_message="Informe um único tipo de tributo por lote Sicoob.")
     prepared_segment_c = _prepare_acbr_supplier_segment_c(
         payments, name="Sicoob", supported=True, direct_account_only=True,
     )
@@ -386,7 +393,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     payments = tuple(payment.payment if isinstance(payment, AcbrSupplierSegmentBPayment) else payment
                      for payment, _retentions in prepared_segment_c)
     fgts_batch = isinstance(payments[0], FGTSPayment)
-    tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
+    tax_batch = isinstance(payments[0], _ACBR_TAX_PAYMENTS if tax_profile else _FEDERAL_TAX_PAYMENTS)
     limit = 49999 if fgts_batch else 99999 if tax_batch or isinstance(payments[0], ConcessionPayment) else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
@@ -406,7 +413,9 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
             error.reference = fgts.payer_reference
             raise error
     if tax_batch:
-        details, batch_form, total = _tax_batch_details(payments)
+        details, batch_form, total = (_acbr_tax_batch_details(
+            payments, _BANK, mixed_message="Informe um único tipo de tributo por lote Sicoob."
+        ) if tax_profile and not isinstance(payments[0], _FEDERAL_TAX_PAYMENTS) else _tax_batch_details(payments))
     elif not fgts_batch:
         serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
         supplier_segments = partial(_segments, company_registration=_registration_alphanumeric(remittance.company.tax_id))
@@ -470,6 +479,7 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
 
 
 def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool,
+                   tax_profile: bool = False,
                    payroll_names: dict[int, str] | None = None) -> bytes:
     remittances = _require_batch_remittances(remittances)
     if payroll_names is None:
@@ -484,9 +494,16 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, dar
     if darj_profile and not any(is_darj(remittance) and index not in payroll_names
                                 for index, remittance in enumerate(remittances, 1)):
         raise _InvalidField("darj_profile", "O perfil DARJ exige ao menos um lote tributário.")
+    def is_tax(remittance):
+        return bool(isinstance(remittance.payments, tuple) and remittance.payments
+                    and isinstance(remittance.payments[0], _ACBR_TAX_PAYMENTS))
+
+    if tax_profile and not any(is_tax(remittance) and index not in payroll_names
+                               for index, remittance in enumerate(remittances, 1)):
+        raise _InvalidField("tax_profile", "O perfil tributário exige ao menos um lote de tributos.")
     files = [(_build_payroll(remittance, payroll_names[index], dda) if index in payroll_names
               else _build_acbr_darj(remittance, dda) if darj_profile and is_darj(remittance)
-              else _build(remittance, dda))
+              else _build(remittance, dda, tax_profile=bool(tax_profile and is_tax(remittance))))
              .decode("ascii").splitlines() for index, remittance in enumerate(remittances, 1)]
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
@@ -499,12 +516,18 @@ class SicoobPagForGenerator:
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
+        tax_profile: str | None = None,
     ) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
             return GenerationResult(errors=(profile,))
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        if profile and tax:
+            return GenerationResult(errors=(Diagnostic("invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile"),))
         try:
-            return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda))
+            return GenerationResult(content=_build_acbr_darj(remittance, dda) if profile else _build(remittance, dda, tax_profile=tax))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -523,15 +546,18 @@ class SicoobPagForGenerator:
 
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
-        payroll_names: dict[int, str] | None = None,
+        payroll_names: dict[int, str] | None = None, tax_profile: str | None = None,
     ) -> GenerationResult:
         """Gera um arquivo Sicoob com lotes independentes de contexto comum."""
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
             return GenerationResult(errors=(profile,))
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
         try:
             return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile,
-                                                           payroll_names=payroll_names))
+                                                           payroll_names=payroll_names, tax_profile=tax))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

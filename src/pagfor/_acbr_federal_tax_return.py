@@ -129,7 +129,9 @@ _CRESOL = _Profile("133", "Cresol", "087", "012", _FORMS)
 _HSBC = _Profile("269", "HSBC", "020", "020", _FORMS)
 _SAFRA = _Profile("422", "Safra", "103", "000", _FORMS)
 _UNICRED = _Profile("136", "Unicred Cooperativa", "103", "042", _FORMS)
-_INTER = _Profile("077", "Inter", "103", "000", _FEDERAL_FORMS + _DARJ_FORMS)
+_INTER = _Profile("077", "Inter", "103", "000", _FORMS)
+_SICOOB_EXTRA = _Profile("756", "Sicoob compatibilidade ACBr", "087", "012", _GARE_FORMS + _VEHICLE_FORMS)
+_BANRISUL_EXTRA = _Profile("041", "Banrisul compatibilidade ACBr", "107", "107", _GARE_FORMS + _VEHICLE_FORMS)
 _SICREDI_HISTORICAL = _Profile("748", "Sicredi histórico", "082", "042", _FEDERAL_FORMS + _DARJ_FORMS)
 
 
@@ -265,8 +267,18 @@ def parse_unicred_tax_return(content: bytes) -> AcbrFederalTaxReturn:
 
 
 def parse_inter_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3/N8 Inter 103/000 apenas para conferência."""
+    """Lê N1–N8 Inter 103/000 apenas para conferência."""
     return _parse(content, _INTER)
+
+
+def parse_sicoob_acbr_tax_return(content: bytes) -> AcbrFederalTaxReturn:
+    """Lê N4--N7 Sicoob 087/012 de compatibilidade, somente para conferência."""
+    return _parse(content, _SICOOB_EXTRA)
+
+
+def parse_banrisul_acbr_tax_return(content: bytes) -> AcbrFederalTaxReturn:
+    """Lê N4--N7 Banrisul 107/107 de compatibilidade, somente para conferência."""
+    return _parse(content, _BANRISUL_EXTRA)
 
 
 def parse_sicredi_historical_tax_return(content: bytes) -> AcbrFederalTaxReturn:

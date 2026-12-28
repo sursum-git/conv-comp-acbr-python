@@ -131,11 +131,11 @@ def test_reads_each_acbr_profile_and_vehicle_tax_form(parser, bank, file_version
     assert not payment.is_settled
 
 
-@pytest.mark.parametrize("form", ("25", "26", "27"))
-def test_inter_tax_return_keeps_vehicle_tax_forms_out_of_its_profile(form):
+@pytest.mark.parametrize("form", ("19", "20", "28"))
+def test_inter_tax_return_rejects_unsupported_forms(form):
     with pytest.raises(ValueError):
         parse_inter_tax_return(content(
-            batch(n(form=form, bank="077"), bank="077", form=form, version="000"),
+            batch(n(form="17", bank="077"), bank="077", form=form, version="000"),
             bank="077", version="103",
         ))
 
