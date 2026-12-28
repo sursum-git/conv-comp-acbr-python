@@ -1,6 +1,7 @@
 """Remessa Santander CNAB 240 para fornecedores, arquivo 060 e lotes 010, 030 ou 031."""
 
 from datetime import datetime
+from collections.abc import Mapping
 import re
 
 from ._cnab240 import (
@@ -101,7 +102,7 @@ def _payroll_company_fields(company: Company) -> str:
     )
 
 
-def _payroll_account_segments(payment: object, sequence: int) -> tuple[str, str, str, int]:
+def _payroll_account_segments(payment: object, sequence: int, *, credit_history_code: str = "00000") -> tuple[str, str, str, int]:
     if not isinstance(payment, AccountPayment):
         raise _InvalidField("payments", "Informe somente pagamentos em conta para a folha Santander.")
     beneficiary = payment.beneficiary
@@ -143,7 +144,7 @@ def _payroll_account_segments(payment: object, sequence: int) -> tuple[str, str,
         "03300013", f"{sequence + 1:05d}", "B   ", "1", tax_id.zfill(14),
         " " * 30, "00000", " " * 50, "0" * 8, " " * 2,
         _date_field(payment.payment_date, "payment_date"), f"{cents:015d}", "0" * 60,
-        "0000", " " * 11, "00000", " " * 10,
+        "0000", " " * 11, credit_history_code, " " * 10,
     )
     return segment_a, segment_b, form, cents
 
@@ -716,7 +717,7 @@ def _unique_vehicle_tax_key(key: tuple[str, ...], seen: set[tuple[str, ...]], gu
     seen.add(key)
 
 
-def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
+def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes: Mapping[str, str] | None = None) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -731,6 +732,15 @@ def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
     if len(payments) > 49999:
         raise _InvalidField("payments", "O lote comporta até 49999 empregados na folha Santander.")
+    if credit_history_codes is not None and not isinstance(credit_history_codes, Mapping):
+        raise _InvalidField("credit_history_codes", "Informe um mapa de referência para código de histórico.")
+    codes = {}
+    for reference, code in (credit_history_codes or {}).items():
+        key = _identifier(reference, 20, "credit_history_codes")
+        if key in codes:
+            raise _InvalidField("credit_history_codes", "Há referências equivalentes no mapa de históricos.")
+        codes[key] = _digits(code, 5, "credit_history_codes")
+    used_codes = set()
     company = _payroll_company_fields(remittance.company)
     header = _record(
         "03300000", " " * 9, company, "BANCO SANTANDER".ljust(30), " " * 10, "1",
@@ -745,7 +755,13 @@ def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
         try:
             if isinstance(entry, SantanderConventionalSegmentBPayment):
                 raise _InvalidField("payments", "A folha Santander gera o segmento B obrigatório automaticamente.")
-            segment_a, segment_b, form, cents = _payroll_account_segments(entry, len(details) + 1)
+            key = _identifier(entry.reference, 20, "reference") if codes and isinstance(entry, AccountPayment) else None
+            if key in codes and key in used_codes:
+                raise _InvalidField("reference", "A referência com histórico é repetida na folha.")
+            if key in codes:
+                used_codes.add(key)
+            segment_a, segment_b, form, cents = _payroll_account_segments(
+                entry, len(details) + 1, credit_history_code=codes.get(key, "00000"))
             if batch_form is not None and batch_form != form:
                 raise _InvalidField("account_type", "Separe conta corrente e poupança em lotes de folha distintos.")
         except _InvalidField as error:
@@ -754,6 +770,8 @@ def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
         details.extend((segment_a, segment_b))
         total += cents
         batch_form = form
+    if used_codes != codes.keys():
+        raise _InvalidField("credit_history_codes", "Há referência de histórico ausente da folha.")
     batch = _record(
         "03300011C", "30", batch_form, "031", " ", company,
         " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
@@ -1105,10 +1123,11 @@ class SantanderPagForGenerator:
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
-    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate_payroll(self, remittance: PaymentRemittance | None, *,
+                         credit_history_codes: Mapping[str, str] | None = None) -> GenerationResult:
         """Gera uma folha Santander exclusiva, com segmentos A e B por empregado."""
         try:
-            return GenerationResult(content=_build_payroll(remittance))
+            return GenerationResult(content=_build_payroll(remittance, credit_history_codes=credit_history_codes))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

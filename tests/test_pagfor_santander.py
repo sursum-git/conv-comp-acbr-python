@@ -180,6 +180,35 @@ def generate_payroll(remittance):
     return pagfor.SantanderPagForGenerator().generate_payroll(remittance)
 
 
+def test_payroll_credit_history_per_employee(remittance):
+    first = payroll_payment(remittance, reference="SALARIO")
+    second = payroll_payment(remittance, reference="FERIAS")
+    third = payroll_payment(remittance, reference="PADRAO")
+    batch = replace(remittance, payments=(first, second, third))
+    generator = pagfor.SantanderPagForGenerator()
+    result = generator.generate_payroll(batch, credit_history_codes={"SALARIO": "2007", "FERIAS": "0087"})
+    assert not result.errors
+    rows = result.content.decode("ascii").splitlines()
+    assert [rows[index][225:230] for index in (3, 5, 7)] == ["02007", "00087", "00000"]
+    assert generator.generate_payroll(batch).content == generator.generate_payroll(batch, credit_history_codes={}).content
+
+
+@pytest.mark.parametrize("histories", [{"AUSENTE": "2007"}, {"SALARIO": "abc"}, {"SALARIO": "123456"}, []])
+def test_payroll_credit_history_rejects_unusable_values(remittance, histories):
+    payment = payroll_payment(remittance, reference="SALARIO")
+    result = pagfor.SantanderPagForGenerator().generate_payroll(
+        replace(remittance, payments=(payment,)), credit_history_codes=histories)
+    assert result.errors and not result.content
+
+
+def test_payroll_credit_history_rejects_ambiguous_reference(remittance):
+    first = payroll_payment(remittance, reference="IGUAL")
+    second = payroll_payment(remittance, reference="IGUAL ")
+    result = pagfor.SantanderPagForGenerator().generate_payroll(
+        replace(remittance, payments=(first, second)), credit_history_codes={"IGUAL": "2007"})
+    assert result.errors and not result.content
+
+
 def payroll_payment(remittance, *, account_type=None, reference="FOLHA-01"):
     original, = remittance.payments
     account = replace(original.beneficiary.bank_account, account_type=account_type)

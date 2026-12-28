@@ -274,12 +274,30 @@ def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment) -> tupl
     return "18", "6106"
 
 
-def _tax_batch_details(payments) -> tuple[list[str], str, int]:
+def _tax_batch_details(payments, *, movement: str = "000") -> tuple[list[str], str, int]:
     return _federal_tax_batch_details(
         payments, _BANK, _tax_profile, _tax_identifier,
         mixed_message="Informe um único tipo de tributo por lote Banrisul.",
-        allow_thirteenth_salary=True,
+        allow_thirteenth_salary=True, movement=movement,
     )
+
+
+def _check_tax_cancellation_identities(details, payments, seen: set[str], bank_numbers: set[str]) -> None:
+    """Evita reenviar a mesma guia ou número bancário de exclusão no mesmo arquivo."""
+    for row, payment in zip(details, payments):
+        identity = row[:8] + row[13:]
+        bank_number = row[37:57].strip()
+        if identity in seen:
+            error = _InvalidField("payments", "A mesma guia está repetida na exclusão.")
+            error.reference = payment.payer_reference
+            raise error
+        if bank_number.strip("0") and bank_number in bank_numbers:
+            error = _InvalidField("our_number", "O Nosso Número está repetido na exclusão tributária.")
+            error.reference = payment.payer_reference
+            raise error
+        seen.add(identity)
+        if bank_number.strip("0"):
+            bank_numbers.add(bank_number)
 
 
 def _validate_scheduled_cancellation(remittance: PaymentRemittance, original_agreement_code: str | None,
@@ -467,6 +485,7 @@ def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str
 
 def _build(remittance: PaymentRemittance | None, *, concession_cancellation: bool = False,
            transfer_cancellation: bool = False, boleto_cancellation: bool = False,
+           tax_cancellation: bool = False,
            original_agreement_code: str | None = None, last_file_sequence: int | None = None,
            darj: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
@@ -486,7 +505,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     prepared_segment_c = _prepare_acbr_supplier_segment_c(
         payments, name="Banrisul", supported=True, direct_account_only=True,
     )
-    if (concession_cancellation or transfer_cancellation or boleto_cancellation) and any(
+    if (concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation) and any(
         retentions for _payment, retentions in prepared_segment_c
     ):
         payment = next(payment for payment, retentions in prepared_segment_c if retentions)
@@ -509,7 +528,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         error = _InvalidField("payment_account_number", "O segmento C da conta de pagamento não admite retenções neste perfil.")
         error.reference = getattr(payments[0], "reference", getattr(payments[0], "payer_reference", None))
         raise error
-    if concession_cancellation or transfer_cancellation or boleto_cancellation:
+    if concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation:
         _validate_scheduled_cancellation(remittance, original_agreement_code, last_file_sequence)
     order_payment = next((payment for payment in payments if isinstance(payment, BanrisulOrderPayment)), None)
     if order_payment is not None and not all(isinstance(payment, BanrisulOrderPayment) for payment in payments):
@@ -521,6 +540,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         error.reference = getattr(invalid, "reference", getattr(invalid, "payer_reference", None))
         raise error
     tax_batch = isinstance(payments[0], _FEDERAL_TAX_PAYMENTS)
+    if tax_cancellation and not tax_batch:
+        raise _InvalidField("payments", "O cancelamento tributário exige GPS, DARF ou DARF Simples.")
     limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch or darj else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
@@ -548,7 +569,9 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     elif order_payment is not None:
         details, batch_form, total = _order_payment_batch_details(payments, generated_date=generated.date())
     elif tax_batch:
-        details, batch_form, total = _tax_batch_details(payments)
+        details, batch_form, total = _tax_batch_details(payments, movement="999" if tax_cancellation else "000")
+        if tax_cancellation:
+            _check_tax_cancellation_identities(details, payments, set(), set())
     else:
         tax_payment = next((payment for payment in payments if isinstance(payment, _FEDERAL_TAX_PAYMENTS)), None)
         if tax_payment is not None:
@@ -624,7 +647,7 @@ class BanrisulPagForGenerator:
         try:
             remittances = _require_batch_remittances(remittances)
             actions = ("include",) * len(remittances) if operations is None else operations
-            allowed = ("include", "payroll", "cancel_concession", "cancel_transfer", "cancel_boleto")
+            allowed = ("include", "payroll", "cancel_concession", "cancel_transfer", "cancel_boleto", "cancel_tax")
             if (not isinstance(actions, tuple) or len(actions) != len(remittances)
                     or any(action not in allowed for action in actions)):
                 raise _InvalidField("operations", "Informe uma operação válida para cada lote.")
@@ -643,11 +666,14 @@ class BanrisulPagForGenerator:
             barcodes: set[str] = set()
             references: set[str] = set()
             bank_references: set[str] = set()
+            tax_identities: set[str] = set()
+            tax_bank_numbers: set[str] = set()
             record_count = 2
             for remittance, action, is_darj in zip(remittances, actions, darj_lots):
                 rows = (_build_payroll(remittance) if action == "payroll" else _build(
                     remittance, concession_cancellation=action == "cancel_concession",
                     transfer_cancellation=action == "cancel_transfer", boleto_cancellation=action == "cancel_boleto",
+                    tax_cancellation=action == "cancel_tax",
                     original_agreement_code=original_agreement_code, last_file_sequence=last_file_sequence,
                     darj=bool(darj and is_darj),
                 )).decode("ascii").splitlines()
@@ -664,6 +690,9 @@ class BanrisulPagForGenerator:
                         except _InvalidField as error:
                             error.reference = payment.payer_reference
                             raise
+                if action == "cancel_tax":
+                    details = tuple(row for row in batch if row[7] == "3" and row[13:17] == "N999")
+                    _check_tax_cancellation_identities(details, remittance.payments, tax_identities, tax_bank_numbers)
                 record_count += len(batch)
                 if record_count > _MAX_FILE_RECORDS:
                     raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
@@ -700,6 +729,19 @@ class BanrisulPagForGenerator:
         try:
             return GenerationResult(content=_build(
                 remittance, concession_cancellation=True, original_agreement_code=original_agreement_code,
+                last_file_sequence=last_file_sequence,
+            ))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_tax_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                  last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões N de GPS, DARF e DARF Simples agendados."""
+        try:
+            return GenerationResult(content=_build(
+                remittance, tax_cancellation=True, original_agreement_code=original_agreement_code,
                 last_file_sequence=last_file_sequence,
             ))
         except _InvalidField as error:

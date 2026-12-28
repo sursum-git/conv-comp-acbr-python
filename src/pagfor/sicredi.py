@@ -603,6 +603,56 @@ class SicrediPagForGenerator:
         """Gera uma inclusão de folha Sicredi no perfil 082/C/30/01/042."""
         return _PAYROLL_GENERATOR.generate(remittance)
 
+    def generate_payroll_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *, operations: tuple[str, ...] | None = None,
+    ) -> GenerationResult:
+        """Gera folha Sicredi 082 com até 70 lotes de inclusões ou exclusões."""
+        try:
+            remittances = _require_batch_remittances(remittances)
+            if len(remittances) > 70:
+                raise _InvalidField("remittances", "A folha Sicredi comporta até 70 lotes por arquivo.")
+            actions = ("include",) * len(remittances) if operations is None else operations
+            if (not isinstance(actions, tuple) or len(actions) != len(remittances)
+                    or any(action not in ("include", "cancel") for action in actions)):
+                raise _InvalidField("operations", "Informe include ou cancel para cada lote de folha.")
+            count = 2
+            for remittance in remittances:
+                if not isinstance(remittance.payments, tuple) or not 1 <= len(remittance.payments) <= 10000:
+                    raise _InvalidField("payments", "Informe de 1 a 10000 empregados por lote.")
+                count += 2 + 2 * len(remittance.payments)
+            if count > 999999:
+                raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+            header = None
+            batches = []
+            references: set[str] = set()
+            for remittance, action in zip(remittances, actions):
+                generator = _PAYROLL_GENERATOR if action == "include" else _PAYROLL_CANCELLATION_GENERATOR
+                result = generator.generate(remittance)
+                if result.errors:
+                    return result
+                rows = result.content.decode("ascii").splitlines()
+                if header is None:
+                    header = rows[0]
+                elif rows[0] != header:
+                    raise _InvalidField("remittances", "Os lotes devem compartilhar o cabeçalho do arquivo.")
+                batch = rows[1:-1]
+                for row in batch[1:-1]:
+                    if row[13] != "A":
+                        continue
+                    reference = row[73:93]
+                    if reference.strip():
+                        if reference in references:
+                            error = _InvalidField("reference", "A referência de folha não pode se repetir no arquivo.")
+                            error.reference = reference.rstrip()
+                            raise error
+                        references.add(reference)
+                batches.append(batch)
+            return GenerationResult(content=_assemble_batches("748", header, batches, "000000" + " " * 205))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, layout: str, channel: str,
     ) -> GenerationResult:
