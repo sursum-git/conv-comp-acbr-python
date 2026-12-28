@@ -1067,9 +1067,16 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 raise _InvalidField("original_payment", "Informe um pagamento em conta, uma TED, boleto ou arrecadação Santander.")
             if isinstance(entry, SantanderTaxScheduleInstruction):
                 reference = _payment_reference(payment)
-                if not isinstance(payment, (GpsPayment, DarfPayment, IpvaPayment, DpvatPayment, SantanderDpvatPayment, LicensingPayment, SantanderLicensingPayment)):
+                if type(entry.acbr_compatibility) is not bool:
+                    raise _InvalidField("acbr_compatibility", "Informe True ou False para compatibilidade ACBr.")
+                historical_tax = isinstance(payment, (DarfSimplesPayment, GareSpPayment))
+                if historical_tax and not entry.acbr_compatibility:
+                    raise _InvalidField("original_payment", "A manutenção de DARF Simples ou GARE-SP exige compatibilidade ACBr explícita.")
+                if entry.acbr_compatibility and not historical_tax:
+                    raise _InvalidField("acbr_compatibility", "A opção aplica-se somente a DARF Simples ou GARE-SP.")
+                if not isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, IpvaPayment, DpvatPayment, SantanderDpvatPayment, LicensingPayment, SantanderLicensingPayment)):
                     raise _InvalidField(
-                        "original_payment", "Informe uma guia GPS, DARF, IPVA, DPVAT ou licenciamento Santander.",
+                        "original_payment", "Informe uma guia tributária Santander compatível.",
                     )
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
@@ -1149,6 +1156,8 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("payments", "Guias GARE-SP de tributos diferentes exigem lotes distintos.")
                 segment, cents = _gare_sp_segment(payment, len(details) + 1, form)
+                if isinstance(entry, SantanderTaxScheduleInstruction):
+                    segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
             elif isinstance(payment, IpvaPayment):
                 reference = payment.payer_reference

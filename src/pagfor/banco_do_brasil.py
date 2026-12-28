@@ -19,7 +19,7 @@ from .bb_complementary import _bb_information_records
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BBAccountMessagePayment, BBAccountScheduleCancellation, BBJudicialDepositPayment, BBPaymentWithComplementaryInformation,
-    BBRetentionPayment, BBTedPayment, Beneficiary, BoletoPayment,
+    BBRetentionPayment, BBTaxSegmentBPayment, BBTedPayment, Beneficiary, BoletoPayment,
     Cnab240Retention, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
@@ -516,6 +516,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                                 for entry in input_entries)
     entries = tuple(entry.payment if isinstance(entry, BBPaymentWithComplementaryInformation) else entry
                     for entry in input_entries)
+    tax_b_entries = tuple(entry if isinstance(entry, BBTaxSegmentBPayment) else None for entry in entries)
+    entries = tuple(entry.payment if isinstance(entry, BBTaxSegmentBPayment) else entry for entry in entries)
     rich_entries = tuple(_rich_b_entry(entry) for entry in entries)
     ted_entries = tuple(_ted_entry(entry) for entry in entries)
     payments = tuple(_unpack_payment(entry) for entry in entries)
@@ -575,8 +577,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         batch_service = "30"
     details = []
     total = 0
-    for index, ((payment, retentions), information, rich_entry, ted_entry, message_entry) in enumerate(
-        zip(payments, information_entries, rich_entries, ted_entries, message_entries), start=1,
+    for index, ((payment, retentions), information, rich_entry, ted_entry, message_entry, tax_b_entry) in enumerate(
+        zip(payments, information_entries, rich_entries, ted_entries, message_entries, tax_b_entries), start=1,
     ):
         if not isinstance(
             payment,
@@ -594,6 +596,15 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         else:
             reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
         try:
+            if tax_b_entry is not None:
+                if not isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment,
+                                            DarjPayment, IpvaPayment, DpvatPayment, LicensingPayment)):
+                    raise _InvalidField("payment", "O B tributário BB exige uma guia N1 a N8.")
+                if cancel_scheduled or cancel_concessions or cancel_fgts or payroll:
+                    raise _InvalidField("segments_b", "O B tributário BB aceita somente inclusão.")
+                if (not isinstance(tax_b_entry.segments_b, tuple) or not tax_b_entry.segments_b
+                        or not all(isinstance(segment, AcbrSupplierSegmentB) for segment in tax_b_entry.segments_b)):
+                    raise _InvalidField("segments_b", "Informe uma tupla não vazia de segmentos B.")
             if message_entry is not None and not isinstance(payment, (AccountPayment, BBAccountScheduleCancellation)):
                 raise _InvalidField("payment", "A mensagem BB exige pagamento em conta ou seu cancelamento.")
             if information is not None and not isinstance(payment, (
@@ -721,6 +732,14 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     for retention in retentions
                 )
                 details.extend(records)
+            if tax_b_entry is not None:
+                if len(details) + len(tax_b_entry.segments_b) > _MAX_DETAIL_RECORDS:
+                    raise _InvalidField("segments_b", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+                for segment in tax_b_entry.segments_b:
+                    details.append(_acbr_supplier_segment_b_record(
+                        segment, len(details) + 1, _BBRichBLayout(), batch_method,
+                        registration_fn=_registration_alphanumeric,
+                    ))
             if information is not None:
                 if not isinstance(information.information, tuple):
                     raise _InvalidField("information", "Informe uma tupla de informações W.")

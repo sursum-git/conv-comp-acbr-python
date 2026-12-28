@@ -112,7 +112,7 @@ class BBComplementaryInformation:
 class BBPaymentWithComplementaryInformation:
     """Arrecadação ou guia tributária BB acompanhada de informações W."""
 
-    payment: "ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment"
+    payment: "ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment | BBTaxSegmentBPayment"
     information: tuple[BBComplementaryInformation, ...]
 
 
@@ -758,9 +758,10 @@ class SantanderScheduleInstruction:
 class SantanderTaxScheduleInstruction:
     """Manutenção de guia tributária identificada pelo Nosso Número Santander."""
 
-    original_payment: GpsPayment | DarfPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment | SantanderLicensingPayment
+    original_payment: GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment | SantanderLicensingPayment
     our_number: str
     action: Literal["block", "unblock", "cancel"]
+    acbr_compatibility: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -809,11 +810,27 @@ class AcbrSupplierSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BBTaxSegmentBPayment:
+    """Guia tributária BB acompanhada de segmentos B do escritor ACBr."""
+
+    payment: GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment
+    segments_b: tuple[AcbrSupplierSegmentB, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class AcbrSupplierSegmentCPayment:
     """Pagamento em conta com segmentos C de retenção da compatibilidade ACBr."""
 
     payment: AccountPayment | AcbrSupplierSegmentBPayment
     retentions: tuple[Cnab240Retention, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class BanrisulTedCitPayment:
+    """TED Banrisul com identificação da transação informada pelo chamador."""
+
+    payment: AccountPayment | AcbrSupplierSegmentBPayment | AcbrSupplierSegmentCPayment
+    transaction_identifier: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1015,11 +1032,13 @@ class PaymentRemittance:
         | BanrisulPayrollPayment
         | BanrisulOrderPayment
         | BanrisulOrderScheduleInstruction
+        | BanrisulTedCitPayment
         | AcbrSupplierSegmentBPayment
         | AcbrSupplierSegmentCPayment
         | BBAccountScheduleCancellation
         | BBJudicialDepositPayment
         | BBPaymentWithComplementaryInformation
+        | BBTaxSegmentBPayment
         | BBRetentionPayment
         | PixTransferPayment
         | SantanderStaticQrPixPayment

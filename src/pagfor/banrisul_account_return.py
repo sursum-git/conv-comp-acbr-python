@@ -67,6 +67,7 @@ class BanrisulAccountReturnPayment:
     pix_account_type: str | None = field(default=None, kw_only=True)
     retentions: tuple[AcbrAccountReturnRetention, ...] = field(default=(), kw_only=True)
     raw_c_complements: tuple[str, ...] = field(default=(), kw_only=True)
+    raw_information: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +163,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         pix[123:127].rstrip(" ") if pix else None, pix[127:226].rstrip(" ") if pix else None, b[232:240] if b else None,
         BanrisulReturnReplacementAccount(int(c[8:13]), c[92:97], c[97], c[98:111], c[127:147].rstrip(" "), c[14:]) if c else None,
         _read_authentication(z) if z else None,
-        settled,
+        settled, raw_information=row[177:217],
         pix_account_type=pix[67:123].rstrip(" ") if pix and pix[14:16] == "05" else None,
         retentions=tuple(_retention(item) for item in c_rows) if retention_compatible else (),
         raw_c_complements=tuple(item[14:] for item in c_rows) if retention_compatible else (),

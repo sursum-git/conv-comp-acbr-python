@@ -23,7 +23,7 @@ from ._cnab240_supplier import (
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulOrderScheduleInstruction, BanrisulPayrollPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AcbrSupplierSegmentCPayment, AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulOrderScheduleInstruction, BanrisulPayrollPayment, BanrisulTedCitPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
@@ -60,6 +60,17 @@ def _detail_a(payment: AccountPayment | BanrisulOrderPayment | PixTransferPaymen
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
         "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
     )
+
+
+def _ted_cit_payment(entry: BanrisulTedCitPayment) -> object:
+    """Valida o CIT sem descartar os complementos fornecidos com a TED."""
+    payment = entry.payment
+    base = payment.payment if isinstance(payment, AcbrSupplierSegmentCPayment) else payment
+    base = base.payment if isinstance(base, AcbrSupplierSegmentBPayment) else base
+    if not isinstance(base, AccountPayment) or base.transfer_method != "TED":
+        raise _InvalidField("payment", "O CIT Banrisul exige uma TED em conta.")
+    _identifier(entry.transaction_identifier, 25, "transaction_identifier")
+    return payment
 
 
 def _beneficiary_account(account: BankAccount) -> str:
@@ -596,6 +607,9 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    cit_entries = tuple(entry if isinstance(entry, BanrisulTedCitPayment) else None for entry in payments)
+    payments = tuple(_ted_cit_payment(entry) if isinstance(entry, BanrisulTedCitPayment) else entry
+                     for entry in payments)
     if darj:
         _require_acbr_darj_payments(payments, mixed_message="Informe somente guias DARJ no lote Banrisul.")
     if tax_profile:
@@ -722,6 +736,17 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
             pix_segments=partial(_pix_segments, generated_date=generated.date()),
             account_record_extension=append_segment_c,
         )
+    if any(entry is not None for entry in cit_entries):
+        a_indexes = tuple(index for index, row in enumerate(details) if row[13] == "A")
+        if len(a_indexes) != len(payments):
+            raise _InvalidField("payments", "O CIT exige um segmento A por pagamento.")
+        for index, entry in zip(a_indexes, cit_entries):
+            if entry is not None:
+                row = details[index]
+                if row[177:217] != " " * 40:
+                    raise _InvalidField("transaction_identifier", "O campo de informação da TED já está ocupado.")
+                details[index] = (row[:177] + _identifier(entry.transaction_identifier, 25, "transaction_identifier")
+                                  + " " * 15 + row[217:])
     service = "23" if institution_batch else "22" if tax_batch or darj or batch_form == "11" else "20"
     version = "012" if tax_batch and isinstance(payments[0], _FEDERAL_TAX_PAYMENTS) else "107"
     batch = _record(

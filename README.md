@@ -68,6 +68,8 @@ O recurso reproduz o segmento C herdado do ACBr nos perfis `085/088/045`, `133/0
 
 ## PagFor Banco do Brasil
 
+`BBTaxSegmentBPayment` acrescenta complementos B às guias tributárias N1–N8 no perfil ACBr. O retorno com B permanece para conferência. [Uso e limites](docs/pagfor-bb-tributos-segmento-b.md)
+
 `BBAccountMessagePayment` informa uma mensagem no segmento A de pagamentos em conta; o retorno preserva as posições recebidas em `raw_information`. [Uso e limites](docs/pagfor-bb-mensagem-conta.md)
 
 Para a exclusão estrutural de FGTS, forneça uma nova remessa com NSA posterior e os dados originais a `generate_fgts_cancellation`. A composição O/W1, a identificação da guia e os totais ainda precisam ser homologados com o banco.
@@ -751,6 +753,8 @@ Para acrescentar informações W a outras guias ou arrecadações Itaú no perfi
 
 ## PagFor Santander
 
+`SantanderTaxScheduleInstruction` oferece manutenção estrutural de DARF Simples e GARE-SP com `acbr_compatibility=True`. A disponibilidade e o aceite exigem homologação. [Uso e limites](docs/pagfor-santander-manutencao-tributos-historicos.md)
+
 **Manutenção de folha.** `generate_payroll_maintenance` recebe `SantanderScheduleInstruction` para bloquear (`block`, movimento `510`), liberar (`unblock`, `511`) ou solicitar exclusão (`cancel`, `999`). Para manter o histórico no segmento B, reenvie o mapa original em `credit_history_codes`; se omitido, será usado `00000`. O Nosso Número retornado pelo banco é obrigatório e único. A instrução `99` de exclusão segue a enumeração ACBr; o manual consultado prevê exclusão, mas não confirma explicitamente essa instrução. Homologue a operação com o Santander. [Manual Santander, notas 11–12](https://cms.santander.com.br/sites/WPS/documentos/arq-folha-pagamento-portugues/26-05-25_132942_layout-folha-pagamento-cnab-240.pdf#page=11)
 
 **Ordem de crédito por teleprocessamento (OCT).** `SantanderOctPayment` representa os dados da ordem; passe um lote exclusivo ao gerador para produzir a forma `35` com segmento I. `parse_santander_oct_return` e o leitor financeiro misto preservam o retorno para conferência, sem baixa automática. A operação e o convênio de cobrança exigem homologação. [Manual Santander, OCT](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=19)
@@ -1142,6 +1146,8 @@ python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 ```
 
 ## PagFor Banrisul
+
+`BanrisulTedCitPayment` informa o identificador CIT de uma TED, inclusive na exclusão. A interpretação e o retorno exigem homologação. [Uso e limites](docs/pagfor-banrisul-ted-cit.md)
 
 **Cancelar guias federais.** `generate_tax_cancellation(remessa, original_agreement_code=..., last_file_sequence=...)` exclui GPS, DARF ou DARF Simples em lotes separados, preservando os dados da guia e gravando movimento `999`. Para multilote, use `operations=("cancel_tax", ...)`. O gerador verifica convênio, NSA e guias repetidas; a chave usada pelo banco para localizar a exclusão e a totalização ainda precisam de confirmação na homologação. [Manual BanriPag, segmento N](https://www.banrisul.com.br/BOB/data/Contas_a_Pagar_BRR_-_Layout_FEBRABAN_CNAB_240_versao_14_06_24.pdf?cache=19#page=24)
 
