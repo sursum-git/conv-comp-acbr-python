@@ -229,7 +229,8 @@ def _branch_payment_segment(payment: ItauOrderPayment | ItauCheckPayment, index:
     ), cents
 
 
-def _electronic_invoice_segment(payment: ItauElectronicInvoicePayment, index: int, company_tax_id: str) -> tuple[str, int]:
+def _electronic_invoice_segment(payment: ItauElectronicInvoicePayment, index: int, company_tax_id: str, *,
+                                has_segment_b: bool = False) -> tuple[str, int]:
     """Serializa A da forma 32 conforme notas 15, 31 e 32 do SISPAG."""
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, (Beneficiary, IdentifiedParty)):
@@ -253,8 +254,8 @@ def _electronic_invoice_segment(payment: ItauElectronicInvoicePayment, index: in
         # Para tipo 1, a aceitação sem conta precisa ser confirmada com o banco.
         bank, account_fields = "000", " " * 20
     registration = "0" * 14 if beneficiary.tax_id == "" else _registration(beneficiary.tax_id)[1:]
-    if len(beneficiary.tax_id) == 14 and registration.startswith("00000"):
-        raise _InvalidField("beneficiary.tax_id", "CNPJ iniciado por cinco zeros exige segmento B, ainda não previsto nesta forma.")
+    if len(beneficiary.tax_id) == 14 and registration.startswith("00000") and not has_segment_b:
+        raise _InvalidField("beneficiary.tax_id", "CNPJ iniciado por cinco zeros exige segmento B para identificar o favorecido.")
     if kind == "1":
         if len(beneficiary.tax_id) != 14 or not registration.strip("0"):
             raise _InvalidField("beneficiary.tax_id", "Informe o CNPJ do cedente para a identificação tipo 1.")
@@ -455,6 +456,12 @@ def _preflight_invoice_detail_limit(payments: tuple[object, ...]) -> None:
         elif isinstance(payment, BoletoPayment):
             detail_count += 2
             reference = payment.payer_reference
+        elif isinstance(payment, ItauAccountSegmentBPayment) and isinstance(payment.payment, ItauElectronicInvoicePayment):
+            detail_count += 2
+            reference = payment.payment.reference
+        elif isinstance(payment, ItauElectronicInvoicePayment):
+            detail_count += 1
+            reference = payment.reference
         elif isinstance(payment, (AccountPayment, ItauOrderPayment, ItauCheckPayment, ItauInvoicePayment, ItauAccountSegmentBPayment)):
             account_payment, invoices = _invoice_payment(payment)
             detail_count += (2 if isinstance(account_payment, AccountPayment) or isinstance(payment, ItauAccountSegmentBPayment) else 1) + len(invoices)
@@ -659,9 +666,20 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
         try:
             if _payment_group(payment) != _payment_group(payments[0]):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
-            if isinstance(payment, ItauElectronicInvoicePayment):
-                detail, cents = _electronic_invoice_segment(payment, index, remittance.company.tax_id)
-                records, form = (detail,), "32"
+            if _payment_group(payment) == "electronic_invoice":
+                has_segment_b = isinstance(payment, ItauAccountSegmentBPayment)
+                invoice_payment = payment.payment if has_segment_b else payment
+                detail, cents = _electronic_invoice_segment(
+                    invoice_payment, index, remittance.company.tax_id, has_segment_b=has_segment_b,
+                )
+                if has_segment_b:
+                    if payment.notice != "0":
+                        raise _InvalidField("notice", "A liquidação eletrônica aceita somente aviso 0.")
+                    b = _address_segment_b(invoice_payment.beneficiary.tax_id, payment.address, payment.email, index)
+                    records = (detail, b)
+                else:
+                    records = (detail,)
+                form = "32"
             elif isinstance(payment, ItauSalaryCardPayment):
                 detail, cents = _salary_card_segment(payment, index, remittance.company.tax_id)
                 records = _salary_records(payment, detail, index)

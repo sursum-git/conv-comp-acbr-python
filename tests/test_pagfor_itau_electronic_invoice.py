@@ -61,6 +61,40 @@ def test_electronic_invoice_can_share_file_with_separate_account_batch(remittanc
     assert lines[-1][17:29] == "000002000009"
 
 
+def test_electronic_invoice_with_b_identifies_cnpj_and_preserves_totals(remittance):
+    party = pagfor.Beneficiary("Cedente", "00000123000100", pagfor.BankAccount("341", "4321", " ", "54321", "7"))
+    invoice = pagfor.ItauElectronicInvoicePayment(party, date(2026, 12, 15), Decimal("12.34"), "NF-B", "2", "42")
+    address = pagfor.PostalAddress("Rua Um", "12", "Sao Paulo", "01001000", "SP")
+    wrapped = pagfor.ItauAccountSegmentBPayment(invoice, address, "fiscal@example.com")
+    normal = replace(invoice, beneficiary=replace(party, tax_id="11222333000181"), reference="NF-A")
+    result = pagfor.ItauPagForGenerator().generate(replace(remittance, payments=(wrapped, normal)))
+    assert not result.errors
+    _, batch, a, b, a2, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[7:16] == "1C2032040"
+    assert a[8:14] == "00001A" and b[8:14] == "00001B" and a2[8:14] == "00002A"
+    assert a[203:217] == "00000123000100" and b[17:32] == "2" + "00000123000100"
+    assert b[32:62] == "RUA UM".ljust(30) and b[127:227] == "fiscal@example.com".ljust(100)
+    assert subtotal[17:41] == "000005" + f"{2468:018d}"
+    assert trailer[17:29] == "000001000007"
+
+
+def test_electronic_invoice_b_rejects_unsupported_notice(remittance, beneficiary):
+    payment = pagfor.ItauElectronicInvoicePayment(beneficiary, date(2026, 12, 15), Decimal("1"), "NF", "2", "42")
+    address = pagfor.PostalAddress("Rua Um", "12", "Sao Paulo", "01001000", "SP")
+    wrapped = pagfor.ItauAccountSegmentBPayment(payment, address, notice="3")
+    result = pagfor.ItauPagForGenerator().generate(replace(remittance, payments=(wrapped,)))
+    assert result.content is None and result.errors[0].field == "notice"
+
+
+def test_electronic_invoice_b_counts_each_physical_detail(remittance, beneficiary, monkeypatch):
+    payment = pagfor.ItauElectronicInvoicePayment(beneficiary, date(2026, 12, 15), Decimal("1"), "NF", "2", "42")
+    address = pagfor.PostalAddress("Rua Um", "12", "Sao Paulo", "01001000", "SP")
+    wrapped = pagfor.ItauAccountSegmentBPayment(payment, address)
+    monkeypatch.setattr("pagfor.itau._MAX_DETAIL_RECORDS", 2)
+    result = pagfor.ItauPagForGenerator().generate(replace(remittance, payments=(wrapped, payment)))
+    assert result.content is None and result.errors[0].field == "payments"
+
+
 @pytest.mark.parametrize(("changes", "field"), [
     ({"identification_type": "4"}, "identification_type"),
     ({"identification_type": "1", "identification": "42"}, "identification"),

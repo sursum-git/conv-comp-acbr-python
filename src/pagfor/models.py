@@ -870,7 +870,7 @@ class ItauInvoicePayment:
 class ItauAccountSegmentBPayment:
     """Pagamento Itaú com endereço e e-mail no segmento B."""
 
-    payment: AccountPayment | ItauOrderPayment | ItauCheckPayment | ItauInvoicePayment
+    payment: AccountPayment | ItauOrderPayment | ItauCheckPayment | ItauElectronicInvoicePayment | ItauInvoicePayment
     address: PostalAddress
     email: str = ""
     notice: str = "0"

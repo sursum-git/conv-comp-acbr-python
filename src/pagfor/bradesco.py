@@ -786,6 +786,7 @@ def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], 
     static_key = _pix_address_kind(payment.pix_key, allow_https=True) == "static"
     records, cents = _boleto_segments(
         payment, sequence, "237", our_number_formatter=_our_number, optional_txid=static_key,
+        tax_id_formatter=_tax_id_alphanumeric,
     )
     return records, "47", cents
 
@@ -938,8 +939,7 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
             _preflight_boleto_details(prepared, dda)
         elif isinstance(first, (ConcessionPayment, FGTSPayment, *_TAX_SEGMENT_B_PAYMENTS)):
             _preflight_tax_segment_b_details(prepared)
-    conventional_boleto = (isinstance(first, BoletoPayment) and first.pix_key is None and first.pix_txid is None)
-    allow_alphanumeric = isinstance(first, AccountPayment) or conventional_boleto
+    allow_alphanumeric = isinstance(first, (AccountPayment, BoletoPayment))
     company = _company_fields(remittance.company, allow_alphanumeric=allow_alphanumeric)
     company_registration = (_registration_alphanumeric if allow_alphanumeric else _registration)(
         remittance.company.tax_id
