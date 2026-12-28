@@ -39,6 +39,48 @@ def generate(remittance, *, parameter="07", environment="T"):
 
 
 @pytest.mark.parametrize("commitment", ["02", "06"])
+def test_payroll_cancellation_preserves_original_data_and_updates_movement(commitment):
+    remittance = payroll_remittance(commitment=commitment)
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    included = generator.generate_payroll(remittance).content.decode("ascii").splitlines()
+    cancel = generator.generate_payroll_cancellation(
+        replace(remittance, sequence=8), original_agreement_code=remittance.company.agreement_code, last_file_sequence=7,
+    )
+    assert cancel.errors == ()
+    rows = cancel.content.decode("ascii").splitlines()
+    assert rows[0][:157] == included[0][:157] and rows[0][157:163] == "000008"
+    assert rows[1] == included[1]
+    assert rows[2][:14] + "000" + rows[2][17:] == included[2]
+    assert rows[2][14:17] == "900"
+    assert rows[3:] == included[3:]
+
+
+def test_payroll_cancellation_accepts_nonconsecutive_selection_and_rejects_duplicate():
+    remittance = payroll_remittance(sequence=8)
+    employee, = remittance.payments
+    third = replace(employee, payment=replace(employee.payment, reference="3"))
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    kwargs = {"original_agreement_code": remittance.company.agreement_code, "last_file_sequence": 7}
+    result = generator.generate_payroll_cancellation(replace(remittance, payments=(employee, third)), **kwargs)
+    assert result.errors == ()
+    duplicate = generator.generate_payroll_cancellation(replace(remittance, payments=(employee, employee)), **kwargs)
+    assert duplicate.content is None and duplicate.errors[0].field == "reference"
+
+
+def test_payroll_cancellation_rejects_wrong_agreement_and_sequence():
+    remittance = payroll_remittance(sequence=8)
+    generator = CaixaPagForGenerator(CaixaPagForConfig("07", "T"))
+    wrong_agreement = generator.generate_payroll_cancellation(
+        remittance, original_agreement_code="001234020099", last_file_sequence=7,
+    )
+    wrong_sequence = generator.generate_payroll_cancellation(
+        remittance, original_agreement_code=remittance.company.agreement_code, last_file_sequence=6,
+    )
+    assert wrong_agreement.content is None and wrong_agreement.errors[0].field == "original_agreement_code"
+    assert wrong_sequence.content is None and wrong_sequence.errors[0].field == "sequence"
+
+
+@pytest.mark.parametrize("commitment", ["02", "06"])
 def test_caixa_payroll_writes_salary_profile_a_b_and_controls(commitment):
     result = generate(payroll_remittance(commitment=commitment))
 

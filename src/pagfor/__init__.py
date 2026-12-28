@@ -7,7 +7,7 @@ from .banrisul_boleto_return import (
 )
 from .banrisul_account_return import (
     BanrisulAccountReturn, BanrisulAccountReturnBatch, BanrisulAccountReturnPayment,
-    BanrisulReturnAuthentication, BanrisulReturnReplacementAccount, parse_banrisul_account_return,
+    BanrisulReturnAuthentication, BanrisulReturnReplacementAccount, parse_banrisul_account_return, parse_banrisul_payroll_return,
 )
 from .banrisul_return import BanrisulReturn, parse_banrisul_return
 from .banrisul_dda_return import (
@@ -137,7 +137,7 @@ from .itau_boleto_tax_return import (
 )
 from .itau_account_return import (
     ItauAccountReturn, ItauAccountReturnBatch, ItauAccountReturnPayment, ItauReturnAuthentication,
-    ItauReturnBeneficiary, ItauReturnInvoice, ItauReturnRawComplement, parse_itau_account_return,
+    ItauReturnBeneficiary, ItauReturnInvoice, ItauReturnPix, ItauReturnRawComplement, parse_itau_account_return,
 )
 from .itau_payroll_return import (
     ItauPayrollReturn, ItauPayrollReturnBatch, parse_itau_payroll_return,
@@ -225,6 +225,7 @@ from .models import (
     BBRetentionPayment,
     BankAccount,
     BanrisulOrderPayment,
+    BanrisulPayrollPayment,
     Beneficiary,
     BoletoPayment,
     BradescoOrderPayment,
@@ -338,6 +339,7 @@ __all__ = [
     "BBTaxReturnPayment",
     "BankAccount",
     "BanrisulOrderPayment",
+    "BanrisulPayrollPayment",
     "BanrisulPagForGenerator",
     "BanrisulBoletoReturn",
     "BanrisulBoletoReturnBatch",
@@ -352,6 +354,7 @@ __all__ = [
     "BanrisulReturnAuthentication",
     "BanrisulReturnReplacementAccount",
     "parse_banrisul_account_return",
+    "parse_banrisul_payroll_return",
     "BanrisulReturn",
     "parse_banrisul_return",
     "BanrisulTaxReturn",
@@ -549,6 +552,7 @@ __all__ = [
     "ItauReturnAuthentication",
     "ItauReturnBeneficiary",
     "ItauReturnInvoice",
+    "ItauReturnPix",
     "ItauReturnRawComplement",
     "ItauDdaReturn",
     "ItauDdaReturnBatch",

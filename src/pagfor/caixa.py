@@ -265,7 +265,7 @@ def _payroll_address(address: PostalAddress) -> tuple[str, str, str, str, str, s
     )
 
 
-def _payroll_segments(entry: CaixaPayrollPayment, sequence: int, document: str) -> tuple[str, str, int]:
+def _payroll_segments(entry: CaixaPayrollPayment, sequence: int, document: str, *, movement: str = "000") -> tuple[str, str, int]:
     """Reaproveita A/B Caixa para folha, restringindo o crédito à conta-salário interna."""
     if not isinstance(entry, CaixaPayrollPayment):
         raise _InvalidField("payments", "A folha Caixa aceita somente CaixaPayrollPayment.")
@@ -295,7 +295,7 @@ def _payroll_segments(entry: CaixaPayrollPayment, sequence: int, document: str) 
     if payment.clearing_house_code != "000":
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em conta-salário.")
     return _account_segments(
-        payment, sequence, document, purpose="00", account_type="1", address=_payroll_address(entry.address),
+        payment, sequence, document, purpose="00", account_type="1", address=_payroll_address(entry.address), movement=movement,
     )
 
 
@@ -800,8 +800,9 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     return _finish_transfer_file("104", header, batch, details, total)
 
 
-def _build_payroll(remittance: PaymentRemittance | None, config: CaixaPagForConfig) -> bytes:
-    """Gera exclusivamente a inclusão de folha Caixa C/30/01/041."""
+def _build_payroll(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
+                   cancellation: _Cancellation | None = None) -> bytes:
+    """Gera inclusão ou exclusão de folha Caixa C/30/01/041."""
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     payments = remittance.payments
@@ -809,9 +810,12 @@ def _build_payroll(remittance: PaymentRemittance | None, config: CaixaPagForConf
         raise _InvalidField("payments", "Informe um lote com pelo menos um empregado.")
     if len(payments) > 49999:
         raise _InvalidField("payments", "A folha Caixa admite até 49999 empregados por lote.")
+    if cancellation is not None:
+        cancellation.validate(remittance)
     details = []
     total = 0
     previous_document = None
+    cancellation_keys = set()
     for entry in payments:
         payment = entry.payment if isinstance(entry, CaixaPayrollPayment) else entry
         reference = getattr(payment, "reference", None)
@@ -822,9 +826,17 @@ def _build_payroll(remittance: PaymentRemittance | None, config: CaixaPagForConf
                 raise _InvalidField("payment", "Informe o pagamento em conta do empregado.")
             document = _digits(payment.reference, 6, "reference")
             number = int(document)
-            if number == 0 or (previous_document is not None and number != previous_document + 1):
-                raise _InvalidField("reference", "Use referências positivas e consecutivas de seis dígitos na folha Caixa.")
-            detail, identification, cents = _payroll_segments(entry, len(details) + 1, document)
+            if cancellation is None:
+                if number == 0 or (previous_document is not None and number != previous_document + 1):
+                    raise _InvalidField("reference", "Use referências positivas e consecutivas de seis dígitos na folha Caixa.")
+            else:
+                key = (document, _date_field(payment.payment_date, "payment_date"))
+                if number == 0 or key in cancellation_keys:
+                    raise _InvalidField("reference", "Informe número original positivo e sem repetição na mesma data.")
+                cancellation_keys.add(key)
+            detail, identification, cents = _payroll_segments(
+                entry, len(details) + 1, document, movement="900" if cancellation else "000",
+            )
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -930,6 +942,17 @@ class CaixaPagForGenerator:
         """Gera a inclusão de folha Caixa em ``104/080/C/30/01/041``."""
         try:
             return GenerationResult(content=_build_payroll(remittance, self.config))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                      last_file_sequence: int) -> GenerationResult:
+        """Gera exclusões dos empregados selecionados usando os dados da folha original."""
+        try:
+            cancellation = _Cancellation(original_agreement_code, last_file_sequence, AccountPayment)
+            return GenerationResult(content=_build_payroll(remittance, self.config, cancellation=cancellation))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

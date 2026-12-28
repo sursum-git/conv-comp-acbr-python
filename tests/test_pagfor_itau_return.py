@@ -58,9 +58,9 @@ def test_pix_qr_mixed_with_ordinary_lots_stays_for_review():
     assert not any(batch.payments[0].is_settled for batch in result.batches)
 
 
-def test_pix_transfer_and_dda_require_their_own_unsupported_or_dedicated_routes():
-    with pytest.raises(ValueError, match="Pix forma 45"):
-        pagfor.parse_itau_return(file(account_lot(a(), form="45")), production=True)
+def test_unknown_form_and_dda_require_their_own_unsupported_or_dedicated_routes():
+    with pytest.raises(ValueError, match="não suportado"):
+        pagfor.parse_itau_return(file(account_lot(a(), form="46")), production=True)
     with pytest.raises(ValueError, match="parse_itau_dda_return"):
         pagfor.parse_itau_return(file(account_lot(a()), version="084"))
 

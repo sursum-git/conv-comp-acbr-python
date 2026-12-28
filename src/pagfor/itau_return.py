@@ -29,9 +29,7 @@ def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer):
     if head[7:9] != "1C":
         raise ValueError(f"Lote {number}: retorno financeiro Itaú não suportado.")
     service, form, version = head[9:11], head[11:13], head[13:16]
-    if service == "20" and form == "45":
-        raise ValueError("Retorno Itaú de transferência Pix forma 45 ainda não é suportado.")
-    if service == "20" and form in ("01", "03", "05", "06", "07", "10", "11", "41", "43") and version == "040":
+    if service == "20" and form in ("01", "03", "05", "06", "07", "10", "11", "41", "43", "45") and version == "040":
         family, batch = "account", _account_batch(number, rows, confirmed, generated_on=generated_on)
     elif service == "30" and form in ("01", "60") and version == "040":
         family = "payroll"
@@ -58,7 +56,8 @@ def _post_process(tagged):
             items, lambda payment: payment.our_number.lstrip(" ") or None))
     tagged = _replace_family(tagged, "boleto", lambda items: _check_duplicate_keys(items, attrgetter("barcode")))
     tagged = _replace_family(tagged, "concession", lambda items: _check_duplicate_keys(items, attrgetter("barcode")))
-    if any(family == "boleto" and batch.form == "47" for family, batch in tagged):
+    if any((family == "boleto" and batch.form == "47") or (family == "account" and batch.form == "45")
+           for family, batch in tagged):
         tagged = tuple((family, replace(batch, payments=tuple(replace(payment, is_settled=False)
                                                               for payment in batch.payments)))
                        for family, batch in tagged)
@@ -66,7 +65,7 @@ def _post_process(tagged):
 
 
 def parse_itau_return(content: bytes, *, production: bool = False) -> ItauReturn:
-    """Lê conta, folha, boleto, arrecadação e tributos. Transferência Pix 45 não é suportada."""
+    """Lê conta, Pix, folha, boleto, arrecadação e tributos; Pix permanece para conferência."""
     if isinstance(content, bytes) and content[:8] == b"34100000" and content[14:17] == b"084":
         raise ValueError("Captura DDA Itaú exige parse_itau_dda_return.")
     version, generated_on, tagged = _read_itau_file(content, production, _batch, "retorno financeiro", file_controls=True)

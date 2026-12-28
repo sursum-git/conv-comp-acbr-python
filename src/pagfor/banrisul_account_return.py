@@ -168,10 +168,13 @@ def _batch_controls(header, trailer, origin, head_codes, tail_codes):
             and header[224:230] == " " * 6 and trailer[8:17] == " " * 9 and trailer[41:230] == "0" * 24 + " " * 165)
 
 
-def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None):
+def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, generated: date | None,
+           payroll: bool = False):
     header, trailer = rows[0], rows[-1]
     service, form = header[9:11], header[11:13]
-    supported = (service == "20" and form in ("01", "03", "05", "10", "41", "43", "45")) or (service == "23" and form in ("03", "45"))
+    supported = ((payroll and service == "30" and form == "01") or
+                 (not payroll and ((service == "20" and form in ("01", "03", "05", "10", "41", "43", "45"))
+                                   or (service == "23" and form in ("03", "45")))))
     if (len(rows) < 3 or header[7:9] != "1C" or not supported
             or header[13:16] != "107" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno BanriPag C/20 ou C/23/03|45 de pagamentos em conta, versão 107.")
@@ -216,4 +219,12 @@ def parse_banrisul_account_return(content: bytes, *, production: bool = False, p
     )
     if confirmed:
         batches = _check_duplicate_keys(_check_bank_numbers(batches), _authentication_key)
+    return BanrisulAccountReturn(version, sequence, generated, message, codes, batches)
+
+
+def parse_banrisul_payroll_return(content: bytes) -> BanrisulAccountReturn:
+    """Lê folha Banrisul exclusivamente para conferência, sem baixa automática."""
+    version, sequence, generated, message, codes, _confirmed, batches = _read_banripag_return(
+        content, False, False, partial(_batch, payroll=True),
+    )
     return BanrisulAccountReturn(version, sequence, generated, message, codes, batches)

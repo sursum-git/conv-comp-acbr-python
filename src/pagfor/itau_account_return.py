@@ -66,6 +66,20 @@ class ItauReturnRawComplement:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauReturnPix:
+    """Dados do B Pix recebidos, preservados para conferência."""
+
+    initiation: str
+    registration_type: str
+    registration_number: str
+    transaction_id: str
+    message: str
+    key: str
+    occurrences: tuple[str, ...]
+    raw_segment: str
+
+
+@dataclass(frozen=True, slots=True)
 class ItauAccountReturnPayment:
     sequence: int
     movement: str
@@ -88,6 +102,9 @@ class ItauAccountReturnPayment:
     authentication: ItauReturnAuthentication | None
     is_settled: bool
     raw_complements: tuple[ItauReturnRawComplement, ...] = ()
+    pix: ItauReturnPix | None = None
+    pix_transfer_type: str | None = None
+    raw_pix_a: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,15 +243,38 @@ def _logical_groups(number: int, rows: list[str]):
         yield sequence, list(records)
 
 
+def _pix_payment(sequence: int, rows: list[str], generated_on: date | None) -> ItauAccountReturnPayment:
+    if not rows or rows[0][13] != "A":
+        raise ValueError(f"Pagamento {sequence}: esperado segmento A Pix.")
+    head, *complements = rows
+    if head[17:20] != "009":
+        raise ValueError(f"Pagamento {sequence}: esperado código de compensação Pix 009.")
+    pix = None
+    rest = []
+    for detail in complements:
+        if detail[13] == "B":
+            if pix is not None or rest:
+                raise ValueError(f"Pagamento {sequence}: segmento B Pix duplicado ou fora de ordem.")
+            pix = ItauReturnPix(detail[14:16], detail[17], detail[18:32], detail[32:62].rstrip(" "),
+                                detail[62:127].rstrip(" "), detail[127:227].rstrip(" "),
+                                _occurrences(detail), detail[14:])
+        else:
+            rest.append(detail)
+    payment = _payment(sequence, [head, *rest], "45", False, generated_on)
+    return replace(payment, pix=pix, pix_transfer_type=head[112:114], raw_pix_a=head[14:], is_settled=False)
+
+
 def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on: date | None) -> ItauAccountReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
-    if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT or header[13:16] != "040"
+    if (header[7:11] != "1C20" or form not in _INTERNAL | _EXTERNAL | _ORDER_PAYMENT | {"45"} or header[13:16] != "040"
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: cabeçalho, forma ou trailer incompatível com o retorno em conta SISPAG.")
     head_codes, tail_codes = _occurrences(header), _occurrences(trailer)
     production = production and _identified_origin(header) and set(head_codes + tail_codes) <= {"00"}
-    payments = [_payment(sequence, records, form, production, generated_on) for sequence, records in _logical_groups(number, rows)]
+    payments = [(_pix_payment(sequence, records, generated_on) if form == "45"
+                 else _payment(sequence, records, form, production, generated_on))
+                for sequence, records in _logical_groups(number, rows)]
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento em A.")
     total = _read_amount(trailer[23:41])

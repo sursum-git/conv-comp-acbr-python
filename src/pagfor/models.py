@@ -173,6 +173,14 @@ class CaixaJudicialDepositPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BanrisulPayrollPayment:
+    """Pagamento salarial com finalidade complementar Banrisul opcional."""
+
+    payment: AccountPayment
+    purpose: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class BanrisulOrderPayment:
     """Ordem de Pagamento Banrisul à disposição do favorecido."""
 
@@ -776,6 +784,7 @@ class PaymentRemittance:
     generated_at: datetime
     payments: tuple[
         AccountPayment
+        | BanrisulPayrollPayment
         | AcbrSupplierSegmentBPayment
         | AcbrSupplierSegmentCPayment
         | BBAccountScheduleCancellation

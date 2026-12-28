@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 from operator import attrgetter
+from functools import partial
 
 from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _replace_tagged_family
 from .banrisul_account_return import BanrisulAccountReturnBatch, _batch as _account_batch, _read_banripag_return
@@ -31,6 +32,8 @@ def _batch(number, rows, confirmed, *, origin, generated):
     if version == "107" and ((service == "20" and form in ("01", "03", "05", "10", "41", "43", "45"))
                              or (service == "23" and form in ("03", "45"))):
         family, reader = "account", _account_batch
+    elif service == "30" and form == "01" and version == "107":
+        family, reader = "payroll", partial(_account_batch, payroll=True)
     elif service == "20" and form in ("30", "31", "47") and version == "107":
         family, reader = "boleto", _boleto_batch
     elif service == "22" and form == "11" and version == "107":

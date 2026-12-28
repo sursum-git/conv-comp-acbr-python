@@ -1,6 +1,7 @@
 """Remessa Banrisul CNAB 240, versões 107 de arquivo e 107 de lote."""
 
 from datetime import date, datetime
+from dataclasses import replace
 from functools import partial
 
 from ._boleto_return import _valid_barcode_digit
@@ -18,7 +19,7 @@ from ._cnab240_supplier import (
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, BanrisulOrderPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
+    AccountPayment, BankAccount, BanrisulOrderPayment, BanrisulPayrollPayment, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     IdentifiedParty, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
@@ -574,6 +575,41 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
+def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
+    if not isinstance(remittance, PaymentRemittance):
+        raise _InvalidField("remittance", "Informe a remessa de folha Banrisul.")
+    entries = remittance.payments
+    if not isinstance(entries, tuple) or not entries:
+        raise _InvalidField("payments", "Informe os pagamentos de folha em uma tupla.")
+    payments, purposes = [], []
+    for entry in entries:
+        if not isinstance(entry, BanrisulPayrollPayment) or not isinstance(entry.payment, AccountPayment):
+            raise _InvalidField("payments", "Informe pagamentos de folha Banrisul.")
+        payment = entry.payment
+        try:
+            if entry.purpose not in (None, "01", "03", "08", "12", "13"):
+                raise _InvalidField("purpose", "Informe finalidade salarial 01, 03, 08, 12 ou 13, ou omita.")
+            if not isinstance(payment.beneficiary, Beneficiary) or not isinstance(payment.beneficiary.bank_account, BankAccount):
+                raise _InvalidField("beneficiary", "Informe o favorecido e sua conta.")
+            if payment.beneficiary.bank_account.bank_code != _BANK:
+                raise _InvalidField("bank_code", "Informe conta interna Banrisul para folha.")
+            if payment.clearing_house_code != "000" or payment.transfer_method is not None or payment.transfer_code is not None:
+                raise _InvalidField("transfer_method", "Folha exige crédito interno com câmara 000, sem TED ou DOC.")
+        except _InvalidField as error:
+            error.reference = payment.reference
+            raise
+        payments.append(payment)
+        purposes.append(entry.purpose or "  ")
+    rows = _build(replace(remittance, payments=tuple(payments))).decode("ascii").splitlines()
+    rows[1] = rows[1][:9] + "30" + rows[1][11:]
+    index = 0
+    for i, row in enumerate(rows):
+        if row[7] == "3" and row[13] == "A":
+            rows[i] = row[:224] + purposes[index] + row[226:]
+            index += 1
+    return "\r\n".join((*rows, "")).encode("ascii")
+
+
 class BanrisulPagForGenerator:
     """Gera um lote Banrisul de pagamentos, arrecadação ou tributos federais."""
 
@@ -588,11 +624,11 @@ class BanrisulPagForGenerator:
         try:
             remittances = _require_batch_remittances(remittances)
             actions = ("include",) * len(remittances) if operations is None else operations
-            allowed = ("include", "cancel_concession", "cancel_transfer", "cancel_boleto")
+            allowed = ("include", "payroll", "cancel_concession", "cancel_transfer", "cancel_boleto")
             if (not isinstance(actions, tuple) or len(actions) != len(remittances)
                     or any(action not in allowed for action in actions)):
                 raise _InvalidField("operations", "Informe uma operação válida para cada lote.")
-            if all(action == "include" for action in actions) and (
+            if all(action in ("include", "payroll") for action in actions) and (
                     original_agreement_code is not None or last_file_sequence is not None):
                 raise _InvalidField("operations", "Os parâmetros de cancelamento exigem ao menos um lote de exclusão.")
             darj_lots = tuple(bool(isinstance(remittance.payments, tuple) and remittance.payments
@@ -609,12 +645,12 @@ class BanrisulPagForGenerator:
             bank_references: set[str] = set()
             record_count = 2
             for remittance, action, is_darj in zip(remittances, actions, darj_lots):
-                rows = _build(
+                rows = (_build_payroll(remittance) if action == "payroll" else _build(
                     remittance, concession_cancellation=action == "cancel_concession",
                     transfer_cancellation=action == "cancel_transfer", boleto_cancellation=action == "cancel_boleto",
                     original_agreement_code=original_agreement_code, last_file_sequence=last_file_sequence,
                     darj=bool(darj and is_darj),
-                ).decode("ascii").splitlines()
+                )).decode("ascii").splitlines()
                 if header is None:
                     header = rows[0]
                 elif rows[0] != header:
@@ -633,6 +669,15 @@ class BanrisulPagForGenerator:
                     raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
                 batches.append(batch)
             return GenerationResult(content=_assemble_batches(_BANK, header, batches, "000000" + " " * 205))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera lote salarial com finalidade complementar opcional."""
+        try:
+            return GenerationResult(content=_build_payroll(remittance))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
