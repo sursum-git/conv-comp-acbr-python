@@ -16,6 +16,7 @@ from ._cnab240_return import (
     _read_rows,
 )
 from ._darj_return import DarjReturnGuide, read_darj_return_guide
+from ._gare_sp_return import GareSpReturnGuide, read_gare_sp_return_guide
 from ._tax_return import read_acbr_vehicle_tax_guide, read_federal_tax_guide
 
 
@@ -80,6 +81,7 @@ class AcbrFederalTaxReturnPayment:
     complements: tuple[AcbrFederalTaxReturnComplement, ...]
     is_settled: bool
     darj: DarjReturnGuide | None = field(default=None, kw_only=True)
+    gare_sp: GareSpReturnGuide | None = field(default=None, kw_only=True)
 
     @property
     def movement(self) -> str:
@@ -118,8 +120,9 @@ class _Profile:
 
 _FEDERAL_FORMS = ("16", "17", "18")
 _VEHICLE_FORMS = ("25", "26", "27")
+_GARE_FORMS = ("22", "23", "24")
 _DARJ_FORMS = ("21",)
-_FORMS = _FEDERAL_FORMS + _VEHICLE_FORMS + _DARJ_FORMS
+_FORMS = _FEDERAL_FORMS + _VEHICLE_FORMS + _DARJ_FORMS + _GARE_FORMS
 
 _CECRED = _Profile("085", "CECRED/Ailos", "088", "045", _FORMS)
 _CRESOL = _Profile("133", "Cresol", "087", "012", _FORMS)
@@ -130,7 +133,8 @@ _INTER = _Profile("077", "Inter", "103", "000", _FEDERAL_FORMS + _DARJ_FORMS)
 _SICREDI_HISTORICAL = _Profile("748", "Sicredi histórico", "082", "042", _FEDERAL_FORMS + _DARJ_FORMS)
 
 
-def _guide(row: str, form: str, darj: DarjReturnGuide | None = None) -> AcbrFederalTaxReturnGuide:
+def _guide(row: str, form: str, darj: DarjReturnGuide | None = None,
+           gare_sp: GareSpReturnGuide | None = None) -> AcbrFederalTaxReturnGuide:
     if form in _DARJ_FORMS:
         darj = darj or read_darj_return_guide(row)
         return AcbrFederalTaxReturnGuide(
@@ -140,6 +144,13 @@ def _guide(row: str, form: str, darj: DarjReturnGuide | None = None) -> AcbrFede
         )
     if form in _FEDERAL_FORMS:
         return read_federal_tax_guide(row, form, AcbrFederalTaxReturnGuide)
+    if form in _GARE_FORMS:
+        gare_sp = gare_sp or read_gare_sp_return_guide(row)
+        return AcbrFederalTaxReturnGuide(
+            gare_sp.revenue_code, gare_sp.registration_type, gare_sp.registration_number, form,
+            gare_sp.reference, gare_sp.revenue_amount, due_date=gare_sp.due_date,
+            penalty=gare_sp.penalty_amount, interest=gare_sp.interest_amount,
+        )
     return read_acbr_vehicle_tax_guide(
         row, form, AcbrFederalTaxReturnGuide, AcbrFederalTaxReturnVehicle,
     )
@@ -159,11 +170,12 @@ def _payment(group: list[str], form: str) -> AcbrFederalTaxReturnPayment:
         for detail in complement_rows
     )
     darj = read_darj_return_guide(row) if form in _DARJ_FORMS else None
+    gare_sp = read_gare_sp_return_guide(row) if form in _GARE_FORMS else None
     return AcbrFederalTaxReturnPayment(
         int(row[8:13]), row[14], row[15:17], payer_reference, our_number, taxpayer_name,
         _read_date(row[87:95]), _read_amount(row[95:110]),
-        _guide(row, form, darj), row[110:230],
-        _occurrences(row), row[230:], complements, False, darj=darj,
+        _guide(row, form, darj, gare_sp), row[110:230],
+        _occurrences(row), row[230:], complements, False, darj=darj, gare_sp=gare_sp,
     )
 
 
@@ -228,27 +240,27 @@ def _parse(content: bytes, profile: _Profile) -> AcbrFederalTaxReturn:
 
 
 def parse_cecred_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3/N5/N6/N7/N8 CECRED/Ailos 088/045 apenas para conferência."""
+    """Lê N1--N8 CECRED/Ailos 088/045 apenas para conferência."""
     return _parse(content, _CECRED)
 
 
 def parse_cresol_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3/N5/N6/N7/N8 Cresol 087/012 apenas para conferência."""
+    """Lê N1--N8 Cresol 087/012 apenas para conferência."""
     return _parse(content, _CRESOL)
 
 
 def parse_hsbc_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3/N5/N6/N7/N8 HSBC 020/020 apenas para conferência."""
+    """Lê N1--N8 HSBC 020/020 apenas para conferência."""
     return _parse(content, _HSBC)
 
 
 def parse_safra_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3/N5/N6/N7/N8 Safra 103/000 apenas para conferência."""
+    """Lê N1--N8 Safra 103/000 apenas para conferência."""
     return _parse(content, _SAFRA)
 
 
 def parse_unicred_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3/N5/N6/N7/N8 Unicred Cooperativa 103/042 apenas para conferência."""
+    """Lê N1--N8 Unicred Cooperativa 103/042 apenas para conferência."""
     return _parse(content, _UNICRED)
 
 

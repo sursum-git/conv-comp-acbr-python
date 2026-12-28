@@ -29,6 +29,10 @@ from ._acbr_federal_tax_return import (
     parse_cresol_tax_return, parse_hsbc_tax_return, parse_inter_tax_return, parse_safra_tax_return,
     parse_sicredi_historical_tax_return, parse_unicred_tax_return,
 )
+from ._acbr_legacy_concession_return import (
+    AcbrLegacyConcessionBatch, AcbrLegacyConcessionComplement, AcbrLegacyConcessionPayment,
+    AcbrLegacyConcessionReturn, parse_inter_legacy_concession_return, parse_sicredi_legacy_concession_return,
+)
 from ._darj_return import DarjReturnGuide
 from ._gare_sp_return import GareSpReturnGuide
 from ._acbr_boleto_return import (
@@ -345,6 +349,12 @@ __all__ = [
     "AcbrFederalTaxReturnGuide",
     "AcbrFederalTaxReturnPayment",
     "AcbrFederalTaxReturnVehicle",
+    "AcbrLegacyConcessionBatch",
+    "AcbrLegacyConcessionComplement",
+    "AcbrLegacyConcessionPayment",
+    "AcbrLegacyConcessionReturn",
+    "parse_inter_legacy_concession_return",
+    "parse_sicredi_legacy_concession_return",
     "AccountPayment",
     "SicoobSiapePayrollPayment",
     "AcbrSupplierSegmentB",

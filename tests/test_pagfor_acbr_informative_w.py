@@ -89,3 +89,76 @@ def test_rejects_non_on_payment_atomically():
     result = pagfor.AcbrInformativeWGenerator(pagfor.BanrisulPagForGenerator()).generate(
         remit, information=((pagfor.AcbrInformativeW(1, "1", "A"),),))
     assert result.errors and result.content is None
+
+
+@pytest.mark.parametrize("bank,generator,account,agreement,options", [
+    ("085", pagfor.CecredPagForGenerator(), ("1234", "0", "547", "6"), "A-42",
+     {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}),
+    ("104", pagfor.CaixaPagForGenerator(pagfor.CaixaPagForConfig("07", "T")),
+     ("123", "4", "000300000133", "5"), "001234010098", {}),
+    ("133", pagfor.CresolPagForGenerator(), ("1234", "0", "547", "6"), "A-42",
+     {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}),
+    ("136", pagfor.UnicredCooperativaPagForGenerator(), ("1234", "0", "547", "6"), "A-42",
+     {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}),
+    ("237", pagfor.BradescoPagForGenerator(), ("123", "X", "45678", "9", "2"), "Cv-123", {}),
+    ("269", pagfor.HsbcPagForGenerator(), ("12", "9", "100", "X", "Y"), "conv-01", {}),
+    ("422", pagfor.SafraPagForGenerator(), ("1234", "0", "547", "6", None, "000001"), "A-42",
+     {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}),
+])
+def test_w_inherited_by_other_bank_writers(bank, generator, account, agreement, options):
+    company = pagfor.Company("Empresa Exemplo", "12345678000195", pagfor.BankAccount(bank, *account), agreement)
+    payment = pagfor.ConcessionPayment("82680000000180700010000000000000000000000001", "Agua Sul",
+        date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "123", "")
+    remittance = pagfor.PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0),
+        (payment, replace(payment, payer_reference="124")), bank == "104")
+    original = generator.generate(remittance, **options)
+    info = pagfor.AcbrInformativeW(1, "1", "Complemento")
+    result = pagfor.AcbrInformativeWGenerator(generator).generate(
+        remittance, information=((info,), (info, info)), **options)
+    assert not original.errors, original.errors
+    assert not result.errors, result.errors
+    old = original.content.decode("ascii").splitlines()
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[13] for row in rows if row[7] == "3"] == ["O", "W", "O", "W", "W"]
+    assert [row[8:13] for row in rows if row[7] == "3"] == [f"{i:05d}" for i in range(1, 6)]
+    assert all(len(row) == 240 for row in rows)
+    assert rows[-2][23:] == old[-2][23:]
+    assert rows[-2][17:23] == "000007"
+    assert rows[-1][17:29] == "000001000009"
+    assert all(row[16:96] == "COMPLEMENTO".ljust(80) for row in rows if row[13:14] == "W")
+
+
+def test_unicred_w_rejects_unimed_profile_and_unsupported_multilot():
+    company = pagfor.Company("Empresa", "12345678000195", pagfor.BankAccount("136", "1234", "0", "547", "6"), "A-42")
+    payment = pagfor.ConcessionPayment("82680000000180700010000000000000000000000001", "Agua Sul",
+        date(2026, 12, 18), date(2026, 12, 15), Decimal("18.07"), "GUIA-1", "")
+    remittance = pagfor.PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
+    generator = pagfor.AcbrInformativeWGenerator(pagfor.UnicredCooperativaPagForGenerator())
+    info = ((pagfor.AcbrInformativeW(1, "1", "Detalhe"),),)
+    result = generator.generate(remittance, information=info, concession_profile="unimed_lavras_2023",
+                                concession_service="22")
+    assert result.errors and result.content is None
+    result = generator.generate_batches((remittance,), information=(info,))
+    assert result.errors and result.content is None
+
+
+@pytest.mark.parametrize("bank,generator,account,agreement,options", [
+    ("104", pagfor.CaixaPagForGenerator(pagfor.CaixaPagForConfig("07", "T")),
+     ("123", "4", "000300000133", "5"), "001234010098", {}),
+    ("133", pagfor.CresolPagForGenerator(), ("1234", "0", "547", "6"), "A-42",
+     {"tax_profile": "acbr_compatibility"}),
+])
+def test_w_after_gps_n_preserves_amount(bank, generator, account, agreement, options):
+    company = pagfor.Company("Empresa Exemplo", "12345678000195", pagfor.BankAccount(bank, *account), agreement)
+    gps = pagfor.GpsPayment("2100", "CNPJ", "12345678000195", "Empresa", "112026", Decimal("120.00"),
+        Decimal("2.00"), Decimal("1.45"), date(2026, 12, 18), "000028", "")
+    remittance = pagfor.PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (gps,), bank == "104")
+    original = generator.generate(remittance, **options)
+    info = pagfor.AcbrInformativeW(1, "1", "Guia")
+    result = pagfor.AcbrInformativeWGenerator(generator).generate(remittance, information=((info,),), **options)
+    assert not original.errors, original.errors
+    assert not result.errors, result.errors
+    old, rows = original.content.decode("ascii").splitlines(), result.content.decode("ascii").splitlines()
+    assert [row[8:14] for row in rows if row[7] == "3"] == ["00001N", "00002W"]
+    assert rows[-2][23:] == old[-2][23:]
+    assert rows[-2][17:23] == "000004" and rows[-1][17:29] == "000001000006"

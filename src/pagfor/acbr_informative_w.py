@@ -26,7 +26,10 @@ class AcbrInformativeW:
 
 _TAXES = (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, DarjPayment,
           IpvaPayment, DpvatPayment, LicensingPayment)
-_PROFILES = {"033": "060", "756": "087", "041": "107", "077": "103", "748": "082"}
+_PROFILES = {
+    "033": "060", "041": "107", "077": "103", "085": "088", "104": "080",
+    "133": "087", "136": "103", "237": "089", "269": "020", "422": "103", "748": "082", "756": "087",
+}
 
 
 def _field(value: str, width: int, field: str) -> str:
@@ -82,6 +85,8 @@ def _add_information(result: GenerationResult, remittances: tuple[PaymentRemitta
         if infos is None:
             out.extend(lot)
             continue
+        if bank == "136" and lot[0][13:16] != "042":
+            raise _InvalidField("content", "W Unicred exige o lote 042 de compatibilidade ACBr.")
         if not isinstance(remittance.payments, tuple) or not isinstance(infos, tuple) or len(infos) != len(remittance.payments):
             raise _InvalidField("information", "Informe uma tupla W ou None para cada pagamento do lote.")
         if any(entry is not None and (not isinstance(entry, tuple) or not entry) for entry in infos):
@@ -117,15 +122,26 @@ class AcbrInformativeWGenerator:
 
     def __init__(self, generator):
         from .banrisul import BanrisulPagForGenerator
+        from .bradesco import BradescoPagForGenerator
+        from .caixa import CaixaPagForGenerator
+        from .cecred import CecredPagForGenerator
+        from .cresol import CresolPagForGenerator
+        from .hsbc import HsbcPagForGenerator
         from .inter import InterPagForGenerator
+        from .safra import SafraPagForGenerator
         from .santander import SantanderPagForGenerator
         from .sicoob import SicoobPagForGenerator
         from .sicredi import SicrediPagForGenerator
+        from .unicred_cooperativa import UnicredCooperativaPagForGenerator
 
-        banks = {BanrisulPagForGenerator: "041", InterPagForGenerator: "077",
-                 SantanderPagForGenerator: "033", SicoobPagForGenerator: "756", SicrediPagForGenerator: "748"}
+        banks = {
+            BanrisulPagForGenerator: "041", BradescoPagForGenerator: "237", CaixaPagForGenerator: "104", CecredPagForGenerator: "085",
+            CresolPagForGenerator: "133", HsbcPagForGenerator: "269", InterPagForGenerator: "077",
+            SafraPagForGenerator: "422", SantanderPagForGenerator: "033", SicoobPagForGenerator: "756",
+            SicrediPagForGenerator: "748", UnicredCooperativaPagForGenerator: "136",
+        }
         if type(generator) not in banks:
-            raise TypeError("Informe um gerador Santander, Sicoob, Banrisul, Inter ou Sicredi.")
+            raise TypeError("Informe um gerador bancário compatível com W ACBr.")
         self.generator = generator
         self.bank = banks[type(generator)]
 
@@ -147,6 +163,8 @@ class AcbrInformativeWGenerator:
         try:
             if not isinstance(remittances, tuple) or not isinstance(information, tuple):
                 raise _InvalidField("information", "Informe tuplas de remessas e informações por lote.")
+            if not callable(getattr(self.generator, "generate_batches", None)):
+                raise _InvalidField("remittances", "O gerador bancário não suporta múltiplos lotes.")
             result = self.generator.generate_batches(remittances, **options)
             return _add_information(result, remittances, information, self.bank)
         except _InvalidField as error:

@@ -7,8 +7,9 @@ from ._cnab240 import (
     _InvalidField, _cents, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
 )
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
+from ._cnab240_gare_sp import generic_gare_sp_segment
 from .diagnostics import Diagnostic
-from .models import DarfPayment, DarfSimplesPayment, GpsPayment
+from .models import DarfPayment, DarfSimplesPayment, GareSpPayment, GpsPayment
 
 
 _GPS_CONTRIBUTOR_CODES = {
@@ -23,7 +24,8 @@ _GPS_CONTRIBUTOR_CODES = {
 }
 
 _FEDERAL_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
-_ACBR_TAX_PAYMENTS = _FEDERAL_TAX_PAYMENTS + _VEHICLE_TAX_PAYMENTS
+_ACBR_TAX_PAYMENTS = _FEDERAL_TAX_PAYMENTS + _VEHICLE_TAX_PAYMENTS + (GareSpPayment,)
+_GARE_FORMS = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _ACBR_FEDERAL_TAX_COMPATIBILITY_PROFILE = "acbr_compatibility"
 
 
@@ -95,10 +97,45 @@ def _require_acbr_tax_payments(payments, *, mixed_message: str, limit: int = 999
 
 
 def _acbr_tax_batch_details(payments, bank: str, *, mixed_message: str) -> tuple[list[str], str, int]:
-    """Seleciona N1--N3 ou N5--N7 no perfil explícito de compatibilidade."""
+    """Seleciona N1--N7 no perfil explícito de compatibilidade."""
     if isinstance(payments[0], _FEDERAL_TAX_PAYMENTS):
         return _acbr_federal_tax_batch_details(payments, bank, mixed_message=mixed_message)
+    if isinstance(payments[0], GareSpPayment):
+        return _acbr_gare_sp_batch_details(payments, bank, mixed_message=mixed_message)
     return _acbr_vehicle_tax_batch_details(payments, bank, _tax_identifier, mixed_message=mixed_message)
+
+
+def _acbr_gare_sp_batch_details(payments, bank: str, *, mixed_message: str) -> tuple[list[str], str, int]:
+    """Monta N4 usando os códigos de forma ausentes da enumeração do ACBr."""
+    details = []
+    total = 0
+    first_form = ""
+    for sequence, payment in enumerate(payments, 1):
+        reference = getattr(payment, "payer_reference", None)
+        try:
+            if not isinstance(payment, GareSpPayment):
+                raise _InvalidField("payments", mixed_message)
+            if not isinstance(payment.tax_type, str) or payment.tax_type not in _GARE_FORMS:
+                raise _InvalidField("tax_type", "Informe ICMS, DR ou ITCMD para GARE-SP.")
+            form = _GARE_FORMS[payment.tax_type]
+            if not first_form:
+                first_form = form
+            elif form != first_form:
+                raise _InvalidField("payments", "Separe os tipos de GARE-SP em lotes distintos.")
+            if payment.receipt_messages != ():
+                raise _InvalidField("receipt_messages", "O perfil GARE-SP não aceita mensagens de comprovante.")
+            detail, cents = generic_gare_sp_segment(
+                payment, sequence, bank, form,
+                _tax_identifier(payment.payer_reference, "payer_reference"),
+                _tax_identifier(payment.our_number, "our_number"),
+            )
+        except _InvalidField as error:
+            error.reference = reference
+            raise
+        details.append(detail)
+        total += cents
+    return details, first_form, total
+
 
 def _percentage_hundredths(value: Decimal) -> int:
     if not isinstance(value, Decimal) or not value.is_finite() or not 0 <= value < 100_000:

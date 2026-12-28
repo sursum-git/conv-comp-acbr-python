@@ -28,9 +28,9 @@ Documentos com letras recebidos nos campos revisados ficam para conferência, se
 
 ## Informações no segmento W
 
-`AcbrInformativeWGenerator` acrescenta informações W, no formato do ACBr, a pagamentos de arrecadação O e guias N simples de inclusão. O adaptador atende Santander, Sicoob, Banrisul, Inter legado `103` e Sicredi legado `082`; os perfis atuais Inter `107` e Sicredi `089` não são aceitos. As informações são associadas a cada pagamento por posição, e o total financeiro permanece inalterado. Consulte o [exemplo de uso](examples/generate_pagfor_acbr_w.py).
+`AcbrInformativeWGenerator` acrescenta informações W, no formato do ACBr, a pagamentos de arrecadação O e guias N simples de inclusão. O adaptador atende Bradesco, Caixa, CECRED/Ailos, Cresol, Safra, HSBC, Santander, Sicoob, Banrisul, Unicred `042`, Inter legado `103` e Sicredi legado `082`. Os perfis atuais Inter `107`, Sicredi `089` e Unimed Unicred `046` não são aceitos. As informações são associadas a cada pagamento por posição, e o total financeiro permanece inalterado. Consulte o [exemplo de uso](examples/generate_pagfor_acbr_w.py).
 
-A aceitação do W depende de homologação com cada banco. Os leitores históricos de tributos Inter e Sicredi preservam W para conferência, mas a leitura de retornos legados de arrecadação O com W ainda não está coberta.
+A aceitação do W depende de homologação com cada banco. Para os perfis legados, `parse_inter_legacy_concession_return` e `parse_sicredi_legacy_concession_return` leem arrecadação O e preservam W, 5 e Z para conferência, sem baixa automática. O Nosso Número é preservado nas 20 posições da remessa; o leitor Delphi extrai 15. Os retornos reais ainda não foram homologados. O leitor Caixa de tributos N/Z rejeita W; a disponibilidade de leitura deve ser conferida para cada banco e modalidade.
 
 ## Vínculo DDA em remessas de boletos
 
@@ -1179,7 +1179,9 @@ resultado = gerador.generate(remessa, tax_profile="acbr_compatibility")
 
 Use `GpsPayment` para N1/forma `17`, `DarfPayment` para N2/forma `16`, `DarfSimplesPayment` para N3/forma `18`, `IpvaPayment` para N5/forma `25`, `DpvatPayment` para N6/forma `27` e `LicensingPayment` para N7/forma `26`. O serviço é `22`; N3 fixa a receita `6106` e exige `due_date=None`. O Inter aceita somente N1/N2/N3; veículos permanecem nos cinco adaptadores legados. Para veículos, informe receita, contribuinte, exercício, RENAVAM, UF, município, placa (`LLLNNNN` ou Mercosul `LLLNLNN`) e novo RENAVAM; IPVA aceita opção `1` a `8`, DPVAT grava a opção `5` e licenciamento grava `5` e retirada do CRLV `1` ou `2`. Cada guia gera um N de 240 posições, o limite é 99.999 guias e DDA, Pix e opções de arrecadação não podem ser combinados ao perfil.
 
-| Banco | Arquivo/lote N1–N3/N5–N7 |
+Os cinco adaptadores legados também aceitam `GareSpPayment` para N4 nas formas `22` (ICMS), `23` (DR) e `24` (ITCMD), com um tipo por lote. O retorno expõe os campos em `payment.gare_sp` para conferência e não faz baixa automática. O indicador 22/23/24 foi incluído no Python porque a enumeração do ACBr não o contempla; a remessa e o retorno dependem de homologação no convênio.
+
+| Banco | Arquivo/lote N1–N7 |
 | --- | --- |
 | CECRED/Ailos | `088/C/22/<forma>/045` |
 | Cresol | `087/C/22/<forma>/012` |
