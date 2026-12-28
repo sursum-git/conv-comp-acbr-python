@@ -1,6 +1,6 @@
 """Retorno de transferências Pix BB, somente para conferência."""
 
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 
 from ._bb_return import _read_batches
 from .bb_account_return import BBAccountReturnBatch, BBAccountReturnPayment, _parse_batch
@@ -28,7 +28,9 @@ class BBPixReturn:
 
 
 def _pix_complement(payment, segment, row, *, sequence):
-    # A semântica de B/C/Z no retorno Pix não está confirmada pelo banco.
+    # Preserva B em ordem, sem inferir sua semântica ou permitir baixa.
+    if segment == "B":
+        return replace(payment, raw_b_complements=(*payment.raw_b_complements, row))
     return payment
 
 

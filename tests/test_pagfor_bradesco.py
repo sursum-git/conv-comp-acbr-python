@@ -360,7 +360,7 @@ def test_segment5_checks_physical_detail_limit_before_formatting_company(remitta
 
 
 @pytest.mark.parametrize("kind,form,date_start,number_start", [
-    ("account", "01", 93, 134), ("TED", "03", 93, 134), ("DOC", "03", 93, 134),
+    ("account", "01", 93, 134), ("TED", "03", 93, 134), ("DOC", "03", 93, 134), ("same_ted", "43", 93, 134),
     ("own", "30", 144, 202), ("other", "31", 144, 202),
 ])
 def test_schedule_commands_preserve_original_primary_and_total(remittance, boleto, kind, form, date_start, number_start):
@@ -369,6 +369,9 @@ def test_schedule_commands_preserve_original_primary_and_total(remittance, bolet
     original = remittance.payments[0]
     if kind in ("TED", "DOC"):
         original = external(original, kind)
+    elif kind == "same_ted":
+        original = external(original, "TED")
+        original = replace(original, beneficiary=replace(original.beneficiary, tax_id=remittance.company.tax_id))
     elif kind in ("own", "other"):
         original = replace(boleto, our_number="", barcode=("237" if kind == "own" else "341") + boleto.barcode[3:])
     inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()
@@ -391,7 +394,7 @@ def test_schedule_commands_preserve_original_primary_and_total(remittance, bolet
 
 
 @pytest.mark.parametrize("kind,form,number_start", [
-    ("account", "01", 134), ("TED", "03", 134), ("DOC", "03", 134),
+    ("account", "01", 134), ("TED", "03", 134), ("DOC", "03", 134), ("same_ted", "43", 134),
     ("own", "30", 202), ("other", "31", 202),
 ])
 @pytest.mark.parametrize("action,movement", [("block", "510"), ("unblock", "511")])
@@ -402,6 +405,9 @@ def test_schedule_block_and_unblock_preserve_a_or_j_primary_and_total(
     original = remittance.payments[0]
     if kind in ("TED", "DOC"):
         original = external(original, kind)
+    elif kind == "same_ted":
+        original = external(original, "TED")
+        original = replace(original, beneficiary=replace(original.beneficiary, tax_id=remittance.company.tax_id))
     elif kind in ("own", "other"):
         original = replace(boleto, our_number="", barcode=("237" if kind == "own" else "341") + boleto.barcode[3:])
     inclusion = generate(replace(remittance, payments=(original,))).content.decode("ascii").splitlines()
@@ -1065,8 +1071,8 @@ def test_ted_other_owner_keeps_form_03_and_current_account_complement(remittance
     assert a[217:226] == "  00010CC"
 
 
-def test_ted_same_owner_rejects_complements_and_maintenance(remittance, retention, segment5):
-    """Catches unconfirmed C, 5, or maintenance records leaking into form 43."""
+def test_ted_same_owner_rejects_unsupported_complements(remittance, retention, segment5):
+    """Catches unconfirmed C or 5 records leaking into form 43."""
     original, = remittance.payments
     payment = external(original, "TED")
     payment = replace(payment, beneficiary=replace(payment.beneficiary, tax_id=remittance.company.tax_id))
@@ -1077,16 +1083,10 @@ def test_ted_same_owner_rejects_complements_and_maintenance(remittance, retentio
     segment_5_result = generate(replace(
         remittance, payments=(BradescoSegment5Payment(payment, segment5),),
     ))
-    maintenance_result = generate(replace(
-        remittance, payments=(BradescoScheduleInstruction(payment, "TED-43", "cancel"),),
-    ))
-
     assert retention_result.content is None
     assert [(error.field, error.reference) for error in retention_result.errors] == [("retentions", payment.reference)]
     assert segment_5_result.content is None
     assert [(error.field, error.reference) for error in segment_5_result.errors] == [("payment", payment.reference)]
-    assert maintenance_result.content is None
-    assert [(error.field, error.reference) for error in maintenance_result.errors] == [("original_payment", payment.reference)]
 
 
 @pytest.mark.parametrize("account_type,ispb,field", [

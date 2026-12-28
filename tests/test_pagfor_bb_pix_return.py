@@ -54,6 +54,20 @@ def test_pix_return_can_read_a_only_and_authentication(remittance):
     assert not item.is_settled
 
 
+def test_repeated_pix_b_are_preserved_in_order_by_both_readers(remittance):
+    rows = generated_return(remittance, pix("pix@empresa.com"))
+    first_b = rows[3]
+    second_b = first_b[:8] + b"00003" + first_b[13:32] + b"SEGUNDO" + first_b[39:]
+    data = contents(batch(rows[2], first_b, second_b, form="45"), stage="PROCESSAMEN")
+
+    for result in (parse_bb_pix_return(data), pagfor.parse_bb_return(data)):
+        payment, = result.batches[0].payments
+        assert payment.raw_b_complements == (first_b.decode("ascii"), second_b.decode("ascii"))
+        # raw_b historicamente expõe o último B, inclusive quando há repetição.
+        assert payment.raw_b == second_b.decode("ascii")
+        assert not payment.is_settled
+
+
 def test_pix_z_forces_other_batches_to_manual_review(remittance):
     rows = generated_return(remittance, pix("pix@empresa.com"))
     pix_lot = batch(rows[2], rows[3], z(sequence=3), form="45")
