@@ -19,7 +19,7 @@ from .bb_complementary import _bb_information_records
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BBAccountScheduleCancellation, BBJudicialDepositPayment, BBPaymentWithComplementaryInformation,
-    BBRetentionPayment, Beneficiary, BoletoPayment,
+    BBRetentionPayment, BBTedPayment, Beneficiary, BoletoPayment,
     Cnab240Retention, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
@@ -35,6 +35,8 @@ _MAX_FILE_RECORDS = 999_999
 
 def _retention_payment(entry: BBRetentionPayment) -> tuple[AccountPayment, tuple[Cnab240Retention, ...]]:
     payment = entry.payment.payment if isinstance(entry.payment, AcbrSupplierSegmentBPayment) else entry.payment
+    if isinstance(payment, BBTedPayment):
+        payment = payment.payment
     if not isinstance(payment, AccountPayment):
         raise _InvalidField("payment", "Informe um pagamento em conta para as retenções do Banco do Brasil.")
     retentions = entry.retentions
@@ -50,10 +52,29 @@ def _unpack_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...]
     if isinstance(entry, BBRetentionPayment):
         return _retention_payment(entry)
     if isinstance(entry, AcbrSupplierSegmentBPayment):
-        if not isinstance(entry.payment, AccountPayment):
+        payment = entry.payment.payment if isinstance(entry.payment, BBTedPayment) else entry.payment
+        if not isinstance(payment, AccountPayment):
             raise _InvalidField("payment", "O segmento B de fornecedor BB exige um pagamento em conta.")
+        return payment, ()
+    if isinstance(entry, BBTedPayment):
+        if not isinstance(entry.payment, AccountPayment):
+            raise _InvalidField("payment", "A TED BB exige um pagamento em conta.")
         return entry.payment, ()
     return entry, ()
+
+
+def _ted_entry(entry: object) -> BBTedPayment | None:
+    if isinstance(entry, (BBRetentionPayment, BBAccountScheduleCancellation)):
+        entry = entry.payment if isinstance(entry, BBRetentionPayment) else entry.original_payment
+    if isinstance(entry, AcbrSupplierSegmentBPayment):
+        entry = entry.payment
+    if not isinstance(entry, BBTedPayment):
+        return None
+    if entry.form not in ("41", "43"):
+        error = _InvalidField("form", "Informe 41 ou 43 para a forma TED BB.")
+        error.reference = getattr(entry.payment, "reference", None)
+        raise error
+    return entry
 
 
 def _rich_b_entry(entry: object) -> AcbrSupplierSegmentBPayment | None:
@@ -63,14 +84,16 @@ def _rich_b_entry(entry: object) -> AcbrSupplierSegmentBPayment | None:
 
 
 def _preflight_retention_details(payments: tuple[tuple[object, tuple[Cnab240Retention, ...]], ...],
-                                 rich_entries: tuple[AcbrSupplierSegmentBPayment | None, ...]) -> None:
+                                 rich_entries: tuple[AcbrSupplierSegmentBPayment | None, ...],
+                                 ted_entries: tuple[BBTedPayment | None, ...], company: Company | None) -> None:
     """Valida e conta A/B/C antes de formatar os cabeçalhos do Banco do Brasil."""
     detail_count = 0
-    for (payment, retentions), rich_entry in zip(payments, rich_entries):
+    for (payment, retentions), rich_entry, ted_entry in zip(payments, rich_entries, ted_entries):
         if not isinstance(payment, AccountPayment):
             continue
         try:
-            records, _cents_value, _method = _segment_with_rich_b(payment, detail_count + 1, rich_entry)
+            records, _cents_value, _method = _segment_with_rich_b(payment, detail_count + 1, rich_entry, company=company,
+                                                                  ted_form=ted_entry.form if ted_entry else None)
             for offset, retention in enumerate(retentions):
                 _segment_c("001", 1, detail_count + len(records) + offset + 1, retention,
                            allow_payment_account=False)
@@ -159,7 +182,8 @@ def _judicial_segments(entry: BBJudicialDepositPayment, index: int, *, movement:
     return ((a, _account_b_segment(payment.beneficiary.tax_id, index + 1, ispb)) if include_b else (a,)), cents
 
 
-def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> tuple[tuple[str, ...], int, str]:
+def _segment(payment: AccountPayment, index: int, *, movement: str = "000",
+             company: Company | None = None, ted_form: str | None = None) -> tuple[tuple[str, ...], int, str]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Favorecido obrigatório.")
@@ -185,6 +209,19 @@ def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> t
     if ispb_ted and payment.transfer_method != "TED":
         raise _InvalidField("transfer_method", "A câmara 988 exige TED.")
     method, doc, ted = _transfer(payment, destination, "001", ted_chambers=("018", "988"))
+    if ted_form is not None:
+        if ted_form not in ("41", "43"):
+            raise _InvalidField("form", "Informe 41 ou 43 para a forma TED BB.")
+        if payment.transfer_method != "TED" or destination == "001":
+            raise _InvalidField("form", "A forma 41 ou 43 exige TED para outro banco.")
+        if payment.clearing_house_code != "018":
+            raise _InvalidField("clearing_house_code", "As formas 41/43 exigem câmara 018 neste perfil BB.")
+        if not isinstance(company, Company):
+            raise _InvalidField("company", "Informe a empresa para verificar a titularidade da TED BB.")
+        same_owner = _registration_alphanumeric(beneficiary.tax_id) == _registration_alphanumeric(company.tax_id)
+        if same_owner != (ted_form == "43"):
+            raise _InvalidField("form", "Use 43 para mesma titularidade e 41 para titularidade diferente.")
+        method = ted_form
     if savings:
         method = "05"
     if ispb_ted and payment.bb_conventional_b:
@@ -227,15 +264,16 @@ class _BBRichBLayout:
 
 
 def _segment_with_rich_b(payment: AccountPayment, index: int,
-                         entry: AcbrSupplierSegmentBPayment | None) -> tuple[tuple[str, ...], int, str]:
+                         entry: AcbrSupplierSegmentBPayment | None, *, company: Company | None = None,
+                         ted_form: str | None = None) -> tuple[tuple[str, ...], int, str]:
     """Acrescenta a lista B explícita sem mudar o comportamento do B padrão."""
     if entry is None:
-        return _segment(payment, index)
+        return _segment(payment, index, company=company, ted_form=ted_form)
     segments = entry.segments_b
     if not isinstance(segments, tuple) or not all(isinstance(item, AcbrSupplierSegmentB) for item in segments):
         raise _InvalidField("segments_b", "Informe uma tupla de segmentos B de compatibilidade ACBr.")
     if not segments:
-        return _segment(payment, index)
+        return _segment(payment, index, company=company, ted_form=ted_form)
     if type(payment.bb_conventional_b) is not bool:
         raise _InvalidField("bb_conventional_b", "A opção de segmento B convencional deve ser booleana.")
     if payment.clearing_house_code == "988":
@@ -243,7 +281,7 @@ def _segment_with_rich_b(payment: AccountPayment, index: int,
     if index + int(payment.bb_conventional_b) + len(segments) > _MAX_DETAIL_RECORDS:
         raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
     # O B explícito satisfaz a exigência para CNPJ alfanumérico; o B neutro só é mantido se solicitado.
-    base, cents, form = _segment(replace(payment, bb_conventional_b=True), index)
+    base, cents, form = _segment(replace(payment, bb_conventional_b=True), index, company=company, ted_form=ted_form)
     records = list(base if payment.bb_conventional_b else base[:1])
     for segment in segments:
         if _registration_alphanumeric(segment.tax_id) != _registration_alphanumeric(payment.beneficiary.tax_id):
@@ -465,10 +503,11 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     entries = tuple(entry.payment if isinstance(entry, BBPaymentWithComplementaryInformation) else entry
                     for entry in remittance.payments)
     rich_entries = tuple(_rich_b_entry(entry) for entry in entries)
+    ted_entries = tuple(_ted_entry(entry) for entry in entries)
     payments = tuple(_unpack_payment(entry) for entry in entries)
     first_payment = payments[0][0]
     if any(retentions for _payment, retentions in payments) or any(entry is not None for entry in rich_entries):
-        _preflight_retention_details(payments, rich_entries)
+        _preflight_retention_details(payments, rich_entries, ted_entries, remittance.company)
     if not isinstance(first_payment, (AccountPayment, BBAccountScheduleCancellation)) and len(remittance.payments) > _MAX_DETAIL_RECORDS:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
     pix = isinstance(first_payment, PixTransferPayment)
@@ -522,8 +561,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         batch_service = "30"
     details = []
     total = 0
-    for index, ((payment, retentions), information, rich_entry) in enumerate(
-        zip(payments, information_entries, rich_entries), start=1,
+    for index, ((payment, retentions), information, rich_entry, ted_entry) in enumerate(
+        zip(payments, information_entries, rich_entries, ted_entries), start=1,
     ):
         if not isinstance(
             payment,
@@ -534,7 +573,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         ):
             raise _InvalidField("payments", f"Pagamento {index} ausente ou inválido.")
         if isinstance(payment, BBAccountScheduleCancellation):
-            original_payment = payment.original_payment
+            original_payment = payment.original_payment.payment if isinstance(payment.original_payment, BBTedPayment) else payment.original_payment
             reference = original_payment.reference if isinstance(original_payment, AccountPayment) else None
         elif isinstance(payment, BBJudicialDepositPayment):
             reference = payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
@@ -546,7 +585,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 DarjPayment, IpvaPayment, DpvatPayment, LicensingPayment,
             )):
                 raise _InvalidField("payment", "As informações W BB exigem arrecadação O ou guia tributária N.")
-            if isinstance(payment, BBAccountScheduleCancellation) and not isinstance(payment.original_payment, AccountPayment):
+            if isinstance(payment, BBAccountScheduleCancellation) and not isinstance(original_payment, AccountPayment):
                 raise _InvalidField("original_payment", "Informe o AccountPayment original do agendamento BB.")
             if isinstance(payment, FGTSPayment) and (cancel_concessions or cancel_scheduled):
                 raise _InvalidField("payments", "A manutenção de guias FGTS não é suportada pelo Banco do Brasil.")
@@ -589,7 +628,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
             if isinstance(payment, BBAccountScheduleCancellation):
                 if cancel_concessions or cancel_scheduled:
                     raise _InvalidField("payments", "A exclusão em conta BB usa somente BBAccountScheduleCancellation.")
-                records, cents, method = _segment(payment.original_payment, len(details) + 1, movement="999")
+                records, cents, method = _segment(original_payment, len(details) + 1, movement="999", company=remittance.company,
+                                                  ted_form=ted_entry.form if ted_entry else None)
                 if batch_method and method != batch_method:
                     raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
                 batch_method = method
@@ -648,7 +688,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 detail, cents = _gare_sp_segment(payment, len(details) + 1, tax_code, movement)
                 details.append(detail)
             else:
-                records, cents, method = _segment_with_rich_b(payment, len(details) + 1, rich_entry)
+                records, cents, method = _segment_with_rich_b(payment, len(details) + 1, rich_entry, company=remittance.company,
+                                                              ted_form=ted_entry.form if ted_entry else None)
                 if batch_method and method != batch_method:
                     raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
                 batch_method = method

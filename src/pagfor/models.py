@@ -49,6 +49,14 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BBTedPayment:
+    """TED BB com forma explícita de titularidade, sem alterar o padrão 03."""
+
+    payment: AccountPayment
+    form: Literal["41", "43"]
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderJudicialTedPayment:
     """TED judicial Santander com processo e identificação do executado."""
 
@@ -80,7 +88,7 @@ class SicoobSiapePayrollPayment:
 class BBAccountScheduleCancellation:
     """Exclusão BB de um agendamento em conta reproduzido do pagamento original."""
 
-    original_payment: AccountPayment
+    original_payment: AccountPayment | BBTedPayment
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +134,7 @@ class Cnab240Retention:
 class BBRetentionPayment:
     """Pagamento em conta BB acompanhado de um ou mais segmentos C de retenção."""
 
-    payment: "AccountPayment | AcbrSupplierSegmentBPayment"
+    payment: "AccountPayment | BBTedPayment | AcbrSupplierSegmentBPayment"
     retentions: tuple[Cnab240Retention, ...]
 
 
@@ -754,7 +762,7 @@ class AcbrSupplierSegmentB:
 class AcbrSupplierSegmentBPayment:
     """Pagamento em conta com zero ou mais segmentos B ricos de compatibilidade ACBr."""
 
-    payment: AccountPayment
+    payment: AccountPayment | BBTedPayment
     segments_b: tuple[AcbrSupplierSegmentB, ...]
 
 
@@ -894,6 +902,7 @@ class PaymentRemittance:
     generated_at: datetime
     payments: tuple[
         AccountPayment
+        | BBTedPayment
         | SicoobSiapePayrollPayment
         | BanrisulPayrollPayment
         | AcbrSupplierSegmentBPayment
