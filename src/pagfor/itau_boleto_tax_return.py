@@ -1,6 +1,6 @@
 """Retorno SISPAG de boletos (J/J52) e guias de tributos (N)."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
@@ -70,6 +70,7 @@ class ItauTaxReturnPayment(_Payment):
     raw_tax_data: str
     tax_totals: tuple[Decimal | None, ...]
     raw_b_complement: str | None
+    raw_b_complements: tuple[str, ...] = ()
 
 
 _Item = TypeVar("_Item", bound=_Payment)
@@ -86,6 +87,7 @@ class ItauPaymentReturnBatch(Generic[_Item]):
     total_amount: Decimal | None
     totals: tuple[Decimal | None, ...]
     payments: tuple[_Item, ...]
+    trailer_profile: str = field(default="sispag", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,11 +183,14 @@ def _tax(rows: list[str], sequence: int, form: str, production: bool, generated_
     paid = guide.totals[3]
     settled = production and guide.identified and _eligible(row, generated_on, guide.payment_date, paid)
     raw_b = auth = None
+    all_b = []
     for detail in rows[1:]:
-        if detail[13] == "B" and raw_b is None and auth is None:
-            raw_b = detail[14:]
+        if detail[13] == "B" and auth is None:
+            all_b.append(detail[14:])
+            if raw_b is None:
+                raw_b = detail[14:]
             # Adicionais e honorários da GARE exigem conciliação com a guia.
-            settled = (settled and form in ("17", "22") and raw_b[:18] == " " * 18
+            settled = (settled and len(all_b) == 1 and form in ("17", "22") and raw_b[:18] == " " * 18
                        and detail[138:166] == "0" * 28 and detail[166:] == " " * 74)
         elif detail[13] == "Z" and auth is None:
             auth, valid = _authentication(detail, payer, ours)
@@ -196,6 +201,7 @@ def _tax(rows: list[str], sequence: int, form: str, production: bool, generated_
         sequence=sequence, movement=row[14:17], payer_reference=payer, our_number=ours, payment_date=guide.payment_date,
         payment_amount=paid, occurrences=_occurrences(row), tax_type=row[17:19], taxpayer_document=guide.document,
         revenue_code=guide.revenue, raw_tax_data=row[17:195], tax_totals=guide.totals, raw_b_complement=raw_b,
+        raw_b_complements=tuple(all_b),
         authentication=auth, is_settled=settled,
     )
 
@@ -218,19 +224,31 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
         payments = [replace(p, is_settled=False) if p.j52 is None or not p.j52.payer._identified() else p
                     for p in payments]
     included = [p for p in payments if p.movement in _INCLUSIONS]
-    if tax:
+    trailer_profile = "sispag"
+    if tax and form == "21" and trailer[23:41].isdigit() and trailer[41:59] == "0" * 18 and trailer[59:230] == " " * 171:
+        # O writer ACBr de DARJ usa o trailer comum de 18 posições; o manual
+        # SISPAG documenta quatro acumuladores para guias. Não inferir os três ausentes.
+        totals = (None, None, None, _read_amount(trailer[23:41]))
+        payments = [replace(p, is_settled=False) for p in payments]
+        trailer_profile = "acbr_darj_18"
+        reserved = True
+        amounts = [(p.payment_amount,) for p in included]
+        totals_to_check = (totals[-1],)
+    elif tax:
         totals = tuple(_read_amount(trailer[pos:pos+14]) for pos in (23, 37, 51, 65))
         amounts = [p.tax_totals for p in included]
         reserved = trailer[79:230] == " " * 151
+        totals_to_check = totals
     else:
         totals = (_read_amount(trailer[23:41]),)
         amounts = [(p.payment_amount,) for p in included]
         reserved = trailer[41:59] == "0" * 18 and trailer[59:230] == " " * 171
+        totals_to_check = totals
     if (not reserved or any(None in a for a in amounts)
-            or any(total != sum(a[index] for a in amounts) for index, total in enumerate(totals))):
+            or any(total != sum(a[index] for a in amounts) for index, total in enumerate(totals_to_check))):
         payments = [replace(p, is_settled=False) for p in payments]
     return ItauPaymentReturnBatch(number, form, header[18:32], header[52:72], head_codes, tail_codes,
-                                  totals[-1], totals, tuple(payments))
+                                  totals[-1], totals, tuple(payments), trailer_profile=trailer_profile)
 
 
 def parse_itau_boleto_return(content: bytes, *, production: bool = False,

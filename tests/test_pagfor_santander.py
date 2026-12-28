@@ -784,6 +784,9 @@ def test_santander_licensing_rejects_invalid_second_guide_atomically(remittance,
     ("dpvat", "unblock", "511", "RET-DPVAT-U", "27"),
     ("licensing", "block", "510", "RET-LIC-B", "26"),
     ("licensing", "unblock", "511", "RET-LIC-U", "26"),
+    ("ipva", "cancel", "999", "RET-IPVA-C", "25"),
+    ("dpvat", "cancel", "999", "RET-DPVAT-C", "27"),
+    ("licensing", "cancel", "999", "RET-LIC-C", "26"),
 ])
 def test_santander_vehicle_tax_schedule_preserves_original_guide_and_financial_total(
     remittance, request, fixture_name, action, movement, number, form,
@@ -955,6 +958,8 @@ def test_santander_acbr_darf_simples_rejects_invalid_second_guide_atomically(
 @pytest.mark.parametrize("payment,action,movement,number,total", [
     ("gps", "block", "510", "RET-GPS", "000000000000010200"),
     ("darf", "unblock", "511", "RET-DARF", "000000000000010325"),
+    ("gps", "cancel", "999", "RET-GPS-C", "000000000000010200"),
+    ("darf", "cancel", "999", "RET-DARF-C", "000000000000010325"),
 ])
 def test_tax_schedule_preserves_original_guide_and_financial_total(
     remittance, request, payment, action, movement, number, total,
@@ -974,14 +979,30 @@ def test_tax_schedule_preserves_original_guide_and_financial_total(
     assert rows[3][17:41] == "000003" + total
 
 
-@pytest.mark.parametrize("action", ["cancel", "authorize", "514", "999"])
-def test_tax_schedule_rejects_cancel_and_undocumented_actions(remittance, gps, action):
+@pytest.mark.parametrize("action", ["authorize", "514", "999"])
+def test_tax_schedule_rejects_undocumented_actions(remittance, gps, action):
     instruction = pagfor.SantanderTaxScheduleInstruction(replace(gps, our_number=""), "RET-GPS", action)
 
     result = generate(replace(remittance, payments=(instruction,)))
 
     assert result.content is None
     assert result.errors[0].field == "action"
+
+
+@pytest.mark.parametrize("payment", ["gps", "darf"])
+@pytest.mark.parametrize("action", ["block", "unblock", "cancel"])
+def test_tax_schedule_requires_original_bank_number_to_match_instruction(remittance, request, payment, action):
+    original = request.getfixturevalue(payment)
+    for existing in ("", "RET-42", "RET-42  "):
+        instruction = pagfor.SantanderTaxScheduleInstruction(replace(original, our_number=existing), "RET-42", action)
+        result = generate(replace(remittance, payments=(instruction,)))
+        assert result.errors == ()
+        assert result.content.decode("ascii").splitlines()[2][37:57] == "RET-42".ljust(20)
+
+    instruction = pagfor.SantanderTaxScheduleInstruction(replace(original, our_number="OUTRO"), "RET-42", action)
+    result = generate(replace(remittance, payments=(instruction,)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("our_number", original.payer_reference)
 
 
 @pytest.mark.parametrize("number", ["", " 0 0", "RET ", "é", "A" * 21])

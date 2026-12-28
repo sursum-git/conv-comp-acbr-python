@@ -763,10 +763,13 @@ def _schedule_account_line(instruction: SantanderScheduleInstruction, a: str, se
 
 
 def _schedule_tax(instruction: SantanderTaxScheduleInstruction, n: str, seen: set[str]) -> str:
-    if instruction.action not in ("block", "unblock"):
-        raise _InvalidField("action", "Informe block para bloquear ou unblock para desbloquear.")
+    if instruction.action not in ("block", "unblock", "cancel"):
+        raise _InvalidField("action", "Informe block, unblock ou cancel para a guia Santander.")
     number = _unique_schedule_number(instruction.our_number, seen, "Santander")
-    movement = "510" if instruction.action == "block" else "511"
+    original_number = n[37:57]
+    if original_number.strip(" ") and original_number != number:
+        raise _InvalidField("our_number", "O Nosso Número da guia original diverge do informado na instrução.")
+    movement = {"block": "510", "unblock": "511", "cancel": "999"}[instruction.action]
     return n[:14] + movement + n[17:37] + number + n[57:]
 
 

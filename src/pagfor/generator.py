@@ -14,12 +14,17 @@ class PagForGenerator:
         """Gera remessa de folha BB com crédito em conta corrente ou poupança interna."""
         return banco_do_brasil.generate_payroll(remittance)
 
+    def generate_payroll_cancellation(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera exclusão estrutural de folha BB; a homologação do convênio é necessária."""
+        return banco_do_brasil.generate_payroll_cancellation(remittance)
+
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, cancel_concessions: bool = False,
-                         cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = ()) -> GenerationResult:
+                         cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = (),
+                         payroll_cancellation_batches: tuple[int, ...] = ()) -> GenerationResult:
         """Gera um arquivo BB com lotes independentes do mesmo contexto."""
         return banco_do_brasil.generate_batches(
             remittances, cancel_concessions=cancel_concessions, cancel_scheduled=cancel_scheduled,
-            payroll_batches=payroll_batches,
+            payroll_batches=payroll_batches, payroll_cancellation_batches=payroll_cancellation_batches,
         )
 
     def generate(self, remittance: PaymentRemittance | None, *, cancel_concessions: bool = False,

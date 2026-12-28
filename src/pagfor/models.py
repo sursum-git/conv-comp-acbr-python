@@ -706,11 +706,11 @@ class SantanderScheduleInstruction:
 
 @dataclass(frozen=True, slots=True)
 class SantanderTaxScheduleInstruction:
-    """Bloqueio ou desbloqueio de guia tributária já agendada no Santander."""
+    """Manutenção de guia tributária identificada pelo Nosso Número Santander."""
 
     original_payment: GpsPayment | DarfPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment | SantanderLicensingPayment
     our_number: str
-    action: Literal["block", "unblock"]
+    action: Literal["block", "unblock", "cancel"]
 
 
 @dataclass(frozen=True, slots=True)

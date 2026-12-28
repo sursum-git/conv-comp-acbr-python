@@ -116,3 +116,39 @@ def test_multilot_rejects_invalid_payroll_after_valid_supplier_atomically(remitt
     result = pagfor.PagForGenerator().generate_batches((remittance, replace(remittance, payments=(bad,))),
                                                        payroll_batches=(2,))
     assert result.content is None and result.errors[0].field == "clearing_house_code"
+
+
+@pytest.mark.parametrize("kind,form", [("01", "01"), ("03", "05")])
+@pytest.mark.parametrize("optional_b", [False, True])
+def test_payroll_cancellation_preserves_original_fields_and_total(remittance, kind, form, optional_b):
+    payment = employee(remittance, kind=kind, optional_b=optional_b)
+    generator = pagfor.PagForGenerator()
+    original = generator.generate_payroll(replace(remittance, payments=(payment,)))
+    cancellation = generator.generate_payroll_cancellation(replace(
+        remittance, payments=(pagfor.BBAccountScheduleCancellation(payment),)))
+    assert not original.errors and not cancellation.errors
+    before, after = (result.content.decode("ascii").splitlines() for result in (original, cancellation))
+    assert after[1][7:16] == "1C30" + form + "003"
+    assert after[2][:14] == before[2][:14] and after[2][14:17] == "999"
+    assert after[2][17:] == before[2][17:]
+    assert after[3:] == before[3:]
+
+
+def test_payroll_cancellation_multilot_and_validation_are_atomic(remittance):
+    generator = pagfor.PagForGenerator()
+    first = employee(remittance)
+    second = employee(remittance, kind="03", optional_b=True)
+    original = replace(remittance, payments=(first,))
+    cancel = replace(remittance, payments=(pagfor.BBAccountScheduleCancellation(second),))
+    result = generator.generate_batches((original, cancel), payroll_batches=(1,), payroll_cancellation_batches=(2,))
+    assert not result.errors
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[14:17] for row in rows if row[7] == "3" and row[13] == "A"] == ["000", "999"]
+    assert [row[9:16] for row in rows if row[7] == "1"] == ["3001003", "3005003"]
+    assert rows[-1][17:29] == f"000002{len(rows):06d}"
+    assert generator.generate_payroll_cancellation(original).errors
+    assert generator.generate_payroll(cancel).errors
+    assert generator.generate_batches((cancel,), payroll_batches=(1,), payroll_cancellation_batches=(1,)).errors
+    wrong = replace(second, clearing_house_code="018")
+    invalid = replace(cancel, payments=(pagfor.BBAccountScheduleCancellation(wrong),))
+    assert generator.generate_batches((original, invalid), payroll_batches=(1,), payroll_cancellation_batches=(2,)).content is None

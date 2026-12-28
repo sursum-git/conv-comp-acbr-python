@@ -399,7 +399,7 @@ def _vehicle_tax_segment(
 
 
 def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_scheduled: bool,
-           payroll: bool = False, cancel_fgts: bool = False) -> bytes:
+           payroll: bool = False, cancel_fgts: bool = False, payroll_cancellation: bool = False) -> bytes:
     if not isinstance(cancel_concessions, bool):
         raise _InvalidField("cancel_concessions", "A opção de exclusão de arrecadações deve ser booleana.")
     if not isinstance(cancel_scheduled, bool):
@@ -438,8 +438,11 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 error.reference = getattr(payment, "payer_reference", None)
                 raise
     if payroll:
-        for payment in remittance.payments:
+        for entry in remittance.payments:
+            payment = entry.original_payment if payroll_cancellation and isinstance(entry, BBAccountScheduleCancellation) else entry
             try:
+                if payroll_cancellation and not isinstance(entry, BBAccountScheduleCancellation):
+                    raise _InvalidField("payments", "A exclusão de folha BB exige BBAccountScheduleCancellation.")
                 if not isinstance(payment, AccountPayment):
                     raise _InvalidField("payments", "A folha BB exige pagamentos em conta exclusivos.")
                 if not isinstance(payment.beneficiary, Beneficiary) or not isinstance(payment.beneficiary.bank_account, BankAccount):
@@ -709,6 +712,19 @@ def generate_payroll(remittance: PaymentRemittance | None) -> GenerationResult:
         return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
 
+def generate_payroll_cancellation(remittance: PaymentRemittance | None) -> GenerationResult:
+    """Gera exclusão estrutural da folha BB, sujeita à homologação do convênio."""
+    try:
+        if not isinstance(remittance, PaymentRemittance):
+            raise _InvalidField("remittance", "Informe a remessa de exclusão de folha.")
+        return GenerationResult(content=_build(remittance, cancel_concessions=False, cancel_scheduled=False,
+                                               payroll=True, payroll_cancellation=True))
+    except _InvalidField as error:
+        return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+    except _InvalidRecordWidth as error:
+        return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+
 def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool = False,
              cancel_scheduled: bool = False) -> GenerationResult:
     try:
@@ -726,7 +742,8 @@ def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool =
 
 
 def generate_batches(remittances: tuple[PaymentRemittance, ...], *, cancel_concessions: bool = False,
-                     cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = ()) -> GenerationResult:
+                     cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = (),
+                     payroll_cancellation_batches: tuple[int, ...] = ()) -> GenerationResult:
     """Monta lotes BB com o mesmo contexto e cabeçalho, sem alterar o gerador unitário."""
     try:
         remittances = _require_batch_remittances(remittances)
@@ -734,15 +751,22 @@ def generate_batches(remittances: tuple[PaymentRemittance, ...], *, cancel_conce
                 or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_batches)
                 or len(set(payroll_batches)) != len(payroll_batches)):
             raise _InvalidField("payroll_batches", "Informe índices de lotes de folha, únicos e iniciados em 1.")
-        if payroll_batches and (cancel_concessions or cancel_scheduled):
+        if (not isinstance(payroll_cancellation_batches, tuple)
+                or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_cancellation_batches)
+                or len(set(payroll_cancellation_batches)) != len(payroll_cancellation_batches)
+                or set(payroll_cancellation_batches) & set(payroll_batches)):
+            raise _InvalidField("payroll_cancellation_batches", "Informe índices únicos de exclusão de folha, distintos da inclusão.")
+        if (payroll_batches or payroll_cancellation_batches) and (cancel_concessions or cancel_scheduled):
             raise _InvalidField("payroll_batches", "Lotes de folha não aceitam opções globais de cancelamento.")
-        payroll_indexes = set(payroll_batches)
+        payroll_indexes = set(payroll_batches) | set(payroll_cancellation_batches)
+        cancellation_indexes = set(payroll_cancellation_batches)
         header = None
         batches = []
         record_count = 2
         for index, remittance in enumerate(remittances, 1):
             rows = _build(remittance, cancel_concessions=cancel_concessions,
-                          cancel_scheduled=cancel_scheduled, payroll=index in payroll_indexes).decode("ascii").splitlines()
+                          cancel_scheduled=cancel_scheduled, payroll=index in payroll_indexes,
+                          payroll_cancellation=index in cancellation_indexes).decode("ascii").splitlines()
             if header is None:
                 header = rows[0]
             elif rows[0] != header:

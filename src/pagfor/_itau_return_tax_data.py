@@ -19,7 +19,7 @@ class _Guide:
     identified: bool = False
 
 
-_TYPES = {"16": "02", "17": "01", "18": "03", "22": "05", "25": "07", "27": "08", "35": "11"}
+_TYPES = {"16": "02", "17": "01", "18": "03", "21": "04", "22": "05", "25": "07", "27": "08", "35": "11"}
 
 
 def _digits(field: str) -> bool:
@@ -53,6 +53,12 @@ def _tax_data(row: str, form: str) -> _Guide:
         return _Guide(document, revenue, _read_date(row[99:107]), totals,
                       valid and None not in totals and sum(totals[:3]) == totals[3])
     tax_id_type = row[23]
+    if kind == "04":
+        # DARJ segue o writer ACBr; o SISPAG consultado não confirma esse perfil.
+        principal, update, mora, penalty, paid = _values(row, 63, 5)
+        charges = update + mora + penalty if None not in (update, mora, penalty) else None
+        return _Guide(document, revenue, _read_date(row[141:149]),
+                      (principal, Decimal(0), charges, paid), False)
     if kind in ("02", "03") and tax_id_type == "1":
         valid_document = _positive(document[:11]) and document[11:] == "   "
         document = document.rstrip(" ")
