@@ -99,6 +99,9 @@ class BradescoAccountReturnPayment:
     authentication: BradescoReturnAuthentication | None
     is_settled: bool
     ted_purpose: str = "     "
+    raw_b_complements: tuple[str, ...] = ()
+    additional_data_items: tuple[BradescoReturnAdditionalData, ...] = ()
+    raw_c_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,11 +204,18 @@ def _read_authentication(row: str) -> BradescoReturnAuthentication:
 def _payment(rows: list[str], header: str, production: bool, generated_on: date | None) -> BradescoAccountReturnPayment:
     row = rows[0]
     details = {detail[13]: detail for detail in rows[1:]}
-    b, c, five, z = (details.get(segment) for segment in "BC5Z")
-    additional = None if c is None else BradescoReturnAdditionalData(
-        *(_read_amount(c[pos:pos + 15]) for pos in (17, 32, 47, 62, 77)), c[92:112],
-        _read_amount(c[112:127]), c[127:147], c[14:],
+    b_rows = tuple(detail for detail in rows[1:] if detail[13] == "B")
+    c_rows = tuple(detail for detail in rows[1:] if detail[13] == "C")
+    b, five, z = (details.get(segment) for segment in "B5Z")
+    if b_rows:
+        b = b_rows[0]
+    additional_items = tuple(
+        BradescoReturnAdditionalData(
+            *(_read_amount(c[pos:pos + 15]) for pos in (17, 32, 47, 62, 77)), c[92:112],
+            _read_amount(c[112:127]), c[127:147], c[14:],
+        ) for c in c_rows
     )
+    additional = additional_items[0] if additional_items else None
     debit = _read_debit_list(five, account=True) if five is not None else None
     auth = _read_authentication(z) if z is not None else None
     scheduled, effective = _read_date(row[93:101]), _read_date(row[154:162])
@@ -216,13 +226,15 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and row[226:229] == "   " and row[229] == "0" and additional is None and debit is None
+               and len(b_rows) <= 1 and (b is None or not b[32:226].strip(" 0"))
                and (auth is None or (_identifier(auth.code) and _identifier(auth.protocol)
                                     and z[103:230] == " " * 127 and set(auth.occurrences) <= {"00"})))
     return BradescoAccountReturnPayment(
         int(row[8:13]), row[14], row[15:17], row[17:20], row[20:23], row[23:43], row[43:73].rstrip(" "),
         row[73:93].rstrip(" "), row[134:154].rstrip(" "), scheduled, amount, effective, paid, row[177:217], codes,
         b[17] if b else None, b[18:32] if b else None, b[14:] if b else None, additional, debit, auth, settled,
-        ted_purpose=row[219:224],
+        ted_purpose=row[219:224], raw_b_complements=b_rows,
+        additional_data_items=additional_items, raw_c_complements=c_rows,
     )
 
 
@@ -240,7 +252,7 @@ def _batch(number: int, rows: list[str], production: bool, *, file_header: str, 
                   and trailer[8:17] == " " * 9 and trailer[41:59] == "0" * 18 and _digits(trailer[59:65])
                   and trailer[65:230] == " " * 165)
     payments = tuple(_payment(group, header, production, generated_on)
-                     for group in _physical_groups(number, rows[1:-1], "ABC5Z"))
+                     for group in _physical_groups(number, rows[1:-1], "ABC5Z", repeatable=("B", "C")))
     if require_identification:
         payments = tuple(replace(p, is_settled=False) if p.beneficiary_document is None else p for p in payments)
     total = _read_amount(trailer[23:41])

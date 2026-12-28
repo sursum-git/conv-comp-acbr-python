@@ -1,5 +1,6 @@
 """Domínio de remessas de pagamento a fornecedores."""
 
+from .acbr_informative_w import AcbrInformativeW, AcbrInformativeWGenerator
 from .banrisul import BanrisulPagForGenerator
 from .banrisul_boleto_return import (
     BanrisulBoletoReturn, BanrisulBoletoReturnBatch, BanrisulBoletoReturnJ52, BanrisulBoletoReturnParty,
@@ -310,6 +311,8 @@ from .unicred_account_return import (
 )
 
 __all__ = [
+    "AcbrInformativeW",
+    "AcbrInformativeWGenerator",
     "AcbrBoletoReturn",
     "AcbrBoletoReturnAuthentication",
     "AcbrBoletoReturnBatch",

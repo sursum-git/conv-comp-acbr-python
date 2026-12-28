@@ -134,7 +134,7 @@ class BBRetentionPayment:
 class BradescoRetentionPayment:
     """Pagamento em conta Bradesco acompanhado de um ou mais segmentos C."""
 
-    payment: AccountPayment
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment"
     retentions: tuple[Cnab240Retention, ...]
 
 
@@ -323,7 +323,7 @@ class BradescoSegment5:
 class BradescoSegment5Payment:
     """Pagamento Bradesco acompanhado de um segmento 5 opcional."""
 
-    payment: "AccountPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment"
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment"
     segment_5: BradescoSegment5
 
 

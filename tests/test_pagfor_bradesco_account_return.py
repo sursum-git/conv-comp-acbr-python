@@ -139,6 +139,16 @@ def test_savings_confirmation_with_and_without_optional_c():
     assert item.authentication.sequence == 3
 
 
+def test_repeated_c_preserves_order_and_prevents_automatic_settlement():
+    first = complement("C", 3, (18, f"{235:015}" + "0" * 60), (113, "0" * 35))
+    second = complement("C", 4, (18, f"{481:015}" + "0" * 60), (113, "0" * 35))
+    item = read(a(), b(), first, second, z(5))
+    assert tuple(c.income_tax for c in item.additional_data_items) == (Decimal("2.35"), Decimal("4.81"))
+    assert item.additional_data == item.additional_data_items[0]
+    assert item.raw_c_complements == (first.decode("ascii"), second.decode("ascii"))
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("offset,value", [(15, " " * 64), (79, "0" * 25), (107, "X"), (231, "RJ")])
 def test_authentication_requires_both_references_and_clean_reserved_data(offset, value):
     item = read(a(), change(z(), offset, value))
@@ -197,7 +207,7 @@ def test_currency_total_and_mixed_pix_marker_block_otherwise_valid_credit():
     assert [group.payments[0].is_settled for group in out.batches] == [False, False]
 
 
-@pytest.mark.parametrize("rows", [(z(),), (a(), z(), b(3)), (a(), b(), b(3)), (a(), b(3)),
+@pytest.mark.parametrize("rows", [(z(),), (a(), z(), b(3)), (a(), b(3)),
                                   (a(), complement("Q", 2)), ()])
 def test_rejects_invalid_order_sequence_and_empty_batch(rows):
     with pytest.raises(ValueError):
