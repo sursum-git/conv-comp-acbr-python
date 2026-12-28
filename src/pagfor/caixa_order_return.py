@@ -36,6 +36,9 @@ class CaixaOrderReturnPayment:
     authentication: CaixaReturnAuthentication | None
     is_settled: bool
     beneficiary_notice: str = "0"
+    installment_block_indicator: str = ""
+    installment_frequency: str = ""
+    installment_day_or_period: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +78,7 @@ def _payment(rows: list[str]) -> CaixaOrderReturnPayment:
         row[73:79], row[134:143].rstrip(" "), row[92], scheduled, amount, row[146:148], row[152:154], effective,
         paid, row[177:217], row[217:219], _occurrences(row), b[17], b[18:32], b[210:225].rstrip(" "), b[14:],
         _read_authentication(z) if z is not None else None, False, beneficiary_notice=row[229],
+        installment_block_indicator=row[148], installment_frequency=row[149], installment_day_or_period=row[150:152],
     )
 
 

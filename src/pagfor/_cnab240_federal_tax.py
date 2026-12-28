@@ -4,7 +4,8 @@ from collections.abc import Callable
 from decimal import Decimal
 
 from ._cnab240 import (
-    _InvalidField, _cents, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id, _text,
+    _InvalidField, _cents, _darf_amounts, _date_field, _digits, _identifier, _record, _tax_id,
+    _tax_id_alphanumeric, _text,
 )
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from ._cnab240_gare_sp import generic_gare_sp_segment
@@ -68,7 +69,7 @@ def _acbr_federal_tax_batch_details(
     """Monta N1/N2/N3 usando as regras genéricas herdadas pelo ACBr."""
     return _federal_tax_batch_details(
         payments, bank, _acbr_federal_tax_profile, _tax_identifier, mixed_message=mixed_message,
-        allow_thirteenth_salary=True,
+        allow_thirteenth_salary=True, allow_alphanumeric_cnpj=True,
     )
 
 
@@ -146,11 +147,18 @@ def _percentage_hundredths(value: Decimal) -> int:
     return int(fixed.replace(".", ""))
 
 
-def _gps_complement(payment: GpsPayment, allow_thirteenth_salary: bool) -> tuple[str, int]:
+def _gps_complement(payment: GpsPayment, allow_thirteenth_salary: bool,
+                    allow_alphanumeric_cnpj: bool = False) -> tuple[str, int]:
     kind = payment.contributor_type
     if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
         raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para GPS.")
-    document = _digits(payment.contributor_id, 14, "contributor_id")
+    if (allow_alphanumeric_cnpj and kind == "CNPJ" and isinstance(payment.contributor_id, str)
+            and any(char.isalpha() for char in payment.contributor_id)):
+        document = _tax_id_alphanumeric(payment.contributor_id, "contributor_id")
+        if len(payment.contributor_id) != 14:
+            raise _InvalidField("contributor_id", "Informe um CNPJ de 14 posições.")
+    else:
+        document = _digits(payment.contributor_id, 14, "contributor_id")
     competence = _digits(payment.competence, 6, "competence", exact=True)
     last_month = "13" if allow_thirteenth_salary else "12"
     if not "01" <= competence[:2] <= last_month:
@@ -165,8 +173,10 @@ def _gps_complement(payment: GpsPayment, allow_thirteenth_salary: bool) -> tuple
             + f"{tax:015d}{other:015d}{update:015d}" + " " * 45), total
 
 
-def _darf_complement(payment: DarfPayment | DarfSimplesPayment) -> tuple[str, int]:
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+def _darf_complement(payment: DarfPayment | DarfSimplesPayment,
+                     allow_alphanumeric_cnpj: bool = False) -> tuple[str, int]:
+    formatter = _tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id
+    document = formatter(payment.taxpayer_tax_id, "taxpayer_tax_id")
     kind = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     principal, penalty, interest, total = _darf_amounts(payment)
     amounts = f"{principal:015d}{penalty:015d}{interest:015d}"
@@ -183,13 +193,13 @@ def _darf_complement(payment: DarfPayment | DarfSimplesPayment) -> tuple[str, in
 def _federal_tax_segment(
     payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int, bank: str,
     revenue: str, payer_reference: str, our_number: str, occurrences: str, *, allow_thirteenth_salary: bool = False,
-    movement: str = "000",
+    movement: str = "000", allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[str, int]:
     if isinstance(payment, GpsPayment):
-        complement, total = _gps_complement(payment, allow_thirteenth_salary)
+        complement, total = _gps_complement(payment, allow_thirteenth_salary, allow_alphanumeric_cnpj)
         name = _text(payment.contributor_name, 30, "contributor_name")
     else:
-        complement, total = _darf_complement(payment)
+        complement, total = _darf_complement(payment, allow_alphanumeric_cnpj)
         name = _text(payment.taxpayer_name, 30, "taxpayer_name")
     return _record(bank, "00013", f"{sequence:05d}", "N", movement, payer_reference, our_number, name,
                    _date_field(payment.payment_date, "payment_date"), f"{total:015d}",
@@ -201,6 +211,7 @@ def _federal_tax_batch_details(
     profile: Callable[[GpsPayment | DarfPayment | DarfSimplesPayment], tuple[str, str]],
     identifier: Callable[[str, str], str], *, mixed_message: str,
     allow_thirteenth_salary: bool = False, movement: str = "000", occurrences: str = " " * 10,
+    allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[list[str], str, int]:
     """Monta um lote homogêneo de GPS, DARF ou DARF Simples.
 
@@ -224,6 +235,7 @@ def _federal_tax_batch_details(
             detail, cents = _federal_tax_segment(
                 payment, sequence, bank, revenue.ljust(6), payer_reference, our_number, occurrences,
                 allow_thirteenth_salary=allow_thirteenth_salary, movement=movement,
+                allow_alphanumeric_cnpj=allow_alphanumeric_cnpj,
             )
         except _InvalidField as error:
             error.reference = reference

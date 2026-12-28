@@ -205,6 +205,19 @@ def test_safra_qr_pix_preserves_all_30_txid_positions_including_zeros_at_the_end
     assert payment.pix_j52s[0].pix_txid == txid
 
 
+def test_safra_pix_txid_tail_is_not_interpreted_as_occurrences():
+    txid = "A" * 20 + "AB-CD12345"
+    returned = parse_safra_boleto_return(content(
+        batch(j(bank="422"), j52(bank="422"), pix_j52((211, txid), bank="422"),
+              bank="422", form="47", version="000"), bank="422", version="103",
+    ))
+    payment, = returned.batches[0].payments
+    assert payment.pix_j52s[0].pix_txid == txid
+    assert payment.complements[1].occurrences == ()
+    assert payment.complements[1].raw_occurrences == txid[-10:]
+    assert not payment.is_settled
+
+
 def test_safra_qr_pix_keeps_an_empty_optional_txid_and_rejects_missing_j52_pair():
     returned = parse_safra_boleto_return(content(
         batch(j(bank="422"), j52(bank="422"), pix_j52((211, " " * 30), bank="422"),

@@ -155,6 +155,7 @@ _CRESOL = _Profile("133", "Cresol", "087", (("30", "000"), ("31", "040")), Bolet
 _HSBC = _Profile("269", "HSBC", "020", (("30", "020"), ("31", "020")), _read_hsbc_j)
 _SAFRA = _Profile("422", "Safra", "103", (("30", "000"), ("31", "000"), ("47", "000")), BoletoFields.read)
 _UNICRED = _Profile("136", "Unicred Cooperativa", "103", (("30", "042"), ("31", "042")), BoletoFields.read)
+_INTER_LEGACY = _Profile("077", "Inter legado", "103", (("30", "000"), ("31", "000"), ("47", "000")), BoletoFields.read)
 _COMPLEMENTS = frozenset(("J52", "J53", "J99", "B", "C", "D", "5", "Z"))
 
 
@@ -211,17 +212,18 @@ def _authentication(row: str) -> AcbrBoletoReturnAuthentication:
 def _payment(group: list[str], profile: _Profile, form: str) -> AcbrBoletoReturnPayment:
     row, *detail_rows = group
     fields = profile.read_j(row)
+    j52_rows = tuple(detail for detail in detail_rows if _boleto_segment(detail) == "J52")
+    if form == "47" and (len(j52_rows) != 2
+            or tuple(_boleto_segment(detail) for detail in detail_rows[:2]) != ("J52", "J52")):
+        raise ValueError(f"Esperado exatamente dois J52, convencional e Pix, na forma 47 do retorno {profile.bank_name}.")
     complements = tuple(
         AcbrBoletoReturnComplement(
-            int(detail[8:13]), _boleto_segment(detail), detail[14:230], _occurrences(detail), detail[230:],
+            int(detail[8:13]), _boleto_segment(detail), detail[14:230],
+            () if form == "47" and index == 1 else _occurrences(detail), detail[230:],
         )
-        for detail in detail_rows
+        for index, detail in enumerate(detail_rows)
     )
-    j52_rows = tuple(detail for detail in detail_rows if _boleto_segment(detail) == "J52")
     if form == "47":
-        if (len(j52_rows) != 2
-                or tuple(_boleto_segment(detail) for detail in detail_rows[:2]) != ("J52", "J52")):
-            raise ValueError("Esperado exatamente dois J52, convencional e Pix, na forma 47 do retorno Safra.")
         j52s = (_j52(j52_rows[0]),)
         pix_j52s = (_pix_j52(j52_rows[1]),)
     else:
@@ -313,6 +315,11 @@ def parse_hsbc_boleto_return(content: bytes) -> AcbrBoletoReturn:
 def parse_safra_boleto_return(content: bytes) -> AcbrBoletoReturn:
     """Lê J/J52/J53 e QR Pix Safra 103 apenas para conferência."""
     return _parse(content, _SAFRA)
+
+
+def parse_inter_legacy_boleto_return(content: bytes) -> AcbrBoletoReturn:
+    """Lê J/J52/J53 Inter legado 103/000 para conferência, sem baixa."""
+    return _parse(content, _INTER_LEGACY)
 
 
 def parse_unicred_boleto_return(content: bytes) -> AcbrBoletoReturn:

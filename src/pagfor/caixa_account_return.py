@@ -62,6 +62,9 @@ class CaixaAccountReturnPayment:
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
     raw_b_complements: tuple[str, ...] = ()
+    installment_block_indicator: str = ""
+    installment_frequency: str = ""
+    installment_day_or_period: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,6 +153,7 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
         row[177:217], row[217:219], codes, b[17] if b else None, b[18:32] if b else None, b[14:] if b else None,
         auth, settled, beneficiary_notice=row[229], retentions=tuple(_retention(detail) for detail in c_rows),
         raw_c_complements=tuple(detail[14:] for detail in c_rows), raw_b_complements=b_rows,
+        installment_block_indicator=row[148], installment_frequency=row[149], installment_day_or_period=row[150:152],
     )
 
 

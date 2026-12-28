@@ -184,6 +184,18 @@ class CaixaRetentionPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaInstallmentPayment:
+    """Agendamento Caixa com parâmetros de parcelamento no segmento A."""
+
+    payment: "AccountPayment | CaixaRetentionPayment | AcbrSupplierSegmentBPayment | CaixaOrderPayment | CaixaJudicialDepositPayment"
+    installments: int
+    block_remaining: bool
+    frequency: Literal["1", "2", "3"]
+    day_or_period: int
+    installment_number: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoOrderPayment:
     """OP Bradesco com os campos contratuais A e complementos do segmento B.
 
@@ -921,6 +933,7 @@ class PaymentRemittance:
         | BradescoSegment5Payment
         | BradescoTaxSegmentBPayment
         | CaixaPayrollPayment
+        | CaixaInstallmentPayment
         | CaixaJudicialDepositPayment
         | CaixaLinkedFundsPayment
         | CaixaOrderPayment

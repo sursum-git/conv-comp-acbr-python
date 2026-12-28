@@ -40,7 +40,7 @@ from ._acbr_boleto_return import (
     AcbrBoletoReturn, AcbrBoletoReturnAuthentication, AcbrBoletoReturnBatch,
     AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnParty,
     AcbrBoletoReturnPayment, AcbrBoletoReturnPixJ52,
-    parse_cecred_boleto_return, parse_cresol_boleto_return, parse_hsbc_boleto_return,
+    parse_cecred_boleto_return, parse_cresol_boleto_return, parse_hsbc_boleto_return, parse_inter_legacy_boleto_return,
     parse_safra_boleto_return, parse_unicred_boleto_return,
 )
 from ._acbr_concession_return import (
@@ -52,7 +52,7 @@ from ._acbr_concession_return import (
 from ._acbr_account_return import (
     AcbrAccountReturn, AcbrAccountReturnAuthentication, AcbrAccountReturnBatch,
     AcbrAccountReturnBeneficiary, AcbrAccountReturnComplement, AcbrAccountReturnPayment,
-    AcbrAccountReturnRetention, parse_cecred_account_return, parse_cresol_account_return,
+    AcbrAccountReturnRetention, parse_cecred_account_return, parse_cresol_account_return, parse_inter_legacy_account_return,
     parse_safra_account_return,
 )
 from ._acbr_statement_return import (
@@ -265,6 +265,7 @@ from .models import (
     CaixaJudicialDepositPayment,
     CaixaLinkedFundsPayment,
     CaixaOrderPayment,
+    CaixaInstallmentPayment,
     CaixaPayrollPayment,
     CaixaRetentionPayment,
     CaixaTaxPrintPayment,
@@ -358,6 +359,8 @@ __all__ = [
     "AcbrLegacyConcessionPayment",
     "AcbrLegacyConcessionReturn",
     "parse_inter_legacy_concession_return",
+    "parse_inter_legacy_account_return",
+    "parse_inter_legacy_boleto_return",
     "parse_sicredi_legacy_concession_return",
     "AccountPayment",
     "SicoobSiapePayrollPayment",
@@ -487,6 +490,7 @@ __all__ = [
     "parse_bradesco_return",
     "CaixaPagForConfig",
     "CaixaPagForGenerator",
+    "CaixaInstallmentPayment",
     "CaixaPayrollPayment",
     "CaixaRetentionPayment",
     "CaixaJudicialDepositPayment",

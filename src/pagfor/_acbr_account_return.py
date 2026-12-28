@@ -156,6 +156,7 @@ class _Profile:
 _CECRED = _Profile("085", "CECRED/Ailos", "088", ("01", "03", "41", "45"), "045")
 _CRESOL = _Profile("133", "Cresol", "087", ("01", "03", "41"), "045")
 _SAFRA = _Profile("422", "Safra", "103", ("01", "03"), "000")
+_INTER_LEGACY = _Profile("077", "Inter legado", "103", ("01", "03"), "000")
 _COMPLEMENTS = frozenset(("B", "C", "D", "5", "Z"))
 
 
@@ -302,3 +303,8 @@ def parse_cresol_account_return(content: bytes) -> AcbrAccountReturn:
 def parse_safra_account_return(content: bytes) -> AcbrAccountReturn:
     """Lê A/B/C/D/5/Z Safra 103/000 apenas para conferência."""
     return _parse(content, _SAFRA)
+
+
+def parse_inter_legacy_account_return(content: bytes) -> AcbrAccountReturn:
+    """Lê A/B/C/D/5/Z Inter legado 103/000 para conferência, sem baixa."""
+    return _parse(content, _INTER_LEGACY)

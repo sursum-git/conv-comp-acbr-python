@@ -23,7 +23,7 @@ from ._pix import _is_cobv_location
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaInstallmentPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment,
     CaixaOrderPayment, CaixaPayrollPayment, CaixaRetentionPayment, CaixaTaxPrintPayment, Cnab240Retention, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PostalAddress,
@@ -239,11 +239,31 @@ def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, st
     return form, doc
 
 
+def _installment_fields(installment: CaixaInstallmentPayment) -> str:
+    """Serializa A.25–A.29 sem calcular datas ou valores futuros."""
+    if type(installment.installments) is not int or not 1 <= installment.installments <= 99:
+        raise _InvalidField("installments", "Informe de 1 a 99 parcelas.")
+    if type(installment.block_remaining) is not bool:
+        raise _InvalidField("block_remaining", "Informe se as parcelas restantes serão bloqueadas.")
+    if installment.frequency not in ("1", "2", "3"):
+        raise _InvalidField("frequency", "Informe 1 (data fixa), 2 (periódico) ou 3 (dia útil).")
+    if type(installment.day_or_period) is not int or not 1 <= installment.day_or_period <= 99:
+        raise _InvalidField("day_or_period", "Informe o dia ou período de 1 a 99.")
+    if installment.frequency in ("1", "3") and installment.day_or_period > 31:
+        raise _InvalidField("day_or_period", "Informe um dia do mês de 1 a 31.")
+    if type(installment.installment_number) is not int or not 0 <= installment.installment_number <= 99:
+        raise _InvalidField("installment_number", "Informe um número de parcela entre 0 e 99.")
+    if installment.installments == 1 and installment.installment_number != 0:
+        raise _InvalidField("installment_number", "Para parcela única, informe número 0.")
+    return (f"{installment.installments:02d}" + ("S" if installment.block_remaining else "N")
+            + installment.frequency + f"{installment.day_or_period:02d}{installment.installment_number:02d}")
+
+
 def _account_segments(payment: AccountPayment, sequence: int, document: str, *, purpose: str,
                       account_type: str, beneficiary_document: str = " " * 15,
                       movement: str = "000",
                       address: tuple[str, str, str, str, str, str, str, str] | None = None,
-                      alphanumeric: bool = False) -> tuple[str, str, int]:
+                      alphanumeric: bool = False, installment_fields: str | None = None) -> tuple[str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -258,7 +278,7 @@ def _account_segments(payment: AccountPayment, sequence: int, document: str, *, 
     detail = _record(
         "10400013", f"{sequence:05d}", "A", movement, payment.clearing_house_code, destination, account,
         _text(beneficiary.name, 30, "name"), document, " " * 13, account_type, payment_date, "BRL",
-        "0" * 15, f"{cents:015d}", " " * 12, "01N1", payment_date[:2], "00",
+        "0" * 15, f"{cents:015d}", " " * 12, installment_fields if installment_fields is not None else "01N1" + payment_date[:2] + "00",
         "0" * 23, " " * 40, purpose, " " * 10, "0", " " * 10,
     )
     if address is None:
@@ -273,7 +293,8 @@ def _account_segments(payment: AccountPayment, sequence: int, document: str, *, 
     return detail, identification, cents
 
 
-def _segments(payment: AccountPayment, sequence: int, document: str, *, movement: str = "000") -> tuple[str, str, str, int]:
+def _segments(payment: AccountPayment, sequence: int, document: str, *, movement: str = "000",
+              installment_fields: str | None = None) -> tuple[str, str, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -282,6 +303,7 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
     detail, identification, cents = _account_segments(
         payment, sequence, document, purpose=purpose,
         account_type="2" if form == "05" or purpose == "11" else "1", movement=movement, alphanumeric=True,
+        installment_fields=installment_fields,
     )
     return detail, identification, form, cents
 
@@ -355,7 +377,7 @@ def _payroll_segments(entry: CaixaPayrollPayment, sequence: int, document: str, 
 
 
 def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: str, *,
-                            movement: str = "000") -> tuple[str, str, int]:
+                            movement: str = "000", installment_fields: str | None = None) -> tuple[str, str, int]:
     payment = order.payment
     if not isinstance(payment, AccountPayment):
         raise _InvalidField("payment", "Informe um AccountPayment para a Ordem de Pagamento Caixa.")
@@ -379,11 +401,12 @@ def _order_payment_segments(order: CaixaOrderPayment, sequence: int, document: s
     return _account_segments(
         payment, sequence, document, purpose="  ",
         account_type=order.destination_account_type, beneficiary_document=beneficiary_document, movement=movement,
+        installment_fields=installment_fields,
     )
 
 
 def _judicial_deposit_segments(payment: CaixaJudicialDepositPayment, sequence: int, document: str, *,
-                               movement: str = "000") -> tuple[str, str, int]:
+                               movement: str = "000", installment_fields: str | None = None) -> tuple[str, str, int]:
     """Monta A/B da guia judicial Caixa, cuja conta de destino é deliberadamente zerada."""
     if not isinstance(payment, CaixaJudicialDepositPayment):
         raise _InvalidField("payment", "Informe uma guia de depósito judicial Caixa.")
@@ -401,7 +424,7 @@ def _judicial_deposit_segments(payment: CaixaJudicialDepositPayment, sequence: i
     detail = _record(
         "10400013", f"{sequence:05d}", "A" + movement, "000", "000", "00000", " ", "0" * 12, "  ",
         name, document, " " * 13, "0", payment_date, "BRL", "0" * 15, f"{cents:015d}",
-        " " * 12, "01N1", payment_date[:2], "00", "0" * 23,
+        " " * 12, installment_fields if installment_fields is not None else "01N1" + payment_date[:2] + "00", "0" * 23,
         " " * 20, identifier, " " * 2, "00", " " * 10, "0", " " * 10,
     )
     identification = _record(
@@ -701,6 +724,10 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     entries = remittance.payments
     if not isinstance(entries, tuple) or not entries:
         raise _InvalidField("payments", "Informe um lote com pagamentos.")
+    installments = tuple(entry if isinstance(entry, CaixaInstallmentPayment) else None for entry in entries)
+    if cancellation is not None and any(installments):
+        raise _InvalidField("payments", "A exclusão de agendamento parcelado exige confirmação da Caixa.")
+    entries = tuple(entry.payment if isinstance(entry, CaixaInstallmentPayment) else entry for entry in entries)
     print_payments = tuple(entry if isinstance(entry, CaixaTaxPrintPayment) else None for entry in entries)
     for item in print_payments:
         if item is not None:
@@ -755,7 +782,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     previous_document = None
     cancellation_keys: set[tuple[str, ...]] = set()
     total = 0
-    for (payment, retentions, segments_b), print_payment in zip(prepared, print_payments):
+    for (payment, retentions, segments_b), print_payment, installment in zip(prepared, print_payments, installments):
         if not isinstance(payment, payment_types):
             if cancellation is not None:
                 kind = {AccountPayment: "pagamentos em conta", CaixaOrderPayment: "ordens de pagamento", BoletoPayment: "boletos",
@@ -776,6 +803,9 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         reference = _diagnostic_reference(original)
         field = "reference" if isinstance(original, (AccountPayment, CaixaJudicialDepositPayment)) else "payer_reference"
         try:
+            installment_fields = _installment_fields(installment) if installment is not None else None
+            if installment is not None and not isinstance(payment, (AccountPayment, CaixaOrderPayment, CaixaJudicialDepositPayment)):
+                raise _InvalidField("payment", "O parcelamento Caixa exige conta, OP ou guia judicial.")
             if not isinstance(payment, batch_type):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
             if linked_funds is not None and not isinstance(original, (ConcessionPayment, DarfPayment)):
@@ -829,14 +859,17 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 records = (detail,)
             elif order_payment is not None:
                 a, b, cents = _order_payment_segments(order_payment, sequence, document,
-                                                      movement="900" if cancellation else "000")
+                                                      movement="900" if cancellation else "000",
+                                                      installment_fields=installment_fields)
                 records, form = (a, b), "10"
             elif isinstance(original, CaixaJudicialDepositPayment):
                 a, b, cents = _judicial_deposit_segments(original, sequence, document,
-                                                         movement="900" if cancellation else "000")
+                                                         movement="900" if cancellation else "000",
+                                                         installment_fields=installment_fields)
                 records, form = (a, b), "71"
             else:
-                a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000")
+                a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000",
+                                              installment_fields=installment_fields)
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
                 b_records = (b,) if segments_b is None else _rich_b_records(original, segments_b, sequence, form)

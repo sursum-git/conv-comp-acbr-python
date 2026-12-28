@@ -74,6 +74,26 @@ def test_caixa_order_return_reads_a_b_z_for_manual_reconciliation():
     assert not item.is_settled
 
 
+@pytest.mark.parametrize("parser", [pagfor.parse_caixa_order_return, pagfor.parse_caixa_return])
+def test_order_return_preserves_installment_fields_for_manual_reconciliation(parser):
+    row = change(a(), 147, "03S20502")
+    item = parser(content(batch(row, b(), z())), production=True).batches[0].payments[0]
+    assert (item.installments, item.installment_block_indicator, item.installment_frequency,
+            item.installment_day_or_period, item.installment) == ("03", "S", "2", "05", "02")
+    assert not item.is_settled
+
+
+@pytest.mark.parametrize("parser", [pagfor.parse_caixa_account_return, pagfor.parse_caixa_return])
+def test_judicial_return_already_preserves_installment_fields(parser):
+    row = change(change(a(), 18, "000000"), 147, "03S20502")
+    rows = list(batch(row, b()))
+    rows[0] = change(rows[0], 12, "71")
+    item = parser(content(rows), production=True).batches[0].payments[0]
+    assert (item.installments, item.installment_block_indicator, item.installment_frequency,
+            item.installment_day_or_period, item.installment) == ("03", "S", "2", "05", "02")
+    assert not item.is_settled
+
+
 def test_caixa_order_return_rejects_a_non_op_clearing_house():
     payload = content(batch(change(a(), 18, "000"), b()))
 
