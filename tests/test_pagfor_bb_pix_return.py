@@ -90,6 +90,7 @@ def test_pix_keeps_unverified_b_and_c_fields_raw_without_interpreting_them(remit
                                         stage="PROCESSAMEN")).batches[0].payments[0]
     assert item.raw_b.encode("ascii") == rows[3]
     assert item.raw_c == (bytes(c).decode("ascii"),)
+    assert item.raw_c_complements == item.raw_c
     assert item.ispb is None and item.credited_payment_account is None and item.retentions == ()
     assert not item.is_settled
 

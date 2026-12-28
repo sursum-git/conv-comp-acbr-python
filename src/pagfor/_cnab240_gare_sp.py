@@ -1,16 +1,17 @@
 """Segmento N4 genérico do ACBr para guias GARE-SP."""
 
-from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _record, _tax_id, _text
+from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _record, _tax_id, _tax_id_alphanumeric, _text
 from .models import GareSpPayment
 
 
 def generic_gare_sp_segment(
     payment: GareSpPayment, sequence: int, bank: str, form: str, payer_reference: str, our_number: str,
-    *, movement: str = "000", occurrences: str = " " * 10,
+    *, movement: str = "000", occurrences: str = " " * 10, allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[str, int]:
     """Serializa o N4 herdado pelo ACBr; cada banco normaliza as referências antes da chamada."""
     revenue_code = _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6)
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    formatter = _tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id
+    document = formatter(payment.taxpayer_tax_id, "taxpayer_tax_id")
     document_kind = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     reference = _digits(payment.reference, 6, "reference", exact=True)
     if not "01" <= reference[:2] <= "12" or reference[2:] == "0000":

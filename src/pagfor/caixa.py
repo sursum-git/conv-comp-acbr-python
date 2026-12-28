@@ -696,7 +696,7 @@ def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaP
             raise
         previous_document = number
     details, form, total = _acbr_vehicle_tax_batch_details(
-        payments, "104", _caixa_vehicle_tax_identifier,
+        payments, "104", _caixa_vehicle_tax_identifier, allow_alphanumeric_cnpj=True,
         mixed_message="Separe os tipos de guia em lotes distintos.",
     )
     header, batch = _headers(remittance, config, form)

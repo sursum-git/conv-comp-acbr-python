@@ -1,7 +1,7 @@
 """Segmento N8 de DARJ compartilhado pelos escritores CNAB 240."""
 
 from ._cnab240 import (
-    _InvalidField, _cents, _date_field, _digits, _identifier, _record, _tax_id, _text, _zero_padded_reference,
+    _InvalidField, _cents, _date_field, _digits, _identifier, _record, _tax_id, _tax_id_alphanumeric, _text, _zero_padded_reference,
 )
 from .diagnostics import Diagnostic
 from .models import DarjPayment
@@ -51,6 +51,7 @@ def _acbr_darj_batch_details(payments, bank: str, *, mixed_message: str) -> tupl
                 registration=_zero_padded_reference(payment.state_registration, 8, "state_registration"),
                 origin=_zero_padded_reference(payment.origin_document, 16, "origin_document"),
                 period=_digits(payment.period_or_installment, 6, "period_or_installment"), occurrences=" " * 10,
+                allow_alphanumeric_cnpj=True,
             )
         except _InvalidField as error:
             error.reference = reference
@@ -63,8 +64,10 @@ def _acbr_darj_batch_details(payments, bank: str, *, mixed_message: str) -> tupl
 def _darj_segment(
     payment: DarjPayment, sequence: int, bank: str, *, revenue: str, payer_reference: str,
     our_number: str, registration: str, origin: str, period: str, occurrences: str, movement: str = "000",
+    allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[str, int]:
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    formatter = _tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id
+    document = formatter(payment.taxpayer_tax_id, "taxpayer_tax_id")
     document_type = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     principal = _cents(payment.principal_amount, "principal_amount")
     update = _cents(payment.monetary_update_amount, "monetary_update_amount", allow_zero=True)

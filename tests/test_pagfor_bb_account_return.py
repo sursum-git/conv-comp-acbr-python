@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal
 
+import pagfor
 import pytest
 
 from pagfor import parse_bb_account_return
@@ -37,6 +38,60 @@ def c_retention(sequence="00002", codes=""):
     )
 
 
+@pytest.mark.parametrize("payroll", [False, True])
+def test_bb_return_preserves_every_c_for_individual_and_mixed_readers(payroll):
+    legacy = bytearray(c(sequence="00002"))
+    legacy[147:163] = b"RESERVADO C DADO"
+    legacy[230:232] = b"00"
+    structured = c_retention(sequence="00003", codes="00")
+    lot = batch(account(), bytes(legacy), structured, form="01")
+    if payroll:
+        lot[0] = lot[0][:9] + b"30" + lot[0][11:]
+    data = contents(lot, stage="PROCESSAMEN")
+    parser = pagfor.parse_bb_payroll_return if payroll else parse_bb_account_return
+    for result in (parser(data), pagfor.parse_bb_return(data)):
+        payment = result.batches[0].payments[0]
+        assert payment.raw_c_complements == (bytes(legacy).decode("ascii"), structured.decode("ascii"))
+        assert payment.credited_payment_account == "00000000000000004567"
+        assert len(payment.retentions) == 1 and not payment.is_settled
+
+
+def test_legacy_c_preservation_does_not_change_settlement():
+    legacy = c(sequence="00002", credited_account="0" * 20)
+    item = parse_bb_account_return(contents(batch(account(), legacy), stage="PROCESSAMEN")).batches[0].payments[0]
+    assert item.raw_c_complements == (legacy.decode("ascii"),)
+    assert item.is_settled
+
+
+@pytest.mark.parametrize(("offset", "value"), [(14, b"R"), (127, b"X"), (147, b"DADO"), (230, b"00")])
+def test_legacy_c_with_unexpected_data_is_preserved_without_settlement(offset, value):
+    legacy = bytearray(c(sequence="00002"))
+    legacy[offset:offset + len(value)] = value
+    data = contents(batch(account(), bytes(legacy)), stage="PROCESSAMEN")
+    for result in (parse_bb_account_return(data), pagfor.parse_bb_return(data)):
+        item = result.batches[0].payments[0]
+        assert item.raw_c_complements == (bytes(legacy).decode("ascii"),)
+        assert not item.is_settled
+
+
+@pytest.mark.parametrize(("zero_branch", "zero_account", "settled"), [
+    (False, False, False), (True, False, False), (False, True, False), (True, True, True),
+])
+def test_credited_payment_account_requires_zero_branch_and_account_in_a(zero_branch, zero_account, settled):
+    primary = bytearray(account())
+    if zero_branch:
+        primary[23:28] = b"0" * 5
+    if zero_account:
+        primary[29:41] = b"0" * 12
+    legacy = c(sequence="00002")
+    data = contents(batch(bytes(primary), legacy), stage="PROCESSAMEN")
+    for result in (parse_bb_account_return(data), pagfor.parse_bb_return(data)):
+        item = result.batches[0].payments[0]
+        assert item.credited_payment_account == "00000000000000004567"
+        assert item.raw_c_complements == (legacy.decode("ascii"),)
+        assert item.is_settled is settled
+
+
 def test_returns_beneficiary_scheduled_and_effective_values_and_physical_sequence():
     cancelled = account_with_references(5, 1, "CANCELLED", "CANCEL-BANK", codes="02")
     another = account_with_references(1, 2, "SECOND-PAYER", "SECOND-BANK")
@@ -54,7 +109,7 @@ def test_returns_beneficiary_scheduled_and_effective_values_and_physical_sequenc
     assert (target.account_number, target.account_digit, target.branch_account_digit) == ("001234567890", "7", "A")
     assert (paid.payment_date, paid.effective_date) == (date(2026, 12, 10), date(2026, 12, 11))
     assert paid.payment_amount == paid.effective_amount == Decimal("123.45")
-    assert paid.occurrences == ("00",) and paid.is_settled
+    assert paid.occurrences == ("00",) and not paid.is_settled
     assert (paid.registration_type, paid.registration_number, paid.ispb) == ("2", "00123456000199", "01234567")
     assert paid.credited_payment_account == "00000000000000004567"
     assert paid.retentions == ()

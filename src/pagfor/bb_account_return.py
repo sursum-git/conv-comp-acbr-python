@@ -38,6 +38,7 @@ class BBAccountReturnPayment:
     authentication: BBReturnAuthentication | None = None
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
     raw_b_complements: tuple[str, ...] = ()
+    raw_c_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,7 @@ def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequ
                        is_settled=(payment.is_settled and not payment.raw_b_complements
                                    and not any(char.isalpha() for char in row[18:32])))
     if segment == "C":
+        payment = replace(payment, raw_c_complements=(*payment.raw_c_complements, row))
         codes = _occurrences(row)
         incoming_account = row[127:147].rstrip(" ")
         if (payment.credited_payment_account and incoming_account
@@ -92,9 +94,18 @@ def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequ
                 payment, credited_payment_account=credited_payment_account,
                 retentions=(*payment.retentions, _retention(retention_row)), is_settled=False,
             )
+        account_details = payment.bank_account
+        has_credited_account = bool(incoming_account.strip("0"))
+        account_consistent = (not has_credited_account or
+                              (account_details.branch_number == "0" * 5
+                               and account_details.account_number == "0" * 12))
         return replace(
             payment, credited_payment_account=credited_payment_account,
-            is_settled=payment.is_settled and set(codes) <= _CONFIRMED,
+            is_settled=(payment.is_settled and set(codes) <= _CONFIRMED
+                        and row[14:17] == " " * 3 and row[147:240] == " " * 93
+                        and account_consistent
+                        and (row[127:147] == " " * 20 or
+                             (row[127:147].isascii() and row[127:147].isdigit()))),
         )
     codes = _occurrences(row)
     auth = BBReturnAuthentication(row[14:78].rstrip(" "), row[78:103].rstrip(" "), codes)

@@ -28,9 +28,11 @@ class BBPixReturn:
 
 
 def _pix_complement(payment, segment, row, *, sequence):
-    # Preserva B em ordem, sem inferir sua semântica ou permitir baixa.
+    # Preserva B/C em ordem, sem inferir sua semântica ou permitir baixa.
     if segment == "B":
         return replace(payment, raw_b_complements=(*payment.raw_b_complements, row))
+    if segment == "C":
+        return replace(payment, raw_c_complements=(*payment.raw_c_complements, row))
     return payment
 
 

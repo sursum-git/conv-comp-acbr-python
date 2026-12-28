@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _record, _tax_id, _text
+from ._cnab240 import _InvalidField, _cents, _date_field, _digits, _record, _tax_id, _tax_id_alphanumeric, _text
 from .models import DpvatPayment, IpvaPayment, LicensingPayment
 
 
@@ -44,11 +44,12 @@ def _vehicle_tax_form(payment: IpvaPayment | DpvatPayment | LicensingPayment) ->
 
 def _vehicle_tax_segment(
     payment: IpvaPayment | DpvatPayment | LicensingPayment, sequence: int, bank: str,
-    payer_reference: str, our_number: str, occurrences: str,
+    payer_reference: str, our_number: str, occurrences: str, *, allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[str, int]:
     form, payment_option, withdrawal_option = _vehicle_tax_form(payment)
     revenue = _digits(payment.revenue_code, 6, "revenue_code")
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+    formatter = _tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id
+    document = formatter(payment.taxpayer_tax_id, "taxpayer_tax_id")
     registration = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
     exercise = _digits(payment.exercise, 4, "exercise", exact=True)
     renavam = _digits(payment.renavam, 9, "renavam")
@@ -70,7 +71,7 @@ def _vehicle_tax_segment(
 
 def _acbr_vehicle_tax_batch_details(
     payments, bank: str, identifier: Callable[[str, str], str], *, mixed_message: str,
-    occurrences: str = " " * 10,
+    occurrences: str = " " * 10, allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[list[str], str, int]:
     """Monta N5, N6 ou N7 homogêneo sem assumir aceite de banco."""
     first_type = next((kind for kind in _VEHICLE_TAX_PAYMENTS if isinstance(payments[0], kind)), None)
@@ -87,6 +88,7 @@ def _acbr_vehicle_tax_batch_details(
             detail, cents = _vehicle_tax_segment(
                 payment, sequence, bank, identifier(payment.payer_reference, "payer_reference"),
                 identifier(payment.our_number, "our_number"), occurrences,
+                allow_alphanumeric_cnpj=allow_alphanumeric_cnpj,
             )
             form, _, _ = _vehicle_tax_form(payment)
         except _InvalidField as error:

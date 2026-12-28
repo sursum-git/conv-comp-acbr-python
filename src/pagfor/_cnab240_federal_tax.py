@@ -103,7 +103,8 @@ def _acbr_tax_batch_details(payments, bank: str, *, mixed_message: str) -> tuple
         return _acbr_federal_tax_batch_details(payments, bank, mixed_message=mixed_message)
     if isinstance(payments[0], GareSpPayment):
         return _acbr_gare_sp_batch_details(payments, bank, mixed_message=mixed_message)
-    return _acbr_vehicle_tax_batch_details(payments, bank, _tax_identifier, mixed_message=mixed_message)
+    return _acbr_vehicle_tax_batch_details(payments, bank, _tax_identifier, mixed_message=mixed_message,
+                                           allow_alphanumeric_cnpj=True)
 
 
 def _acbr_gare_sp_batch_details(payments, bank: str, *, mixed_message: str) -> tuple[list[str], str, int]:
@@ -128,7 +129,7 @@ def _acbr_gare_sp_batch_details(payments, bank: str, *, mixed_message: str) -> t
             detail, cents = generic_gare_sp_segment(
                 payment, sequence, bank, form,
                 _tax_identifier(payment.payer_reference, "payer_reference"),
-                _tax_identifier(payment.our_number, "our_number"),
+                _tax_identifier(payment.our_number, "our_number"), allow_alphanumeric_cnpj=True,
             )
         except _InvalidField as error:
             error.reference = reference

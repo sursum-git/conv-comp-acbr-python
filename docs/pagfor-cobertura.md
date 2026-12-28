@@ -541,6 +541,8 @@ A especificação de integração da Unimed Lavras descreve A/B, usa lote `046` 
 
 Os perfis tributários genéricos ACBr de CECRED/Ailos, Cresol, Safra, Unicred, HSBC e Inter aceitam CNPJ alfanumérico do contribuinte em N1–N3 com `tax_profile="acbr_compatibility"`. A mudança não amplia os cabeçalhos da empresa nem valida dígitos verificadores; o retorno permanece para conferência e o aceite bancário depende de homologação. [Testes](../tests/test_pagfor_acbr_federal_cnpj_alpha.py)
 
+O contribuinte alfanumérico também é aceito em N4–N7 nos perfis genéricos de CECRED/Ailos, Cresol, Safra, Unicred, HSBC, Inter, Sicoob e Banrisul, em N5–N7 da Caixa e nos perfis N8 com `darj_profile="acbr_compatibility"`. As rotas nativas não foram ampliadas. [Testes](../tests/test_pagfor_acbr_extra_cnpj_alpha.py)
+
 N1 é GPS, N2 DARF, N3 DARF Simples, N4 GARE-SP, N5 IPVA, N6 DPVAT, N7 licenciamento, N8 DARJ e N9 FGTS. Cada guia gera um registro do tipo N com os campos do complemento correspondente. W é uma linha adicional que pode acompanhar O ou N. A tabela agrupa os bancos cujos escritores herdam os mesmos métodos para essas operações.
 
 ### Retorno N1–N8 de compatibilidade ACBr
@@ -552,6 +554,8 @@ Os registros ficam em grupos físicos `N → B* → W* → Z*`, preservando tipo
 ### Retorno J/J52/J53 de compatibilidade ACBr
 
 Os leitores `parse_inter_legacy_account_return` e `parse_inter_legacy_boleto_return` cobrem conta e boleto do Inter legado `077/103/000` para conferência, sem baixa automática. Em Inter e Safra, a cauda do segundo J52 Pix pertence ao TXID: é preservada em `raw_occurrences`, mas `occurrences` fica vazio. Homologação com retornos reais permanece pendente. [Testes](../tests/test_pagfor_inter_legacy_returns.py)
+
+`parse_inter_legacy_return` combina conta, boleto, arrecadação e tributos em um arquivo legado; `batch_types` identifica os lotes e `batch_total_matches` informa a comparação dos totais, sem efetuar baixa. [Testes](../tests/test_pagfor_inter_legacy_mixed_return.py)
 
 `parse_cecred_boleto_return`, `parse_cresol_boleto_return`, `parse_hsbc_boleto_return`, `parse_safra_boleto_return` e `parse_unicred_boleto_return` convertem a parte de boletos do leitor CNAB-240 base do ACBr somente para conferência. Aceitam retorno tipo `2`, lote `C/20`, formas convencionais `30`/`31` e, respectivamente, os perfis `085/088/045`, `133/087/000` na forma 30 ou `040` na 31, `269/020/020`, `422/103/000` (formas `30`/`31` e Pix `47`) e `136/103/042`.
 
