@@ -1032,11 +1032,25 @@ def test_schedule_preserves_original_details_and_totals(remittance, ted, form):
     assert rows[6:] == original[6:] and rows[6][17:41] == "000006000000000000002520"
 
 
-@pytest.mark.parametrize("action", ["cancel", "reschedule", "authorize", "999", "514"])
+@pytest.mark.parametrize("action", ["reschedule", "authorize", "999", "514"])
 def test_schedule_rejects_undocumented_movements(remittance, action):
     instruction = pagfor.SantanderScheduleInstruction(remittance.payments[0], "001", action)
     result = generate(replace(remittance, payments=(instruction,)))
     assert result.content is None and result.errors[0].field == "action"
+
+
+@pytest.mark.parametrize("ted", [False, True])
+def test_schedule_cancel_preserves_account_data_and_totals(remittance, ted):
+    payment = remittance.payments[0]
+    if ted:
+        payment = external(payment, "TED", "018", "00010")
+    original = generate(replace(remittance, payments=(payment,))).content.decode("ascii").splitlines()
+    request = pagfor.SantanderScheduleInstruction(payment, "SANT-987", "cancel")
+    result = generate(replace(remittance, payments=(request,)))
+    assert not result.errors
+    rows = result.content.decode("ascii").splitlines()
+    assert rows[2] == original[2][:14] + "999" + original[2][17:134] + "SANT-987".ljust(20) + original[2][154:]
+    assert rows[3:] == original[3:]
 
 
 @pytest.mark.parametrize("number", ["", " 0 0", "é", "A" * 21])

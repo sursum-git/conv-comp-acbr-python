@@ -835,8 +835,9 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
     return "".join(fields)
 
 
-def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
-    """Gera inclusão de folha Bradesco Multipag em C/30/01/045."""
+def _build_payroll(remittance: PaymentRemittance | None, *, maintenance: bool = False,
+                   seen_numbers: set[str] | None = None) -> bytes:
+    """Gera inclusão ou manutenção estrutural de folha em C/30/01/045."""
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     if remittance.test_mode is not False:
@@ -848,20 +849,29 @@ def _build_payroll(remittance: PaymentRemittance | None) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com pelo menos um empregado.")
-    if len(payments) > 49999:
-        raise _InvalidField("payments", "A folha Bradesco admite até 49999 empregados por lote.")
+    limit = 99999 if maintenance else 49999
+    if len(payments) > limit:
+        raise _InvalidField("payments", f"A folha Bradesco admite até {limit} empregados por lote.")
     company = _company_fields(remittance.company)
     company_registration = _registration(remittance.company.tax_id)
     details: list[str] = []
+    numbers = seen_numbers if seen_numbers is not None else set()
     total = 0
     for entry in payments:
-        reference = getattr(entry, "reference", None)
+        payment = entry.original_payment if maintenance and isinstance(entry, BradescoScheduleInstruction) else entry
+        reference = getattr(payment, "reference", None)
         try:
-            detail, identification, cents = _payroll_segments(entry, len(details) + 1, company_registration)
+            if maintenance and not isinstance(entry, BradescoScheduleInstruction):
+                raise _InvalidField("payments", "Informe instruções de manutenção da folha Bradesco.")
+            # Na manutenção somente A é emitido; evita criar um B fictício de sequência 100000.
+            temporary_sequence = 1 if maintenance else len(details) + 1
+            detail, identification, cents = _payroll_segments(payment, temporary_sequence, company_registration)
+            if maintenance:
+                detail = _schedule_record(entry, detail, len(details) + 1, numbers)
         except _InvalidField as error:
             error.reference = reference
             raise
-        details.extend((detail, identification))
+        details.extend((detail,) if maintenance else (detail, identification))
         total += cents
     header = _bradesco_payment_header(remittance, company)
     batch = _bradesco_payment_batch(company, "30", "01", "045", payment_indicator=True)
@@ -1123,18 +1133,23 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
 
 def _build_batches(
     remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool, vehicle_tax_profile: bool,
-    payroll_batches: tuple[int, ...] = (),
+    payroll_batches: tuple[int, ...] = (), payroll_maintenance_batches: tuple[int, ...] = (),
 ) -> bytes:
     remittances = _require_batch_remittances(remittances)
     if (not isinstance(payroll_batches, tuple)
             or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_batches)
             or len(set(payroll_batches)) != len(payroll_batches)):
         raise _InvalidField("payroll_batches", "Informe números únicos de lotes de folha existentes, a partir de 1.")
-    selected_payroll = frozenset(payroll_batches)
+    if (not isinstance(payroll_maintenance_batches, tuple)
+            or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_maintenance_batches)
+            or len(set(payroll_maintenance_batches)) != len(payroll_maintenance_batches)
+            or set(payroll_batches) & set(payroll_maintenance_batches)):
+        raise _InvalidField("payroll_maintenance_batches", "Informe lotes de manutenção de folha válidos e distintos da inclusão.")
+    selected_payroll = frozenset(payroll_batches) | frozenset(payroll_maintenance_batches)
     _validate_dda_flag(dda)
-    if payroll_batches and dda:
+    if selected_payroll and dda:
         raise _InvalidField("dda", "O vínculo DDA não é aplicável aos lotes de folha.")
-    if (darj_profile or vehicle_tax_profile) and len(payroll_batches) == len(remittances):
+    if (darj_profile or vehicle_tax_profile) and len(selected_payroll) == len(remittances):
         raise _InvalidField("payroll_batches", "O perfil tributário exige ao menos um lote tributário.")
     if darj_profile:
         builder = partial(_build_acbr_darj, dda=dda)
@@ -1142,7 +1157,9 @@ def _build_batches(
         builder = partial(_build_febraban_vehicle_tax, dda=dda)
     else:
         builder = partial(_build, dda=dda)
-    files = [(_build_payroll(remittance) if index in selected_payroll else builder(remittance))
+    seen_numbers: set[str] = set()
+    files = [(_build_payroll(remittance, maintenance=index in payroll_maintenance_batches, seen_numbers=seen_numbers)
+              if index in selected_payroll else builder(remittance))
              .decode("ascii").splitlines() for index, remittance in enumerate(remittances, 1)]
     forms = [rows[1][11:13] for rows in files]
     pix_forms = {"45", "47"}
@@ -1161,6 +1178,15 @@ class BradescoPagForGenerator:
         """Gera a inclusão de folha Bradesco em ``237/089/C/30/01/045``."""
         try:
             return GenerationResult(content=_build_payroll(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll_maintenance(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera instruções A de folha; a aceitação depende do convênio Bradesco."""
+        try:
+            return GenerationResult(content=_build_payroll(remittance, maintenance=True))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -1198,6 +1224,7 @@ class BradescoPagForGenerator:
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
         tax_profile: str | None = None, payroll_batches: tuple[int, ...] = (),
+        payroll_maintenance_batches: tuple[int, ...] = (),
     ) -> GenerationResult:
         """Gera um arquivo Multipag Bradesco com lotes independentes de contexto comum."""
         darj = _resolve_acbr_darj_compatibility(darj_profile)
@@ -1213,6 +1240,7 @@ class BradescoPagForGenerator:
         try:
             return GenerationResult(content=_build_batches(
                 remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax, payroll_batches=payroll_batches,
+                payroll_maintenance_batches=payroll_maintenance_batches,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

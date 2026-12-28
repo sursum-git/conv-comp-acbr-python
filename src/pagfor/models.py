@@ -697,7 +697,7 @@ class SantanderOrderPayment:
 
 @dataclass(frozen=True, slots=True)
 class SantanderScheduleInstruction:
-    """Manutenção Santander identificada no retorno; cancel é exclusivo da folha."""
+    """Manutenção Santander identificada pelo Nosso Número retornado pelo banco."""
 
     original_payment: AccountPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment
     our_number: str

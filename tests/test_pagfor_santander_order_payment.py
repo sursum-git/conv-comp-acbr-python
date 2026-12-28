@@ -154,7 +154,7 @@ def test_plain_santander_account_does_not_gain_order_payment_semantics(remittanc
     assert [(error.field, error.reference) for error in result.errors] == [("transfer_method", "CONTA-OP")]
 
 
-@pytest.mark.parametrize(("action", "movement"), [("block", "510"), ("unblock", "511")])
+@pytest.mark.parametrize(("action", "movement"), [("block", "510"), ("unblock", "511"), ("cancel", "999")])
 def test_santander_order_payment_maintenance_preserves_original_data(remittance, order_payment, action, movement):
     instruction = pagfor.SantanderScheduleInstruction(order_payment, "BANK-OP-42", action)
     original = generate(replace(remittance, payments=(order_payment,)))

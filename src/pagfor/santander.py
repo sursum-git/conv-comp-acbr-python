@@ -755,10 +755,10 @@ def _schedule_account(instruction: SantanderScheduleInstruction, a: str, b: str 
 
 
 def _schedule_account_line(instruction: SantanderScheduleInstruction, a: str, seen: set[str]) -> str:
-    if instruction.action not in ("block", "unblock"):
-        raise _InvalidField("action", "Informe block para bloquear ou unblock para desbloquear.")
+    if instruction.action not in ("block", "unblock", "cancel"):
+        raise _InvalidField("action", "Informe block, unblock ou cancel para o agendamento Santander.")
     number = _unique_schedule_number(instruction.our_number, seen, "Santander")
-    movement = "510" if instruction.action == "block" else "511"
+    movement = {"block": "510", "unblock": "511", "cancel": "999"}[instruction.action]
     return a[:14] + movement + a[17:134] + number + a[154:]
 
 

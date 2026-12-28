@@ -6,7 +6,7 @@ import pytest
 
 import pagfor
 from pagfor import (
-    AccountPayment, BankAccount, Beneficiary, BradescoRetentionPayment, Company, IdentifiedParty,
+    AccountPayment, BankAccount, Beneficiary, BradescoRetentionPayment, BradescoScheduleInstruction, Company, IdentifiedParty,
     PaymentRemittance, PixTransferPayment,
 )
 
@@ -160,3 +160,40 @@ def test_bradesco_payroll_rejects_more_than_49999_employees(remittance):
 
     assert result.content is None
     assert [error.field for error in result.errors] == ["payments"]
+
+
+@pytest.mark.parametrize(("action", "movement", "new_date"), [
+    ("cancel", "999", None), ("block", "510", None), ("unblock", "511", None),
+    ("reschedule", "519", date(2026, 12, 18)),
+])
+def test_payroll_maintenance_emits_only_a_with_original_value(remittance, action, movement, new_date):
+    employee, = remittance.payments
+    instruction = BradescoScheduleInstruction(employee, "BANCO-01", action, new_date)
+    generator = pagfor.BradescoPagForGenerator()
+    result = generator.generate_payroll_maintenance(replace(remittance, payments=(instruction,)))
+    assert not result.errors
+    header, batch, a, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert header[163:166] == "089" and batch[:17] == "23700011C3001045 "
+    assert a[8:17] == "00001A" + movement and a[134:154] == "BANCO-01".ljust(20)
+    assert a[93:101] == ("18122026" if new_date else "15122026")
+    assert a[119:134] == "000000000002513"
+    assert subtotal[17:41] == "000003000000000000002513" and trailer[17:29] == "000001000005"
+
+
+def test_payroll_maintenance_is_explicit_atomic_and_multilot(remittance):
+    employee, = remittance.payments
+    first = BradescoScheduleInstruction(employee, "BANK-01", "cancel")
+    second = BradescoScheduleInstruction(replace(employee, reference="FOLHA-02"), "BANK-02", "block")
+    generator = pagfor.BradescoPagForGenerator()
+    a = replace(remittance, payments=(first,))
+    b = replace(remittance, payments=(second,))
+    result = generator.generate_batches((a, b), payroll_maintenance_batches=(1, 2))
+    assert not result.errors
+    rows = result.content.decode("ascii").splitlines()
+    assert [row[14:17] for row in rows if row[7] == "3"] == ["999", "510"]
+    assert rows[-1][17:29] == "000002000008"
+    duplicate = replace(b, payments=(replace(second, our_number="BANK-01"),))
+    assert generator.generate_batches((a, duplicate), payroll_maintenance_batches=(1, 2)).errors
+    assert generator.generate_payroll(a).errors
+    assert generator.generate_payroll_maintenance(remittance).errors
+    assert generator.generate_batches((a,), payroll_batches=(1,), payroll_maintenance_batches=(1,)).errors
