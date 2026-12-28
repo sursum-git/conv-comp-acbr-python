@@ -788,6 +788,21 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                         for offset, retention in enumerate(retentions)
                     ),
                 )
+            # O compromisso 03 aceita TED de mesma titularidade, boletos e
+            # concessionárias; os demais serviços exigem outro compromisso.
+            agreement = remittance.company.agreement_code if isinstance(remittance.company, Company) else ""
+            if isinstance(agreement, str) and agreement[6:8] == "03":
+                if isinstance(original, AccountPayment) and order_payment is None:
+                    if form != "41" or retentions:
+                        raise _InvalidField("payments", "Autopagamento Caixa aceita somente TED sem retenções.")
+                    if _registration(original.beneficiary.tax_id) != _registration(remittance.company.tax_id):
+                        raise _InvalidField("beneficiary", "A TED de autopagamento exige a mesma titularidade da empresa.")
+                elif isinstance(original, BoletoPayment) and form in ("30", "31"):
+                    pass
+                elif isinstance(original, ConcessionPayment) and linked_funds is None:
+                    pass
+                else:
+                    raise _InvalidField("payments", "O compromisso 03 aceita TED própria, boleto ou concessionária.")
             if tax_cancellation:
                 key = (document, _date_field(payment.payment_date, "payment_date"), f"{cents:015d}")
                 if number == 0 or key in cancellation_keys:
@@ -801,7 +816,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         batch_form = form
         if cancellation is None:
             total += cents
-    header, batch = _headers(remittance, config, batch_form)
+    header, batch = _headers(remittance, config, batch_form, commitments=("01", "03"),
+                             commitment_message="O compromisso deve ser 01 ou 03 para pagamentos.")
     return _finish_transfer_file("104", header, batch, details, total)
 
 

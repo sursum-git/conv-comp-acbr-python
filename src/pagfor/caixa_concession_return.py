@@ -80,11 +80,11 @@ def _payment(rows: list[str], candidate: bool, generated_on: date | None) -> Cai
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None,
            file_header: str) -> CaixaConcessionReturnBatch:
     header, trailer = rows[0], rows[-1]
-    if (len(rows) < 3 or header[7:16] != "1C2211041" or header[38:40] != "01"
+    if (len(rows) < 3 or header[7:16] != "1C2211041" or header[38:40] not in ("01", "03")
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/22/11 de arrecadação, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
-    candidate = (candidate and _file_matches_payment_profile(file_header)
+    candidate = (candidate and header[38:40] == "01" and _file_matches_payment_profile(file_header)
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
     payments = tuple(
         _payment(group, candidate, generated_on)

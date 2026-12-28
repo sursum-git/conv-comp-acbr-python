@@ -152,11 +152,14 @@ def _payment(rows: list[str], form: str, candidate: bool, generated_on: date | N
 def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date | None, file_header: str):
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
+    commitment = header[38:40]
     if (len(rows) < 3 or header[7:11] != "1C20" or header[13:16] != "041" or form not in ("01", "03", "05", "41", "71")
-            or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
+            or (commitment != "01" and (commitment != "03" or form != "41"))
+            or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/20 de fornecedores em conta, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
-    candidate = candidate and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes)
+    candidate = (candidate and commitment == "01"
+                 and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
     segments, repeatable = ("ABCZ", ("C",)) if form != "71" else ("ABZ", ())
     payments = tuple(_payment(group, form, candidate, generated_on)
                      for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable))

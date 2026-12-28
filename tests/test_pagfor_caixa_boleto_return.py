@@ -190,7 +190,7 @@ def test_caixa_conventional_boleto_rejects_pix_file_header_marker(form):
 
 @pytest.mark.parametrize("payload", [
     content(batch(j(), form="47")), content(batch(j(), service="03")), content(batch(j(), version="040")),
-    content(batch(j(), commitment="030098")), content(batch(j()), direction="1"),
+    content(batch(j(), commitment="040098")), content(batch(j()), direction="1"),
     content(batch(j()), count=99), content(batch(j52(1), j(2))), content(batch(j(), j52(1))),
     content(batch(j(), z(), j52(3))), content(batch(j(), j52(), j52(3))),
     content(batch(j(), j52(), z(3), z(4))), content(batch(j(), record((1, "1040001300002J   53")))),

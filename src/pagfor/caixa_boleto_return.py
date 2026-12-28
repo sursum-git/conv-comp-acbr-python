@@ -145,13 +145,15 @@ def _batch(number: int, rows: list[str], candidate: bool, *, generated_on: date 
            file_header: str) -> CaixaBoletoReturnBatch:
     header, trailer = rows[0], rows[-1]
     form = header[11:13]
+    commitment = header[38:40]
     if (len(rows) < 3 or header[7:11] != "1C20" or form not in ("30", "31", "47") or header[13:16] != "041"
             or (form == "47" and file_header[171:174] != "PIX")
             or (form in ("30", "31") and file_header[171:174] == "PIX")
-            or header[38:40] != "01" or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
+            or (commitment != "01" and (commitment != "03" or form not in ("30", "31")))
+            or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Caixa C/20 de boletos 30/31/47, versão 041.")
     header_codes, trailer_codes = _occurrences(header), _occurrences(trailer)
-    candidate = (form != "47" and candidate and _file_matches_payment_profile(file_header)
+    candidate = (commitment == "01" and form != "47" and candidate and _file_matches_payment_profile(file_header)
                  and _valid_batch_controls(header, trailer, file_header, header_codes + trailer_codes))
     groups = tuple(_physical_groups(number, rows[1:-1], ("J", "J52", "Z"), identify=_boleto_segment))
     if form == "47" and any(not any(_boleto_segment(row) == "J52" for row in group[1:]) for group in groups):

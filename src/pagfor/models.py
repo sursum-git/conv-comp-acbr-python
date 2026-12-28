@@ -575,7 +575,7 @@ class BradescoScheduleInstruction:
     """
 
     original_payment: (
-        AccountPayment | BoletoPayment | ConcessionPayment | DarfPayment | DarfSimplesPayment | GareSpPayment
+        AccountPayment | BradescoOrderPayment | BoletoPayment | ConcessionPayment | DarfPayment | DarfSimplesPayment | GareSpPayment
         | GpsPayment
     )
     our_number: str
@@ -781,17 +781,17 @@ class ItauInvoice:
 
 @dataclass(frozen=True, slots=True)
 class ItauInvoicePayment:
-    """Pagamento em conta Itaú acompanhado por uma ou mais faturas C."""
+    """Pagamento Itaú acompanhado por uma ou mais faturas C."""
 
-    payment: AccountPayment
+    payment: AccountPayment | ItauOrderPayment | ItauCheckPayment
     invoices: tuple[ItauInvoice, ...]
 
 
 @dataclass(frozen=True, slots=True)
 class ItauAccountSegmentBPayment:
-    """Pagamento em conta Itaú com endereço e e-mail no segmento B."""
+    """Pagamento Itaú com endereço e e-mail no segmento B."""
 
-    payment: AccountPayment | ItauInvoicePayment
+    payment: AccountPayment | ItauOrderPayment | ItauCheckPayment | ItauInvoicePayment
     address: PostalAddress
     email: str = ""
     notice: str = "0"

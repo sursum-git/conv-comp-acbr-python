@@ -901,12 +901,18 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 if entry.action != "cancel":
                     raise _InvalidField("action", "A arrecadação Bradesco aceita somente cancelamento.")
             if instruction and not (isinstance(
-                payment, (AccountPayment, ConcessionPayment, GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment),
+                payment, (AccountPayment, BradescoOrderPayment, ConcessionPayment, GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment),
             ) or (isinstance(payment, BoletoPayment) and payment.pix_key is None and payment.pix_txid is None)):
-                raise _InvalidField("original_payment", "Informe um pagamento em conta, boleto convencional ou arrecadação O.")
+                raise _InvalidField("original_payment", "Informe um pagamento em conta, OP, boleto convencional ou arrecadação O.")
             # A manutenção transmite só o registro principal. Seu sequencial é atribuído após a seleção.
             sequence = 1 if instruction else len(details) + 1
-            if isinstance(payment, (AccountPayment, PixTransferPayment)):
+            if isinstance(payment, BradescoOrderPayment):
+                reference = payment.reference
+                if not isinstance(first, BradescoOrderPayment):
+                    raise _InvalidField("payments", mixed_batch)
+                a, _b, cents = _bradesco_order_payment_segments(payment, sequence)
+                records, method = (a,), "10"
+            elif isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
                 payment_class = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
                 if not isinstance(first, payment_class):
@@ -1002,7 +1008,7 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
         batch_method = method
         total += cents
     pix = batch_method in ("45", "47")
-    account_batch = isinstance(first, (AccountPayment, PixTransferPayment))
+    account_batch = isinstance(first, (AccountPayment, BradescoOrderPayment, PixTransferPayment))
     collection_batch = concession_batch or fgts_batch or gare_sp_batch or darf_simples_batch or tax_batch
     if collection_batch:
         service, layout = "22", "012"

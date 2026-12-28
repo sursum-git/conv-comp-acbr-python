@@ -210,7 +210,7 @@ def test_caixa_o_z_requires_the_confirmed_header_to_settle(options):
 
 @pytest.mark.parametrize("payload", [
     content(batch(o()), version="081"), content(batch(o(), version="040")),
-    content(batch(o(), service="20")), content(batch(o(), form="13")), content(batch(o(), commitment="030098")),
+    content(batch(o(), service="20")), content(batch(o(), form="13")), content(batch(o(), commitment="040098")),
     content(batch(o()), direction="1"), content(batch(o()), count=12),
     content(batch(z(1), o(2))), content(batch(o(), z(1))), content(batch(o(), z(), z(3))), content(batch()),
 ])
