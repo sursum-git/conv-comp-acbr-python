@@ -39,6 +39,7 @@ class BBAccountReturnPayment:
     retentions: tuple[AcbrAccountReturnRetention, ...] = ()
     raw_b_complements: tuple[str, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
+    raw_information: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +71,7 @@ def _payment(row: str, sequence: int, processing: bool) -> BBAccountReturnPaymen
         beneficiary_name=row[43:73].rstrip(" "), payer_reference=row[73:93].rstrip(" "),
         our_number=row[134:154].rstrip(" "), payment_date=payment_date, payment_amount=amount, currency=currency,
         effective_date=effective_date, effective_amount=effective, occurrences=codes, is_settled=settled,
+        raw_information=row[177:217],
     )
 
 

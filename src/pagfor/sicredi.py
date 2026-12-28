@@ -16,6 +16,7 @@ from ._cnab240_supplier import _acbr_supplier_segment_b_address, _concession_seg
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
 from ._sicredi_cancellation import cancellation, cancellation_batches
+from ._sicredi_legacy_cancellation import legacy_cancellation
 from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -889,6 +890,16 @@ class SicrediPagForGenerator:
         """Reenvia A/B, J/J52, O ou N selecionados de uma inclusão aceita no perfil Sicredi 089."""
         try:
             return GenerationResult(content=cancellation(original_content, payer_references, last_file_sequence, generated_at))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field),))
+        except (TypeError, ValueError) as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), "original_content"),))
+
+    def generate_legacy_cancellation(self, original_content: bytes, *, payer_references: tuple[str, ...],
+                                     last_file_sequence: int, generated_at: datetime) -> GenerationResult:
+        """Exclui referências de uma inclusão Sicredi legada 082/042 fornecida pelo usuário."""
+        try:
+            return GenerationResult(content=legacy_cancellation(original_content, payer_references, last_file_sequence, generated_at))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field),))
         except (TypeError, ValueError) as error:

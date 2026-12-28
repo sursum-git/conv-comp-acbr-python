@@ -139,6 +139,14 @@ class BBRetentionPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BBAccountMessagePayment:
+    """Pagamento BB em conta com mensagem no segmento A."""
+
+    payment: "AccountPayment | BBTedPayment | AcbrSupplierSegmentBPayment | BBRetentionPayment | BBAccountScheduleCancellation"
+    message: str
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoRetentionPayment:
     """Pagamento Bradesco acompanhado de um ou mais segmentos C."""
 
@@ -993,6 +1001,7 @@ class PaymentRemittance:
     payments: tuple[
         AccountPayment
         | BBTedPayment
+        | BBAccountMessagePayment
         | SicoobSiapePayrollPayment
         | BanrisulPayrollPayment
         | BanrisulOrderPayment

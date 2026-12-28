@@ -18,7 +18,7 @@ from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields, _transfer_
 from .bb_complementary import _bb_information_records
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BBAccountScheduleCancellation, BBJudicialDepositPayment, BBPaymentWithComplementaryInformation,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BBAccountMessagePayment, BBAccountScheduleCancellation, BBJudicialDepositPayment, BBPaymentWithComplementaryInformation,
     BBRetentionPayment, BBTedPayment, Beneficiary, BoletoPayment,
     Cnab240Retention, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment,
@@ -133,6 +133,16 @@ def _account_b_segment(tax_id: str, index: int, ispb_field: str, *, alphanumeric
         " " * 30, "0" * 5, " " * 50, "0" * 5, " " * 5, "0" * 83,
         " " * 15, "0", "0" * 6, ispb_field,
     )
+
+
+def _account_message_record(line: str, message: str) -> str:
+    """Preenche informação 2 sem sobrescrever o indicador de poupança BB."""
+    savings = line[177:179] == "11"
+    text = _identifier(message, 38 if savings else 40, "message")
+    if not savings and text[:2] == "11":
+        raise _InvalidField("message", "A mensagem não pode começar com 11, reservado à poupança BB.")
+    information = ("11" if savings else "") + text
+    return line[:177] + information + line[217:]
 
 
 def _judicial_segments(entry: BBJudicialDepositPayment, index: int, *, movement: str) -> tuple[tuple[str, ...], int]:
@@ -451,6 +461,10 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         raise _InvalidField("test_mode", "O modo de teste deve ser booleano.")
     if not isinstance(remittance.payments, tuple) or not remittance.payments:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
+    message_entries = tuple(entry if isinstance(entry, BBAccountMessagePayment) else None
+                            for entry in remittance.payments)
+    input_entries = tuple(entry.payment if isinstance(entry, BBAccountMessagePayment) else entry
+                          for entry in remittance.payments)
     if cancel_fgts:
         references: set[str] = set()
         barcodes: set[str] = set()
@@ -476,7 +490,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 error.reference = getattr(payment, "payer_reference", None)
                 raise
     if payroll:
-        for entry in remittance.payments:
+        for entry in input_entries:
             payment = entry.original_payment if payroll_cancellation and isinstance(entry, BBAccountScheduleCancellation) else entry
             try:
                 if payroll_cancellation and not isinstance(entry, BBAccountScheduleCancellation):
@@ -499,9 +513,9 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 error.reference = getattr(payment, "reference", None)
                 raise
     information_entries = tuple(entry if isinstance(entry, BBPaymentWithComplementaryInformation) else None
-                                for entry in remittance.payments)
+                                for entry in input_entries)
     entries = tuple(entry.payment if isinstance(entry, BBPaymentWithComplementaryInformation) else entry
-                    for entry in remittance.payments)
+                    for entry in input_entries)
     rich_entries = tuple(_rich_b_entry(entry) for entry in entries)
     ted_entries = tuple(_ted_entry(entry) for entry in entries)
     payments = tuple(_unpack_payment(entry) for entry in entries)
@@ -561,8 +575,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         batch_service = "30"
     details = []
     total = 0
-    for index, ((payment, retentions), information, rich_entry, ted_entry) in enumerate(
-        zip(payments, information_entries, rich_entries, ted_entries), start=1,
+    for index, ((payment, retentions), information, rich_entry, ted_entry, message_entry) in enumerate(
+        zip(payments, information_entries, rich_entries, ted_entries, message_entries), start=1,
     ):
         if not isinstance(
             payment,
@@ -580,6 +594,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         else:
             reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
         try:
+            if message_entry is not None and not isinstance(payment, (AccountPayment, BBAccountScheduleCancellation)):
+                raise _InvalidField("payment", "A mensagem BB exige pagamento em conta ou seu cancelamento.")
             if information is not None and not isinstance(payment, (
                 ConcessionPayment, GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment,
                 DarjPayment, IpvaPayment, DpvatPayment, LicensingPayment,
@@ -630,6 +646,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     raise _InvalidField("payments", "A exclusão em conta BB usa somente BBAccountScheduleCancellation.")
                 records, cents, method = _segment(original_payment, len(details) + 1, movement="999", company=remittance.company,
                                                   ted_form=ted_entry.form if ted_entry else None)
+                if message_entry is not None:
+                    records = (_account_message_record(records[0], message_entry.message), *records[1:])
                 if batch_method and method != batch_method:
                     raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
                 batch_method = method
@@ -695,6 +713,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
                 batch_method = method
                 records = list(records)
+                if message_entry is not None:
+                    records[0] = _account_message_record(records[0], message_entry.message)
                 records.extend(
                     _segment_c("001", 1, len(details) + len(records) + 1, retention,
                                allow_payment_account=False)

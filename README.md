@@ -68,6 +68,8 @@ O recurso reproduz o segmento C herdado do ACBr nos perfis `085/088/045`, `133/0
 
 ## PagFor Banco do Brasil
 
+`BBAccountMessagePayment` informa uma mensagem no segmento A de pagamentos em conta; o retorno preserva as posições recebidas em `raw_information`. [Uso e limites](docs/pagfor-bb-mensagem-conta.md)
+
 Para a exclusão estrutural de FGTS, forneça uma nova remessa com NSA posterior e os dados originais a `generate_fgts_cancellation`. A composição O/W1, a identificação da guia e os totais ainda precisam ser homologados com o banco.
 
 Em boletos com Pix, `sacador_avalista` não pode ser informado: os dados Pix ocupam o mesmo complemento J52. A combinação é recusada para evitar perda de informação.
@@ -1013,6 +1015,8 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 **DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `SicoobPagForGenerator().generate(remittance, darj_profile="acbr_compatibility")`. O perfil reproduz a fonte ACBr em `087/C/22/21/012`, com débito `01` e trailer tributário reservado em branco. `parse_sicoob_tax_return(conteudo, production=True)` lê este retorno para conferência e expõe `payment.darj`; B, W e Z são preservados, inclusive B em `raw_b_complement`. `is_settled` permanece `False` para DARJ. `dda=True` é rejeitado; não há manutenção nem baixa automática. Homologue remessa e retorno do convênio antes de produção. Gere o arquivo fictício com `python examples/generate_pagfor_sicoob.py --darj-acbr darj_sicoob.rem`.
 
 ## PagFor Sicredi
+
+`generate_legacy_cancellation` seleciona pagamentos da remessa original 082/042 e preserva seus complementos. O uso depende de homologação. [Uso e limites](docs/pagfor-sicredi-cancelamento-legado.md)
 
 **Mensagens no perfil atual.** Em `generate`, `batch_message` informa a mensagem do lote e `payment_messages` recebe uma tupla de mensagens na ordem dos pagamentos em conta ou Pix. Para multilote, use `batch_messages` e `payment_messages` com uma entrada por lote. Os textos são preservados no cancelamento; homologue com a cooperativa. [Guia Sicredi, G011](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-pagfor)
 

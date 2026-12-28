@@ -38,6 +38,16 @@ def c_retention(sequence="00002", codes=""):
     )
 
 
+def test_bb_return_preserves_information_without_changing_settlement():
+    primary = bytearray(account())
+    primary[177:217] = b"Mensagem recebida".ljust(40)
+    data = contents(batch(bytes(primary)), stage="PROCESSAMEN")
+    for result in (parse_bb_account_return(data), pagfor.parse_bb_return(data)):
+        item = result.batches[0].payments[0]
+        assert item.raw_information == "Mensagem recebida".ljust(40)
+        assert item.is_settled
+
+
 @pytest.mark.parametrize("payroll", [False, True])
 def test_bb_return_preserves_every_c_for_individual_and_mixed_readers(payroll):
     legacy = bytearray(c(sequence="00002"))
