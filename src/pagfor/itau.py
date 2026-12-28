@@ -18,7 +18,7 @@ from ._itau_tributos import _tax_details, _tax_form, _tax_segment_b
 from ._itau_manutencao import _schedule_details
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauElectronicInvoicePayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
+    GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, ItauElectronicInvoicePayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
     ItauTaxSegmentB, MunicipalTaxPayment,
     ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
 )
@@ -401,6 +401,8 @@ def _invoice_segment(invoice: ItauInvoice, index: int) -> str:
 
 
 def _payment_reference(payment: object) -> str | None:
+    if isinstance(payment, ItauBoletoSegmentBPayment):
+        return _payment_reference(payment.payment)
     if isinstance(payment, ItauAccountSegmentBPayment):
         return _payment_reference(payment.payment)
     if isinstance(payment, ItauInvoicePayment):
@@ -417,6 +419,8 @@ def _payment_reference(payment: object) -> str | None:
 
 
 def _payment_group(payment: object) -> str | type[object]:
+    if isinstance(payment, ItauBoletoSegmentBPayment):
+        return _payment_group(payment.payment)
     if isinstance(payment, (ItauInvoicePayment, ItauAccountSegmentBPayment)):
         return _payment_group(payment.payment)
     if isinstance(payment, AccountPayment):
@@ -439,13 +443,46 @@ def _payment_group(payment: object) -> str | type[object]:
 def _preflight_invoice_detail_limit(payments: tuple[object, ...]) -> None:
     detail_count = 0
     for payment in payments:
-        if isinstance(payment, (AccountPayment, ItauOrderPayment, ItauCheckPayment, ItauInvoicePayment, ItauAccountSegmentBPayment)):
+        if isinstance(payment, ItauBoletoSegmentBPayment):
+            if not isinstance(payment.payment, BoletoPayment):
+                raise _InvalidField("payment", "Informe um boleto para o segmento B Itaú.")
+            if not isinstance(payment.invoices, tuple) or not all(isinstance(invoice, ItauInvoice) for invoice in payment.invoices):
+                error = _InvalidField("invoices", "Informe uma tupla de faturas Itaú válidas.")
+                error.reference = payment.payment.payer_reference
+                raise error
+            detail_count += 3 + len(payment.invoices)
+            reference = payment.payment.payer_reference
+        elif isinstance(payment, BoletoPayment):
+            detail_count += 2
+            reference = payment.payer_reference
+        elif isinstance(payment, (AccountPayment, ItauOrderPayment, ItauCheckPayment, ItauInvoicePayment, ItauAccountSegmentBPayment)):
             account_payment, invoices = _invoice_payment(payment)
             detail_count += (2 if isinstance(account_payment, AccountPayment) or isinstance(payment, ItauAccountSegmentBPayment) else 1) + len(invoices)
-            if detail_count > _MAX_DETAIL_RECORDS:
-                error = _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
-                error.reference = account_payment.reference
-                raise error
+            reference = account_payment.reference
+        else:
+            continue
+        if detail_count > _MAX_DETAIL_RECORDS:
+            error = _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+            error.reference = reference
+            raise error
+
+
+def _boleto_b_records(entry: ItauBoletoSegmentBPayment, index: int) -> tuple[list[str], str, int]:
+    payment = entry.payment
+    if not isinstance(payment, BoletoPayment):
+        raise _InvalidField("payment", "Informe um boleto para o segmento B Itaú.")
+    if payment.pix_key is not None or payment.pix_txid is not None:
+        raise _InvalidField("payment", "O complemento B de boleto não está confirmado para QR Pix.")
+    if not isinstance(entry.invoices, tuple) or not all(isinstance(invoice, ItauInvoice) for invoice in entry.invoices):
+        raise _InvalidField("invoices", "Informe uma tupla de faturas Itaú válidas.")
+    records, form, paid = _boleto(payment, index)
+    if not isinstance(payment.beneficiary, IdentifiedParty):
+        raise _InvalidField("beneficiary", "Informe o favorecido identificado do boleto.")
+    records.append(_address_segment_b(payment.beneficiary.tax_id, entry.address, entry.email, index,
+                                      allow_alphanumeric=True))
+    invoices = tuple(_invoice_segment(invoice, index) for invoice in entry.invoices)
+    records.extend(invoices)
+    return records, form, paid
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
@@ -588,10 +625,11 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
     payments = remittance.payments
     if not isinstance(payments, tuple) or not 1 <= len(payments) <= 99999:
         raise _InvalidField("payments", "Informe um lote com 1 a 99999 pagamentos.")
-    if any(isinstance(payment, (ItauInvoicePayment, ItauAccountSegmentBPayment)) for payment in payments):
+    if any(isinstance(payment, (ItauInvoicePayment, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment)) for payment in payments):
         _preflight_invoice_detail_limit(payments)
     first = payments[0]
-    conventional_boleto = (isinstance(first, BoletoPayment) and first.pix_key is None and first.pix_txid is None)
+    first_boleto = first.payment if isinstance(first, ItauBoletoSegmentBPayment) else first
+    conventional_boleto = (isinstance(first_boleto, BoletoPayment) and first_boleto.pix_key is None and first_boleto.pix_txid is None)
     company = _company_fields(remittance.company,
                               allow_alphanumeric=_payment_group(first) == "account" or conventional_boleto)
     header = _record(
@@ -611,7 +649,7 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
     batch_form = None
     for index, payment in enumerate(payments, start=1):
         if not isinstance(payment, (
-            AccountPayment, ItauInvoicePayment, ItauAccountSegmentBPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, GnrePayment,
+            AccountPayment, ItauInvoicePayment, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, GnrePayment,
             ItauOrderPayment, ItauCheckPayment, ItauElectronicInvoicePayment, ItauPayrollPayment, ItauSalaryCardPayment, MunicipalTaxPayment,
         )):
             error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
@@ -667,6 +705,8 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
             elif isinstance(payment, PixTransferPayment):
                 a, b, form, cents = _segments(payment, index, remittance.company.tax_id)
                 records = (a, b)
+            elif isinstance(payment, ItauBoletoSegmentBPayment):
+                records, form, cents = _boleto_b_records(payment, index)
             elif isinstance(payment, BoletoPayment):
                 records, form, cents = _boleto(payment, index)
             elif isinstance(payment, MunicipalTaxPayment):
@@ -676,7 +716,7 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
             else:
                 records, form, cents = _concession(payment, index)
             if batch_form is not None and form != batch_form:
-                field = "barcode" if isinstance(payment, BoletoPayment) else "transfer_method"
+                field = "barcode" if isinstance(payment, (BoletoPayment, ItauBoletoSegmentBPayment)) else "transfer_method"
                 raise _InvalidField(field, "Separe as formas de lançamento em lotes distintos.")
         except _InvalidField as error:
             error.reference = reference

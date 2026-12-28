@@ -14,6 +14,8 @@ Essa matriz usa uma revisão de 2025 e não comprova paridade com o ACBr atual. 
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
+`SafraPagForGenerator.generate_batches(remittances, batch_options=...)` combina lotes gerados individualmente para o mesmo contexto de arquivo. Cada entrada opcional de `batch_options` é um dicionário com as mesmas opções de `generate` para o respectivo lote; `{"operation": "payroll"}` seleciona a folha Produto 590 e não aceita opções de fornecedor. Os cabeçalhos, o finalizador e as áreas reservadas do trailer precisam ser idênticos: a mistura de folha e fornecedor atualmente é rejeitada porque os cabeçalhos gerados são diferentes. Os lotes são renumerados, cada trailer de lote é preservado e o trailer de arquivo é recalculado; o limite é 9.998 lotes e 999.999 registros físicos. Referências iguais entre lotes não são detectadas. A composição usa os perfis ACBr existentes e o [padrão CNAB publicado pelo Safra](https://www.safra.com.br/data/files/88/B0/1D/5B/F40F09108C3282097FFDF9C2/Layout%20padrao%20CNAB240%20V%2010%2011%20-%2021_08_2023.pdf); o aceite de cada modalidade e sua combinação dependem do convênio e de homologação. [Testes](../tests/test_pagfor_safra_multilot.py)
+
 As formas Inter `80`/`81` para ISS-LCP 157 permanecem pendentes. A cópia do manual v1.20 as lista no lote de arrecadação O, mas a nota da identificação aponta para o segmento A, enquanto O.163–230 é reservado. É necessária confirmação do leiaute pelo banco ou arquivo homologado antes de implementar. [Manual Inter v1.20, cópia](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
 
 

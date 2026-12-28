@@ -5,7 +5,8 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _required_postal_address, _tax_id_alphanumeric, _text,
+    _assemble_batches, _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances,
+    _required_postal_address, _tax_id_alphanumeric, _text,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
 from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_supplier_compatibility
@@ -244,6 +245,60 @@ class SafraPagForGenerator:
         """Gera a inclusão de folha Safra Produto 590 em ``C/30/01/046``."""
         try:
             return GenerationResult(content=_build_payroll(remittance))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *,
+        batch_options: tuple[dict[str, object], ...] | None = None,
+    ) -> GenerationResult:
+        """Monta lotes Safra após validar cada remessa e seu cabeçalho de arquivo.
+
+        Cada opção corresponde a um lote. ``operation='payroll'`` seleciona a
+        folha; as demais opções são as mesmas de ``generate``.
+        """
+        try:
+            remittances = _require_batch_remittances(remittances)
+            if batch_options is None:
+                batch_options = ({},) * len(remittances)
+            if not isinstance(batch_options, tuple) or len(batch_options) != len(remittances):
+                raise _InvalidField("batch_options", "Informe uma opção para cada lote.")
+            allowed = {
+                "dda", "concession_profile", "concession_service", "concession_form",
+                "concession_debit_indicator", "tax_profile", "darj_profile", "operation",
+            }
+            files: list[list[str]] = []
+            eof_flags: list[bool] = []
+            for remittance, options in zip(remittances, batch_options):
+                if not isinstance(options, dict) or any(key not in allowed for key in options):
+                    raise _InvalidField("batch_options", "Informe apenas opções de lote Safra reconhecidas.")
+                arguments = dict(options)
+                operation = arguments.pop("operation", "supplier")
+                if operation == "payroll":
+                    if arguments:
+                        raise _InvalidField("batch_options", "A folha não aceita opções de fornecedor.")
+                    result = self.generate_payroll(remittance)
+                elif operation == "supplier":
+                    result = self.generate(remittance, **arguments)
+                else:
+                    raise _InvalidField("operation", "Informe supplier ou payroll para o lote Safra.")
+                if result.errors:
+                    return result
+                content = result.content
+                eof = content.endswith(b"\x1a")
+                if eof:
+                    content = content[:-1]
+                files.append(content.decode("ascii").splitlines())
+                eof_flags.append(eof)
+            header, reserved = files[0][0], files[0][-1][29:]
+            if any(rows[0] != header or rows[-1][29:] != reserved for rows in files[1:]) or len(set(eof_flags)) != 1:
+                raise _InvalidField("remittances", "Os lotes Safra devem usar o mesmo cabeçalho e perfil de arquivo.")
+            if sum(len(rows) - 2 for rows in files) + 2 > 999999:
+                raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+            content = _assemble_batches(_BANK, header, [rows[1:-1] for rows in files], reserved)
+            return GenerationResult(content=content + (b"\x1a" if eof_flags[0] else b""))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

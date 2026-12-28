@@ -877,6 +877,16 @@ class ItauAccountSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauBoletoSegmentBPayment:
+    """Boleto Itaú com endereço, e-mail e faturas opcionais do demonstrativo."""
+
+    payment: BoletoPayment
+    address: PostalAddress
+    email: str = ""
+    invoices: tuple[ItauInvoice, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ItauTaxSegmentB:
     """Identificação e endereço adicionais do segmento B de guia SISPAG."""
 
@@ -952,6 +962,7 @@ class PaymentRemittance:
         | ItauElectronicInvoicePayment
         | ItauInvoicePayment
         | ItauAccountSegmentBPayment
+        | ItauBoletoSegmentBPayment
         | ItauOrderPayment
         | ItauCheckPayment
         | ItauPayrollPayment

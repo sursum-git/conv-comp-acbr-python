@@ -514,6 +514,8 @@ O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite re
 
 **Complemento B em conta.** `ItauAccountSegmentBPayment` envolve o pagamento em conta e informa endereço, e-mail e aviso no segmento B. As faturas e a sequência lógica do pagamento são preservadas; a aceitação depende do convênio. [Manual SISPAG, B](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=20)
 
+**Demonstrativo de boleto.** `ItauBoletoSegmentBPayment` acrescenta endereço, e-mail e faturas opcionais ao boleto convencional. A integração deve conciliar os valores das faturas e homologar a operação. [Utilização e limitações](docs/pagfor-itau-boleto-complementos.md)
+
 O cancelamento de Pix agendado nas formas `45` e `47` não é gerado por arquivo: conforme o manual, ele deve ser solicitado pelo Itaú na Internet. A biblioteca rejeita essas instruções de exclusão. [Manual SISPAG, nota 8](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=54)
 
 **Retorno com vários lotes.** Use `parse_itau_return(conteudo, production=True)` para ler conta, Pix, folha, boletos, arrecadação e tributos na ordem do arquivo. `batch_types` identifica a modalidade de cada lote. Autenticações repetidas entre modalidades impedem a baixa dos itens envolvidos; se houver Pix, o arquivo inteiro fica para conferência. Transferência Pix `45` preserva os dados e segmentos recebidos, sem baixa automática. A captura DDA continua em `parse_itau_dda_return`. Homologue os retornos com o banco.
