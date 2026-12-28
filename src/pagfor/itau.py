@@ -16,6 +16,7 @@ from ._pix import (
 )
 from ._itau_tributos import _tax_details, _tax_form, _tax_segment_b
 from ._itau_manutencao import _schedule_details
+from ._itau_payroll_statement import payroll_statement_records
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, ItauElectronicInvoicePayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
@@ -372,8 +373,13 @@ def _salary_records(
         if payment.address is None:
             if payment.email != "":
                 raise _InvalidField("address", "Informe o endereço para gerar o segmento B com e-mail.")
+            if payment.statement is not None:
+                raise _InvalidField("address", "O holerite exige segmento B com identificação do empregado.")
         else:
-            return (detail, _address_segment_b(payment.payment.beneficiary.tax_id, payment.address, payment.email, index))
+            records = (detail, _address_segment_b(payment.payment.beneficiary.tax_id, payment.address, payment.email, index))
+            if payment.statement is not None:
+                records += payroll_statement_records(payment.statement, index)
+            return records
     return (detail,)
 
 
@@ -749,6 +755,15 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
     if group in ("salary_card", "payroll"):
         if any(payment.history_code is not None for payment in payments):
             batch = batch[:32] + "1707" + batch[36:]
+        if group == "payroll":
+            statements = tuple(payment.statement for payment in payments)
+            if any(statement is not None for statement in statements):
+                if any(statement is None for statement in statements):
+                    raise _InvalidField("statement", "Separe a folha com holerite em lote próprio.")
+                purposes = {statement.purpose for statement in statements}
+                if len(purposes) != 1:
+                    raise _InvalidField("purpose", "Informe a mesma finalidade de holerite para todo o lote.")
+                batch = batch[:102] + purposes.pop() + batch[104:]
         return _finish_salary_file(header, batch, details, total)
     reserved = "0" * 15 + " " * 184 if batch_form in ("13", "19", "91") else "0" * 18 + " " * 181
     return _finish_transfer_file(

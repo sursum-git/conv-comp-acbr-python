@@ -49,6 +49,7 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
     raw_c_complements: tuple[str, ...] = ()
     raw_b_complements: tuple[str, ...] = ()
     purpose_complement: str = ""
+    requires_statement_review: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +105,7 @@ def _pix_b(row: str) -> SicoobAccountReturnPix | None:
 
 
 def _payment(group: list[str], form: str, company_id: str, production: bool,
-             generated_on: date | None) -> SicoobAccountReturnPayment:
+             generated_on: date | None, *, service: str) -> SicoobAccountReturnPayment:
     if len(group) < 2 or group[1][13] != "B":
         raise ValueError("Esperado segmento B obrigatório após A no retorno Sicoob.")
     a = group[0]
@@ -131,6 +132,7 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
         pix, retentions=tuple(_retention(row) for row in c_rows),
         raw_c_complements=tuple(row[14:] for row in c_rows), raw_b_complements=tuple(row[14:] for row in b_rows),
         purpose_complement=a[224:226],
+        requires_statement_review=service == "20" and form != "45" and "BS" in codes,
     )
 
 
@@ -154,7 +156,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
     segments = "ABCZ" if service == "20" and form != "45" else "ABZ"
     repeatable = ("B", "C") if service == "20" and form != "45" else ()
     for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable):
-        item = _payment(group, form, head[17:32], confirmed, generated_on)
+        item = _payment(group, form, head[17:32], confirmed, generated_on, service=service)
         items.append(replace(item, payroll_information=group[0][177:217]) if payroll_form else item)
     items = tuple(items)
     total = _read_amount(tail[23:41])

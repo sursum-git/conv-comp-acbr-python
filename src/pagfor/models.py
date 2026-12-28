@@ -795,6 +795,42 @@ class ItauSalaryCardPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauPayrollStatementItem:
+    """Rubrica de crédito, débito ou acumulado do holerite SISPAG."""
+
+    description: str
+    amount: Decimal
+    kind: Literal["credit", "debit", "accumulated"]
+
+
+@dataclass(frozen=True, slots=True)
+class ItauPayrollStatement:
+    """Dados do holerite Itaú, com finalidade do lote informada pelo integrador."""
+
+    purpose: str
+    competence: str
+    items: tuple[ItauPayrollStatementItem, ...]
+    total_credits: Decimal
+    total_debits: Decimal
+    net_amount: Decimal
+    cost_center: str = ""
+    employee_code: str = ""
+    job_title: str = ""
+    vacation_start: date | None = None
+    vacation_end: date | None = None
+    income_tax_dependents: int = 0
+    family_allowance_dependents: int = 0
+    weekly_hours: int = 0
+    contribution_salary: Decimal = Decimal("0")
+    fgts: Decimal = Decimal("0")
+    base_salary: Decimal = Decimal("0")
+    income_tax_base: Decimal = Decimal("0")
+    fgts_base: Decimal = Decimal("0")
+    availability_days: int = 0
+    messages: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ItauPayrollPayment:
     """Folha convencional Itaú tipo 30/forma 01, no perfil de remessa ACBr."""
 
@@ -802,6 +838,7 @@ class ItauPayrollPayment:
     history_code: str | None = None
     address: PostalAddress | None = None
     email: str = ""
+    statement: ItauPayrollStatement | None = None
 
 
 @dataclass(frozen=True, slots=True)
