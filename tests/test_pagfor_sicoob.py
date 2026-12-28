@@ -176,6 +176,16 @@ def pix():
                               Decimal("12.30"), "Pix-001", "Teste@Exemplo.com")
 
 
+@pytest.mark.parametrize("key", ["Teste@Exemplo.com", None])
+def test_sicoob_pix_rejects_unrepresented_payment_account_number(remittance, pix, key):
+    account = replace(pix.beneficiary.bank_account, account_type="02", payment_account_number="12345678901234567890")
+    invalid = replace(pix, beneficiary=replace(pix.beneficiary, bank_account=account), pix_key=key, reference="Pix-002")
+    result = generate(replace(remittance, payments=(pix, invalid)))
+    assert result.content is None
+    assert result.errors[0].field == "payment_account_number"
+    assert result.errors[0].reference == "Pix-002"
+
+
 @pytest.mark.parametrize("key,code,kind", [
     ("+5585991234567", "01", "01"), ("Teste@Exemplo.com", "02", "02"),
     ("01234567-89AB-4CDE-ABCD-0123456789AB", "04", "03"),

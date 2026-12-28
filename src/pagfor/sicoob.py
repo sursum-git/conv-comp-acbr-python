@@ -60,6 +60,8 @@ def _company_fields(company: Company) -> str:
 
 
 def _pix_b(payment: PixTransferPayment, account: BankAccount, sequence: int) -> str:
+    if account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "O Pix Sicoob não representa um número de conta de pagamento separado.")
     for field in ("bank_code", "branch_number", "account_number"):
         if int(getattr(account, field)) == 0:
             raise _InvalidField(field, "Informe os dados bancários do favorecido.")

@@ -1049,15 +1049,27 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
 
 def _build_batches(
     remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool, vehicle_tax_profile: bool,
+    payroll_batches: tuple[int, ...] = (),
 ) -> bytes:
     remittances = _require_batch_remittances(remittances)
+    if (not isinstance(payroll_batches, tuple)
+            or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_batches)
+            or len(set(payroll_batches)) != len(payroll_batches)):
+        raise _InvalidField("payroll_batches", "Informe números únicos de lotes de folha existentes, a partir de 1.")
+    selected_payroll = frozenset(payroll_batches)
+    _validate_dda_flag(dda)
+    if payroll_batches and dda:
+        raise _InvalidField("dda", "O vínculo DDA não é aplicável aos lotes de folha.")
+    if (darj_profile or vehicle_tax_profile) and len(payroll_batches) == len(remittances):
+        raise _InvalidField("payroll_batches", "O perfil tributário exige ao menos um lote tributário.")
     if darj_profile:
         builder = partial(_build_acbr_darj, dda=dda)
     elif vehicle_tax_profile:
         builder = partial(_build_febraban_vehicle_tax, dda=dda)
     else:
         builder = partial(_build, dda=dda)
-    files = [builder(remittance).decode("ascii").splitlines() for remittance in remittances]
+    files = [(_build_payroll(remittance) if index in selected_payroll else builder(remittance))
+             .decode("ascii").splitlines() for index, remittance in enumerate(remittances, 1)]
     forms = [rows[1][11:13] for rows in files]
     pix_forms = {"45", "47"}
     if any(form in pix_forms for form in forms) and not all(form in pix_forms for form in forms):
@@ -1111,7 +1123,7 @@ class BradescoPagForGenerator:
 
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
-        tax_profile: str | None = None,
+        tax_profile: str | None = None, payroll_batches: tuple[int, ...] = (),
     ) -> GenerationResult:
         """Gera um arquivo Multipag Bradesco com lotes independentes de contexto comum."""
         darj = _resolve_acbr_darj_compatibility(darj_profile)
@@ -1126,7 +1138,7 @@ class BradescoPagForGenerator:
             ),))
         try:
             return GenerationResult(content=_build_batches(
-                remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax,
+                remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax, payroll_batches=payroll_batches,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

@@ -119,6 +119,9 @@ def _pix_destination(account: BankAccount) -> str:
 
 def _pix_fields(payment: PixTransferPayment) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
     beneficiary = payment.beneficiary
+    if (isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.bank_account, BankAccount)
+            and beneficiary.bank_account.payment_account_number is not None):
+        raise _InvalidField("payment_account_number", "O Pix Sicredi não representa um número de conta de pagamento separado.")
     if payment.pix_key is None:
         if not isinstance(beneficiary, Beneficiary):
             raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")

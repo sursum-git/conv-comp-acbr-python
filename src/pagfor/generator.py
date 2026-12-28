@@ -6,6 +6,10 @@ from .models import PaymentRemittance
 
 
 class PagForGenerator:
+    def generate_fgts_cancellation(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera exclusão estrutural FGTS BB; O/W1 e chave exigem homologação."""
+        return banco_do_brasil.generate_fgts_cancellation(remittance)
+
     def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
         """Gera remessa de folha BB com crédito em conta corrente ou poupança interna."""
         return banco_do_brasil.generate_payroll(remittance)

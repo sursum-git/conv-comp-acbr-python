@@ -182,7 +182,7 @@ def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayme
     )
 
 
-def _bb_fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
+def _bb_fgts_segments(payment: FGTSPayment, sequence: int, *, movement: str = "000") -> tuple[tuple[str, str], int]:
     revenue = _digits(payment.revenue_code, 4, "revenue_code")
     if revenue not in _FGTS_REVENUE_CODES:
         raise _InvalidField("revenue_code", "Informe a receita 0327, 0337 ou 0345 para o FGTS Banco do Brasil.")
@@ -193,7 +193,7 @@ def _bb_fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, s
         barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
         payment.payment_amount, payment.payer_reference, payment.our_number,
     )
-    detail, cents = _concession_segment(concession, sequence, "001", occurrences="0" * 10)
+    detail, cents = _concession_segment(concession, sequence, "001", occurrences="0" * 10, movement=movement)
     return (detail, _fgts_w1_segment(payment, sequence + 1, "001", occurrences="0" * 10)), cents
 
 
@@ -267,12 +267,12 @@ def _vehicle_tax_segment(
 
 
 def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_scheduled: bool,
-           payroll: bool = False) -> bytes:
+           payroll: bool = False, cancel_fgts: bool = False) -> bytes:
     if not isinstance(cancel_concessions, bool):
         raise _InvalidField("cancel_concessions", "A opção de exclusão de arrecadações deve ser booleana.")
     if not isinstance(cancel_scheduled, bool):
         raise _InvalidField("cancel_scheduled", "A opção de exclusão de agendamentos deve ser booleana.")
-    movement = "999" if cancel_scheduled or cancel_concessions else "000"
+    movement = "999" if cancel_scheduled or cancel_concessions or cancel_fgts else "000"
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
         raise _InvalidField("sequence", "Informe uma sequência de 1 a 999999.")
     if not isinstance(remittance.generated_at, datetime):
@@ -281,6 +281,30 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         raise _InvalidField("test_mode", "O modo de teste deve ser booleano.")
     if not isinstance(remittance.payments, tuple) or not remittance.payments:
         raise _InvalidField("payments", "Informe uma tupla com 1 a 99999 pagamentos.")
+    if cancel_fgts:
+        references: set[str] = set()
+        barcodes: set[str] = set()
+        bank_numbers: set[str] = set()
+        for payment in remittance.payments:
+            try:
+                if not isinstance(payment, FGTSPayment):
+                    raise _InvalidField("payments", "A exclusão FGTS exige lote exclusivo de guias FGTS.")
+                reference = _identifier(payment.payer_reference, 20, "payer_reference")
+                barcode = _digits(payment.barcode, 44, "barcode", exact=True)
+                bank_number = "" if payment.our_number == "" else _identifier(payment.our_number, 20, "our_number")
+                if not reference.strip(" 0") or reference in references:
+                    raise _InvalidField("payer_reference", "Informe referência original identificável e única.")
+                if barcode in barcodes:
+                    raise _InvalidField("barcode", "O código de barras não pode se repetir na exclusão.")
+                if bank_number.strip(" 0") and bank_number in bank_numbers:
+                    raise _InvalidField("our_number", "O Nosso Número não pode se repetir na exclusão.")
+                references.add(reference)
+                barcodes.add(barcode)
+                if bank_number.strip(" 0"):
+                    bank_numbers.add(bank_number)
+            except _InvalidField as error:
+                error.reference = getattr(payment, "payer_reference", None)
+                raise
     if payroll:
         for payment in remittance.payments:
             try:
@@ -428,7 +452,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     raise _InvalidField("reference", "Use o mesmo documento do pagador nas posições 80–85 de cada A do lote.")
                 details.extend(records)
             elif isinstance(payment, FGTSPayment):
-                records, cents = _bb_fgts_segments(payment, len(details) + 1)
+                records, cents = _bb_fgts_segments(payment, len(details) + 1, movement=movement)
                 details.extend(records)
             elif isinstance(payment, ConcessionPayment):
                 detail, cents = _concession_segment(
@@ -485,6 +509,18 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         "00199999", " " * 9, "000001", f"{count + 4:06d}", "000000", " " * 205,
     )
     return "\r\n".join((header, batch_header, *details, batch_trailer, trailer, "")).encode("ascii")
+
+
+def generate_fgts_cancellation(remittance: PaymentRemittance | None) -> GenerationResult:
+    """Gera exclusão estrutural O/W1 de FGTS; requer homologação do convênio."""
+    try:
+        if not isinstance(remittance, PaymentRemittance):
+            raise _InvalidField("remittance", "Informe a remessa de exclusão FGTS.")
+        return GenerationResult(content=_build(remittance, cancel_concessions=False, cancel_scheduled=False, cancel_fgts=True))
+    except _InvalidField as error:
+        return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+    except _InvalidRecordWidth as error:
+        return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
 
 def generate_payroll(remittance: PaymentRemittance | None) -> GenerationResult:

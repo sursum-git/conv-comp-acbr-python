@@ -62,6 +62,19 @@ def test_pix_transfer_sicredi_accepts_optional_account(remittance):
     assert result.content.decode().splitlines()[2][20:43] == "7480432150000000001238X"
 
 
+@pytest.mark.parametrize("layout", ["legacy_082_042", "current_089_045"])
+@pytest.mark.parametrize("banking", [False, True])
+def test_pix_rejects_unrepresented_payment_account_number(remittance, pix_banking_transfer, layout, banking):
+    account = replace(pix_banking_transfer.beneficiary.bank_account, account_type="02",
+                      payment_account_number="12345678901234567890")
+    invalid = replace(pix_banking_transfer, beneficiary=replace(pix_banking_transfer.beneficiary, bank_account=account),
+                      pix_key=None if banking else "Contato@Example.com", ispb="01234567" if banking else None)
+    valid = replace(invalid, beneficiary=replace(invalid.beneficiary, bank_account=replace(account, payment_account_number=None)))
+    result = generate(replace(remittance, payments=(valid, invalid)), account_layout=layout)
+    assert result.content is None
+    assert result.errors[0].field == "payment_account_number"
+
+
 def test_pix_transfer_sicredi_supplied_account_with_missing_dv(remittance):
     payee = remittance.payments[0].beneficiary
     account = replace(payee.bank_account, account_digit=" ")
