@@ -724,6 +724,7 @@ class ItauSalaryCardPayment:
     """Folha Itaú tipo 30/forma 60, baseada na conta estruturada do favorecido."""
 
     payment: AccountPayment
+    history_code: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -731,6 +732,9 @@ class ItauPayrollPayment:
     """Folha convencional Itaú tipo 30/forma 01, no perfil de remessa ACBr."""
 
     payment: AccountPayment
+    history_code: str | None = None
+    address: PostalAddress | None = None
+    email: str = ""
 
 
 @dataclass(frozen=True, slots=True)

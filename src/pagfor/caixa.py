@@ -943,6 +943,71 @@ class CaixaPagForGenerator:
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
+    def generate_cancellation_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *, operations: tuple[str, ...],
+        original_agreement_code: str, last_file_sequence: int,
+    ) -> GenerationResult:
+        """Combina lotes de exclusão, preservando os dados originais de cada modalidade."""
+        try:
+            remittances = _require_batch_remittances(remittances)
+            generators = {
+                "account": self.generate_account_cancellation,
+                "order": self.generate_order_cancellation,
+                "boleto": self.generate_boleto_cancellation,
+                "concession": self.generate_concession_cancellation,
+                "fgts": self.generate_fgts_cancellation,
+                "tax": self.generate_tax_cancellation,
+                "payroll": self.generate_payroll_cancellation,
+            }
+            if (not isinstance(operations, tuple) or len(operations) != len(remittances)
+                    or any(not isinstance(operation, str) or operation not in generators for operation in operations)):
+                raise _InvalidField("operations", "Informe uma modalidade de exclusão válida por lote.")
+            header = None
+            batches = []
+            record_count = 2
+            keys = set()
+            order_references = set()
+            for remittance, operation in zip(remittances, operations):
+                result = generators[operation](remittance, original_agreement_code=original_agreement_code,
+                                               last_file_sequence=last_file_sequence)
+                if result.errors:
+                    return result
+                rows = result.content.decode("ascii").splitlines()
+                if header is None:
+                    header = rows[0]
+                elif rows[0] != header:
+                    raise _InvalidField("remittances", "Os lotes devem compartilhar o cabeçalho; Pix exige arquivo separado.")
+                batch = rows[1:-1]
+                for row in batch[1:-1]:
+                    segment = row[13]
+                    if segment == "A":
+                        reference, field, day = row[73:79], "reference", row[93:101]
+                    elif segment == "J" and row[14] != " ":
+                        reference, field, day = row[182:188], "payer_reference", row[144:152]
+                    elif segment == "O":
+                        reference, field, day = row[122:142].strip(), "payer_reference", row[99:107]
+                    elif segment == "N":
+                        reference, field, day = row[17:37].strip(), "payer_reference", row[87:95]
+                    else:
+                        continue
+                    if operation == "order":
+                        if int(reference) in order_references:
+                            raise _InvalidField(field, "A referência original da ordem está repetida entre os lotes.")
+                        order_references.add(int(reference))
+                    key = (int(reference), day, row[95:110]) if segment == "N" else (int(reference), day)
+                    if key in keys:
+                        raise _InvalidField(field, "O pagamento original está repetido entre os lotes.")
+                    keys.add(key)
+                record_count += len(batch)
+                if record_count > _MAX_FILE_RECORDS:
+                    raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+                batches.append(batch)
+            return GenerationResult(content=_assemble_batches("104", header, batches, "000000" + " " * 205))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
     def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
         """Gera a inclusão de folha Caixa em ``104/080/C/30/01/041``."""
         try:

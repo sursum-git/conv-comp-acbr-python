@@ -149,7 +149,7 @@ def _pix_banking_destination(row: str, *, identifiable: bool) -> bool:
 def _pix_destination(row: str, pix: SicrediPixReturn | None, *, current_layout: bool = False,
                      b05_identifiable: bool = False) -> bool:
     if (pix is None or row[17:20] != "009" or not _identifier(row[43:73])
-            or row[177:229] != " " * 52 or row[229] != "0"):
+            or _optional_ascii(row[177:217]) is None or row[217:229] != " " * 12 or row[229] != "0"):
         return False
     if pix.initiation != "05":
         return (row[20:43] == "0" * 8 + " " + "0" * 13 + " "

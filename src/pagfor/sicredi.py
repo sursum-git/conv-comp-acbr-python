@@ -552,14 +552,51 @@ _LEGACY_BOLETO_LAYOUT = "legacy_082_042"
 _CURRENT_BOLETO_LAYOUT = "current_089_040"
 
 
+def _account_messages(result: GenerationResult, remittance: PaymentRemittance, batch_message: str | None,
+                      payment_messages: tuple[str, ...] | None) -> GenerationResult:
+    """Preenche a informação 1 no lote e a informação 2 em cada A, ambas opcionais."""
+    if result.errors or (batch_message is None and payment_messages is None):
+        return result
+    try:
+        if not all(isinstance(payment, (AccountPayment, PixTransferPayment)) for payment in remittance.payments):
+            raise _InvalidField("payments", "As mensagens exigem um lote de pagamentos em conta ou Pix.")
+        if batch_message is not None:
+            batch_message = " " * 40 if batch_message == "" else _text(batch_message, 40, "batch_message")
+        if payment_messages is not None:
+            if not isinstance(payment_messages, tuple) or len(payment_messages) != len(remittance.payments):
+                raise _InvalidField("payment_messages", "Informe uma mensagem para cada pagamento do lote.")
+            formatted = []
+            for payment, message in zip(remittance.payments, payment_messages):
+                try:
+                    formatted.append(_text(message, 40, "payment_messages") if message != "" else " " * 40)
+                except _InvalidField as error:
+                    error.reference = payment.reference
+                    raise
+        rows = result.content.decode("ascii").splitlines()
+        if batch_message is not None:
+            rows[1] = rows[1][:102] + batch_message + rows[1][142:]
+        if payment_messages is not None:
+            for index, message in enumerate(formatted):
+                row_index = 2 + index * 2
+                rows[row_index] = rows[row_index][:177] + message + rows[row_index][217:]
+        return GenerationResult(content=("\r\n".join(rows) + "\r\n").encode("ascii"))
+    except _InvalidField as error:
+        return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+
+
 class SicrediPagForGenerator:
     """Gera um lote Sicredi de pagamentos em conta, títulos, QR dinâmico ou tributos."""
 
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False, historical_taxes: bool = False,
                  concession_layout: str = _LEGACY_CONCESSION_LAYOUT,
                  account_layout: str = _LEGACY_ACCOUNT_LAYOUT,
-                 boleto_layout: str = _LEGACY_BOLETO_LAYOUT) -> GenerationResult:
+                 boleto_layout: str = _LEGACY_BOLETO_LAYOUT, batch_message: str | None = None,
+                 payment_messages: tuple[str, ...] | None = None) -> GenerationResult:
         """Ative os perfis atuais O/N ou A/B, ou ``historical_taxes`` nos caminhos específicos."""
+        if (batch_message is not None or payment_messages is not None) and account_layout != _CURRENT_ACCOUNT_LAYOUT:
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "Mensagens exigem account_layout=current_089_045.", "account_layout",
+            ),))
         if boleto_layout == _CURRENT_BOLETO_LAYOUT:
             if account_layout != _LEGACY_ACCOUNT_LAYOUT or concession_layout != _LEGACY_CONCESSION_LAYOUT or historical_taxes is True:
                 return GenerationResult(errors=(Diagnostic(
@@ -580,8 +617,10 @@ class SicrediPagForGenerator:
                     "invalid_field", "O perfil atual de pagamentos em conta não aceita concession_layout.", "concession_layout",
                 ),))
             if isinstance(remittance, PaymentRemittance) and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment):
-                return _CURRENT_PIX_GENERATOR.generate(remittance, dda=dda)
-            return _CURRENT_ACCOUNT_GENERATOR.generate(remittance, dda=dda)
+                return _account_messages(_CURRENT_PIX_GENERATOR.generate(remittance, dda=dda), remittance,
+                                         batch_message, payment_messages)
+            return _account_messages(_CURRENT_ACCOUNT_GENERATOR.generate(remittance, dda=dda), remittance,
+                                     batch_message, payment_messages)
         if account_layout != _LEGACY_ACCOUNT_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Informe account_layout como legacy_082_042 ou current_089_045.", "account_layout",
@@ -658,6 +697,8 @@ class SicrediPagForGenerator:
 
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, layout: str, channel: str,
+        batch_messages: tuple[str | None, ...] | None = None,
+        payment_messages: tuple[tuple[str, ...] | None, ...] | None = None,
     ) -> GenerationResult:
         """Compõe lotes de conta, Pix, arrecadação ou tributos no arquivo Sicredi 089."""
         try:
@@ -666,6 +707,9 @@ class SicrediPagForGenerator:
             if channel not in ("internet", "van"):
                 raise _InvalidField("channel", "Informe o canal internet ou van.")
             remittances = _require_batch_remittances(remittances)
+            for values, field in ((batch_messages, "batch_messages"), (payment_messages, "payment_messages")):
+                if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
+                    raise _InvalidField(field, "Informe uma entrada por lote.")
             if len(remittances) > (30 if channel == "internet" else 70):
                 raise _InvalidField("remittances", "Quantidade de lotes excede o limite do canal Sicredi.")
             # O trailer de arquivo tem seis posições para o total de registros físicos.
@@ -678,15 +722,22 @@ class SicrediPagForGenerator:
             if count > 999999:
                 raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
             files = []
-            for remittance in remittances:
+            for index, remittance in enumerate(remittances):
                 if not remittance.payments:
                     raise _InvalidField("payments", "Informe ao menos um pagamento em cada lote.")
                 first = remittance.payments[0]
+                batch_message = None if batch_messages is None else batch_messages[index]
+                messages = None if payment_messages is None else payment_messages[index]
                 if isinstance(first, (AccountPayment, PixTransferPayment)):
-                    result = self.generate(remittance, account_layout=_CURRENT_ACCOUNT_LAYOUT)
+                    result = self.generate(remittance, account_layout=_CURRENT_ACCOUNT_LAYOUT,
+                                           batch_message=batch_message, payment_messages=messages)
                 elif isinstance(first, BoletoPayment):
+                    if batch_message is not None or messages is not None:
+                        raise _InvalidField("payments", "As mensagens exigem um lote de pagamentos em conta ou Pix.")
                     result = self.generate(remittance, boleto_layout=_CURRENT_BOLETO_LAYOUT)
                 elif isinstance(first, (ConcessionPayment, *_CURRENT_TAX_PAYMENTS)):
+                    if batch_message is not None or messages is not None:
+                        raise _InvalidField("payments", "As mensagens exigem um lote de pagamentos em conta ou Pix.")
                     result = self.generate(remittance, concession_layout=_CURRENT_CONCESSION_LAYOUT)
                 else:
                     raise _InvalidField("payments", "O multilote atual aceita conta, Pix, boletos, arrecadação e tributos N1 a N3.")

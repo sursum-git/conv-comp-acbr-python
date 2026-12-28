@@ -299,6 +299,28 @@ def _payroll_segment(payment: ItauPayrollPayment, index: int, company_tax_id: st
     return _salary_segment(_payroll_payment(payment), index, company_tax_id, force_form_01=True)
 
 
+def _address_segment_b(tax_id: str, address: object, email: str, index: int) -> str:
+    b = _tax_segment_b(ItauTaxSegmentB(tax_id, address), index)
+    email_field = " " * 100 if email == "" else _identifier(email, 100, "email")
+    return b[:127] + email_field + b[227:]
+
+
+def _salary_records(
+    payment: ItauPayrollPayment | ItauSalaryCardPayment, detail: str, index: int,
+) -> tuple[str, ...]:
+    if payment.history_code is not None:
+        if payment.history_code not in tuple(f"HP{i:02d}" for i in range(1, 15)):
+            raise _InvalidField("history_code", "Informe um histórico de HP01 a HP14.")
+        detail = detail[:177] + payment.history_code + detail[181:]
+    if isinstance(payment, ItauPayrollPayment):
+        if payment.address is None:
+            if payment.email != "":
+                raise _InvalidField("address", "Informe o endereço para gerar o segmento B com e-mail.")
+        else:
+            return (detail, _address_segment_b(payment.payment.beneficiary.tax_id, payment.address, payment.email, index))
+    return (detail,)
+
+
 def _invoice_segment(invoice: ItauInvoice, index: int) -> str:
     if not isinstance(invoice, ItauInvoice):
         raise _InvalidField("invoices", "Informe uma fatura Itaú válida.")
@@ -530,11 +552,11 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
             if isinstance(payment, ItauSalaryCardPayment):
                 detail, cents = _salary_card_segment(payment, index, remittance.company.tax_id)
-                records = (detail,)
+                records = _salary_records(payment, detail, index)
                 form = "60"
             elif isinstance(payment, ItauPayrollPayment):
                 detail, cents = _payroll_segment(payment, index, remittance.company.tax_id)
-                records = (detail,)
+                records = _salary_records(payment, detail, index)
                 form = "01"
             elif isinstance(payment, ItauOrderPayment):
                 detail, cents = _order_payment_segment(payment, index)
@@ -551,9 +573,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                     if payment.notice in ("5", "9") and form not in ("01", "03", "41", "43"):
                         raise _InvalidField("notice", "A forma não aceita aviso após o pagamento.")
                     a = a[:229] + payment.notice + a[230:]
-                    b = _tax_segment_b(ItauTaxSegmentB(account_payment.beneficiary.tax_id, payment.address), index)
-                    email = " " * 100 if payment.email == "" else _identifier(payment.email, 100, "email")
-                    b = b[:127] + email + b[227:]
+                    b = _address_segment_b(account_payment.beneficiary.tax_id, payment.address, payment.email, index)
                 records = (a, b, *(_invoice_segment(invoice, index) for invoice in invoices))
             elif isinstance(payment, PixTransferPayment):
                 a, b, form, cents = _segments(payment, index, remittance.company.tax_id)
@@ -580,6 +600,8 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     service = "30" if group in ("salary_card", "payroll") else "22" if batch_form in ("19", "91") else "20"
     batch = _batch_header(company, service, batch_form, version)
     if group in ("salary_card", "payroll"):
+        if any(payment.history_code is not None for payment in payments):
+            batch = batch[:32] + "1707" + batch[36:]
         return _finish_salary_file(header, batch, details, total)
     reserved = "0" * 15 + " " * 184 if batch_form in ("13", "19", "91") else "0" * 18 + " " * 181
     return _finish_transfer_file(
