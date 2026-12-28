@@ -60,12 +60,14 @@ def _preflight_dda(
 
 def _append_j53(
     records: list[str], payment: BoletoPayment, sequence: int, bank: str, company: Company, dda: bool,
+    *, tax_id_formatter=_tax_id,
 ) -> None:
     if dda or payment.dda_linked:
         final_payer = IdentifiedParty(company.name, company.tax_id)
         records.append(_record(
             bank, "00013", f"{sequence + len(records):05d}", "J 0053",
-            _identified_party(final_payer, "company"), _identified_party(payment.payer, "payer"), " " * 109,
+            _identified_party(final_payer, "company", tax_id_formatter=tax_id_formatter),
+            _identified_party(payment.payer, "payer", tax_id_formatter=tax_id_formatter), " " * 109,
         ))
 
 

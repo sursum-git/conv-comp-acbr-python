@@ -189,7 +189,7 @@ def _boleto(payment: BoletoPayment, sequence: int, *, company: Company, dda: boo
     if payment.pix_key is None and payment.pix_txid is None:
         records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00",
                                                     tax_id_formatter=_tax_id_alphanumeric)
-        _append_j53(records, payment, sequence, _BANK, company, dda)
+        _append_j53(records, payment, sequence, _BANK, company, dda, tax_id_formatter=_tax_id_alphanumeric)
         return records, form, cents
     _pix_address_kind(payment.pix_key, allow_https=True)
     txid = payment.pix_txid

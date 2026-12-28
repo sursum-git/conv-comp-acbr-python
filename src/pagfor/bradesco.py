@@ -975,7 +975,8 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                     raise _InvalidField("payments", mixed_batch)
                 records, method, cents = _bradesco_boleto(payment, sequence)
                 if not instruction and method in ("30", "31"):
-                    _append_j53(records, payment, sequence, "237", remittance.company, dda)
+                    _append_j53(records, payment, sequence, "237", remittance.company, dda,
+                                tax_id_formatter=_tax_id_alphanumeric)
                 if segment_5_data is not None:
                     if method not in ("30", "31"):
                         raise _InvalidField("payment", "O segmento 5 Bradesco exige boleto convencional.")

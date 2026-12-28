@@ -22,7 +22,7 @@ _COLLECTION = _ScheduleLayout("O", 137, 122, 15, ((96, 103), (107, 159), (163, 1
 _VEHICLE = _ScheduleLayout("N", 117, 95, 14, ((18, 19), (24, 51), (54, 58), (67, 124), (154, 165)))
 _DARJ = _ScheduleLayout("N", 142, 120, 14, ((18, 24), (39, 62), (64, 155)))
 _LAYOUTS = {
-    **dict.fromkeys(("01", "02", "03", "05", "06", "10", "41", "43", "45"), _ACCOUNT),
+    **dict.fromkeys(("01", "02", "03", "05", "06", "10", "41", "43", "45", "60"), _ACCOUNT),
     **dict.fromkeys(("30", "31", "47"), _BOLETO),
     **dict.fromkeys(("13", "19", "91"), _COLLECTION),
     "17": _ScheduleLayout("N", 100, 86, 14, ((18, 107),)),  # GPS
@@ -75,6 +75,11 @@ def _detail(instruction: ItauScheduleInstruction, sequence: int, layout: _Schedu
 
 def _schedule_details(payments: tuple) -> tuple[list[str], str, str, str, str]:
     form = payments[0].payment_form
+    payroll = payments[0].payroll
+    if type(payroll) is not bool:
+        raise _InvalidField("payroll", "Informe payroll como booleano.")
+    if (payroll and form not in ("01", "60")) or (not payroll and form == "60"):
+        raise _InvalidField("payment_form", "A folha exige forma 01 ou 60; a forma 60 exige payroll=True.")
     layout = _LAYOUTS.get(form) if isinstance(form, str) else None
     if layout is None:
         error = _InvalidField("payment_form", "Informe a forma original de pagamento coberta pela manutenção SISPAG.")
@@ -85,13 +90,15 @@ def _schedule_details(payments: tuple) -> tuple[list[str], str, str, str, str]:
         try:
             if not isinstance(instruction, ItauScheduleInstruction):
                 raise _InvalidField("payments", "Separe a manutenção das inclusões em lotes distintos.")
+            if type(instruction.payroll) is not bool or instruction.payroll != payroll:
+                raise _InvalidField("payroll", "Separe as instruções de folha das demais instruções.")
             if instruction.payment_form != form:
                 raise _InvalidField("payment_form", "Separe as formas originais de pagamento em lotes distintos.")
             details.append(_detail(instruction, sequence, layout))
         except _InvalidField as err:
             err.reference = getattr(instruction, "our_number", None)
             raise
-    total_width = {"A": 36, "J": 36, "O": 33, "N": 56}[layout.segment]
+    total_width = 56 if payroll else {"A": 36, "J": 36, "O": 33, "N": 56}[layout.segment]
     totals = ("0" * total_width).ljust(217)
-    service = "22" if layout.segment == "N" or form in ("19", "91") else "20"
+    service = "30" if payroll else "22" if layout.segment == "N" or form in ("19", "91") else "20"
     return details, service, form, "040" if layout.segment == "A" else "030", totals

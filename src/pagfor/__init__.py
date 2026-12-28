@@ -226,6 +226,7 @@ from .sicredi_tax_return import (
 from .sicredi_return import SicrediReturn, parse_sicredi_return
 from .models import (
     AccountPayment,
+    SicrediAccountDocument,
     SicoobSiapePayrollPayment,
     AcbrSupplierSegmentB,
     AcbrSupplierSegmentBPayment,
@@ -677,6 +678,7 @@ __all__ = [
     "SicoobReturn",
     "parse_sicoob_return",
     "SicrediPagForGenerator",
+    "SicrediAccountDocument",
     "SicrediBoletoReturn",
     "SicrediBoletoReturnBatch",
     "SicrediBoletoReturnJ52",

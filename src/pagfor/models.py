@@ -49,6 +49,14 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SicrediAccountDocument:
+    """Dados opcionais do documento no segmento B de pagamento Sicredi."""
+
+    due_date: date | None = None
+    document_amount: Decimal = Decimal("0")
+
+
+@dataclass(frozen=True, slots=True)
 class SicoobSiapePayrollPayment:
     """Pagamento de folha com identificação SIAPE no segmento A Sicoob."""
 
@@ -853,6 +861,7 @@ class ItauScheduleInstruction:
     action: Literal["cancel", "reschedule", "change_amount"]
     new_payment_date: date | None = None
     new_payment_amount: Decimal | None = None
+    payroll: bool = False
 
 
 @dataclass(frozen=True, slots=True)

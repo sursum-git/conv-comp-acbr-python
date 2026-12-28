@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pagfor import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarjPayment, GpsPayment,
-    IdentifiedParty, PaymentRemittance, SicrediPagForGenerator,
+    IdentifiedParty, PaymentRemittance, SicrediAccountDocument, SicrediPagForGenerator,
 )
 
 
@@ -17,6 +17,7 @@ def main() -> None:
     modes.add_argument("--boleto", action="store_true", help="Gera um boleto de outro banco.")
     modes.add_argument("--pix", action="store_true", help="Gera uma cobrança Pix por QR dinâmico.")
     modes.add_argument("--ted-ispb", action="store_true", help="Gera TED atual por ISPB (câmara 888).")
+    modes.add_argument("--documento-conta", action="store_true", help="Gera pagamento atual com vencimento e valor do documento no segmento B.")
     modes.add_argument("--gps", action="store_true", help="Gera uma GPS no segmento N.")
     modes.add_argument("--folha", action="store_true", help="Gera uma folha salarial C/30/01/042.")
     modes.add_argument("--concessionaria", action="store_true", help="Gera uma conta com código de barras no segmento O.")
@@ -81,7 +82,9 @@ def main() -> None:
         result = generator.generate(
             remittance, historical_taxes=args.darj_historico,
             concession_layout="current_089_012" if args.leiaute_atual else "legacy_082_042",
-            account_layout="current_089_045" if args.ted_ispb else "legacy_082_042",
+            account_layout="current_089_045" if args.ted_ispb or args.documento_conta else "legacy_082_042",
+            account_documents=(SicrediAccountDocument(date(2026, 12, 16), Decimal("19.95")),)
+            if args.documento_conta else None,
         )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
