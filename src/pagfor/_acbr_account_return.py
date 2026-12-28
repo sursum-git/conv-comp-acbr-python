@@ -151,12 +151,15 @@ class _Profile:
     file_version: str
     forms: tuple[str, ...]
     batch_version: str
+    beneficiary_name_length: int = 20
+    b_has_occurrences: bool = True
 
 
 _CECRED = _Profile("085", "CECRED/Ailos", "088", ("01", "03", "41", "45"), "045")
 _CRESOL = _Profile("133", "Cresol", "087", ("01", "03", "41"), "045")
 _SAFRA = _Profile("422", "Safra", "103", ("01", "03"), "000")
 _INTER_LEGACY = _Profile("077", "Inter legado", "103", ("01", "03"), "000")
+_SICREDI_LEGACY = _Profile("748", "Sicredi legado", "082", ("01", "03", "10", "41", "45"), "042", 30, False)
 _COMPLEMENTS = frozenset(("B", "C", "D", "5", "Z"))
 
 
@@ -179,13 +182,14 @@ def _groups(number: int, details: list[str]):
         yield group
 
 
-def _complement(row: str) -> AcbrAccountReturnComplement:
+def _complement(row: str, profile: _Profile) -> AcbrAccountReturnComplement:
     return AcbrAccountReturnComplement(
-        int(row[8:13]), row[13], row[14:230], _occurrences(row), row[230:],
+        int(row[8:13]), row[13], row[14:230],
+        () if row[13] == "B" and not profile.b_has_occurrences else _occurrences(row), row[230:],
     )
 
 
-def _beneficiary(row: str) -> AcbrAccountReturnBeneficiary | None:
+def _beneficiary(row: str, profile: _Profile) -> AcbrAccountReturnBeneficiary | None:
     """O leitor Delphi ignora B quando há iniciação Pix nas posições 15–16."""
     if row[14:16].strip():
         return None
@@ -195,7 +199,7 @@ def _beneficiary(row: str) -> AcbrAccountReturnBeneficiary | None:
         row[97:117].rstrip(" "), row[117:125], row[125:127].rstrip(" "), _read_date(row[127:135]),
         _read_amount(row[135:150]), _read_amount(row[150:165]), _read_amount(row[165:180]),
         _read_amount(row[180:195]), _read_amount(row[195:210]), row[210:225].rstrip(" "),
-        row[14:230], _occurrences(row), row[230:],
+        row[14:230], _occurrences(row) if profile.b_has_occurrences else (), row[230:],
     )
 
 
@@ -214,17 +218,18 @@ def _authentication(row: str) -> AcbrAccountReturnAuthentication:
     )
 
 
-def _payment(group: list[str]) -> AcbrAccountReturnPayment:
+def _payment(group: list[str], profile: _Profile) -> AcbrAccountReturnPayment:
     row, *detail_rows = group
-    complements = tuple(_complement(detail) for detail in detail_rows)
+    complements = tuple(_complement(detail, profile) for detail in detail_rows)
     beneficiaries = tuple(
         beneficiary for detail in detail_rows if detail[13] == "B"
-        if (beneficiary := _beneficiary(detail)) is not None
+        if (beneficiary := _beneficiary(detail, profile)) is not None
     )
     retentions = tuple(_retention(detail) for detail in detail_rows if detail[13] == "C")
     authentications = tuple(_authentication(detail) for detail in detail_rows if detail[13] == "Z")
     return AcbrAccountReturnPayment(
-        int(row[8:13]), row[14:17], row[17:20], row[20:23], row[23:43], row[43:63].rstrip(" "),
+        int(row[8:13]), row[14:17], row[17:20], row[20:23], row[23:43],
+        row[43:43 + profile.beneficiary_name_length].rstrip(" "),
         row[73:93].rstrip(" "), _read_date(row[93:101]), row[101:104].rstrip(" "),
         _read_decimal(row[104:119], 5), _read_amount(row[119:134]), row[134:154].rstrip(" "),
         _read_date(row[154:162]), _read_amount(row[162:177]), row[177:217].rstrip(" "), row[217:219],
@@ -248,7 +253,7 @@ def _batch(number: int, rows: list[str], _processing: bool, *, profile: _Profile
             f"Lote {number}: esperado retorno {profile.bank_name} C/20 de pagamentos em conta "
             "nas formas e versões compatíveis."
         )
-    payments = tuple(_payment(group) for group in _groups(number, rows[1:-1]))
+    payments = tuple(_payment(group, profile) for group in _groups(number, rows[1:-1]))
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um segmento A de pagamento em conta.")
     return AcbrAccountReturnBatch(
@@ -308,3 +313,8 @@ def parse_safra_account_return(content: bytes) -> AcbrAccountReturn:
 def parse_inter_legacy_account_return(content: bytes) -> AcbrAccountReturn:
     """Lê A/B/C/D/5/Z Inter legado 103/000 para conferência, sem baixa."""
     return _parse(content, _INTER_LEGACY)
+
+
+def parse_sicredi_legacy_account_return(content: bytes) -> AcbrAccountReturn:
+    """Lê A/B/C/Z Sicredi 082/042 estruturalmente, sem determinar baixa."""
+    return _parse(content, _SICREDI_LEGACY)

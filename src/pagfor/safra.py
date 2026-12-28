@@ -38,6 +38,19 @@ class _SafraBatch(_SupplierBatch):
         return _account_fields(replace(account, account_number=kind + number))
 
     @staticmethod
+    def validate_account_payment(payment: AccountPayment, form: str) -> None:
+        if form == "03" and payment.ispb is not None:
+            raise _InvalidField("ispb", "A forma 03 Safra não aceita ISPB.")
+
+    @staticmethod
+    def validate_account_segments(payment: AccountPayment, segments: tuple[AcbrSupplierSegmentB, ...]) -> None:
+        if payment.ispb is None:
+            return
+        expected = _digits(payment.ispb, 8, "ispb")
+        if not segments or any(segment.ispb is None or _digits(segment.ispb, 8, "ispb") != expected for segment in segments):
+            raise _InvalidField("ispb", "O ISPB do pagamento deve constar igualmente em cada segmento B Safra.")
+
+    @staticmethod
     def segment_b_tail(payment: AccountPayment, form: str) -> str:
         if form == "03":
             ispb = " " * 8
@@ -54,6 +67,8 @@ class _SafraBatch(_SupplierBatch):
         if segment.beneficiary_notice != "0":
             raise _InvalidField("beneficiary_notice", "O segmento B Safra não usa aviso ao favorecido.")
         if form == "03":
+            if segment.ispb is not None:
+                raise _InvalidField("ispb", "A forma 03 Safra não aceita ISPB.")
             ispb = " " * 8
         elif segment.ispb is None:
             ispb = "0" * 8

@@ -135,12 +135,44 @@ def test_safra_acbr_supplier_segment_b_external_transfers_leave_ispb_blank(metho
         transfer_method=method,
         transfer_code=purpose,
     )
-    wrapped = pagfor.AcbrSupplierSegmentBPayment(payment, (rich_segment(ispb="01234567"),))
+    wrapped = pagfor.AcbrSupplierSegmentBPayment(payment, (rich_segment(ispb=None),))
 
     result = pagfor.SafraPagForGenerator().generate(safra_remittance(wrapped))
 
     assert result.errors == ()
     assert result.content.decode("ascii").splitlines()[3][225:] == " " + "000123" + " " * 8
+
+
+@pytest.mark.parametrize("ispb_source", ["payment", "segment"])
+@pytest.mark.parametrize(("method", "chamber", "purpose"), [("TED", "018", "00010"), ("DOC", "700", "07")])
+def test_safra_acbr_supplier_segment_b_external_transfers_reject_ispb(ispb_source, method, chamber, purpose):
+    beneficiary = Beneficiary("João", "01234567890", BankAccount("341", "4567", "9", "987654321012", "8", "Y"))
+    payment = account_payment(
+        beneficiary=beneficiary, clearing_house_code=chamber, transfer_method=method, transfer_code=purpose,
+        ispb="01234567" if ispb_source == "payment" else None,
+    )
+    segment = rich_segment(ispb="01234567" if ispb_source == "segment" else None)
+    result = pagfor.SafraPagForGenerator().generate(
+        safra_remittance(pagfor.AcbrSupplierSegmentBPayment(payment, (segment,)))
+    )
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("ispb", "NF-1")]
+
+
+@pytest.mark.parametrize("segment_ispbs,accepted", [
+    ((), False), ((None,), False), (("12345678",), True),
+    (("12345678", "12345678"), True), (("12345678", "87654321"), False),
+])
+def test_safra_rich_segments_must_preserve_payment_ispb(segment_ispbs, accepted):
+    payment = account_payment(ispb="12345678")
+    wrapped = pagfor.AcbrSupplierSegmentBPayment(payment, tuple(rich_segment(ispb=x) for x in segment_ispbs))
+    result = pagfor.SafraPagForGenerator().generate(safra_remittance(wrapped))
+    if accepted:
+        assert result.errors == ()
+        assert all(row[232:240] == b"12345678" for row in result.content.splitlines() if row[13:14] == b"B")
+    else:
+        assert result.content is None
+        assert [(error.field, error.reference) for error in result.errors] == [("ispb", "NF-1")]
 
 
 def test_acbr_supplier_segment_b_rejects_invalid_list_without_partial_file():

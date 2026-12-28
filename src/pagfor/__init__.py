@@ -41,7 +41,7 @@ from ._acbr_boleto_return import (
     AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnParty,
     AcbrBoletoReturnPayment, AcbrBoletoReturnPixJ52,
     parse_cecred_boleto_return, parse_cresol_boleto_return, parse_hsbc_boleto_return, parse_inter_legacy_boleto_return,
-    parse_safra_boleto_return, parse_unicred_boleto_return,
+    parse_safra_boleto_return, parse_sicredi_legacy_boleto_return, parse_unicred_boleto_return,
 )
 from ._acbr_concession_return import (
     AcbrConcessionReturn, AcbrConcessionReturnAuthentication, AcbrConcessionReturnBatch,
@@ -53,7 +53,7 @@ from ._acbr_account_return import (
     AcbrAccountReturn, AcbrAccountReturnAuthentication, AcbrAccountReturnBatch,
     AcbrAccountReturnBeneficiary, AcbrAccountReturnComplement, AcbrAccountReturnPayment,
     AcbrAccountReturnRetention, parse_cecred_account_return, parse_cresol_account_return, parse_inter_legacy_account_return,
-    parse_safra_account_return,
+    parse_safra_account_return, parse_sicredi_legacy_account_return,
 )
 from ._acbr_statement_return import (
     AcbrStatementAccount, AcbrStatementBatch, AcbrStatementEntry, AcbrStatementProfile,
@@ -362,6 +362,8 @@ __all__ = [
     "parse_inter_legacy_concession_return",
     "parse_inter_legacy_account_return",
     "parse_inter_legacy_boleto_return",
+    "parse_sicredi_legacy_account_return",
+    "parse_sicredi_legacy_boleto_return",
     "parse_sicredi_legacy_concession_return",
     "AccountPayment",
     "SicoobSiapePayrollPayment",

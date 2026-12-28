@@ -763,6 +763,14 @@ def _schedule_account_line(instruction: SantanderScheduleInstruction, a: str, se
     return a[:14] + movement + a[17:134] + number + a[154:]
 
 
+def _schedule_boleto(instruction: SantanderScheduleInstruction, j: str, seen: set[str]) -> str:
+    if instruction.action not in ("block", "unblock", "cancel"):
+        raise _InvalidField("action", "Informe block, unblock ou cancel para o boleto Santander.")
+    number = _unique_schedule_number(instruction.our_number, seen, "Santander")
+    movement = {"block": "510", "unblock": "511", "cancel": "999"}[instruction.action]
+    return j[:14] + movement + j[17:202] + number + j[222:]
+
+
 def _schedule_tax(instruction: SantanderTaxScheduleInstruction, n: str, seen: set[str]) -> str:
     if instruction.action not in ("block", "unblock", "cancel"):
         raise _InvalidField("action", "Informe block, unblock ou cancel para a guia Santander.")
@@ -1035,10 +1043,10 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 reference = _payment_reference(payment)
                 error = _InvalidField("original_payment", "A manutenção Santander não aceita retenções no segmento C.")
                 raise error
-            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, AccountPayment):
+            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, (AccountPayment, BoletoPayment)):
                 if isinstance(payment, FGTSPayment):
                     reference = payment.payer_reference
-                raise _InvalidField("original_payment", "Informe um pagamento em conta Santander ou uma TED.")
+                raise _InvalidField("original_payment", "Informe um pagamento em conta, uma TED ou boleto Santander.")
             if isinstance(entry, SantanderTaxScheduleInstruction):
                 reference = _payment_reference(payment)
                 if not isinstance(payment, (GpsPayment, DarfPayment, IpvaPayment, DpvatPayment, SantanderDpvatPayment, LicensingPayment, SantanderLicensingPayment)):
@@ -1084,9 +1092,13 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
+                if instruction and (payment.pix_key is not None or conventional_segments_b is not None):
+                    raise _InvalidField("original_payment", "A manutenção aceita apenas boleto convencional sem segmento B adicional.")
                 if conventional_segments_b is not None and payment.dda_linked is not False:
                     raise _InvalidField("dda_linked", "O segmento B adicional não aceita vínculo DDA sem leiaute confirmado.")
                 records, cents, form = _boleto(payment, len(details) + 1)
+                if instruction:
+                    records[0] = _schedule_boleto(entry, records[0], seen_numbers)
                 if conventional_segments_b is not None:
                     if form not in ("30", "31"):
                         raise _InvalidField("payment", "O segmento B adicional não aceita Pix QR.")

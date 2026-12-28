@@ -135,6 +135,9 @@ class _Profile:
     file_version: str
     form_versions: tuple[tuple[str, str], ...]
     read_j: Callable[[str], BoletoReturnPaymentFields]
+    service: str = "20"
+    pix_j52_count: int = 2
+    j52_has_occurrences: bool = True
 
     def batch_version(self, form: str) -> str | None:
         return next((version for candidate, version in self.form_versions if candidate == form), None)
@@ -156,6 +159,9 @@ _HSBC = _Profile("269", "HSBC", "020", (("30", "020"), ("31", "020")), _read_hsb
 _SAFRA = _Profile("422", "Safra", "103", (("30", "000"), ("31", "000"), ("47", "000")), BoletoFields.read)
 _UNICRED = _Profile("136", "Unicred Cooperativa", "103", (("30", "042"), ("31", "042")), BoletoFields.read)
 _INTER_LEGACY = _Profile("077", "Inter legado", "103", (("30", "000"), ("31", "000"), ("47", "000")), BoletoFields.read)
+_SICREDI_LEGACY = _Profile("748", "Sicredi legado", "082",
+                           (("30", "042"), ("31", "042"), ("47", "042")),
+                           BoletoFields.read, "01", 1, False)
 _COMPLEMENTS = frozenset(("J52", "J53", "J99", "B", "C", "D", "5", "Z"))
 
 
@@ -178,13 +184,13 @@ def _groups(number: int, details: list[str]):
         yield group
 
 
-def _j52(row: str) -> AcbrBoletoReturnJ52:
+def _j52(row: str, has_occurrences: bool = True) -> AcbrBoletoReturnJ52:
     guarantor = row[131:187]
     return AcbrBoletoReturnJ52(
         int(row[8:13]), row[15:17], AcbrBoletoReturnParty._read(row[19:75]),
         AcbrBoletoReturnParty._read(row[75:131]),
         AcbrBoletoReturnParty._read(guarantor) if guarantor.strip(" 0") else None, row[187:230],
-        _occurrences(row), row[230:],
+        _occurrences(row) if has_occurrences else (), row[230:],
     )
 
 
@@ -213,21 +219,26 @@ def _payment(group: list[str], profile: _Profile, form: str) -> AcbrBoletoReturn
     row, *detail_rows = group
     fields = profile.read_j(row)
     j52_rows = tuple(detail for detail in detail_rows if _boleto_segment(detail) == "J52")
-    if form == "47" and (len(j52_rows) != 2
-            or tuple(_boleto_segment(detail) for detail in detail_rows[:2]) != ("J52", "J52")):
-        raise ValueError(f"Esperado exatamente dois J52, convencional e Pix, na forma 47 do retorno {profile.bank_name}.")
+    if form == "47" and (len(j52_rows) != profile.pix_j52_count
+            or tuple(_boleto_segment(detail) for detail in detail_rows[:profile.pix_j52_count])
+            != ("J52",) * profile.pix_j52_count):
+        if profile.pix_j52_count == 2:
+            raise ValueError(f"Esperado exatamente dois J52, convencional e Pix, na forma 47 do retorno {profile.bank_name}.")
+        raise ValueError(f"Quantidade ou ordem inválida de J52 Pix no retorno {profile.bank_name}.")
     complements = tuple(
         AcbrBoletoReturnComplement(
             int(detail[8:13]), _boleto_segment(detail), detail[14:230],
-            () if form == "47" and index == 1 else _occurrences(detail), detail[230:],
+            () if _boleto_segment(detail) == "J52" and (
+                not profile.j52_has_occurrences or (form == "47" and index == profile.pix_j52_count - 1)
+            ) else _occurrences(detail), detail[230:],
         )
         for index, detail in enumerate(detail_rows)
     )
     if form == "47":
-        j52s = (_j52(j52_rows[0]),)
-        pix_j52s = (_pix_j52(j52_rows[1]),)
+        j52s = (_j52(j52_rows[0], profile.j52_has_occurrences),) if profile.pix_j52_count == 2 else ()
+        pix_j52s = (_pix_j52(j52_rows[-1]),)
     else:
-        j52s = tuple(_j52(detail) for detail in j52_rows)
+        j52s = tuple(_j52(detail, profile.j52_has_occurrences) for detail in j52_rows)
         pix_j52s = ()
     j53s = tuple(_j53(detail) for detail in detail_rows if _boleto_segment(detail) == "J53")
     authentications = tuple(_authentication(detail) for detail in detail_rows if _boleto_segment(detail) == "Z")
@@ -245,14 +256,14 @@ def _batch(number: int, rows: list[str], _processing: bool, *, profile: _Profile
     version = profile.batch_version(form)
     if (
         len(rows) < 3
-        or header[7:11] != "1C20"
+        or header[7:11] != f"1C{profile.service}"
         or version is None
         or header[13:16] != version
         or trailer[7] != "5"
         or trailer[17:23] != f"{len(rows):06d}"
     ):
         raise ValueError(
-            f"Lote {number}: esperado retorno {profile.bank_name} C/20 "
+            f"Lote {number}: esperado retorno {profile.bank_name} C/{profile.service} "
             "nas formas e versões compatíveis."
         )
     payments = tuple(_payment(group, profile, form) for group in _groups(number, rows[1:-1]))
@@ -320,6 +331,11 @@ def parse_safra_boleto_return(content: bytes) -> AcbrBoletoReturn:
 def parse_inter_legacy_boleto_return(content: bytes) -> AcbrBoletoReturn:
     """Lê J/J52/J53 Inter legado 103/000 para conferência, sem baixa."""
     return _parse(content, _INTER_LEGACY)
+
+
+def parse_sicredi_legacy_boleto_return(content: bytes) -> AcbrBoletoReturn:
+    """Lê J/J52 Sicredi 082/042 estruturalmente, sem determinar baixa."""
+    return _parse(content, _SICREDI_LEGACY)
 
 
 def parse_unicred_boleto_return(content: bytes) -> AcbrBoletoReturn:

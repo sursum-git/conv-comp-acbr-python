@@ -1100,7 +1100,7 @@ def test_schedule_rejects_special_or_incomplete_original_payments(remittance, bo
     invalid_digit = replace(ted.beneficiary.bank_account, account_digit="X")
     savings = replace(pay.beneficiary.bank_account, account_type="03")
     for original in (
-        boleto, pix_transfer(remittance), external(pay, "DOC", "700", "07"), replace(ted, transfer_code="00012"),
+        pix_transfer(remittance), external(pay, "DOC", "700", "07"), replace(ted, transfer_code="00012"),
         replace(ted, transfer_code="00000"), replace(ted, ispb="01234567"),
         replace(ted, beneficiary=replace(ted.beneficiary, tax_id="00000000000")),
         replace(ted, beneficiary=replace(ted.beneficiary, bank_account=invalid_digit)),

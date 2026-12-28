@@ -719,7 +719,7 @@ class SantanderOrderPayment:
 class SantanderScheduleInstruction:
     """Manutenção Santander identificada pelo Nosso Número retornado pelo banco."""
 
-    original_payment: AccountPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment
+    original_payment: AccountPayment | BoletoPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment
     our_number: str
     action: Literal["block", "unblock", "cancel"]
 

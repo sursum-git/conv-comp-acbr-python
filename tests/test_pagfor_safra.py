@@ -178,13 +178,20 @@ def test_header_and_batch_split_origin_but_keep_twelve_digit_destination():
 
 @pytest.mark.parametrize("method,wire,purpose", [("TED", "018341", "  00010"), ("DOC", "700341", "07     ")])
 def test_form_03_omits_ispb(method, wire, purpose):
-    result = generate(remittance(payment(method, amount=Decimal("4999.99"), ispb="01234567")))
+    result = generate(remittance(payment(method, amount=Decimal("4999.99"))))
     assert result.errors == ()
     _, batch, a, b, *_ = result.content.decode("ascii").splitlines()
     assert batch[9:16] == "2003000"
     assert a[17:23] == wire
     assert a[217:224] == purpose
     assert b[225:] == " 000000" + " " * 8
+
+
+@pytest.mark.parametrize("method", ["TED", "DOC"])
+def test_form_03_rejects_ispb_instead_of_silently_dropping_it(method):
+    result = generate(remittance(payment(method, ispb="01234567")))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("ispb", "NF-1")]
 
 
 @pytest.mark.parametrize("field,value", [

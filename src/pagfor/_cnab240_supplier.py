@@ -64,6 +64,7 @@ def _account_detail(
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
     if payment.transfer_method == "TED":
         form = layout.ted_form
+    layout.validate_account_payment(payment, form)
 
     cents = _cents(payment.amount)
     if payment.transfer_method == "DOC" and cents >= 500000:
@@ -328,6 +329,14 @@ class _SupplierBatch:
         return _account_fields(account)
 
     @staticmethod
+    def validate_account_payment(payment: AccountPayment, form: str) -> None:
+        pass
+
+    @staticmethod
+    def validate_account_segments(payment: AccountPayment, segments: tuple[AcbrSupplierSegmentB, ...]) -> None:
+        pass
+
+    @staticmethod
     def segment_b_tail(payment: AccountPayment, form: str) -> str:
         return "0" * 7 + " " * 8
 
@@ -436,6 +445,7 @@ class _SupplierBatch:
                             records = (first, second)
                         else:
                             first, beneficiary, form, cents = _account_detail(payment, sequence, self)
+                            self.validate_account_segments(payment, segments_b)
                             records = (first, *_acbr_supplier_segment_b_records(segments_b, sequence, self, form))
                         records = _append_acbr_supplier_segment_c(records, self.bank, sequence, retentions)
                         # DOC e TED podem compartilhar a forma 03, mas exigem lotes distintos.
