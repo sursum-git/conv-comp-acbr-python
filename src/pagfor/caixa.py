@@ -790,8 +790,6 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                 records, form = (a, b), "71"
             else:
                 a, b, form, cents = _segments(original, sequence, document, movement="900" if cancellation else "000")
-                if cancellation is not None and form == "05":
-                    raise _InvalidField("account_type", "A exclusão Caixa não aceita crédito em poupança.")
                 if batch_form is not None and batch_form != form:
                     raise _InvalidField("transfer_method", "Crédito interno, TED e DOC exigem lotes distintos.")
                 records = (

@@ -35,6 +35,20 @@ def test_combines_selected_nonconsecutive_cancellations_with_zero_totals(remitta
     assert all(row[23:41] == "0" * 18 for row in rows if row[7] == "5")
 
 
+def test_savings_and_current_cancellations_can_use_separate_lots(remittance):
+    original, = remittance.payments
+    savings = replace(original, reference="29", beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type="03"),
+    ))
+    savings_lot = replace(remittance, payments=(savings,))
+    result = cancel((remittance, savings_lot), ("account", "account"))
+    assert not result.errors
+    rows = result.content.splitlines()
+    assert [row[11:13] for row in rows if row[7:8] == b"1"] == [b"01", b"05"]
+    assert [row[14:17] for row in rows if row[7:8] == b"3" and row[13:14] == b"A"] == [b"900", b"900"]
+    assert all(row[23:41] == b"0" * 18 for row in rows if row[7:8] == b"5")
+
+
 def test_repeated_original_reference_and_date_is_rejected_across_lots(remittance, boleto):
     duplicate = replace(remittance, payments=(boleto,))
     result = cancel((remittance, duplicate), ("account", "boleto"))

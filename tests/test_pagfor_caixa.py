@@ -783,19 +783,34 @@ def test_caixa_savings_credit_rejects_external_and_transfer_routes(remittance, r
     assert [(error.field, error.reference) for error in result.errors] == [("account_type", original.reference)]
 
 
-def test_caixa_savings_credit_rejects_mixed_form_and_cancellation(remittance):
-    """Catches a form 01/05 batch or an exclusion silently accepting savings."""
+def test_caixa_savings_credit_rejects_mixed_forms(remittance):
+    """Corrente e poupança continuam exigindo lotes próprios."""
     current, = remittance.payments
     savings = replace(current, reference="29", beneficiary=replace(
         current.beneficiary, bank_account=replace(current.beneficiary.bank_account, account_type="03"),
     ))
 
     mixed = generate(replace(remittance, payments=(current, savings)))
-    cancelled = cancel_account(replace(remittance, payments=(savings,)))
-
     assert mixed.content is None
     assert [(error.field, error.reference) for error in mixed.errors] == [("transfer_method", savings.reference)]
-    assert [(error.field, error.reference) for error in cancelled.errors] == [("account_type", savings.reference)]
+
+
+def test_caixa_savings_cancellation_preserves_account_and_reference(remittance):
+    """A exclusão conserva os dados da inclusão e zera somente o total do lote."""
+    original, = remittance.payments
+    savings = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type="03"),
+    ))
+    lot = replace(remittance, payments=(savings,))
+    included = generate(lot)
+    cancelled = cancel_account(lot)
+    assert not included.errors and not cancelled.errors
+    before, after = included.content.splitlines(), cancelled.content.splitlines()
+    assert after[1][7:16] == b"1C2005041"
+    assert after[2][14:17] == b"900" and after[2][92:93] == b"2"
+    assert after[2] == before[2][:14] + b"900" + before[2][17:]
+    assert after[3] == before[3]
+    assert after[-2][17:41] == b"000004" + b"0" * 18
 
 
 @pytest.mark.parametrize("account_type", [None, "01"])
