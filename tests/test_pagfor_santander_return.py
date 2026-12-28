@@ -99,6 +99,45 @@ def test_settles_confirmed_account_and_boleto_lots_in_the_same_file():
     assert [[payment.is_settled for payment in batch.payments] for batch in result.batches] == [[True], [True]]
 
 
+@pytest.mark.parametrize("duplicated", ("code", "protocol"))
+def test_duplicate_receipt_between_account_and_boleto_blocks_both(duplicated):
+    account = list(account_batch(account_detail(), account_auth(), lot=1))
+    account[0] = record((1, "03300011C2001031"), (18, COMPANY))
+    fields = ((15, "A" * 64),) if duplicated == "code" else ((79, "0" + "P" * 24),)
+    boleto = boleto_batch(j(lot=2), j52(lot=2), z(*fields, lot=2, seq=3), lot=2)
+
+    result = pagfor.parse_santander_return(content(tuple(account), boleto), production=True)
+
+    assert [batch.payments[0].is_settled for batch in result.batches] == [False, False]
+
+
+def test_missing_receipt_is_not_a_duplicate_between_account_and_boleto():
+    account = list(account_batch(account_detail(), lot=1))
+    account[0] = record((1, "03300011C2001031"), (18, COMPANY))
+    boleto = boleto_batch(j(lot=2), j52(lot=2), z(lot=2, seq=3), lot=2)
+
+    result = pagfor.parse_santander_return(content(tuple(account), boleto), production=True)
+
+    assert result.batches[0].payments[0].authentication is None
+    assert [batch.payments[0].is_settled for batch in result.batches] == [True, True]
+
+
+def test_zeroed_protocol_is_not_a_duplicate_for_distinct_account_receipts():
+    lots = []
+    for number in (1, 2):
+        detail = account_detail(lot=number, p135=f"BANCO-{number}".ljust(20))
+        receipt_code = "RECIBO" if number == 1 else "0RECIBO"
+        receipt = record((1, f"033{number:04d}300002Z"), (15, receipt_code.ljust(64)),
+                         (79, "0" * 25), (231, "00"))
+        account = list(account_batch(detail, receipt, lot=number))
+        account[0] = record((1, f"033{number:04d}1C2001031"), (18, COMPANY))
+        lots.append(tuple(account))
+
+    result = pagfor.parse_santander_return(content(*lots), production=True)
+
+    assert [batch.payments[0].is_settled for batch in result.batches] == [True, True]
+
+
 def test_dispatches_acbr_n3_as_a_manual_santander_tax_lot():
     result = pagfor.parse_santander_return(content(tax_batch(n(form="18"), z(seq=2), form="18")), production=True)
 

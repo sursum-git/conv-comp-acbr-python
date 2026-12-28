@@ -74,7 +74,17 @@ def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confir
     raise ValueError(f"Lote {number}: não é um retorno financeiro Santander suportado.")
 
 
+def _receipt_key(payment, field: str) -> str | None:
+    if payment.authentication is None:
+        return None
+    value = getattr(payment.authentication, field).lstrip(" ")
+    return value if value.strip(" 0") else None
+
+
 def _post_process(batches, account_confirmed: bool):
+    # O mesmo comprovante em modalidades diferentes exige conciliação manual.
+    for field in ("code", "protocol"):
+        batches = _check_duplicate_keys(batches, lambda payment: _receipt_key(payment, field))
     if account_confirmed:
         batches = _replace_family(batches, SantanderAccountReturnBatch, _check_bank_numbers)
     batches = _replace_family(

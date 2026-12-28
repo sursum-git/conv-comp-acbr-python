@@ -14,6 +14,10 @@ Essa matriz usa uma revisão de 2025 e não comprova paridade com o ACBr atual. 
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
+As formas Inter `80`/`81` para ISS-LCP 157 permanecem pendentes. A cópia do manual v1.20 as lista no lote de arrecadação O, mas a nota da identificação aponta para o segmento A, enquanto O.163–230 é reservado. É necessária confirmação do leiaute pelo banco ou arquivo homologado antes de implementar. [Manual Inter v1.20, cópia](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos)
+
+
+
 O perfil opcional Inter `layout="current_107"` gera conta/TED, boleto convencional ou QR, arrecadação e Pix em `107/046`, inclusive em lotes separados no mesmo arquivo. Boleto exige um documento J52 numérico por pagamento, independente da referência J; conta/TED permite endereço do favorecido e o header aceita endereço da empresa por lote. O formato foi comparado com uma cópia do manual Inter v1.20; o manual oficial v1.21 não estava acessível nesta revisão. A aceitação real, inclusive dos endereços omitidos, depende de homologação. [Cópia do manual](https://pt.scribd.com/document/900333115/Manual-CNAB240-Pagamentos) · [Testes](../tests/test_pagfor_inter_current.py)
 
 
@@ -118,7 +122,7 @@ O retorno Santander usa A, B quando presente, e Z opcional em lotes 031 do arqui
 
 No serviço Santander `C/23/03/031`, o retorno exige C, mas B pode ser ausente ou repetido; C.128–147 é exposto como `credited_payment_account` e a confirmação fica deliberadamente manual, inclusive em ocorrência `00`, até existir arquivo homologado. [Manual Santander v11.7, segmento C](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=11) · [Testes do retorno](../tests/test_pagfor_santander_account_return.py)
 
-`parse_santander_return` combina no mesmo arquivo `060` os lotes financeiros A, J, N e O, preservando a ordem física e os dataclasses de cada leitor específico. As confirmações e os bloqueios por identificador repetido continuam isolados por família, inclusive quando há mais de um lote da mesma modalidade. A captura DDA `I/03/020` permanece em `parse_santander_dda_return`, pois não representa pagamento. [Testes multilote](../tests/test_pagfor_santander_return.py)
+`parse_santander_return` combina no mesmo arquivo `060` os lotes financeiros A, J, N e O, preservando a ordem física e os dataclasses de cada leitor específico. Código ou protocolo de comprovante repetido entre modalidades mantém os lançamentos envolvidos para conferência. Os demais controles por identificador continuam por família, inclusive quando há mais de um lote da mesma modalidade. A captura DDA `I/03/020` permanece em `parse_santander_dda_return`, pois não representa pagamento. [Testes multilote](../tests/test_pagfor_santander_return.py)
 
 A/B descreve o pagamento em conta. J/J52 descreve o boleto convencional. J53 identifica o vínculo DDA. A coluna Pix trata da cobrança paga pela remessa com dados do QR no J52. Em O, os números indicam serviço/forma de lançamento e a cobertura se limita a guias liquidadas com o próprio O. Cada banco na tabela aponta para seus testes.
 
