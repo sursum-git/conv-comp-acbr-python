@@ -71,11 +71,8 @@ def test_j_marker_keeps_tax_for_manual_review():
     assert [batch.payments[0].is_settled for batch in result.batches] == [False, True, True, False]
 
 
-def test_rejects_pix_transfer_45_and_invalid_later_batch():
+def test_rejects_invalid_later_batch():
     a, j, _, _ = lots()
-    a45 = account_batch(account(), form="45")
-    with pytest.raises(ValueError):
-        pagfor.parse_bb_return(contents(a45, stage="PROCESSAMEN"))
     bad = list(j)
     bad[0] = bad[0][:9] + b"99" + bad[0][11:]
     with pytest.raises(ValueError):

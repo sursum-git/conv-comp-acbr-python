@@ -97,7 +97,8 @@ def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequ
 
 
 def _parse_batch(number: int, records: list[str], processing: bool, *, service: str = "20",
-                 forms: tuple[str, ...] = ("01", "03", "05", "41", "43")) -> BBAccountReturnBatch:
+                 forms: tuple[str, ...] = ("01", "03", "05", "41", "43"),
+                 complement=_complement) -> BBAccountReturnBatch:
     header, trailer = records[0], records[-1]
     form = header[11:13]
     if header[7:11] != "1C" + service or form not in forms or trailer[7] != "5":
@@ -134,7 +135,7 @@ def _parse_batch(number: int, records: list[str], processing: bool, *, service: 
         if segment == "A":
             payments.append(_payment(row, sequence, may_settle))
         elif segment in _COMPLEMENTS_AFTER.get(previous_segment, ()):
-            payments[-1] = _complement(payments[-1], segment, row, sequence=sequence)
+            payments[-1] = complement(payments[-1], segment, row, sequence=sequence)
         else:
             raise ValueError(
                 f"Lote {number}, detalhe {physical_sequence}: esperado A com complementos opcionais B/C/Z em ordem."

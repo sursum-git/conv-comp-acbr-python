@@ -29,7 +29,7 @@ def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer):
     if head[7:9] != "1C":
         raise ValueError(f"Lote {number}: retorno financeiro Itaú não suportado.")
     service, form, version = head[9:11], head[11:13], head[13:16]
-    if service == "20" and form in ("01", "03", "05", "06", "07", "10", "11", "41", "43", "45") and version == "040":
+    if service == "20" and form in ("01", "02", "03", "05", "06", "07", "10", "11", "41", "43", "45") and version == "040":
         family, batch = "account", _account_batch(number, rows, confirmed, generated_on=generated_on)
     elif service == "30" and form in ("01", "60") and version == "040":
         family = "payroll"

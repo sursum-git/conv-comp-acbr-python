@@ -749,6 +749,17 @@ class ItauOrderPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class ItauCheckPayment:
+    """Cheque Itaú retirado pelo representante do pagador na agência indicada."""
+
+    beneficiary: IdentifiedParty
+    pickup_branch: str
+    payment_date: date
+    amount: Decimal
+    reference: str
+
+
+@dataclass(frozen=True, slots=True)
 class ItauInvoice:
     """Fatura e retenções complementares do segmento C SISPAG."""
 
@@ -857,6 +868,7 @@ class PaymentRemittance:
         | ItauInvoicePayment
         | ItauAccountSegmentBPayment
         | ItauOrderPayment
+        | ItauCheckPayment
         | ItauPayrollPayment
         | ItauSalaryCardPayment
         | ItauTaxSegmentBPayment

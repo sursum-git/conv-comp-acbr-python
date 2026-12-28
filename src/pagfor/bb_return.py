@@ -1,6 +1,6 @@
 """Retornos financeiros BB com modalidades em lotes distintos."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ._bb_return import _read_batches
 from ._cnab240_return import _check_duplicate_keys
@@ -8,6 +8,7 @@ from .bb_account_return import BBAccountReturnBatch, _parse_batch as _account_ba
 from .bb_boleto_tax_return import BBBoletoReturnPayment, BBPaymentReturnBatch, _FORMS, _parse_batch as _payment_batch
 from .bb_concession_return import BBConcessionReturnBatch, _parse_batch as _concession_batch
 from .bb_payroll_return import BBPayrollReturnBatch, _payroll_batch
+from .bb_pix_return import BBPixReturnBatch, _pix_batch
 
 
 @dataclass(frozen=True, slots=True)
@@ -15,11 +16,11 @@ class BBReturn:
     """Lotes BB na ordem original, com dados dos leitores especializados."""
 
     kind: str
-    batches: tuple[BBAccountReturnBatch | BBPayrollReturnBatch | BBPaymentReturnBatch | BBConcessionReturnBatch, ...]
+    batches: tuple[BBAccountReturnBatch | BBPayrollReturnBatch | BBPixReturnBatch | BBPaymentReturnBatch | BBConcessionReturnBatch, ...]
 
 
 def parse_bb_return(content: bytes) -> BBReturn:
-    """Lê conta, boleto, arrecadação e tributo; Pix 45 ainda não é suportado."""
+    """Lê conta, folha, Pix 45, boleto, arrecadação e tributo."""
     marked_j = isinstance(content, bytes) and content[190:191] == b"J"
     has_j_or_o = False
 
@@ -29,6 +30,8 @@ def parse_bb_return(content: bytes) -> BBReturn:
         service, form = header[9:11], header[11:13]
         if service == "20" and form in ("01", "03", "05", "41", "43"):
             return _account_batch(number, records, processing and not marked_j)
+        if service == "20" and form == "45":
+            return _pix_batch(number, records, processing)
         if service == "30" and form in ("01", "05"):
             return _payroll_batch(number, records, processing)
         if service == "98" and form == "11":
@@ -48,4 +51,10 @@ def parse_bb_return(content: bytes) -> BBReturn:
     batches = _check_duplicate_keys(batches, lambda payment: (
         payment.barcode or None if isinstance(payment, BBBoletoReturnPayment) else None
     ))
+    # Sem interpretar Z Pix não é possível excluir colisão com comprovantes
+    # de outros lotes: mantenha todo o arquivo para conferência nesse caso.
+    if any(payment.raw_z is not None for batch in batches if isinstance(batch, BBPixReturnBatch)
+           for payment in batch.payments):
+        batches = tuple(replace(batch, payments=tuple(replace(payment, is_settled=False)
+                                                       for payment in batch.payments)) for batch in batches)
     return BBReturn(kind, batches)

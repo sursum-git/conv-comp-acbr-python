@@ -128,7 +128,7 @@ class ItauAccountReturn:
 
 _INTERNAL = {"01", "05", "06"}
 _EXTERNAL = {"03", "07", "41", "43"}
-_ORDER_PAYMENT = {"10", "11"}
+_ORDER_PAYMENT = {"02", "10", "11"}
 _INCLUSIONS = {"000", "001", "002", "003"}
 
 

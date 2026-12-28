@@ -18,7 +18,7 @@ from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
     ItauTaxSegmentB, MunicipalTaxPayment,
-    ItauOrderPayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
+    ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -203,17 +203,16 @@ def _segments(
     return detail, identification, form, cents
 
 
-def _order_payment_segment(payment: ItauOrderPayment, index: int) -> tuple[str, int]:
-    """Gera a OP forma 10 sem criar uma conta de crédito fictícia."""
-    if not isinstance(payment, ItauOrderPayment):
-        raise _InvalidField("payments", "Informe uma Ordem de Pagamento Itaú.")
+def _branch_payment_segment(payment: ItauOrderPayment | ItauCheckPayment, index: int) -> tuple[str, int]:
+    """Serializa OP ou cheque sem criar uma conta de crédito fictícia."""
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, IdentifiedParty):
-        raise _InvalidField("beneficiary", "Informe o favorecido da Ordem de Pagamento Itaú.")
+        raise _InvalidField("beneficiary", "Informe o favorecido do pagamento Itaú.")
     registration = _registration(beneficiary.tax_id)
-    branch = _digits(payment.withdrawal_branch, 4, "withdrawal_branch", exact=True)
+    branch_field = "withdrawal_branch" if isinstance(payment, ItauOrderPayment) else "pickup_branch"
+    branch = _digits(getattr(payment, branch_field), 4, branch_field, exact=True)
     if not branch.strip("0"):
-        raise _InvalidField("withdrawal_branch", "Informe a agência Itaú de saque.")
+        raise _InvalidField(branch_field, "Informe a agência Itaú de retirada.")
     cents = _cents(payment.amount)
     return _record(
         "34100013", f"{index:05d}", "A000", "000", "341",
@@ -354,7 +353,7 @@ def _payment_reference(payment: object) -> str | None:
         return payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
     if isinstance(payment, ItauPayrollPayment):
         return payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
-    if isinstance(payment, ItauOrderPayment):
+    if isinstance(payment, (ItauOrderPayment, ItauCheckPayment)):
         return payment.reference
     if isinstance(payment, (AccountPayment, PixTransferPayment)):
         return payment.reference
@@ -370,6 +369,8 @@ def _payment_group(payment: object) -> str | type[object]:
         return "payroll"
     if isinstance(payment, ItauOrderPayment):
         return "order_payment"
+    if isinstance(payment, ItauCheckPayment):
+        return "check_payment"
     if isinstance(payment, PixTransferPayment):
         return "pix"
     return type(payment)
@@ -541,7 +542,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     for index, payment in enumerate(payments, start=1):
         if not isinstance(payment, (
             AccountPayment, ItauInvoicePayment, ItauAccountSegmentBPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, GnrePayment,
-            ItauOrderPayment, ItauPayrollPayment, ItauSalaryCardPayment, MunicipalTaxPayment,
+            ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauSalaryCardPayment, MunicipalTaxPayment,
         )):
             error = _InvalidField("payments", "Informe um lote com um único tipo de pagamento suportado pelo Itaú.")
             error.reference = _payment_reference(payment)
@@ -558,10 +559,10 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
                 detail, cents = _payroll_segment(payment, index, remittance.company.tax_id)
                 records = _salary_records(payment, detail, index)
                 form = "01"
-            elif isinstance(payment, ItauOrderPayment):
-                detail, cents = _order_payment_segment(payment, index)
+            elif isinstance(payment, (ItauOrderPayment, ItauCheckPayment)):
+                detail, cents = _branch_payment_segment(payment, index)
                 records = (detail,)
-                form = "10"
+                form = "10" if isinstance(payment, ItauOrderPayment) else "02"
             elif isinstance(payment, (AccountPayment, ItauInvoicePayment, ItauAccountSegmentBPayment)):
                 account_payment, invoices = _invoice_payment(payment)
                 a, b, form, cents = _segments(account_payment, index, remittance.company.tax_id)
@@ -596,7 +597,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         total += cents
         batch_form = form
     group = _payment_group(payments[0])
-    version = "040" if group in ("account", "order_payment", "pix", "salary_card", "payroll") else "030"
+    version = "040" if group in ("account", "order_payment", "check_payment", "pix", "salary_card", "payroll") else "030"
     service = "30" if group in ("salary_card", "payroll") else "22" if batch_form in ("19", "91") else "20"
     batch = _batch_header(company, service, batch_form, version)
     if group in ("salary_card", "payroll"):

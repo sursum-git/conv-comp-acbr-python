@@ -54,6 +54,7 @@ from ._acbr_statement_return import (
 )
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
 from .bb_payroll_return import BBPayrollReturn, BBPayrollReturnBatch, parse_bb_payroll_return
+from .bb_pix_return import BBPixReturn, BBPixReturnBatch, BBPixReturnPayment, parse_bb_pix_return
 from .bb_return import BBReturn, parse_bb_return
 from .bb_boleto_tax_return import (
     BBBoletoReturnJ52, BBBoletoReturnPayment, BBPaymentReturn, BBPaymentReturnBatch, BBReturnParty,
@@ -64,6 +65,10 @@ from .bb_concession_return import (
     BBReturnAuthentication, parse_bb_concession_return,
 )
 from .bradesco import BradescoPagForGenerator
+from .bradesco_dda_claim import (
+    BradescoDdaClaim, BradescoDdaClaimReturn, BradescoDdaClaimReturnBatch,
+    BradescoDdaClaimReturnEntry, generate_bradesco_dda_claims, parse_bradesco_dda_claim_return,
+)
 from .bradesco_tax_return import (
     BradescoTaxReturn, BradescoTaxReturnAuthentication, BradescoTaxReturnBatch, BradescoTaxReturnGuide,
     BradescoTaxReturnPayment, BradescoTaxReturnVehicle, parse_bradesco_tax_return,
@@ -260,6 +265,7 @@ from .models import (
     ItauInvoicePayment,
     ItauAccountSegmentBPayment,
     ItauOrderPayment,
+    ItauCheckPayment,
     ItauPayrollPayment,
     ItauSalaryCardPayment,
     ItauTaxSegmentB,
@@ -332,6 +338,9 @@ __all__ = [
     "BBAccountReturn",
     "BBAccountReturnBatch",
     "BBAccountReturnPayment",
+    "BBPixReturn",
+    "BBPixReturnBatch",
+    "BBPixReturnPayment",
     "BBBoletoReturnJ52",
     "BBBoletoReturnPayment",
     "BBConcessionReturn",
@@ -384,6 +393,10 @@ __all__ = [
     "Beneficiary",
     "BoletoPayment",
     "BradescoOrderPayment",
+    "BradescoDdaClaim",
+    "BradescoDdaClaimReturn",
+    "BradescoDdaClaimReturnBatch",
+    "BradescoDdaClaimReturnEntry",
     "BradescoPagForGenerator",
     "BradescoTaxReturn",
     "BradescoTaxReturnAuthentication",
@@ -525,6 +538,7 @@ __all__ = [
     "ItauInvoicePayment",
     "ItauAccountSegmentBPayment",
     "ItauOrderPayment",
+    "ItauCheckPayment",
     "ItauPayrollPayment",
     "ItauSalaryCardPayment",
     "ItauTaxSegmentB",
@@ -694,8 +708,11 @@ __all__ = [
     "BBPayrollReturn",
     "BBPayrollReturnBatch",
     "parse_bb_payroll_return",
+    "parse_bb_pix_return",
     "BBReturn",
     "parse_bb_return",
+    "generate_bradesco_dda_claims",
+    "parse_bradesco_dda_claim_return",
     "parse_bb_boleto_return",
     "parse_bb_tax_return",
     "parse_itau_account_return",
