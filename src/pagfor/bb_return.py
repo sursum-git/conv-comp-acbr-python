@@ -7,6 +7,7 @@ from ._cnab240_return import _check_duplicate_keys
 from .bb_account_return import BBAccountReturnBatch, _parse_batch as _account_batch
 from .bb_boleto_tax_return import BBBoletoReturnPayment, BBPaymentReturnBatch, _FORMS, _parse_batch as _payment_batch
 from .bb_concession_return import BBConcessionReturnBatch, _parse_batch as _concession_batch
+from .bb_payroll_return import BBPayrollReturnBatch, _payroll_batch
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,7 +15,7 @@ class BBReturn:
     """Lotes BB na ordem original, com dados dos leitores especializados."""
 
     kind: str
-    batches: tuple[BBAccountReturnBatch | BBPaymentReturnBatch | BBConcessionReturnBatch, ...]
+    batches: tuple[BBAccountReturnBatch | BBPayrollReturnBatch | BBPaymentReturnBatch | BBConcessionReturnBatch, ...]
 
 
 def parse_bb_return(content: bytes) -> BBReturn:
@@ -28,6 +29,8 @@ def parse_bb_return(content: bytes) -> BBReturn:
         service, form = header[9:11], header[11:13]
         if service == "20" and form in ("01", "03", "05", "41", "43"):
             return _account_batch(number, records, processing and not marked_j)
+        if service == "30" and form in ("01", "05"):
+            return _payroll_batch(number, records, processing)
         if service == "98" and form == "11":
             has_j_or_o = True
             return _concession_batch(number, records, processing)

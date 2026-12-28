@@ -32,7 +32,8 @@ from .models import (
     IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
     SantanderConventionalSegmentBPayment, SantanderOrderPayment, SantanderScheduleInstruction,
-    SantanderDpvatPayment, SantanderLicensingPayment, SantanderRetentionPayment, SantanderTaxScheduleInstruction, SantanderVehicleTaxQuery,
+    SantanderDpvatPayment, SantanderLicensingPayment, SantanderRetentionPayment, SantanderStaticQrPixPayment,
+    SantanderTaxScheduleInstruction, SantanderVehicleTaxQuery,
 )
 
 
@@ -156,14 +157,25 @@ def _validate_pix_banking_account(account: BankAccount) -> None:
         )
 
 
-def _uses_payment_account_segment_c(payment: object) -> bool:
+def _validate_pix_payment_account_representation(account: BankAccount) -> None:
+    """Recusa dados de conta que não seriam enviados no segmento A ou C."""
+    if account.account_type != "02" and account.payment_account_number is not None:
+        raise _InvalidField("payment_account_number", "Informe conta de pagamento somente com account_type 02.")
+    if account.account_type == "02":
+        for field in ("branch_number", "branch_digit", "account_number", "account_digit", "branch_account_digit"):
+            value = getattr(account, field)
+            if value is not None and (not isinstance(value, str) or value.strip(" 0")):
+                raise _InvalidField(field, "Omita agência e conta convencionais para conta de pagamento.")
+
+
+def _uses_payment_account_segment_c(payment: object, *, static_qr: bool = False) -> bool:
     if not isinstance(payment, (AccountPayment, PixTransferPayment)):
         return False
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary) or not isinstance(beneficiary.bank_account, BankAccount):
         return False
     return (beneficiary.bank_account.account_type == "02"
-            and (not isinstance(payment, PixTransferPayment) or payment.pix_key is None))
+            and (not isinstance(payment, PixTransferPayment) or payment.pix_key is None or static_qr))
 
 
 def _payment_reference(payment: object) -> str | None:
@@ -228,6 +240,10 @@ def _retention_payment(
 def _unpack_santander_payment(
     entry: object,
 ) -> tuple[object, tuple[SantanderConventionalSegmentB, ...] | None, tuple[Cnab240Retention, ...]]:
+    if isinstance(entry, SantanderStaticQrPixPayment):
+        if not isinstance(entry.payment, PixTransferPayment):
+            raise _InvalidField("payment", "Informe uma transferência Pix para o QR estático Santander.")
+        return entry.payment, None, ()
     if isinstance(entry, SantanderRetentionPayment):
         return _retention_payment(entry)
     payment, segments_b = _unpack_conventional_segment_b(entry)
@@ -450,6 +466,7 @@ def _segments(
     sequence: int,
     conventional_segments_b: tuple[SantanderConventionalSegmentB, ...] | None = None,
     retentions: tuple[Cnab240Retention, ...] = (),
+    *, static_qr: bool = False,
 ) -> tuple[tuple[str, ...], int, str, str]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
@@ -461,14 +478,27 @@ def _segments(
     if not isinstance(beneficiary_account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
     pix_banking_data = pix and payment.pix_key is None
+    if pix:
+        if not static_qr and not pix_banking_data and beneficiary_account.account_type == "02":
+            raise _InvalidField("account_type", "Pix por chave não representa conta de pagamento nesta rota.")
+        _validate_pix_payment_account_representation(beneficiary_account)
+    if static_qr:
+        if not pix or pix_banking_data:
+            raise _InvalidField("pix_key", "Informe a chave do QR estático Santander.")
+        txid = payment.pix_txid
+        if txid not in (None, "") and (not isinstance(txid, str) or not txid.isascii()
+                                          or not txid.isdigit() or len(txid) > 25):
+            raise _InvalidField("pix_txid", "Informe até 25 dígitos para o TXID do QR estático Santander.")
     if pix_banking_data:
         _validate_pix_banking_account(beneficiary_account)
-    payment_account = _uses_payment_account_segment_c(payment)
+    payment_account = _uses_payment_account_segment_c(payment, static_qr=static_qr)
     if payment_account:
         account = "00000 " + "0" * 12 + "  "
         payment_account_number = _digits(
             beneficiary_account.payment_account_number, 20, "payment_account_number", exact=True,
         )
+        if static_qr and not payment_account_number.strip("0"):
+            raise _InvalidField("payment_account_number", "Informe um número de conta de pagamento identificável.")
     else:
         if not pix and beneficiary_account.payment_account_number is not None:
             raise _InvalidField("payment_account_number", "Informe conta de pagamento somente com account_type 02.")
@@ -488,7 +518,7 @@ def _segments(
             complementary_purpose = "PP"
         fields = (_pix_banking_data_b_fields(payment, beneficiary) if pix_banking_data else _transfer_b_fields(
             payment, _pix_registration(beneficiary.tax_id), static_keys=_TRANSFER_KEYS,
-            reserved_width=35, message_width=60, key_width=99,
+            reserved_width=35, message_width=60, key_width=99, allow_txid=static_qr,
         ))
         b_records = (_record("03300013", f"{sequence + 1:05d}", fields, " " * 6, ispb),)
     else:
@@ -777,9 +807,12 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
     federal_tax_batch = isinstance(first, (GpsPayment, DarfPayment, DarfSimplesPayment))
     gare_sp_batch = isinstance(first, GareSpPayment)
     pix_batch = isinstance(first, PixTransferPayment)
-    all_pix_payments = pix_batch and all(isinstance(payment, PixTransferPayment) for payment in payments)
-    all_pix_payment_accounts = all_pix_payments and all(_uses_payment_account_segment_c(payment) for payment in payments)
-    payment_account_batch = _uses_payment_account_segment_c(first)
+    all_pix_payments = pix_batch and all(isinstance(payment, PixTransferPayment) for payment, _, _ in prepared)
+    all_pix_payment_accounts = all_pix_payments and all(
+        _uses_payment_account_segment_c(payment, static_qr=isinstance(entry, SantanderStaticQrPixPayment))
+        for entry, (payment, _, _) in zip(payments, prepared)
+    )
+    payment_account_batch = _uses_payment_account_segment_c(first, static_qr=isinstance(payments[0], SantanderStaticQrPixPayment))
     ipva_batch = isinstance(first, IpvaPayment)
     dpvat_batch = isinstance(first, (DpvatPayment, SantanderDpvatPayment))
     licensing_batch = isinstance(first, (LicensingPayment, SantanderLicensingPayment))
@@ -802,7 +835,9 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
         if len(payments) > limit:
             raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     if all_pix_payments:
-        physical_details = sum(3 if _uses_payment_account_segment_c(payment) else 2 for payment in payments)
+        physical_details = sum(3 if _uses_payment_account_segment_c(
+            payment, static_qr=isinstance(entry, SantanderStaticQrPixPayment)) else 2
+            for entry, (payment, _, _) in zip(payments, prepared))
         if physical_details > 99999:
             raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
     if not maintenance and isinstance(first, (BoletoPayment, GpsPayment, DarfPayment)):
@@ -850,12 +885,14 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 physical_details = (
                     _account_detail_count(payment, conventional_segments_b, retentions)
                     if isinstance(payment, AccountPayment)
-                    else 3 if _uses_payment_account_segment_c(payment) else 2
+                    else 3 if _uses_payment_account_segment_c(
+                        payment, static_qr=isinstance(entry, SantanderStaticQrPixPayment)) else 2
                 )
                 if len(details) + physical_details > _MAX_ACCOUNT_DETAIL_RECORDS:
                     raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
                 records, cents, form, entry_service = _segments(
                     payment, len(details) + 1, conventional_segments_b, retentions,
+                    static_qr=isinstance(entry, SantanderStaticQrPixPayment),
                 )
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")

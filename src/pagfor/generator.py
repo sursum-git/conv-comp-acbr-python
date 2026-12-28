@@ -6,11 +6,16 @@ from .models import PaymentRemittance
 
 
 class PagForGenerator:
+    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+        """Gera remessa de folha BB com crédito em conta corrente ou poupança interna."""
+        return banco_do_brasil.generate_payroll(remittance)
+
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, cancel_concessions: bool = False,
-                         cancel_scheduled: bool = False) -> GenerationResult:
+                         cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = ()) -> GenerationResult:
         """Gera um arquivo BB com lotes independentes do mesmo contexto."""
         return banco_do_brasil.generate_batches(
             remittances, cancel_concessions=cancel_concessions, cancel_scheduled=cancel_scheduled,
+            payroll_batches=payroll_batches,
         )
 
     def generate(self, remittance: PaymentRemittance | None, *, cancel_concessions: bool = False,

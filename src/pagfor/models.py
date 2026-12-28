@@ -207,6 +207,13 @@ class PixTransferPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderStaticQrPixPayment:
+    """Pix de QR estático Santander, com chave e TXID opcional no segmento B."""
+
+    payment: PixTransferPayment
+
+
+@dataclass(frozen=True, slots=True)
 class BoletoPayment:
     """Pagamento de boleto com identificação das partes e dados PIX opcionais."""
 
@@ -774,6 +781,7 @@ class PaymentRemittance:
         | BBAccountScheduleCancellation
         | BBRetentionPayment
         | PixTransferPayment
+        | SantanderStaticQrPixPayment
         | SafraPayrollPayment
         | BoletoPayment
         | BradescoOrderPayment

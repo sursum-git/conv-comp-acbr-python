@@ -96,10 +96,11 @@ def _complement(payment: BBAccountReturnPayment, segment: str, row: str, *, sequ
     return replace(payment, authentication=auth, is_settled=payment.is_settled and set(codes) <= _CONFIRMED)
 
 
-def _parse_batch(number: int, records: list[str], processing: bool) -> BBAccountReturnBatch:
+def _parse_batch(number: int, records: list[str], processing: bool, *, service: str = "20",
+                 forms: tuple[str, ...] = ("01", "03", "05", "41", "43")) -> BBAccountReturnBatch:
     header, trailer = records[0], records[-1]
     form = header[11:13]
-    if header[7:11] != "1C20" or form not in ("01", "03", "05", "41", "43") or trailer[7] != "5":
+    if header[7:11] != "1C" + service or form not in forms or trailer[7] != "5":
         raise ValueError(f"Lote {number}: esperados cabeçalho de fornecedores em conta e trailer tipo 5.")
     if trailer[17:23] != f"{len(records):06d}":
         raise ValueError(f"Lote {number}: quantidade de registros divergente no trailer.")
