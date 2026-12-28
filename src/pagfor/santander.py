@@ -717,7 +717,8 @@ def _unique_vehicle_tax_key(key: tuple[str, ...], seen: set[tuple[str, ...]], gu
     seen.add(key)
 
 
-def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes: Mapping[str, str] | None = None) -> bytes:
+def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes: Mapping[str, str] | None = None,
+                   maintenance: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -750,18 +751,28 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
     details: list[str] = []
     total = 0
     batch_form = None
+    seen_numbers: set[str] = set()
     for entry in payments:
-        reference = _payment_reference(entry.payment) if isinstance(entry, SantanderConventionalSegmentBPayment) else _payment_reference(entry)
+        payment = entry.original_payment if maintenance and isinstance(entry, SantanderScheduleInstruction) else entry
+        reference = _payment_reference(payment.payment) if isinstance(payment, SantanderConventionalSegmentBPayment) else _payment_reference(payment)
         try:
-            if isinstance(entry, SantanderConventionalSegmentBPayment):
+            if maintenance and (not isinstance(entry, SantanderScheduleInstruction) or not isinstance(payment, AccountPayment)):
+                raise _InvalidField("payments", "Informe instruções de bloqueio ou desbloqueio de folha com pagamento em conta.")
+            if isinstance(payment, SantanderConventionalSegmentBPayment):
                 raise _InvalidField("payments", "A folha Santander gera o segmento B obrigatório automaticamente.")
-            key = _identifier(entry.reference, 20, "reference") if codes and isinstance(entry, AccountPayment) else None
+            key = _identifier(payment.reference, 20, "reference") if codes and isinstance(payment, AccountPayment) else None
             if key in codes and key in used_codes:
                 raise _InvalidField("reference", "A referência com histórico é repetida na folha.")
             if key in codes:
                 used_codes.add(key)
             segment_a, segment_b, form, cents = _payroll_account_segments(
-                entry, len(details) + 1, credit_history_code=codes.get(key, "00000"))
+                payment, len(details) + 1, credit_history_code=codes.get(key, "00000"))
+            if maintenance:
+                if entry.action not in ("block", "unblock"):
+                    raise _InvalidField("action", "Informe block para bloquear ou unblock para desbloquear.")
+                number = _unique_schedule_number(entry.our_number, seen_numbers, "Santander")
+                movement = "510" if entry.action == "block" else "511"
+                segment_a = segment_a[:14] + movement + segment_a[17:134] + number + segment_a[154:]
             if batch_form is not None and batch_form != form:
                 raise _InvalidField("account_type", "Separe conta corrente e poupança em lotes de folha distintos.")
         except _InvalidField as error:
@@ -1171,6 +1182,18 @@ class SantanderPagForGenerator:
         """Gera uma folha Santander exclusiva, com segmentos A e B por empregado."""
         try:
             return GenerationResult(content=_build_payroll(remittance, credit_history_codes=credit_history_codes))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll_maintenance(self, remittance: PaymentRemittance | None, *,
+                                     credit_history_codes: Mapping[str, str] | None = None) -> GenerationResult:
+        """Bloqueia ou desbloqueia agendamentos de folha Santander identificados no retorno."""
+        try:
+            return GenerationResult(content=_build_payroll(
+                remittance, credit_history_codes=credit_history_codes, maintenance=True,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

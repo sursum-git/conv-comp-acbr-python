@@ -216,6 +216,37 @@ def payroll_payment(remittance, *, account_type=None, reference="FOLHA-01"):
     return replace(original, beneficiary=beneficiary, reference=reference)
 
 
+@pytest.mark.parametrize(("action", "movement", "account_type"), [
+    ("block", "510", None), ("unblock", "511", "03"),
+])
+def test_payroll_schedule_maintenance_preserves_payment_and_history(remittance, action, movement, account_type):
+    payment = payroll_payment(remittance, account_type=account_type)
+    original = replace(remittance, payments=(payment,))
+    instruction = pagfor.SantanderScheduleInstruction(payment, "BANCO-123", action)
+    generator = pagfor.SantanderPagForGenerator()
+    included = generator.generate_payroll(original, credit_history_codes={payment.reference: "2007"})
+    result = generator.generate_payroll_maintenance(
+        replace(original, payments=(instruction,)), credit_history_codes={payment.reference: "2007"})
+    assert not result.errors
+    before, after = included.content.decode("ascii").splitlines(), result.content.decode("ascii").splitlines()
+    assert after[1] == before[1]
+    assert after[2][14:17] == movement
+    assert after[2][134:154] == "BANCO-123".ljust(20)
+    assert after[2][:14] == before[2][:14] and after[2][17:134] == before[2][17:134]
+    assert after[2][154:] == before[2][154:]
+    assert after[3:] == before[3:]
+
+
+def test_payroll_maintenance_rejects_missing_or_duplicate_bank_number_atomically(remittance):
+    payment = payroll_payment(remittance)
+    generator = pagfor.SantanderPagForGenerator()
+    missing = pagfor.SantanderScheduleInstruction(payment, "", "block")
+    duplicate = pagfor.SantanderScheduleInstruction(payment, "BANCO-123", "block")
+    for instructions in ((missing,), (duplicate, duplicate), (payment,)):
+        result = generator.generate_payroll_maintenance(replace(remittance, payments=instructions))
+        assert result.errors and not result.content
+
+
 @pytest.fixture
 def gps():
     return GpsPayment(

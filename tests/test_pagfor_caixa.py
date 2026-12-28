@@ -1862,6 +1862,31 @@ def fgts():
     )
 
 
+def test_caixa_fgts_cancellation_preserves_guide_and_w1(remittance, fgts):
+    original = replace(remittance, payments=(fgts,))
+    generator = CaixaPagForGenerator(CaixaPagForConfig(transmission_parameter="07", environment="T"))
+    inclusion = generator.generate(original)
+    result = generator.generate_fgts_cancellation(
+        original, original_agreement_code="001234010098", last_file_sequence=6,
+    )
+    assert inclusion.errors == result.errors == ()
+    _, _, source_o, source_w, _, _ = inclusion.content.decode("ascii").splitlines()
+    _, _, output_o, output_w, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert output_o == source_o[:14] + "900" + source_o[17:]
+    assert output_w == source_w
+    assert subtotal[17:41] == "000004" + "0" * 18
+    assert trailer[17:29] == "000001000006"
+
+
+def test_caixa_fgts_cancellation_rejects_duplicate_originals_atomically(remittance, fgts):
+    generator = CaixaPagForGenerator(CaixaPagForConfig(transmission_parameter="07", environment="T"))
+    result = generator.generate_fgts_cancellation(
+        replace(remittance, payments=(fgts, fgts)), original_agreement_code="001234010098", last_file_sequence=6,
+    )
+    assert result.content is None
+    assert result.errors and result.errors[0].field == "payer_reference"
+
+
 def test_caixa_fgts_writes_local_o_w1_pairs_offsets_and_totals(remittance, fgts):
     cei = replace(
         fgts, revenue_code="0604", contributor_type="CEI", contributor_id="123456789012",

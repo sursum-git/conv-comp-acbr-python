@@ -68,7 +68,7 @@ class _Cancellation:
     original_agreement_code: str
     last_file_sequence: int
     payment_type: (
-        type[AccountPayment] | type[BoletoPayment] | type[ConcessionPayment] | type[CaixaOrderPayment]
+        type[AccountPayment] | type[BoletoPayment] | type[ConcessionPayment] | type[CaixaOrderPayment] | type[FGTSPayment]
         | tuple[type[GpsPayment], type[DarfPayment], type[DarfSimplesPayment], type[GareSpPayment]]
     )
 
@@ -525,7 +525,7 @@ def _caixa_fgts_w1_segment(payment: FGTSPayment, sequence: int) -> str:
     )
 
 
-def _caixa_fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str], int]:
+def _caixa_fgts_segments(payment: FGTSPayment, sequence: int, *, movement: str = "000") -> tuple[tuple[str, str], int]:
     revenue = _digits(payment.revenue_code, 4, "revenue_code")
     if revenue not in _CAIXA_FGTS_REVENUE_CODES:
         raise _InvalidField("revenue_code", "Informe a receita 0418 ou 0604 para o FGTS Caixa.")
@@ -541,7 +541,7 @@ def _caixa_fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str
         barcode, payment.concessionaire_name, payment.due_date, payment.payment_date,
         payment.payment_amount, payment.payer_reference, payment.our_number,
     )
-    detail, cents = _concession_segment(concession, sequence, "104")
+    detail, cents = _concession_segment(concession, sequence, "104", movement=movement)
     return (detail, _caixa_fgts_w1_segment(payment, sequence + 1)), cents
 
 
@@ -749,7 +749,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                     detail = _with_linked_funds_beneficiary(detail, beneficiary_tax_id)
                 records, form = (detail,), "11"
             elif isinstance(original, FGTSPayment):
-                records, cents = _caixa_fgts_segments(original, sequence)
+                records, cents = _caixa_fgts_segments(original, sequence, movement="900" if cancellation else "000")
                 form = "11"
             elif isinstance(original, BoletoPayment):
                 records, form, cents = _boleto(original, sequence, remittance.company, cancellation=cancellation is not None)
@@ -982,6 +982,12 @@ class CaixaPagForGenerator:
                                          last_file_sequence: int) -> GenerationResult:
         """Exclui os agendamentos de arrecadação selecionados com um O por conta original."""
         cancellation = _Cancellation(original_agreement_code, last_file_sequence, ConcessionPayment)
+        return self._generate(remittance, cancellation=cancellation)
+
+    def generate_fgts_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+                                   last_file_sequence: int) -> GenerationResult:
+        """Exclui guias FGTS 0181 preservando o segmento complementar W1."""
+        cancellation = _Cancellation(original_agreement_code, last_file_sequence, FGTSPayment)
         return self._generate(remittance, cancellation=cancellation)
 
     def generate_tax_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
