@@ -1,0 +1,7 @@
+# TED Sicoob para poupança externa e CNPJ no QR Pix
+
+Para TED a poupança de outro banco, informe no `AccountPayment` o favorecido com `BankAccount.account_type="03"`, o banco COMPE, `transfer_method="TED"`, câmara `"018"` e finalidade TED de cinco dígitos. O lote é `756/087/C/20/41|43/045`: o indicador de finalidade complementar `PP` ocupa as posições 225–226 do segmento A, seguido do segmento B. A forma 43 identifica mesma titularidade; 41, outra. A poupança interna continua na forma 05. DOC para poupança externa é rejeitado.
+
+O retorno em conta expõe essas duas posições em `purpose_complement`. Retornos com `PP` permanecem para conferência sem baixa automática, inclusive em produção. A aceitação da TED, a opção P013 e o conteúdo do retorno precisam ser homologados com o Sicoob. [Manual Sicoob, segmento A e P013](https://www.sicoob.com.br/documents/2066009/200082199/Manual_de_importacao_de_arquivos_CNAB_240%2B5.pdf/f132e689-bd2a-4001-dc57-0ecbe5e0dc78?download=true&t=1716405175833&version=1.0#page=55)
+
+No boleto Pix QR Sicoob, os campos de empresa, pagador e beneficiário podem receber CNPJ alfanumérico. O formato é validado, sem verificar os dígitos; a chave Pix permanece independente desses campos. O writer Sicoob atual usa `tcStrCNPJ` no J52, mas o aceite do QR deve ser homologado com o banco. [Writer ACBr Sicoob](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Bancos/PagFor.Sicoob.GravarTxtRemessa.pas#L222-L256)

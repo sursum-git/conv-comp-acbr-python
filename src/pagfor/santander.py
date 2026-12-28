@@ -771,6 +771,14 @@ def _schedule_boleto(instruction: SantanderScheduleInstruction, j: str, seen: se
     return j[:14] + movement + j[17:202] + number + j[222:]
 
 
+def _schedule_concession(instruction: SantanderScheduleInstruction, o: str, seen: set[str]) -> str:
+    if instruction.action not in ("block", "unblock", "cancel"):
+        raise _InvalidField("action", "Informe block, unblock ou cancel para a arrecadação Santander.")
+    number = _unique_schedule_number(instruction.our_number, seen, "Santander")
+    movement = {"block": "510", "unblock": "511", "cancel": "999"}[instruction.action]
+    return o[:14] + movement + o[17:142] + number + o[162:]
+
+
 def _schedule_tax(instruction: SantanderTaxScheduleInstruction, n: str, seen: set[str]) -> str:
     if instruction.action not in ("block", "unblock", "cancel"):
         raise _InvalidField("action", "Informe block, unblock ou cancel para a guia Santander.")
@@ -1043,10 +1051,10 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 reference = _payment_reference(payment)
                 error = _InvalidField("original_payment", "A manutenção Santander não aceita retenções no segmento C.")
                 raise error
-            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, (AccountPayment, BoletoPayment)):
+            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, (AccountPayment, BoletoPayment, ConcessionPayment)):
                 if isinstance(payment, FGTSPayment):
                     reference = payment.payer_reference
-                raise _InvalidField("original_payment", "Informe um pagamento em conta, uma TED ou boleto Santander.")
+                raise _InvalidField("original_payment", "Informe um pagamento em conta, uma TED, boleto ou arrecadação Santander.")
             if isinstance(entry, SantanderTaxScheduleInstruction):
                 reference = _payment_reference(payment)
                 if not isinstance(payment, (GpsPayment, DarfPayment, IpvaPayment, DpvatPayment, SantanderDpvatPayment, LicensingPayment, SantanderLicensingPayment)):
@@ -1112,6 +1120,8 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 if payment.our_number != "":
                     raise _InvalidField("our_number", "O documento do banco deve ficar em branco na remessa Santander.")
                 segment, cents = _concession_segment(payment, len(details) + 1, "033")
+                if instruction:
+                    segment = _schedule_concession(entry, segment, seen_numbers)
                 records, form = (segment,), "11"
             elif isinstance(payment, FGTSPayment):
                 reference = payment.payer_reference
@@ -1178,7 +1188,7 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
             batch_service = entry_service
     # N3/IPVA, N4/DPVAT e N5/licenciamento do manual Santander: serviço 22, versão 010.
     # O N3 DARF Simples e o N4 GARE-SP do ACBr usam a versão 030.
-    version = ("010" if manual_010 or fgts_batch or batch_form in _SANTANDER_VEHICLE_FORMS
+    version = ("010" if manual_010 or fgts_batch or (maintenance and concession_batch) or batch_form in _SANTANDER_VEHICLE_FORMS
                else "030" if batch_form in ("11", "16", "17", "18", "22", "23", "24", "30", "31") else "031")
     service = "22" if concession_batch or fgts_batch or tax_batch else batch_service or "20"
     batch = _record(

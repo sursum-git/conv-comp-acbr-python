@@ -141,11 +141,12 @@ def _conventional_transfer_fields(
         raise _InvalidField("ispb", "A transferência convencional Sicoob não aceita ISPB.")
     form, doc, ted = _transfer(payment, destination, _BANK)
     if account.account_type == "03":
-        if destination != _BANK:
-            raise _InvalidField("account_type", "Conta poupança Sicoob aceita somente crédito interno na forma 05.")
-        if payment.clearing_house_code != "000":
-            raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em poupança Sicoob.")
-        return "05", doc, ted
+        if destination == _BANK:
+            if payment.clearing_house_code != "000":
+                raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito em poupança Sicoob.")
+            return "05", doc, ted
+        if payment.transfer_method != "TED":
+            raise _InvalidField("account_type", "Para poupança externa informe TED.")
     if form == "01" and payment.clearing_house_code != "000":
         raise _InvalidField("clearing_house_code", "Informe a câmara 000 para crédito interno.")
     if payment.transfer_method == "TED":
@@ -181,7 +182,9 @@ def _segments(
         _BANK, "00013", f"{sequence:05d}", "A000", chamber, destination, account,
         _text(beneficiary.name, 30, "name"), _identifier(payment.reference, 20, "reference"),
         _date_field(payment.payment_date, "payment_date"), "BRL", "0" * 15, f"{cents:015d}",
-        " " * 20, "0" * 23, information, doc, ted, " " * 5, "0", " " * 10,
+        " " * 20, "0" * 23, information, doc, ted,
+        "PP   " if isinstance(payment, AccountPayment) and payment.transfer_method == "TED"
+        and beneficiary.bank_account.account_type == "03" else " " * 5, "0", " " * 10,
     )
     if isinstance(payment, AccountPayment):
         identification = _record(
@@ -208,6 +211,7 @@ def _boleto(payment: BoletoPayment, sequence: int, *, company: Company, dda: boo
     records, cents = _boleto_segments(
         payment, sequence, _BANK, j52_movement="01",
         payer_reference_formatter=_payer_reference, our_number_formatter=_our_number,
+        tax_id_formatter=_tax_id_alphanumeric,
     )
     if payment.payment_amount != payment.title_amount - payment.discount + payment.addition:
         raise _InvalidField("payment_amount", "Informe o valor nominal menos o desconto mais o acréscimo.")

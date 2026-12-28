@@ -976,7 +976,6 @@ def test_sicoob_rejects_mixed_account_forms_atomically(remittance, kind, reverse
 
 
 @pytest.mark.parametrize("kind,field,reference", (
-    ("poupanca_externa", "account_type", "POUP-EXT"),
     ("conta_pagamento", "account_type", "CONTA-PG"),
     ("conta_pagamento_bruta", "payment_account_number", "PAG-BRUTA"),
     ("ispb", "ispb", "ISPB-INV"),
@@ -984,16 +983,7 @@ def test_sicoob_rejects_mixed_account_forms_atomically(remittance, kind, reverse
 def test_sicoob_rejects_uncontracted_conventional_account_data(remittance, kind, field, reference):
     """Catches conventional fields being silently ignored outside the documented forms."""
     first, = remittance.payments
-    if kind == "poupanca_externa":
-        invalid = external(first, "TED", "018", "00010")
-        invalid = replace(
-            invalid,
-            beneficiary=replace(
-                invalid.beneficiary,
-                bank_account=replace(invalid.beneficiary.bank_account, account_type="03"),
-            ),
-        )
-    elif kind == "conta_pagamento":
+    if kind == "conta_pagamento":
         invalid = replace(
             first,
             beneficiary=replace(first.beneficiary, bank_account=replace(first.beneficiary.bank_account, account_type="02")),
