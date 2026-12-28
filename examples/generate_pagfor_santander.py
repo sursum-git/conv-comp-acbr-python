@@ -1,6 +1,7 @@
 """Gera remessas Santander fictícias, inclusive licenciamento e outras guias."""
 
 import argparse
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -29,6 +30,7 @@ def main() -> None:
     group.add_argument("--dpvat-pr", action="store_true", help="Gera pagamento fictício de DPVAT do Paraná.")
     group.add_argument("--licenciamento-correios", action="store_true", help="Gera licenciamento fictício SP com envio de CRLV.")
     group.add_argument("--folha", action="store_true", help="Gera folha Santander com segmentos A e B por empregado.")
+    group.add_argument("--folha-multilote", action="store_true", help="Gera folha com lotes distintos para corrente e poupança.")
     parser.add_argument("saida", nargs="?", type=Path, default=Path("pagamentos_santander.rem"))
     args = parser.parse_args()
     company = Company(
@@ -125,7 +127,7 @@ def main() -> None:
             plate="ABC1234", payment_option="1", withdrawal_option="", query_date=date(2026, 12, 18),
             payer_reference="CONSULTA-100",
         )
-    elif args.folha:
+    elif args.folha or args.folha_multilote:
         beneficiary = Beneficiary("Empregado Exemplo", "52998224725", BankAccount("033", "9876", " ", "456", "4"))
         payment = AccountPayment(beneficiary, date(2026, 12, 18), Decimal("123.45"), "FOLHA-100", "000")
     else:
@@ -136,7 +138,15 @@ def main() -> None:
     )
     options = {"darj_profile": "acbr_compatibility"} if args.darj_acbr else {}
     generator = SantanderPagForGenerator()
-    if args.folha:
+    if args.folha_multilote:
+        savings_account = replace(payment.beneficiary.bank_account, account_type="03")
+        savings_employee = replace(payment.beneficiary, bank_account=savings_account)
+        savings_payment = replace(payment, beneficiary=savings_employee, reference="FOLHA-200")
+        savings_remittance = replace(remittance, payments=(savings_payment,))
+        result = generator.generate_payroll_batches(
+            (remittance, savings_remittance), credit_history_codes=({"FOLHA-100": "2007"}, None),
+        )
+    elif args.folha:
         result = generator.generate_payroll(remittance)
     elif args.consulta_veicular:
         result = generator.generate_vehicle_tax_query(remittance)

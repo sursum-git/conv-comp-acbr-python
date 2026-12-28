@@ -13,7 +13,7 @@ from ._cnab240_federal_tax import _federal_tax_segment
 from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _concession_segment
-from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields
+from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields
 from .bb_complementary import _bb_information_records
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -211,13 +211,38 @@ def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str
     # O BB divide o Seu Número em documentos dos extratos (6 + 6) e controle da empresa (8).
     reference = _digits(payment.reference, 20, "reference", exact=True)
     cents = _cents(payment.amount)
-    a = _record("00100013", f"{sequence:05d}", "A000009", "0" * 8, " ", "0" * 12, "  ",
+    if payment.pix_key is None:
+        if not isinstance(beneficiary, Beneficiary) or not isinstance(beneficiary.bank_account, BankAccount):
+            raise _InvalidField("beneficiary", "Pix por dados bancários exige favorecido com conta.")
+        account = beneficiary.bank_account
+        _require_account_representation(account, allowed_types=("01", "02", "03"))
+        destination = _digits(account.bank_code, 3, "bank_code", exact=True)
+        if not _digits(account.account_number, 12, "account_number").strip("0"):
+            raise _InvalidField("account_number", "Informe a conta identificável do favorecido.")
+        if destination == "001" and account.branch_account_digit is not None:
+            raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
+        if destination == "000":
+            ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+            if ispb == "00000000":
+                raise _InvalidField("ispb", "Informe ISPB identificável quando o banco não tiver código COMPE.")
+        else:
+            if payment.ispb is not None:
+                raise _InvalidField("ispb", "Informe ISPB somente para instituição sem código COMPE.")
+            ispb = "0" * 8
+        account_fields = destination + _account(account, account.branch_account_digit,
+                                                  allow_blank_branch_digit=True, allow_blank_account_digit=True)
+        fields = ("B005" + _pix_registration(beneficiary.tax_id)
+                  + _transfer_txid_message_fields(payment, txid_width=35, message_width=60, allow_txid=True)
+                  + account.account_type.ljust(99))
+    else:
+        account_fields = "0" * 8 + " " + "0" * 12 + "  "
+        fields = _transfer_b_fields(payment, _pix_registration(beneficiary.tax_id), static_keys=_STATIC_KEY,
+                                    reserved_width=35, message_width=60, key_width=99, allow_txid=True,
+                                    allow_ispb=True, document_in_registration_only=True, numeric_key_code=True)
+        ispb = "0" * 8 if payment.ispb is None else _digits(payment.ispb, 8, "ispb", exact=True)
+    a = _record("00100013", f"{sequence:05d}", "A000009", account_fields,
                 _text(beneficiary.name, 30, "name"), reference, _date_field(payment.payment_date, "payment_date"),
                 "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 52, "0" * 11)
-    fields = _transfer_b_fields(payment, _pix_registration(beneficiary.tax_id), static_keys=_STATIC_KEY,
-                                reserved_width=35, message_width=60, key_width=99, allow_txid=True, allow_ispb=True,
-                                document_in_registration_only=True, numeric_key_code=True)
-    ispb = "0" * 8 if payment.ispb is None else _digits(payment.ispb, 8, "ispb", exact=True)
     b = _record("00100013", f"{sequence + 1:05d}", fields, "0" * 6, ispb)
     return (a, b), cents
 
@@ -471,7 +496,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 raise _InvalidField("payments", "A exclusão de agendamentos exige um lote de boletos, tributos ou arrecadações.")
             if not isinstance(payment, batch_type):
                 if pix or isinstance(payment, PixTransferPayment):
-                    raise _InvalidField("payments", "Transferências Pix por chave exigem lote exclusivo.")
+                    raise _InvalidField("payments", "Transferências Pix exigem lote exclusivo.")
                 if batch_type is FGTSPayment or isinstance(payment, FGTSPayment):
                     raise _InvalidField("payments", "Guias FGTS exigem um lote exclusivo.")
                 if batch_type is ConcessionPayment or isinstance(payment, ConcessionPayment):

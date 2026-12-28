@@ -801,6 +801,33 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
+def _build_payroll_batches(
+    remittances: tuple[PaymentRemittance, ...], *,
+    credit_history_codes: tuple[Mapping[str, str] | None, ...] | None = None,
+    maintenance: bool = False,
+) -> bytes:
+    """Valida cada lote de folha antes de reunir seus registros em um arquivo."""
+    remittances = _require_batch_remittances(remittances)
+    if credit_history_codes is not None and (
+        not isinstance(credit_history_codes, tuple) or len(credit_history_codes) != len(remittances)
+    ):
+        raise _InvalidField("credit_history_codes", "Informe um mapa ou None para cada lote de folha.")
+    histories = credit_history_codes if credit_history_codes is not None else (None,) * len(remittances)
+    files = [
+        _build_payroll(remittance, credit_history_codes=history, maintenance=maintenance).decode("ascii").splitlines()
+        for remittance, history in zip(remittances, histories)
+    ]
+    header = files[0][0]
+    if any(rows[0] != header for rows in files[1:]):
+        raise _InvalidField("remittances", "As remessas de folha devem usar o mesmo header de arquivo.")
+    if maintenance:
+        seen_numbers: set[str] = set()
+        for remittance in remittances:
+            for instruction in remittance.payments:
+                _unique_schedule_number(instruction.our_number, seen_numbers, "Santander")
+    return _assemble_batches("033", header, [rows[1:-1] for rows in files], " " * 211)
+
+
 def _build_santander_oct(remittance: PaymentRemittance, payments: tuple[SantanderOctPayment, ...], generated: datetime) -> bytes:
     if len(payments) > 99999:
         raise _InvalidField("payments", "O lote OCT comporta até 99999 pagamentos.")
@@ -1210,6 +1237,32 @@ class SantanderPagForGenerator:
         try:
             return GenerationResult(content=_build_payroll(
                 remittance, credit_history_codes=credit_history_codes, maintenance=True,
+            ))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *,
+        credit_history_codes: tuple[Mapping[str, str] | None, ...] | None = None,
+    ) -> GenerationResult:
+        """Gera um arquivo exclusivo de folha com lotes de corrente ou poupança."""
+        try:
+            return GenerationResult(content=_build_payroll_batches(remittances, credit_history_codes=credit_history_codes))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_payroll_maintenance_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *,
+        credit_history_codes: tuple[Mapping[str, str] | None, ...] | None = None,
+    ) -> GenerationResult:
+        """Gera lotes de bloqueio ou liberação de agendamentos de folha."""
+        try:
+            return GenerationResult(content=_build_payroll_batches(
+                remittances, credit_history_codes=credit_history_codes, maintenance=True,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

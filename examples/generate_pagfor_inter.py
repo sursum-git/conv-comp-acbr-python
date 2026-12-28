@@ -1,6 +1,7 @@
 """Gera uma remessa fictícia de conta, Pix, concessionária ou tributo do Banco Inter."""
 
 import argparse
+from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -17,6 +18,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--concessionaria", action="store_true", help="Gerar uma conta de água no segmento O.")
     mode.add_argument("--pix-dados-bancarios", action="store_true", help="Gerar um Pix B05 por dados bancários.")
+    mode.add_argument("--multilote-pix", action="store_true", help="Gerar dois lotes Pix no mesmo arquivo.")
     mode.add_argument("--tributo", choices=("gps", "darf", "darf-simples"), help="Gerar uma guia N1, N2 ou N3.")
     mode.add_argument("--darj-acbr", action="store_true", help="Gerar uma guia DARJ N8 de compatibilidade ACBr.")
     args = parser.parse_args()
@@ -42,7 +44,7 @@ def main() -> None:
             "59", "01234567890", "Empresa Exemplo", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
             Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 15), "DARJ-100", "BANCO-103",
         )
-    elif args.pix_dados_bancarios:
+    elif args.pix_dados_bancarios or args.multilote_pix:
         supplier = Beneficiary(
             "Fornecedor Pix", "12345678000195", BankAccount("341", "1234", "5", "23456", "7", None, "01"),
         )
@@ -60,10 +62,15 @@ def main() -> None:
         supplier = Beneficiary("Fornecedor Exemplo", "01234567890", BankAccount("077", "1", "9", "23456", "7"))
         payment = AccountPayment(supplier, date(2026, 12, 15), Decimal("19.95"), "NF-100", "000")
     remittance = PaymentRemittance(company, 1, datetime(2026, 12, 14, 10, 0), (payment,))
-    result = InterPagForGenerator().generate(
-        remittance, tax_profile="acbr_compatibility" if args.tributo else None,
-        darj_profile="acbr_compatibility" if args.darj_acbr else None,
-    )
+    generator = InterPagForGenerator()
+    if args.multilote_pix:
+        second = replace(remittance, payments=(replace(payment, reference="Pix Dados 2"),))
+        result = generator.generate_batches((remittance, second))
+    else:
+        result = generator.generate(
+            remittance, tax_profile="acbr_compatibility" if args.tributo else None,
+            darj_profile="acbr_compatibility" if args.darj_acbr else None,
+        )
     if result.content is None:
         raise SystemExit("\n".join(f"{error.field}: {error.message}" for error in result.errors))
     args.saida.write_bytes(result.content)

@@ -4,14 +4,20 @@ from dataclasses import replace
 from functools import partial
 import re
 
-from ._cnab240 import _InvalidField, _account, _cents, _date_field, _digits, _finish_transfer_file, _identifier, _record, _text
+from ._cnab240 import (
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
+    _finish_transfer_file, _identifier, _record, _require_batch_remittances, _text,
+)
 from ._cnab240_boleto import _boleto_segments
 from ._cnab240_darj import _resolve_acbr_darj_compatibility
 from ._cnab240_federal_tax import _resolve_acbr_federal_tax_compatibility
 from ._cnab240_supplier import _SupplierBatch, _generate_acbr_federal_tax_compatibility
 from .diagnostics import Diagnostic, GenerationResult
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_banking_data, _pix_registration, _transfer_b_fields
-from .models import BankAccount, Beneficiary, BoletoPayment, Company, IdentifiedParty, PaymentRemittance, PixTransferPayment
+from .models import (
+    BankAccount, Beneficiary, BoletoPayment, Company, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment,
+)
 
 
 class _InterPixBatch(_SupplierBatch):
@@ -155,3 +161,44 @@ class InterPagForGenerator:
                 and remittance.payments and isinstance(remittance.payments[0], PixTransferPayment)):
             return _PIX_LAYOUT.generate(remittance, dda=dda)
         return _LAYOUT.generate(remittance, dda=dda)
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False,
+        tax_profile: str | None = None, darj_profile: str | None = None,
+    ) -> GenerationResult:
+        """Monta lotes Inter de um mesmo contexto e cabeçalho, após validar cada lote."""
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        darj = _resolve_acbr_darj_compatibility(darj_profile)
+        if isinstance(darj, Diagnostic):
+            return GenerationResult(errors=(darj,))
+        try:
+            remittances = _require_batch_remittances(remittances)
+            def first_is(remittance, types):
+                return (isinstance(remittance.payments, tuple) and bool(remittance.payments)
+                        and isinstance(remittance.payments[0], types))
+
+            tax_types = (GpsPayment, DarfPayment, DarfSimplesPayment)
+            if tax and not any(first_is(remittance, tax_types) for remittance in remittances):
+                raise _InvalidField("tax_profile", "O perfil tributário exige um lote de GPS ou DARF.")
+            if darj and not any(first_is(remittance, DarjPayment) for remittance in remittances):
+                raise _InvalidField("darj_profile", "O perfil DARJ exige um lote de DARJ.")
+            files = []
+            for remittance in remittances:
+                result = self.generate(
+                    remittance, dda=dda,
+                    tax_profile=tax_profile if first_is(remittance, tax_types) else None,
+                    darj_profile=darj_profile if first_is(remittance, DarjPayment) else None,
+                )
+                if result.errors:
+                    return result
+                files.append(result.content.decode("ascii").splitlines())
+            header, reserved = files[0][0], files[0][-1][29:]
+            if any(rows[0] != header or rows[-1][29:] != reserved for rows in files[1:]):
+                raise _InvalidField("remittances", "Os lotes Inter devem usar o mesmo perfil e cabeçalho de arquivo.")
+            return GenerationResult(content=_assemble_batches("077", header, [rows[1:-1] for rows in files], reserved))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))

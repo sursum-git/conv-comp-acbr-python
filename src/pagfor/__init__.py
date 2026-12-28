@@ -130,6 +130,7 @@ from .inter_account_return import (
 from .inter_concession_return import (
     InterConcessionReturn, InterConcessionReturnBatch, InterConcessionReturnPayment, parse_inter_concession_return,
 )
+from .inter_return import InterReturn, parse_inter_return
 from .inter_boleto_return import (
     InterBoletoReturn, InterBoletoReturnBatch, InterBoletoReturnJ52, InterBoletoReturnParty,
     InterBoletoReturnPayment, InterBoletoReturnPixJ52, parse_inter_boleto_return,
@@ -535,6 +536,8 @@ __all__ = [
     "InterPagForGenerator",
     "parse_inter_tax_return",
     "InterAccountReturn",
+    "InterReturn",
+    "parse_inter_return",
     "InterAccountReturnBatch",
     "InterAccountReturnPayment",
     "parse_inter_account_return",
