@@ -598,7 +598,7 @@ def test_dda_rejects_non_boleto_and_non_boolean(remittance, boleto):
     assert (result.errors[0].field, result.errors[0].reference) == ("dda_linked", "ref-2")
 
 
-@pytest.mark.parametrize("issuer,form,debit", [("756", "30", "01"), ("341", "31", "  ")])
+@pytest.mark.parametrize("issuer,form,debit", [("756", "30", "  "), ("341", "31", "  ")])
 def test_sicoob_boleto_wire(remittance, boleto, issuer, form, debit):
     boleto = replace(boleto, barcode=issuer + boleto.barcode[3:])
     second = replace(boleto, sacador_avalista=IdentifiedParty("Avalista", "12345678000195"),

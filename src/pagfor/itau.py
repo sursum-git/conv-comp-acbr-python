@@ -1,4 +1,4 @@
-"""Remessa de fornecedores Itaú SISPAG do ACBr, arquivo 081 e lotes 040 e 030."""
+"""Remessa Itaú SISPAG, arquivo 080 ou perfil legado 081 e lotes 040 e 030."""
 
 from datetime import datetime
 
@@ -508,7 +508,9 @@ def _finish_salary_file(header: str, batch: str, details: list[str], total: int)
     )
 
 
-def _build(remittance: PaymentRemittance | None) -> bytes:
+def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") -> bytes:
+    if file_layout not in ("080", "081"):
+        raise _InvalidField("file_layout", "Informe 080 ou 081 para a versão do arquivo Itaú.")
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     if remittance.test_mode is not False:
@@ -525,7 +527,7 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
         _preflight_invoice_detail_limit(payments)
     company = _company_fields(remittance.company)
     header = _record(
-        "34100000", " " * 6, "081", company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
+        "34100000", " " * 6, file_layout, company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), "0" * 14, " " * 69,
     )
     if isinstance(payments[0], ItauScheduleInstruction):
@@ -623,9 +625,9 @@ def _build(remittance: PaymentRemittance | None) -> bytes:
     )
 
 
-def _build_batches(remittances: tuple[PaymentRemittance, ...]) -> bytes:
+def _build_batches(remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081") -> bytes:
     remittances = _require_batch_remittances(remittances)
-    files = [_build(remittance).decode("ascii").splitlines() for remittance in remittances]
+    files = [_build(remittance, file_layout=file_layout).decode("ascii").splitlines() for remittance in remittances]
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -639,18 +641,18 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...]) -> bytes:
 class ItauPagForGenerator:
     """Gera um lote SISPAG de fornecedores ou tributos."""
 
-    def generate(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, file_layout: str = "081") -> GenerationResult:
         try:
-            return GenerationResult(content=_build(remittance))
+            return GenerationResult(content=_build(remittance, file_layout=file_layout))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
-    def generate_batches(self, remittances: tuple[PaymentRemittance, ...]) -> GenerationResult:
+    def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081") -> GenerationResult:
         """Gera um arquivo SISPAG com lotes independentes de contexto comum."""
         try:
-            return GenerationResult(content=_build_batches(remittances))
+            return GenerationResult(content=_build_batches(remittances, file_layout=file_layout))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

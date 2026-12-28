@@ -424,7 +424,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool) -> bytes:
         service, version = "22", "012"
     else:
         service, version = "20", "040" if isinstance(payments[0], BoletoPayment) else "045"
-    debit = "  " if batch_form in ("31", "47") else "01"
+    debit = "  " if batch_form in ("30", "31", "47") else "01"
     batch = _record(
         _BANK, "00011C", service, batch_form, version, " ", company,
         " " * 70, "00000", " " * 35, "00000000", "  ", debit, " " * 16,

@@ -13,9 +13,11 @@ from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _concession_segment
 from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields
+from .bb_complementary import _bb_information_records
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, BBAccountScheduleCancellation, BBRetentionPayment, Beneficiary, BoletoPayment,
+    AccountPayment, BankAccount, BBAccountScheduleCancellation, BBJudicialDepositPayment, BBPaymentWithComplementaryInformation,
+    BBRetentionPayment, Beneficiary, BoletoPayment,
     Cnab240Retention, Company, ConcessionPayment,
     DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
@@ -93,6 +95,53 @@ def _account_b_segment(tax_id: str, index: int, ispb_field: str) -> str:
         " " * 30, "0" * 5, " " * 50, "0" * 5, " " * 5, "0" * 83,
         " " * 15, "0", "0" * 6, ispb_field,
     )
+
+
+def _judicial_segments(entry: BBJudicialDepositPayment, index: int, *, movement: str) -> tuple[tuple[str, ...], int]:
+    payment = entry.payment
+    if not isinstance(payment, AccountPayment) or not isinstance(payment.beneficiary, Beneficiary):
+        raise _InvalidField("payment", "Informe o pagamento em conta e o favorecido do depósito judicial.")
+    account = payment.beneficiary.bank_account
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta judicial favorecida.")
+    _require_account_representation(account, allowed_types=(None, "01"))
+    destination = _digits(account.bank_code, 3, "bank_code", exact=True)
+    if destination == "000":
+        raise _InvalidField("bank_code", "Informe o código do banco favorecido.")
+    if not _digits(account.branch_number, 5, "branch_number").strip("0"):
+        raise _InvalidField("branch_number", "Informe a agência da conta judicial favorecida.")
+    if not _digits(account.account_number, 12, "account_number").strip("0"):
+        raise _InvalidField("account_number", "Informe a conta judicial favorecida.")
+    chamber = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)
+    if destination == "001" and account.branch_account_digit is not None:
+        raise _InvalidField("branch_account_digit", "Omitir o DV combinado para favorecido do Banco do Brasil.")
+    if (chamber, payment.transfer_method) not in (("018", "TED"), ("988", "TED"), ("700", "DOC")):
+        raise _InvalidField("clearing_house_code", "Informe câmara e método TED/DOC previstos no leiaute judicial BB.")
+    if payment.transfer_code is not None:
+        raise _InvalidField("transfer_code", "O leiaute judicial BB reserva a finalidade DOC/TED em branco.")
+    if type(payment.bb_conventional_b) is not bool:
+        raise _InvalidField("bb_conventional_b", "A opção de segmento B deve ser booleana.")
+    if chamber == "988":
+        ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+        if (ispb == "00000000") != (destination == "001"):
+            raise _InvalidField("ispb", "O ISPB 00000000 identifica o Banco do Brasil (001).")
+    elif payment.ispb is not None:
+        raise _InvalidField("ispb", "O ISPB só é aceito para TED pela câmara 988.")
+    else:
+        ispb = " " * 8
+    identifier = _identifier(entry.judicial_identifier, 40, "judicial_identifier")
+    cents = _cents(payment.amount)
+    a = _record(
+        "00100013", f"{index:05d}", "A" + movement, chamber, destination,
+        _account(account, account.branch_account_digit), _text(payment.beneficiary.name, 30, "name"),
+        _text(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
+        "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, identifier, " " * 12, "0" * 11,
+    )
+    include_b = chamber == "988" or payment.bb_conventional_b
+    if index + include_b > _MAX_DETAIL_RECORDS:
+        raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+    _tax_id(payment.beneficiary.tax_id)
+    return ((a, _account_b_segment(payment.beneficiary.tax_id, index + 1, ispb)) if include_b else (a,)), cents
 
 
 def _segment(payment: AccountPayment, index: int, *, movement: str = "000") -> tuple[tuple[str, ...], int, str]:
@@ -325,7 +374,10 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
             except _InvalidField as error:
                 error.reference = getattr(payment, "reference", None)
                 raise
-    payments = tuple(_unpack_payment(entry) for entry in remittance.payments)
+    information_entries = tuple(entry if isinstance(entry, BBPaymentWithComplementaryInformation) else None
+                                for entry in remittance.payments)
+    payments = tuple(_unpack_payment(entry.payment if isinstance(entry, BBPaymentWithComplementaryInformation) else entry)
+                     for entry in remittance.payments)
     first_payment = payments[0][0]
     if any(retentions for _payment, retentions in payments):
         _preflight_retention_details(payments)
@@ -341,6 +393,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     )
     if isinstance(first_payment, BBAccountScheduleCancellation):
         batch_type, batch_service, batch_method = BBAccountScheduleCancellation, "20", ""
+    elif isinstance(first_payment, BBJudicialDepositPayment):
+        batch_type, batch_service, batch_method = BBJudicialDepositPayment, "30", "71"
     elif isinstance(first_payment, (BoletoPayment, PixTransferPayment)):
         if len(remittance.payments) * 2 > _MAX_DETAIL_RECORDS:
             raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
@@ -373,10 +427,10 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         batch_service = "30"
     details = []
     total = 0
-    for index, (payment, retentions) in enumerate(payments, start=1):
+    for index, ((payment, retentions), information) in enumerate(zip(payments, information_entries), start=1):
         if not isinstance(
             payment,
-            (AccountPayment, BBAccountScheduleCancellation, PixTransferPayment, BoletoPayment, ConcessionPayment, DarfPayment,
+            (AccountPayment, BBAccountScheduleCancellation, BBJudicialDepositPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, DarfPayment,
              DarfSimplesPayment, DarjPayment, DpvatPayment,
              FGTSPayment,
              GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment),
@@ -385,9 +439,16 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         if isinstance(payment, BBAccountScheduleCancellation):
             original_payment = payment.original_payment
             reference = original_payment.reference if isinstance(original_payment, AccountPayment) else None
+        elif isinstance(payment, BBJudicialDepositPayment):
+            reference = payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
         else:
             reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
         try:
+            if information is not None and not isinstance(payment, (
+                ConcessionPayment, GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment,
+                DarjPayment, IpvaPayment, DpvatPayment, LicensingPayment,
+            )):
+                raise _InvalidField("payment", "As informações W BB exigem arrecadação O ou guia tributária N.")
             if isinstance(payment, BBAccountScheduleCancellation) and not isinstance(payment.original_payment, AccountPayment):
                 raise _InvalidField("original_payment", "Informe o AccountPayment original do agendamento BB.")
             if isinstance(payment, FGTSPayment) and (cancel_concessions or cancel_scheduled):
@@ -436,6 +497,11 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     raise _InvalidField("transfer_method", "Crédito interno e TED/DOC exigem lotes distintos.")
                 batch_method = method
                 details.extend(records)
+            elif isinstance(payment, BBJudicialDepositPayment):
+                records, cents = _judicial_segments(payment, len(details) + 1, movement=movement)
+                if details and records[0][79:85] != details[0][79:85]:
+                    raise _InvalidField("reference", "Use o mesmo documento do pagador nas posições 80–85 em todo o lote judicial.")
+                details.extend(records)
             elif isinstance(payment, BoletoPayment):
                 if payment.sacador_avalista is not None and (payment.pix_key is not None or payment.pix_txid is not None):
                     raise _InvalidField("sacador_avalista", "O J52 Pix reserva a posição do sacador/avalista.")
@@ -460,17 +526,17 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 details.extend(records)
             elif isinstance(payment, ConcessionPayment):
                 detail, cents = _concession_segment(
-                    payment, index, "001", occurrences="0" * 10, movement=movement,
+                    payment, len(details) + 1, "001", occurrences="0" * 10, movement=movement,
                 )
                 details.append(detail)
             elif isinstance(payment, (DarfPayment, DarfSimplesPayment, GpsPayment)):
-                detail, cents = _bb_federal_tax_segment(payment, index, movement)
+                detail, cents = _bb_federal_tax_segment(payment, len(details) + 1, movement)
                 details.append(detail)
             elif isinstance(payment, DarjPayment):
-                detail, cents = _bb_darj_segment(payment, index, movement)
+                detail, cents = _bb_darj_segment(payment, len(details) + 1, movement)
                 details.append(detail)
             elif isinstance(payment, (IpvaPayment, DpvatPayment, LicensingPayment)):
-                detail, cents = _vehicle_tax_segment(payment, index, batch_method, movement)
+                detail, cents = _vehicle_tax_segment(payment, len(details) + 1, batch_method, movement)
                 details.append(detail)
             elif isinstance(payment, GareSpPayment):
                 tax_type = payment.tax_type
@@ -480,7 +546,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 if batch_method and tax_code != batch_method:
                     raise _InvalidField("payments", "Guias GARE-SP de tributos diferentes exigem lotes distintos.")
                 batch_method = tax_code
-                detail, cents = _gare_sp_segment(payment, index, tax_code, movement)
+                detail, cents = _gare_sp_segment(payment, len(details) + 1, tax_code, movement)
                 details.append(detail)
             else:
                 records, cents, method = _segment(payment, len(details) + 1)
@@ -494,6 +560,14 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     for retention in retentions
                 )
                 details.extend(records)
+            if information is not None:
+                if not isinstance(information.information, tuple):
+                    raise _InvalidField("information", "Informe uma tupla de informações W.")
+                if len(details) + len(information.information) > _MAX_DETAIL_RECORDS:
+                    raise _InvalidField("information", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
+                details.extend(_bb_information_records(information.information, len(details) + 1))
+            if len(details) > _MAX_DETAIL_RECORDS:
+                raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
         except _InvalidField as error:
             error.reference = reference
             raise

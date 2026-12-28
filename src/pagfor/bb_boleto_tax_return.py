@@ -63,6 +63,8 @@ class BBTaxReturnPayment(_Payment):
     registration_type: str | None
     registration_number: str | None
     raw_complement: str
+    raw_b_complements: tuple[str, ...] = ()
+    raw_w_complements: tuple[str, ...] = ()
 
 
 _Item = TypeVar("_Item", BBBoletoReturnPayment, BBTaxReturnPayment)
@@ -227,7 +229,8 @@ def _parse_batch(number: int, records: list[str], processing: bool, *, principal
     payments = []
     previous_segment = ""
     for sequence, row in enumerate(records[1:-1], 1):
-        if row[7:13] != f"3{sequence:05d}":
+        blank_b_sequence = principal == "N" and row[13] == "B" and row[8:13] == "     "
+        if row[7] != "3" or (row[8:13] != f"{sequence:05d}" and not blank_b_sequence):
             raise ValueError(f"Lote {number}: esperado detalhe com sequencial {sequence}.")
         segment = row[13]
         if segment == "J" and row[14] == " ":
@@ -236,7 +239,13 @@ def _parse_batch(number: int, records: list[str], processing: bool, *, principal
             payments.append(_payment(row, sequence, form, may_settle))
         elif segment == "J52" and previous_segment == "J":
             payments[-1] = _add_j52(payments[-1], sequence, row)
-        elif segment == "Z" and previous_segment in (principal, "J52"):
+        elif principal == "N" and segment == "B" and previous_segment in ("N", "B"):
+            previous = payments[-1]
+            payments[-1] = replace(previous, raw_b_complements=(*previous.raw_b_complements, row), is_settled=False)
+        elif principal == "N" and segment == "W" and previous_segment in ("N", "B", "W"):
+            previous = payments[-1]
+            payments[-1] = replace(previous, raw_w_complements=(*previous.raw_w_complements, row), is_settled=False)
+        elif segment == "Z" and previous_segment in (principal, "J52", "B", "W"):
             previous = payments[-1]
             codes = _occurrences(row)
             auth = BBReturnAuthentication(row[14:78].rstrip(" "), row[78:103].rstrip(" "), codes)

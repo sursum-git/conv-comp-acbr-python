@@ -53,6 +53,7 @@ from ._acbr_statement_return import (
     AcbrStatementReturn, parse_acbr_statement_return,
 )
 from .bb_account_return import BBAccountReturn, BBAccountReturnBatch, BBAccountReturnPayment, parse_bb_account_return
+from .bb_judicial_return import BBJudicialReturn, BBJudicialReturnBatch, BBJudicialReturnPayment, parse_bb_judicial_return
 from .bb_payroll_return import BBPayrollReturn, BBPayrollReturnBatch, parse_bb_payroll_return
 from .bb_pix_return import BBPixReturn, BBPixReturnBatch, BBPixReturnPayment, parse_bb_pix_return
 from .bb_return import BBReturn, parse_bb_return
@@ -229,6 +230,9 @@ from .models import (
     AcbrSupplierSegmentBPayment,
     AcbrSupplierSegmentCPayment,
     BBAccountScheduleCancellation,
+    BBComplementaryInformation,
+    BBJudicialDepositPayment,
+    BBPaymentWithComplementaryInformation,
     BBRetentionPayment,
     BankAccount,
     BanrisulOrderPayment,
@@ -236,6 +240,7 @@ from .models import (
     Beneficiary,
     BoletoPayment,
     BradescoOrderPayment,
+    BradescoCheckPayment,
     BradescoScheduleInstruction,
     BradescoRetentionPayment,
     BradescoSegment5,
@@ -334,6 +339,12 @@ __all__ = [
     "AcbrSupplierSegmentBPayment",
     "AcbrSupplierSegmentCPayment",
     "BBAccountScheduleCancellation",
+    "BBComplementaryInformation",
+    "BBJudicialDepositPayment",
+    "BBPaymentWithComplementaryInformation",
+    "BBJudicialReturn",
+    "BBJudicialReturnBatch",
+    "BBJudicialReturnPayment",
     "BBRetentionPayment",
     "BBAccountReturn",
     "BBAccountReturnBatch",
@@ -393,6 +404,7 @@ __all__ = [
     "Beneficiary",
     "BoletoPayment",
     "BradescoOrderPayment",
+    "BradescoCheckPayment",
     "BradescoDdaClaim",
     "BradescoDdaClaimReturn",
     "BradescoDdaClaimReturnBatch",
@@ -705,6 +717,7 @@ __all__ = [
     "parse_unicred_tax_return",
     "parse_bb_concession_return",
     "parse_bb_account_return",
+    "parse_bb_judicial_return",
     "BBPayrollReturn",
     "BBPayrollReturnBatch",
     "parse_bb_payroll_return",

@@ -67,6 +67,31 @@ class BBAccountScheduleCancellation:
 
 
 @dataclass(frozen=True, slots=True)
+class BBJudicialDepositPayment:
+    """Pagamento de depósito judicial BB identificado no segmento A."""
+
+    payment: AccountPayment
+    judicial_identifier: str
+
+
+@dataclass(frozen=True, slots=True)
+class BBComplementaryInformation:
+    """Duas mensagens W de até 80 caracteres por informação complementar."""
+
+    usage: Literal["1", "2"]
+    information_1: str = ""
+    information_2: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class BBPaymentWithComplementaryInformation:
+    """Arrecadação ou guia tributária BB acompanhada de informações W."""
+
+    payment: "ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment"
+    information: tuple[BBComplementaryInformation, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Cnab240Retention:
     """Retenções e ajustes do segmento C genérico de fornecedores CNAB 240."""
 
@@ -158,6 +183,11 @@ class BradescoOrderPayment:
     penalty: Decimal = Decimal("0")
     beneficiary_document: str = ""
     notice: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class BradescoCheckPayment(BradescoOrderPayment):
+    """Cheque administrativo Bradesco; dados de destino conforme o convênio."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,7 +306,7 @@ class BradescoSegment5:
 class BradescoSegment5Payment:
     """Pagamento Bradesco acompanhado de um segmento 5 opcional."""
 
-    payment: "AccountPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment"
+    payment: "AccountPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment"
     segment_5: BradescoSegment5
 
 
@@ -839,6 +869,8 @@ class PaymentRemittance:
         | AcbrSupplierSegmentBPayment
         | AcbrSupplierSegmentCPayment
         | BBAccountScheduleCancellation
+        | BBJudicialDepositPayment
+        | BBPaymentWithComplementaryInformation
         | BBRetentionPayment
         | PixTransferPayment
         | SantanderStaticQrPixPayment

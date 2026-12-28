@@ -40,7 +40,7 @@ def _batch(number, rows, confirmed, *, file_header, generated_on):
     if head[7:9] != "1C":
         raise ValueError(f"Lote {number}: retorno financeiro Bradesco não suportado.")
     service, form, version = head[9:11], head[11:13], head[13:16]
-    if service == "20" and form in ("01", "03", "05", "10", "41", "43", "45") and version == "045":
+    if service == "20" and form in ("01", "02", "03", "05", "10", "41", "43", "45") and version == "045":
         family, parser = "account", _account_batch
     elif service == "30" and form == "01" and version == "045":
         if file_header[171:174] != "   ":
