@@ -162,6 +162,7 @@ from .santander_account_return import (
     SantanderReturnAuthentication, parse_santander_account_return,
 )
 from .santander_payroll_return import parse_santander_payroll_return
+from .santander_oct_return import SantanderOctReturn, SantanderOctReturnBatch, SantanderOctReturnPayment, parse_santander_oct_return
 from .santander_dda_return import (
     SantanderDdaReturn, SantanderDdaReturnBatch, SantanderDdaReturnH, SantanderDdaReturnParty,
     SantanderDdaReturnTitle, SantanderDdaReturnY53, parse_santander_dda_return,
@@ -265,6 +266,7 @@ from .models import (
     SantanderConventionalSegmentB,
     SantanderConventionalSegmentBPayment,
     SantanderStaticQrPixPayment,
+    SantanderOctPayment,
     SantanderOrderPayment,
     SantanderRetentionPayment,
     SantanderScheduleInstruction,
@@ -527,6 +529,7 @@ __all__ = [
     "SantanderConventionalSegmentB",
     "SantanderConventionalSegmentBPayment",
     "SantanderStaticQrPixPayment",
+    "SantanderOctPayment",
     "SantanderOrderPayment",
     "SantanderRetentionPayment",
     "SantanderScheduleInstruction",
@@ -596,6 +599,10 @@ __all__ = [
     "SantanderReturnAuthentication",
     "parse_santander_account_return",
     "parse_santander_payroll_return",
+    "SantanderOctReturn",
+    "SantanderOctReturnBatch",
+    "SantanderOctReturnPayment",
+    "parse_santander_oct_return",
     "SantanderBoletoReturn",
     "SantanderBoletoReturnBatch",
     "SantanderBoletoReturnJ52",

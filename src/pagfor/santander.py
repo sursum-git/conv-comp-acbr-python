@@ -33,7 +33,7 @@ from .models import (
     IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
     SantanderConventionalSegmentBPayment, SantanderOrderPayment, SantanderScheduleInstruction,
-    SantanderDpvatPayment, SantanderLicensingPayment, SantanderRetentionPayment, SantanderStaticQrPixPayment,
+    SantanderDpvatPayment, SantanderLicensingPayment, SantanderOctPayment, SantanderRetentionPayment, SantanderStaticQrPixPayment,
     SantanderTaxScheduleInstruction, SantanderVehicleTaxQuery,
 )
 
@@ -779,6 +779,45 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
+def _build_santander_oct(remittance: PaymentRemittance, payments: tuple[SantanderOctPayment, ...], generated: datetime) -> bytes:
+    if len(payments) > 99999:
+        raise _InvalidField("payments", "O lote OCT comporta até 99999 pagamentos.")
+    company = _company_fields(remittance.company)
+    header = _record(
+        "03300000", " " * 9, company, "BANCO SANTANDER BRASIL S.A".ljust(30), " " * 10, "1",
+        _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),
+        f"{remittance.sequence:06d}", "06001600", " " * 69,
+    )
+    details = []
+    total = 0
+    service = payments[0].service
+    if service not in ("10", "20", "22", "50", "60", "70", "75", "80", "90", "98"):
+        raise _InvalidField("service", "Informe um tipo de serviço de pagamento Santander válido.")
+    for payment in payments:
+        try:
+            if payment.service != service:
+                raise _InvalidField("service", "Separe tipos de serviço OCT em lotes distintos.")
+            code = "0" * 15 if payment.oct_code == "" else _digits(payment.oct_code, 15, "oct_code")
+            agreement = _digits(payment.collection_agreement, 9, "collection_agreement")
+            if not agreement.strip("0"):
+                raise _InvalidField("collection_agreement", "Informe o convênio de cobrança PSK.")
+            sender = _text(payment.sender_description, 40, "sender_description")
+            purpose = " " * 40 if payment.purpose_description == "" else _text(payment.purpose_description, 40, "purpose_description")
+            reference = " " * 20 if payment.reference == "" else _identifier(payment.reference, 20, "reference")
+            cents = _cents(payment.amount)
+            details.append(_record("03300013", f"{len(details)+1:05d}", "I000", code, sender, purpose,
+                                   f"{cents:015d}", _date_field(payment.payment_date, "payment_date"),
+                                   reference, " " * 20, agreement, " " * 56))
+            total += cents
+        except _InvalidField as error:
+            error.reference = payment.reference
+            raise
+    batch_company = company[:40] + " " + company[41:]
+    batch = _record("03300011C", service, "35", "030", " ", batch_company,
+                    " " * 70, "00000", " " * 35, "0" * 8, " " * 20)
+    return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
+
+
 def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
@@ -792,6 +831,10 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    if any(isinstance(payment, SantanderOctPayment) for payment in payments):
+        if manual_010 or not all(isinstance(payment, SantanderOctPayment) for payment in payments):
+            raise _InvalidField("payments", "OCT exige lote exclusivo e não aceita o perfil federal 010.")
+        return _build_santander_oct(remittance, payments, generated)
     order_payment = next((payment for payment in payments if isinstance(payment, SantanderOrderPayment)), None)
     if order_payment is not None:
         if manual_010:

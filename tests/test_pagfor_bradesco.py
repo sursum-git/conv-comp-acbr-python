@@ -946,20 +946,44 @@ def test_bradesco_savings_credit_rejects_external_and_transfer_routes(remittance
     assert [(error.field, error.reference) for error in result.errors] == [("account_type", original.reference)]
 
 
-def test_bradesco_savings_credit_rejects_mixed_form_and_maintenance_extensions(remittance, segment5):
-    """Catches a form 01/05 batch or maintenance extension silently using savings."""
+def test_bradesco_savings_credit_rejects_mixed_form_and_segment_5(remittance, segment5):
+    """Catches a form 01/05 batch or unsupported complement for savings."""
     current, = remittance.payments
     savings = replace(current, reference="NF-p02", beneficiary=replace(
         current.beneficiary, bank_account=replace(current.beneficiary.bank_account, account_type="03"),
     ))
     mixed = generate(replace(remittance, payments=(current, savings)))
-    scheduled = generate(replace(remittance, payments=(BradescoScheduleInstruction(savings, "POUP-01", "cancel"),)))
     with_segment_5 = generate(replace(remittance, payments=(BradescoSegment5Payment(savings, segment5),)))
 
     assert mixed.content is None
     assert [(error.field, error.reference) for error in mixed.errors] == [("account_type", savings.reference)]
-    assert [(error.field, error.reference) for error in scheduled.errors] == [("original_payment", savings.reference)]
     assert [(error.field, error.reference) for error in with_segment_5.errors] == [("payment", savings.reference)]
+
+
+@pytest.mark.parametrize("action,movement", [("cancel", "999"), ("reschedule", "519"),
+                                            ("block", "510"), ("unblock", "511")])
+def test_bradesco_savings_schedule_instructions_preserve_primary_fields(remittance, action, movement):
+    original, = remittance.payments
+    savings = replace(original, beneficiary=replace(
+        original.beneficiary, bank_account=replace(original.beneficiary.bank_account, account_type="03"),
+    ))
+    inclusion = generate(replace(remittance, payments=(savings,))).content.decode("ascii").splitlines()
+    new_date = date(2027, 1, 4) if action == "reschedule" else None
+    instruction = BradescoScheduleInstruction(savings, "POUP-01", action, new_date)
+
+    result = generate(replace(remittance, payments=(instruction,)))
+
+    assert not result.errors
+    _header, batch, detail, subtotal, trailer = result.content.decode("ascii").splitlines()
+    assert batch[7:16] == "1C2005045"
+    assert detail[8:17] == "00001A" + movement
+    assert detail[17:93] == inclusion[2][17:93]
+    assert detail[93:101] == ("04012027" if new_date else inclusion[2][93:101])
+    assert detail[101:134] == inclusion[2][101:134]
+    assert detail[134:154] == "POUP-01".ljust(20)
+    assert detail[154:] == inclusion[2][154:]
+    assert subtotal[17:41] == "000003000000000000012345"
+    assert trailer[17:29] == "000001000005"
 
 
 def test_bradesco_savings_credit_rejects_retention_complement(remittance, retention):

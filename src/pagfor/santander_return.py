@@ -12,6 +12,7 @@ from .santander_account_return import (
     SantanderAccountReturnBatch, _parse_batch as _account_batch, _read_santander_file,
 )
 from .santander_payroll_return import _parse_payroll_batch, _payroll_file_controls
+from .santander_oct_return import SantanderOctReturnBatch, _batch as _oct_batch
 from .santander_boleto_return import (
     SantanderBoletoReturnBatch, _batch as _boleto_batch, _commitment as _boleto_commitment,
 )
@@ -38,7 +39,7 @@ class SantanderReturn:
     generated_on: date | None
     header_occurrences: tuple[str, ...]
     batches: tuple[
-        SantanderAccountReturnBatch | SantanderBoletoReturnBatch | SantanderTaxReturnBatch | SantanderConcessionReturnBatch,
+        SantanderAccountReturnBatch | SantanderBoletoReturnBatch | SantanderTaxReturnBatch | SantanderConcessionReturnBatch | SantanderOctReturnBatch,
         ...,
     ]
 
@@ -58,6 +59,8 @@ def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confir
             number, rows, False, generated_on=generated_on, identity=identity,
             file_controls=_payroll_file_controls(origin, file_trailer),
         )
+    if form == "35":
+        return _oct_batch(number, rows, False)
     if service == "20" and form in _BOLETO_FORMS:
         return _boleto_batch(number, rows, financial_confirmed, origin=origin, generated=generated_on)
     if ((service == "22" and form in _TAX_FORMS)

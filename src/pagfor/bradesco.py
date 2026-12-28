@@ -938,8 +938,6 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                     raise _InvalidField("account_type", "Separe crédito em conta corrente e poupança em lotes distintos.")
                 if instruction and method == "43":
                     raise _InvalidField("original_payment", "A manutenção Bradesco não aceita TED de mesma titularidade.")
-                if instruction and method == "05":
-                    raise _InvalidField("original_payment", "A manutenção Bradesco não aceita crédito em poupança.")
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):

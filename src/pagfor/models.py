@@ -605,6 +605,20 @@ class SantanderRetentionPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderOctPayment:
+    """Ordem de crédito Santander por teleprocessamento (OCT padrão)."""
+
+    oct_code: str
+    sender_description: str
+    purpose_description: str
+    amount: Decimal
+    payment_date: date
+    reference: str
+    collection_agreement: str
+    service: str = "20"
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderOrderPayment:
     """Ordem de Pagamento/Recibo Santander à disposição do favorecido."""
 
@@ -822,6 +836,7 @@ class PaymentRemittance:
         | ItauScheduleInstruction
         | MunicipalTaxPayment
         | SantanderConventionalSegmentBPayment
+        | SantanderOctPayment
         | SantanderOrderPayment
         | SantanderRetentionPayment
         | SantanderScheduleInstruction

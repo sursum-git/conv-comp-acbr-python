@@ -29,7 +29,7 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment,
-    DarfSimplesPayment, FGTSPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
+    DarfSimplesPayment, DarjPayment, FGTSPayment, GpsPayment, PaymentRemittance, PixTransferPayment,
 )
 
 
@@ -405,10 +405,25 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file(_BANK, header, batch, details, total, batch_reserved=" " * 199)
 
 
-def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool) -> bytes:
+def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool,
+                   payroll_names: dict[int, str] | None = None) -> bytes:
     remittances = _require_batch_remittances(remittances)
-    builder = partial(_build_acbr_darj, dda=dda) if darj_profile else partial(_build, dda=dda)
-    files = [builder(remittance).decode("ascii").splitlines() for remittance in remittances]
+    if payroll_names is None:
+        payroll_names = {}
+    if (not isinstance(payroll_names, dict)
+            or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_names)):
+        raise _InvalidField("payroll_names", "Informe nomes de folha por número de lote existente, a partir de 1.")
+    def is_darj(remittance):
+        return bool(isinstance(remittance.payments, tuple) and remittance.payments
+                    and isinstance(remittance.payments[0], DarjPayment))
+
+    if darj_profile and not any(is_darj(remittance) and index not in payroll_names
+                                for index, remittance in enumerate(remittances, 1)):
+        raise _InvalidField("darj_profile", "O perfil DARJ exige ao menos um lote tributário.")
+    files = [(_build_payroll(remittance, payroll_names[index], dda) if index in payroll_names
+              else _build_acbr_darj(remittance, dda) if darj_profile and is_darj(remittance)
+              else _build(remittance, dda))
+             .decode("ascii").splitlines() for index, remittance in enumerate(remittances, 1)]
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -444,13 +459,15 @@ class SicoobPagForGenerator:
 
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
+        payroll_names: dict[int, str] | None = None,
     ) -> GenerationResult:
         """Gera um arquivo Sicoob com lotes independentes de contexto comum."""
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
             return GenerationResult(errors=(profile,))
         try:
-            return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile))
+            return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile,
+                                                           payroll_names=payroll_names))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
