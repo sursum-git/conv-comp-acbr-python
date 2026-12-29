@@ -40,6 +40,7 @@ def _company_fields(company: Company) -> str:
         raise _InvalidField("bank_account", "Informe a conta bancária da empresa.")
     if account.payment_account_number is not None:
         raise _InvalidField("payment_account_number", "A conta de origem Banrisul não aceita conta de pagamento.")
+    _require_account_representation(account, allowed_types=(None, "01"))
     if account.bank_code != _BANK:
         raise _InvalidField("bank_code", "Informe uma conta de origem Banrisul (041).")
     if account.branch_digit != "0":

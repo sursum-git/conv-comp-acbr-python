@@ -35,6 +35,35 @@ def cancel_transfer(remittance, *, agreement="0042", last_sequence=77):
     )
 
 
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "03"}, "account_type"),
+    ({"account_type": "02"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+def test_banrisul_rejects_unrepresented_origin_across_operations(remittance, changes, field):
+    generator = pagfor.BanrisulPagForGenerator()
+    origin = replace(remittance.company.bank_account, **changes)
+    batch = replace(remittance, company=replace(remittance.company, bank_account=origin))
+    payroll = replace(batch, payments=(pagfor.BanrisulPayrollPayment(batch.payments[0]),))
+    cancellation = {"original_agreement_code": "0042", "last_file_sequence": 77}
+    results = (
+        generator.generate(batch),
+        generator.generate_transfer_cancellation(batch, **cancellation),
+        generator.generate_payroll(payroll),
+        generator.generate_batches((batch,)),
+        generator.generate_batches((payroll,), operations=("payroll",)),
+    )
+    assert all(result.content is None and result.errors[0].field == field for result in results)
+
+
+def test_banrisul_accepts_explicit_checking_origin(remittance):
+    origin = replace(remittance.company.bank_account, account_type="01")
+    batch = replace(remittance, company=replace(remittance.company, bank_account=origin))
+    generator = pagfor.BanrisulPagForGenerator()
+    assert generator.generate(batch).errors == ()
+    assert generator.generate_batches((batch,)).errors == ()
+
+
 @pytest.fixture
 def order_payment():
     return pagfor.BanrisulOrderPayment(
