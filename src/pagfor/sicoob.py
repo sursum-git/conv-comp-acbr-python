@@ -1,5 +1,6 @@
 """Remessa Sicoob CNAB 240 para pagamentos em conta, boletos, arrecadação, FGTS e tributos."""
 
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 
@@ -23,7 +24,7 @@ from ._cnab240_federal_tax import (
 )
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_supplier import (
-    _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c, _concession_segment,
+    _acbr_supplier_segment_b_optional_text, _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c, _concession_segment,
     _preflight_acbr_supplier_details, _prepare_acbr_supplier_segment_c,
 )
 from ._pix import (
@@ -74,7 +75,14 @@ class _SicoobRichBLayout:
         return segment.beneficiary_notice + government_unit + " " * 8
 
 
-def _rich_supplier_b(entry: AcbrSupplierSegmentBPayment, sequence: int, form: str) -> tuple[str, ...]:
+def _supplier_b_layout(value: str) -> str:
+    if value not in ("acbr_compatibility", "sicoob_g101"):
+        raise _InvalidField("supplier_b_layout", "Informe acbr_compatibility ou sicoob_g101 para o segmento B.")
+    return value
+
+
+def _rich_supplier_b(entry: AcbrSupplierSegmentBPayment, sequence: int, form: str,
+                     supplier_b_layout: str) -> tuple[str, ...]:
     payment = entry.payment
     if not isinstance(payment, AccountPayment) or not isinstance(payment.beneficiary, Beneficiary):
         raise _InvalidField("payment", "Informe um pagamento em conta com favorecido identificado.")
@@ -91,10 +99,21 @@ def _rich_supplier_b(entry: AcbrSupplierSegmentBPayment, sequence: int, form: st
             number = segment.address.number
             if number != "" and (not isinstance(number, str) or not number.isascii() or not number.isdigit()):
                 raise _InvalidField("address.number", "Informe somente dígitos no número do endereço.")
-        records.append(_acbr_supplier_segment_b_record(
-            segment, sequence + len(records), _SicoobRichBLayout(), form,
+        if supplier_b_layout == "sicoob_g101":
+            if not isinstance(segment.address, PostalAddress):
+                raise _InvalidField("address", "Informe o endereço do segmento B Sicoob.")
+            street = _acbr_supplier_segment_b_optional_text(segment.address.street, 35, "address.street")
+            city = _acbr_supplier_segment_b_optional_text(segment.address.city, 15, "address.city")
+            validated_segment = replace(segment, address=replace(segment.address, street="", city=""))
+        else:
+            validated_segment = segment
+        record = _acbr_supplier_segment_b_record(
+            validated_segment, sequence + len(records), _SicoobRichBLayout(), form,
             registration_fn=_registration_alphanumeric,
-        ))
+        )
+        if supplier_b_layout == "sicoob_g101":
+            record = record[:32] + street + record[62:97] + city + record[117:]
+        records.append(record)
     return tuple(records)
 
 
@@ -409,7 +428,9 @@ def _build_payroll(remittance: PaymentRemittance | None, payroll_name: str, dda:
     return _finish_transfer_file(_BANK, header, batch, details, total)
 
 
-def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool = False) -> bytes:
+def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool = False,
+           supplier_b_layout: str = "acbr_compatibility") -> bytes:
+    _supplier_b_layout(supplier_b_layout)
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -484,7 +505,10 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
                 records = (_with_account_message(records[0], message_entries[index].message), *records[1:])
             rich_b = rich_b_entries[index]
             if rich_b is not None:
-                records = (records[0], *_rich_supplier_b(rich_b, sequence + 1, ""))
+                records = (records[0], *_rich_supplier_b(rich_b, sequence + 1, "", supplier_b_layout))
+            elif supplier_b_layout == "sicoob_g101":
+                b = records[1]
+                records = (records[0], b[:32] + b[32:62] + " " * 5 + b[62:97] + b[97:112] + b[117:])
             return _append_acbr_supplier_segment_c(
                 records, _BANK, sequence, prepared_segment_c[index][1],
             )
@@ -568,7 +592,9 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, dar
                    tax_profile: bool = False, payroll_names: dict[int, str] | None = None,
                    batch_messages: tuple[str | None, ...] | None = None,
                    company_addresses: tuple[PostalAddress | None, ...] | None = None,
-                   payment_indicators: tuple[str | None, ...] | None = None) -> bytes:
+                   payment_indicators: tuple[str | None, ...] | None = None,
+                   supplier_b_layout: str = "acbr_compatibility") -> bytes:
+    _supplier_b_layout(supplier_b_layout)
     remittances = _require_batch_remittances(remittances)
     if payroll_names is None:
         payroll_names = {}
@@ -596,7 +622,8 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, dar
         raise _InvalidField("tax_profile", "O perfil tributário exige ao menos um lote de tributos.")
     files = [(_build_payroll(remittance, payroll_names[index], dda) if index in payroll_names
               else _build_acbr_darj(remittance, dda) if darj_profile and is_darj(remittance)
-              else _build(remittance, dda, tax_profile=bool(tax_profile and is_tax(remittance))))
+              else _build(remittance, dda, tax_profile=bool(tax_profile and is_tax(remittance)),
+                          supplier_b_layout=supplier_b_layout))
              .decode("ascii").splitlines() for index, remittance in enumerate(remittances, 1)]
     for index, rows in enumerate(files):
         message = None if batch_messages is None else batch_messages[index]
@@ -616,6 +643,7 @@ class SicoobPagForGenerator:
         self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
         tax_profile: str | None = None, batch_message: str | None = None,
         company_address: PostalAddress | None = None, payment_indicator: str | None = None,
+        supplier_b_layout: str = "acbr_compatibility",
     ) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
@@ -626,7 +654,9 @@ class SicoobPagForGenerator:
         if profile and tax:
             return GenerationResult(errors=(Diagnostic("invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile"),))
         try:
-            content = _build_acbr_darj(remittance, dda) if profile else _build(remittance, dda, tax_profile=tax)
+            _supplier_b_layout(supplier_b_layout)
+            content = _build_acbr_darj(remittance, dda) if profile else _build(
+                remittance, dda, tax_profile=tax, supplier_b_layout=supplier_b_layout)
             return GenerationResult(content=_with_batch_header_options(content, batch_message, company_address,
                                                                         payment_indicator))
         except _InvalidField as error:
@@ -654,6 +684,7 @@ class SicoobPagForGenerator:
         batch_messages: tuple[str | None, ...] | None = None,
         company_addresses: tuple[PostalAddress | None, ...] | None = None,
         payment_indicators: tuple[str | None, ...] | None = None,
+        supplier_b_layout: str = "acbr_compatibility",
     ) -> GenerationResult:
         """Gera um arquivo Sicoob com lotes independentes de contexto comum."""
         profile = _resolve_acbr_darj_compatibility(darj_profile)
@@ -666,7 +697,8 @@ class SicoobPagForGenerator:
             return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile,
                                                            payroll_names=payroll_names, tax_profile=tax,
                                                            batch_messages=batch_messages, company_addresses=company_addresses,
-                                                           payment_indicators=payment_indicators))
+                                                           payment_indicators=payment_indicators,
+                                                           supplier_b_layout=supplier_b_layout))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

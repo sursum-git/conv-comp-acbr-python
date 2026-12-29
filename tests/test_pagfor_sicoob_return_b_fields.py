@@ -16,7 +16,7 @@ def test_conventional_b_fields_are_structured_in_both_return_readers():
     file = contents(batch(a(), first, second))
 
     for reader in (pagfor.parse_sicoob_account_return, pagfor.parse_sicoob_return):
-        payment = reader(file, production=True).batches[0].payments[0]
+        payment = reader(file, production=True, supplier_b_layout="acbr_compatibility").batches[0].payments[0]
         first_b, second_b = payment.beneficiaries
         assert first_b.sequence == 2 and second_b.sequence == 3
         assert (first_b.street, first_b.address_number, first_b.city, first_b.state) == (
@@ -31,12 +31,15 @@ def test_conventional_b_fields_are_structured_in_both_return_readers():
         assert first_b.raw_occurrences == first[230:].decode("latin-1")
         assert first_b.occurrences == ()  # a cauda contém ISPB, não ocorrências
         assert payment.raw_b_complements == (first[14:].decode("latin-1"), second[14:].decode("latin-1"))
+        assert payment.beneficiary_layout == "acbr_compatibility"
         assert not payment.is_settled
 
 
 def test_single_conventional_b_keeps_existing_settlement_decision():
     file = contents(batch(a(), b()))
-    payment = pagfor.parse_sicoob_account_return(file, production=True).batches[0].payments[0]
+    payment = pagfor.parse_sicoob_account_return(
+        file, production=True, supplier_b_layout="acbr_compatibility",
+    ).batches[0].payments[0]
     assert payment.is_settled
     assert len(payment.beneficiaries) == 1
 

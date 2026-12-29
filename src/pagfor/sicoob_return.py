@@ -2,12 +2,15 @@
 
 from dataclasses import dataclass, field
 from datetime import date
+from functools import partial
 from operator import attrgetter
 
 from ._account_return import aligned_identifier, identifiable_text, unique_account_identities
 from ._acbr_federal_tax_return import AcbrFederalTaxReturnBatch, _SICOOB_EXTRA, _batch as _acbr_tax_batch
 from ._cnab240_return import _check_duplicate_keys, _check_duplicate_multikeys, _raw_file_header, _replace_tagged_family
-from .sicoob_account_return import SicoobAccountReturnBatch, _parse_batch as _account_batch, _read_sicoob_return
+from .sicoob_account_return import (
+    SicoobAccountReturnBatch, _parse_batch as _account_batch, _read_sicoob_return, _validate_supplier_b_layout,
+)
 from .sicoob_boleto_return import SicoobBoletoReturnBatch, _batch as _boleto_batch, _commitment
 from .sicoob_concession_return import SicoobConcessionReturnBatch, _batch as _concession_batch
 from .sicoob_tax_return import SicoobTaxReturnBatch, _batch as _tax_batch, _fiscal_key
@@ -26,7 +29,7 @@ class SicoobReturn:
     raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
-def _batch(number, rows, confirmed, *, origin, generated_on):
+def _batch(number, rows, confirmed, *, origin, generated_on, supplier_b_layout):
     head = rows[0]
     if head[7:9] != "1C":
         raise ValueError(f"Lote {number}: retorno financeiro Sicoob não suportado.")
@@ -47,7 +50,8 @@ def _batch(number, rows, confirmed, *, origin, generated_on):
         raise ValueError(f"Lote {number}: retorno financeiro Sicoob não suportado.")
     # O leitor de boleto aceita texto Latin-1; os demais exigem nome de empresa ASCII.
     candidate = confirmed and (family == "boleto" or aligned_identifier(origin[55:85]))
-    return family, parser(number, rows, candidate, origin=origin, generated_on=generated_on)
+    options = {"supplier_b_layout": supplier_b_layout} if family == "account" else {}
+    return family, parser(number, rows, candidate, origin=origin, generated_on=generated_on, **options)
 
 
 def _authentication_keys(payment, field):
@@ -93,10 +97,13 @@ def _post_process(tagged, production):
     return tuple(batch for _, batch in tagged)
 
 
-def parse_sicoob_return(content: bytes, *, production: bool = False) -> SicoobReturn:
-    """Lê conta, folha, boletos, arrecadação e tributos Sicoob 087."""
+def parse_sicoob_return(content: bytes, *, production: bool = False,
+                        supplier_b_layout: str | None = None) -> SicoobReturn:
+    """Lê retorno Sicoob 087; selecione supplier_b_layout para interpretar o B convencional."""
+    _validate_supplier_b_layout(supplier_b_layout)
     sequence, generated_on, tagged = _read_sicoob_return(
-        content, production, _batch, "Esperado ao menos um lote financeiro Sicoob.",
+        content, production, partial(_batch, supplier_b_layout=supplier_b_layout),
+        "Esperado ao menos um lote financeiro Sicoob.",
         valid_company_name=identifiable_text,
     )
     return SicoobReturn("087", sequence, generated_on, _post_process(tagged, production),

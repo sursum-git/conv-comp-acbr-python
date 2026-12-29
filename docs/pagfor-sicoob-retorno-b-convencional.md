@@ -1,21 +1,34 @@
 # Segmento B convencional no retorno Sicoob
 
-Os leitores `parse_sicoob_account_return` e `parse_sicoob_return` expõem
-`payment.beneficiaries` para os segmentos B convencionais dos lotes de
-fornecedores `C/20`, exceto Pix. A tupla mantém a ordem e a sequência dos
-segmentos e expõe inscrição, endereço, vencimento, valor nominal, abatimento,
-desconto, juros, multa e código documental. Os dados originais continuam em
-`payment.raw_b_complements`.
+O guia Sicoob G101 e o escritor ACBr usam posições diferentes para o endereço
+no B convencional de transferência em conta e TED. O guia usa rua 33–67,
+número 68–72, complemento 73–87, bairro 88–102 e cidade 103–117. O ACBr usa
+rua 33–62, número 63–67, complemento 68–82, bairro 83–97 e cidade 98–117.
 
-O leitor reutiliza a estrutura de B convencional do ACBr. O fim do B inclui
-campos de serviço e ISPB: `occurrences` fica vazio e `raw_occurrences` mantém
-os dez últimos caracteres sem atribuir-lhes significado de ocorrência.
-Segmentos que não estejam no formato convencional permanecem disponíveis no
-campo bruto. Folha e Pix mantêm seus próprios formatos e não preenchem essa
-tupla. A leitura adicional não altera as regras de baixa automática.
+Para preservar os arquivos já gerados, `SicoobPagForGenerator.generate` e
+`generate_batches` mantêm o endereço ACBr por padrão. Para usar G101, informe
+`supplier_b_layout="sicoob_g101"`; a opção vale para B convencionais com ou
+sem `AcbrSupplierSegmentBPayment`, inclusive quando envolvido em
+`AcbrSupplierSegmentCPayment`. No multilote a opção vale para toda a chamada.
+O perfil G101 aceita rua de até 35 e cidade de até 15 caracteres; valores maiores
+são rejeitados sem truncamento. B Pix e folha mantêm seu próprio leiaute.
 
-A disposição segue o escritor ACBr e o manual de fornecedor disponível; é
-necessário conferir a remessa e o retorno reais do convênio para homologação.
-[Fonte Sicoob ACBr](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Bancos/PagFor.Sicoob.GravarTxtRemessa.pas#L175-L216)
-· [Manual Sicoob](https://www.sicoob.com.br/documents/2066009/200082199/Manual_de_importacao_de_arquivos_CNAB_240%2B5.pdf/f132e689-bd2a-4001-dc57-0ecbe5e0dc78?download=true&t=1716405175833&version=1.0#page=17)
-· [Testes](../tests/test_pagfor_sicoob_return_b_fields.py)
+Os leitores `parse_sicoob_account_return` e `parse_sicoob_return` preservam o
+B bruto por padrão, sem interpretar o endereço: `payment.beneficiaries` fica
+vazio. Para ler seus campos, escolha explicitamente `supplier_b_layout="sicoob_g101"`
+ou `supplier_b_layout="acbr_compatibility"`, conforme o arquivo do convênio.
+Se o banco devolver o B da remessa padrão da biblioteca, use a opção ACBr no
+leitor. `payment.beneficiary_layout` identifica a interpretação aplicada e
+`payment.raw_b_complements` conserva os bytes. A interpretação automática ACBr
+foi retirada após a identificação da divergência de leiaute.
+
+`payment.beneficiaries` mantém a ordem dos Bs convencionais de fornecedores e
+expõe inscrição, endereço, vencimento, valores e código documental. Em cada B,
+`occurrences` fica vazio e `raw_occurrences` mantém os dez caracteres finais,
+que incluem campos de serviço e ISPB. B Pix e folha não preenchem a tupla.
+Essas opções não alteram as regras de baixa automática. Confira remessa e
+retorno reais antes de homologar cada convênio.
+
+[Guia Sicoob, seções 7.3 e G101](https://www.sicoob.com.br/documents/20128/1635942/Guia%2Bde%2Bimportacao%2Bde%2Barquivos%2BCNAB%2B240%2BPiloto.pdf/53ce530c-54ee-7952-32fb-3e5f2f2a57a9?download=true&t=1747666535910&version=2.0#page=48)
+· [Writer Sicoob ACBr](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Bancos/PagFor.Sicoob.GravarTxtRemessa.pas#L175-L216)
+· [Testes](../tests/test_pagfor_sicoob_g101.py)

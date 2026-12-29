@@ -56,6 +56,7 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
     raw_segment_a: str = field(default="", repr=False, compare=False, kw_only=True)
     beneficiary_notice: str = field(default="", kw_only=True)
     beneficiaries: tuple[AcbrAccountReturnBeneficiary, ...] = field(default=(), kw_only=True)
+    beneficiary_layout: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +76,24 @@ _ORDINARY_TED = frozenset(f"{n:05d}" for n in range(1, 12))
 _PIX_INITIATIONS = frozenset(("01", "02", "03", "04", "05"))
 _CONVENTIONAL_B_PROFILE = _Profile("756", "Sicoob", "087", ("01", "05", "41", "43"), "045",
                                    b_has_occurrences=False)
+
+
+def _validate_supplier_b_layout(value: str | None) -> None:
+    if value not in (None, "sicoob_g101", "acbr_compatibility"):
+        raise ValueError("Informe supplier_b_layout como sicoob_g101, acbr_compatibility ou None.")
+
+
+def _g101_beneficiary(row: str) -> AcbrAccountReturnBeneficiary | None:
+    if row[14:16].strip():
+        return None
+    return AcbrAccountReturnBeneficiary(
+        int(row[8:13]), row[17], row[18:32].rstrip(" "), row[32:67].rstrip(" "),
+        row[67:72].rstrip(" "), row[72:87].rstrip(" "), row[87:102].rstrip(" "),
+        row[102:117].rstrip(" "), row[117:125], row[125:127].rstrip(" "), _read_date(row[127:135]),
+        _read_amount(row[135:150]), _read_amount(row[150:165]), _read_amount(row[165:180]),
+        _read_amount(row[180:195]), _read_amount(row[195:210]), row[210:225].rstrip(" "),
+        row[14:230], (), row[230:],
+    )
 
 
 def _origin(row: str, valid_company_name: Callable[[str], bool]) -> bool:
@@ -114,7 +133,7 @@ def _pix_b(row: str) -> SicoobAccountReturnPix | None:
 
 
 def _payment(group: list[str], form: str, company_id: str, production: bool,
-             generated_on: date | None, *, service: str) -> SicoobAccountReturnPayment:
+             generated_on: date | None, *, service: str, supplier_b_layout: str | None) -> SicoobAccountReturnPayment:
     if len(group) < 2 or group[1][13] != "B":
         raise ValueError("Esperado segmento B obrigatório após A no retorno Sicoob.")
     a = group[0]
@@ -125,8 +144,12 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
     z = next((row for row in extra if row[13] == "Z"), None)
     auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
     pix = _pix_b(b) if form == "45" else None
-    beneficiaries = (tuple(value for row in b_rows if (value := _beneficiary(row, _CONVENTIONAL_B_PROFILE)) is not None)
-                     if service == "20" and form != "45" else ())
+    if service == "20" and form != "45" and supplier_b_layout is not None:
+        reader = (_g101_beneficiary if supplier_b_layout == "sicoob_g101"
+                  else partial(_beneficiary, profile=_CONVENTIONAL_B_PROFILE))
+        beneficiaries = tuple(value for row in b_rows if (value := reader(row)) is not None)
+    else:
+        beneficiaries = ()
     scheduled, effective = _read_date(a[93:101]), _read_date(a[154:162])
     amount, paid = _read_amount(a[119:134]), _read_amount(a[162:177])
     payer, ours = a[73:93].rstrip(" "), a[134:154].rstrip(" ")
@@ -148,11 +171,12 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
         raw_segment_a=a,
         beneficiary_notice=a[229],
         beneficiaries=beneficiaries,
+        beneficiary_layout=supplier_b_layout if beneficiaries else None,
     )
 
 
 def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
-                 generated_on: date | None) -> SicoobAccountReturnBatch:
+                 generated_on: date | None, supplier_b_layout: str | None = None) -> SicoobAccountReturnBatch:
     head, tail = rows[0], rows[-1]
     service, form = head[9:11], head[11:13]
     account_form = service == "20" and form in ("01", "05", "41", "43", "45")
@@ -171,7 +195,8 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
     segments = "ABCZ" if service == "20" and form != "45" else "ABZ"
     repeatable = ("B", "C") if service == "20" and form != "45" else ()
     for group in _physical_groups(number, rows[1:-1], segments, repeatable=repeatable):
-        item = _payment(group, form, head[17:32], confirmed, generated_on, service=service)
+        item = _payment(group, form, head[17:32], confirmed, generated_on, service=service,
+                        supplier_b_layout=supplier_b_layout)
         items.append(replace(item, payroll_information=group[0][177:217]) if payroll_form else item)
     items = tuple(items)
     total = _read_amount(tail[23:41])
@@ -206,10 +231,13 @@ def _read_sicoob_return(
     return int(sequence), generated, batches
 
 
-def parse_sicoob_account_return(content: bytes, *, production: bool = False) -> SicoobAccountReturn:
-    """Lê conta, TED e Pix Sicoob. production identifica a origem do arquivo para conciliação convencional."""
+def parse_sicoob_account_return(content: bytes, *, production: bool = False,
+                                supplier_b_layout: str | None = None) -> SicoobAccountReturn:
+    """Lê conta, TED e Pix Sicoob; selecione supplier_b_layout para interpretar o B convencional."""
+    _validate_supplier_b_layout(supplier_b_layout)
     sequence, generated, batches = _read_sicoob_return(
-        content, production, _parse_batch, "Esperado ao menos um lote de pagamentos em conta Sicoob.",
+        content, production, partial(_parse_batch, supplier_b_layout=supplier_b_layout),
+        "Esperado ao menos um lote de pagamentos em conta Sicoob.",
     )
     batches = unique_account_identities(batches, normalize=lambda field: field.lstrip(" "))
     return SicoobAccountReturn("087", sequence, generated, batches)
