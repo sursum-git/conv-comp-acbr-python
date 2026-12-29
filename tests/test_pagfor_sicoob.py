@@ -564,7 +564,7 @@ def test_dda_boleto_details_and_totals(remittance, boleto, global_dda):
     _, _, *details, subtotal, trailer = result.content.decode("ascii").splitlines()
     assert all(len(record) == 240 for record in details)
     assert [record[8:13] for record in details] == [f"{i:05d}" for i in range(1, len(details) + 1)]
-    assert [record[13:17] for record in details] == ["J000", "J 00", "J 00", "J000", "J 00"] + ["J 00"] * global_dda
+    assert [record[13:17] for record in details] == ["J000", "J 01", "J 00", "J000", "J 01"] + ["J 00"] * global_dda
     assert details[1][17:19] == details[4][17:19] == "52"
     assert details[2] == (
         "7560001300003J 0053" + "2001234567000189" + "COMERCIO CE".ljust(40)
@@ -617,8 +617,8 @@ def test_sicoob_boleto_wire(remittance, boleto, issuer, form, debit):
     assert j[182:] == "REF-ACAO".ljust(20) + "nF-001".ljust(20) + "09" + " " * 16
     assert j2[8:14] == "00003J" and j2[182:222] == " " * 40
     parties = "2001234567000189" + "COMERCIO CE".ljust(40) + "1000001234567890" + "JOAO".ljust(40)
-    assert j52 == "7560001300002J 0052" + parties + "0" * 16 + " " * 93
-    assert j52_2 == "7560001300004J 0052" + parties + "2012345678000195" + "AVALISTA".ljust(40) + " " * 53
+    assert j52 == "7560001300002J 0152" + parties + "0" * 16 + " " * 93
+    assert j52_2 == "7560001300004J 0152" + parties + "2012345678000195" + "AVALISTA".ljust(40) + " " * 53
     assert subtotal[17:41] == "000006000000000000005026"
     assert trailer[17:29] == "000001000008"
 

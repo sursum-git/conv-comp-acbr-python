@@ -234,7 +234,7 @@ def _segments(
 
 def _boleto(payment: BoletoPayment, sequence: int, *, company: Company, dda: bool) -> tuple[list[str], str, int]:
     if payment.pix_key is None and payment.pix_txid is None:
-        records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="00",
+        records, form, cents = _conventional_boleto(payment, sequence, _BANK, j52_movement="01",
                                                     tax_id_formatter=_tax_id_alphanumeric)
         _append_j53(records, payment, sequence, _BANK, company, dda, tax_id_formatter=_tax_id_alphanumeric)
         return records, form, cents

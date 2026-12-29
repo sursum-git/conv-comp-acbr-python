@@ -27,7 +27,7 @@ def test_sicoob_example_writes_remittance(tmp_path, args, filename, segment):
         assert records[1][:17] == b"75600011C2211012 "
     elif segment == b"J":
         assert records[1][:17] == b"75600011C2031040 "
-        assert records[3][8:19] == b"00002J 0052"
+        assert records[3][8:19] == b"00002J 0152"
     else:
         assert records[1][:17] == b"75600011C2001045 "
         assert records[3][8:14] == b"00002B"
