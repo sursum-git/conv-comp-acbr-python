@@ -59,6 +59,9 @@ class SantanderAccountReturnPayment:
     purpose_complement: str = ""
     beneficiary_indicator: str | None = None
     information_2: str = field(default="", kw_only=True)
+    raw_segment_a: str = field(default="", repr=False, compare=False, kw_only=True)
+    ted_purpose: str | None = field(default=None, kw_only=True)
+    beneficiary_notice: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,6 +143,9 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
         tuple(detail[14:] for detail in c_rows) if service == "20" else (), judicial, row[224:226],
         b[231] if b is not None and form == "03" else None,
         information_2="" if is_judicial else row[177:217].rstrip(" "),
+        raw_segment_a=row,
+        ted_purpose=row[219:224] if service in ("20", "23") and form in ("03", "45") else None,
+        beneficiary_notice=row[229] if service == "20" else None,
     )
 
 
