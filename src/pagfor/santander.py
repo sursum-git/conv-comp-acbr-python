@@ -14,7 +14,7 @@ from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
-from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment
 from ._cnab240_fgts import _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_segment_c import _segment_c
@@ -29,7 +29,7 @@ from ._santander_vehicle_taxes import (
 from ._tax_return import valid_numeric_registration
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
-    Cnab240Retention, DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
+    Cnab240Retention, DarfContributorPayment, DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
     IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
     SantanderConventionalSegmentBPayment, SantanderJudicialTedPayment, SantanderOrderPayment, SantanderCashPayment, SantanderScheduleInstruction,
@@ -180,6 +180,8 @@ def _uses_payment_account_segment_c(payment: object, *, static_qr: bool = False)
 
 
 def _payment_reference(payment: object) -> str | None:
+    if type(payment) is DarfContributorPayment:
+        return getattr(payment.payment, "payer_reference", None)
     if isinstance(payment, SantanderJudicialTedPayment):
         return _payment_reference(payment.payment)
     if isinstance(payment, (SantanderDpvatPayment, SantanderLicensingPayment)):
@@ -193,7 +195,8 @@ def _unpack_conventional_segment_b(
     if not isinstance(entry, SantanderConventionalSegmentBPayment):
         return entry, None
     payment, segments_b = entry.payment, entry.segments_b
-    if not isinstance(payment, (AccountPayment, BoletoPayment, GpsPayment, DarfPayment)):
+    if not isinstance(payment, (AccountPayment, BoletoPayment, GpsPayment, DarfPayment)) and not (
+            type(payment) is DarfContributorPayment and isinstance(payment.payment, DarfPayment)):
         error = _InvalidField("payment", "O segmento B convencional Santander exige conta, boleto, GPS ou DARF.")
         error.reference = _payment_reference(payment)
         raise error
@@ -744,7 +747,7 @@ def _santander_gps_contributor(payment: GpsPayment) -> None:
 
 
 def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int,
-                 *, manual_010: bool = False) -> tuple[str, int, str]:
+                 *, manual_010: bool = False, contributor: DarfContributorPayment | None = None) -> tuple[str, int, str]:
     reference = _tax_identifier(payment.payer_reference, "payer_reference")
     our_number = _tax_identifier(payment.our_number, "our_number")
     if isinstance(payment, GpsPayment):
@@ -761,7 +764,9 @@ def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequenc
         if payment.due_date is not None:
             raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
         revenue, form = "6106  ", "18"
-    detail, cents = _federal_tax_segment(payment, sequence, "033", revenue, reference, our_number, " " * 10)
+    override = _darf_contributor(contributor)[1] if contributor is not None else None
+    detail, cents = _federal_tax_segment(payment, sequence, "033", revenue, reference, our_number, " " * 10,
+                                         darf_contributor_override=override)
     if manual_010:
         # A tabela N003 Santander inverte CPF/CNPJ em relação ao perfil ACBr.
         kind = detail[116:118]
@@ -1051,6 +1056,19 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
         )
     else:
         prepared = tuple(_unpack_santander_payment(entry) for entry in payments)
+    contributors = []
+    normalized = []
+    for payment, segments_b, retentions in prepared:
+        contributor = payment if type(payment) is DarfContributorPayment else None
+        if contributor is not None:
+            try:
+                payment, _ = _darf_contributor(contributor)
+            except _InvalidField as error:
+                error.reference = _payment_reference(contributor)
+                raise
+        contributors.append(contributor)
+        normalized.append((payment, segments_b, retentions))
+    prepared = tuple(normalized)
     if manual_010 and (maintenance or not all(isinstance(payment, (GpsPayment, DarfPayment))
                                                for payment, _segments_b, _retentions in prepared)):
         raise _InvalidField("payments", "O perfil Santander 010 federal exige lote de GPS ou DARF convencional.")
@@ -1248,7 +1266,8 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 reference = payment.payer_reference
                 if not federal_tax_batch or not isinstance(payment, type(first)):
                     raise _InvalidField("payments", "GPS, DARF e DARF Simples exigem lotes separados no Santander.")
-                segment, cents, form = _federal_tax(payment, len(details) + 1, manual_010=manual_010)
+                segment, cents, form = _federal_tax(payment, len(details) + 1, manual_010=manual_010,
+                                                    contributor=contributors[entry_index])
                 if isinstance(entry, SantanderTaxScheduleInstruction):
                     segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
@@ -1313,6 +1332,8 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bo
         if isinstance(entry, (SantanderScheduleInstruction, SantanderTaxScheduleInstruction)):
             entry = entry.original_payment
         payment, _segments_b, _retentions = _unpack_santander_payment(entry)
+        if type(payment) is DarfContributorPayment:
+            payment = payment.payment
         return isinstance(payment, (GpsPayment, DarfPayment))
 
     federal_flags = tuple(federal_batch(remittance) for remittance in remittances) if manual_010 else (False,) * len(remittances)

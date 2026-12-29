@@ -9,7 +9,6 @@ from typing import Generic, TypeVar
 from ._bb_return import _read_batches
 from ._boleto_return import _valid_barcode_digit
 from ._cnab240 import _InvalidField, _registration_alphanumeric
-from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES
 from ._cnab240_return import _check_duplicate_keys, _occurrences, _read_amount, _read_date
 from ._tax_return import valid_numeric_registration
 from .bb_concession_return import BBReturnAuthentication, _CONFIRMED
@@ -132,7 +131,8 @@ def _tax_dates_match(row: str, form: str) -> bool:
 
 def _matches_tax_guide(row: str, form: str) -> bool:
     revenue, kind, document = row[110:116], row[116:118], row[118:132]
-    if not (_positive_digits(revenue) and kind in _GPS_CONTRIBUTOR_CODES.values() and _positive_digits(document)):
+    # Os tipos adicionais permanecem disponíveis no retorno para conferência.
+    if not (_positive_digits(revenue) and kind in ("01", "02", "03", "04") and _positive_digits(document)):
         return False
     if kind in ("01", "02") and not valid_numeric_registration(document, cpf=kind == "02"):
         return False

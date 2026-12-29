@@ -1434,7 +1434,7 @@ def test_darf_n2_writes_reference_amounts_and_due_date(remittance, darf):
 @pytest.mark.parametrize("fixture,field,value", [
     ("gps", "revenue_code", "210"), ("gps", "revenue_code", "210A"), ("gps", "revenue_code", "0000"),
     ("gps", "contributor_id", "12345678000194"), ("gps", "contributor_id", "01234567890"),
-    ("gps", "contributor_type", "NIT_PIS_PASEP"), ("gps", "competence", "132026"), ("gps", "competence", "120000"),
+    ("gps", "contributor_type", "DESCONHECIDO"), ("gps", "competence", "132026"), ("gps", "competence", "120000"),
     ("gps", "payment_date", "18122026"), ("gps", "tax_amount", Decimal("0")),
     ("gps", "other_entities_amount", Decimal("1.001")), ("gps", "monetary_update_amount", Decimal("NaN")),
     ("gps", "our_number", "BANCO-001"), ("gps", "payer_reference", "x" * 21),

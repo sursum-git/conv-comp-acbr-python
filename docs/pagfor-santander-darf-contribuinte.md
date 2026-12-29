@@ -1,0 +1,9 @@
+# DARF Santander com identificação alternativa
+
+Para DARF normal, `DarfContributorPayment(darf, contributor_type, contributor_id)` informa NIT/PIS/PASEP, CEI, NB, título, DEBCAD ou referência. Deixe `DarfPayment.taxpayer_tax_id=""`, pois a biblioteca rejeita um segundo documento para não descartá-lo. O identificador deve ser numérico, não zerado e ter até 14 dígitos; ele é preenchido com zeros à esquerda. Esses tipos não têm seus dígitos verificadores validados pela biblioteca.
+
+Use `SantanderPagForGenerator().generate(remessa, federal_tax_profile="santander_010")` para o perfil do manual ou omita a opção para o lote `030` do ACBr. O mesmo wrapper funciona para DARF Simples `C/22/18/030`, como compatibilidade ACBr: a forma 18 não consta no manual Santander v11.7 e depende da confirmação do convênio. A opção `santander_010` não se aplica à DARF Simples.
+
+Guias do mesmo tipo podem combinar CPF/CNPJ e identificação alternativa. O B convencional pode ser incluído em DARF normal envolvendo o wrapper em `SantanderConventionalSegmentBPayment`. `generate_batches` também aceita lotes dessa modalidade. Para bloquear, desbloquear ou solicitar exclusão, envolva o wrapper original em `SantanderTaxScheduleInstruction`, informando o Nosso Número. A manutenção mantém o perfil ACBr `030`; para DARF Simples exige `acbr_compatibility=True`. O manual não confirma explicitamente a instrução 99 de exclusão nem a modalidade DARF Simples, portanto ambas exigem homologação.
+
+`parse_santander_tax_return` preserva o tipo e o identificador e mantém os pagamentos desses tipos para conferência sem baixa automática. Homologue a remessa e o retorno com o convênio. [Manual Santander v11.7, N2 e notas N003/N004](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=26) · [Testes](../tests/test_pagfor_santander_darf_contributor.py)

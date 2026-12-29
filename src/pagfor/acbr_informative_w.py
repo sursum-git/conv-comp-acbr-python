@@ -7,7 +7,7 @@ from typing import Literal
 from ._cnab240 import _InvalidField, _InvalidRecordWidth, _identifier, _record, _text
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    BradescoSegment5Payment, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
+    BradescoSegment5Payment, ConcessionPayment, DarfContributorPayment, DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment,
     GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment, PaymentRemittance,
 )
 
@@ -24,7 +24,7 @@ class AcbrInformativeW:
     information_3: str = ""
 
 
-_TAXES = (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, DarjPayment,
+_TAXES = (GpsPayment, DarfContributorPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, DarjPayment,
           IpvaPayment, DpvatPayment, LicensingPayment)
 _PROFILES = {
     "033": "060", "041": "107", "077": "103", "085": "088", "104": "080",

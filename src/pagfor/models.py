@@ -120,7 +120,7 @@ class BBComplementaryInformation:
 class BBPaymentWithComplementaryInformation:
     """Arrecadação ou guia tributária BB acompanhada de informações W."""
 
-    payment: "ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment | BBTaxSegmentBPayment"
+    payment: "ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment | BBTaxSegmentBPayment"
     information: tuple[BBComplementaryInformation, ...]
 
 
@@ -390,7 +390,7 @@ class BradescoSegment5:
 class BradescoSegment5Payment:
     """Pagamento Bradesco acompanhado de um segmento 5 opcional."""
 
-    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | FGTSPayment | GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment"
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | FGTSPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment"
     segment_5: BradescoSegment5
 
 
@@ -590,7 +590,7 @@ class BradescoTaxSegmentB:
 class BradescoTaxSegmentBPayment:
     """Guia tributária Bradesco acompanhada de um ou mais segmentos B."""
 
-    payment: "GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | IpvaPayment | DpvatPayment | LicensingPayment | DarjPayment"
+    payment: "GpsPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment | IpvaPayment | DpvatPayment | LicensingPayment | DarjPayment"
     segments_b: tuple[BradescoTaxSegmentB, ...]
 
 
@@ -703,7 +703,7 @@ class BradescoScheduleInstruction:
     """
 
     original_payment: (
-        AccountPayment | BradescoOrderPayment | BoletoPayment | ConcessionPayment | DarfPayment | DarfSimplesPayment | GareSpPayment
+        AccountPayment | BradescoOrderPayment | BoletoPayment | ConcessionPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment
         | GpsPayment
     )
     our_number: str
@@ -731,7 +731,7 @@ class SantanderConventionalSegmentB:
 class SantanderConventionalSegmentBPayment:
     """Pagamento Santander em conta, boleto ou guia federal com segmentos B explícitos."""
 
-    payment: AccountPayment | BoletoPayment | GpsPayment | DarfPayment
+    payment: AccountPayment | BoletoPayment | GpsPayment | DarfPayment | DarfContributorPayment
     segments_b: tuple[SantanderConventionalSegmentB, ...]
 
 
@@ -798,7 +798,7 @@ class SantanderScheduleInstruction:
 class SantanderTaxScheduleInstruction:
     """Manutenção de guia tributária identificada pelo Nosso Número Santander."""
 
-    original_payment: GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment | SantanderLicensingPayment
+    original_payment: GpsPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment | IpvaPayment | DpvatPayment | SantanderDpvatPayment | LicensingPayment | SantanderLicensingPayment
     our_number: str
     action: Literal["block", "unblock", "cancel"]
     acbr_compatibility: bool = False
@@ -871,7 +871,7 @@ class CecredSupplierSegmentBPayment:
 class BBTaxSegmentBPayment:
     """Guia tributária BB acompanhada de segmentos B do escritor ACBr."""
 
-    payment: GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment
+    payment: GpsPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment | DarjPayment | IpvaPayment | DpvatPayment | LicensingPayment
     segments_b: tuple[AcbrSupplierSegmentB, ...]
 
 

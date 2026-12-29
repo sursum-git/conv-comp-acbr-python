@@ -15,7 +15,7 @@ from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
-from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES, _darf_contributor, _federal_tax_segment
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _acbr_supplier_segment_b_record, _concession_segment
@@ -28,7 +28,7 @@ from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoAuthenticatedPayment, BradescoCheckPayment, BradescoOrderPayment, BradescoRetentionPayment,
     BradescoScheduleInstruction,
     BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
-    Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment,
+    Cnab240Retention, Company, ConcessionPayment, DarfContributorPayment, DarfPayment, DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment,
     DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance,
     PixTransferPayment, PostalAddress,
 )
@@ -36,7 +36,7 @@ from .models import (
 
 _GARE_SP_TAX_CODES = {"ICMS": "22", "DR": "23", "ITCMD": "24"}
 _MAX_ACCOUNT_DETAIL_RECORDS = 99999
-_TAX_SEGMENT_B_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment)
+_TAX_SEGMENT_B_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, DarfContributorPayment)
 _FEBRABAN_VEHICLE_TAX_PROFILE = "febraban_compatibility"
 
 
@@ -220,7 +220,9 @@ def _retention_payment(entry: BradescoRetentionPayment) -> tuple[AccountPayment 
 
 
 def _payment_reference(payment: object) -> str | None:
-    return getattr(payment, "reference", getattr(payment, "payer_reference", None))
+    if type(payment) is DarfContributorPayment:
+        payment = payment.payment
+    return getattr(payment, "payer_reference", getattr(payment, "reference", None))
 
 
 def _rich_b_entry(entry: object) -> AcbrSupplierSegmentBPayment | None:
@@ -460,7 +462,7 @@ def _preflight_tax_segment_b_details(
         detail_count += 1 + isinstance(payment, FGTSPayment) + len(tax_segments_b) + (segment_5 is not None)
         if detail_count > _MAX_ACCOUNT_DETAIL_RECORDS:
             error = _InvalidField("payments", "O lote deve ter no máximo 99.999 registros de detalhe.")
-            error.reference = payment.payer_reference
+            error.reference = _payment_reference(payment)
             raise error
 
 
@@ -719,7 +721,7 @@ def _our_number(value: str, width: int, field: str) -> str:
     return " " * width if value == "" else _identifier(value, width, field)
 
 
-def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str, int, str]:
+def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, contributor_override: tuple[str, str] | None = None) -> tuple[str, int, str]:
     revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
     if revenue == "0000":
         raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
@@ -727,10 +729,16 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str,
         raise _InvalidField("our_number", "Deixe o Nosso Número em branco na inclusão de tributos Bradesco.")
     if isinstance(payment, GpsPayment):
         form, field = "17", "contributor_id"
-        if payment.contributor_type not in ("CPF", "CNPJ"):
-            raise _InvalidField("contributor_type", "Informe CPF ou CNPJ para a GPS Bradesco.")
-        cpf = payment.contributor_type == "CPF"
-        document = _digits(payment.contributor_id, 11 if cpf else 14, field, exact=True).zfill(14)
+        kind = payment.contributor_type
+        if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
+            raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para a GPS Bradesco.")
+        cpf = (kind == "CPF") if kind in ("CPF", "CNPJ") else None
+        if cpf is None:
+            document = _digits(payment.contributor_id, 14, field)
+            if not document.strip("0"):
+                raise _InvalidField(field, "Informe uma identificação de contribuinte diferente de zero.")
+        else:
+            document = _digits(payment.contributor_id, 11 if cpf else 14, field, exact=True).zfill(14)
         competence = _digits(payment.competence, 6, "competence", exact=True)
         if competence[2:] == "0000":
             raise _InvalidField("competence", "Informe uma competência com ano diferente de 0000.")
@@ -738,26 +746,27 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int) -> tuple[str,
         form, field = "16", "taxpayer_tax_id"
         if revenue == "6106":
             raise _InvalidField("revenue_code", "A receita 6106 identifica DARF Simples (N3).")
-        document = _tax_id(payment.taxpayer_tax_id, field)
-        cpf = len(payment.taxpayer_tax_id) == 11
-    if not valid_numeric_registration(document, cpf=cpf):
+        document = _tax_id(payment.taxpayer_tax_id, field) if contributor_override is None else contributor_override[1]
+        cpf = len(payment.taxpayer_tax_id) == 11 if contributor_override is None else None
+    if cpf is not None and not valid_numeric_registration(document, cpf=cpf):
         raise _InvalidField(field, "Informe um CPF ou CNPJ válido.")
     reference = _identifier(payment.payer_reference, 20, "payer_reference")
-    detail, cents = _federal_tax_segment(payment, sequence, "237", revenue + "  ", reference, " " * 20, " " * 10)
+    detail, cents = _federal_tax_segment(payment, sequence, "237", revenue + "  ", reference, " " * 20, " " * 10, darf_contributor_override=contributor_override)
     return detail, cents, form
 
 
-def _darf_simples_segment(payment: DarfSimplesPayment, sequence: int) -> tuple[str, int, str]:
+def _darf_simples_segment(payment: DarfSimplesPayment, sequence: int, *, contributor_override: tuple[str, str] | None = None) -> tuple[str, int, str]:
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe o Nosso Número em branco na inclusão de tributos Bradesco.")
     if payment.due_date is not None:
         raise _InvalidField("due_date", "Não informe vencimento na inclusão de DARF Simples Bradesco.")
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    cpf = len(payment.taxpayer_tax_id) == 11
-    if not valid_numeric_registration(document, cpf=cpf):
-        raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
+    if contributor_override is None:
+        document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+        cpf = len(payment.taxpayer_tax_id) == 11
+        if not valid_numeric_registration(document, cpf=cpf):
+            raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
     reference = _identifier(payment.payer_reference, 20, "payer_reference")
-    detail, cents = _federal_tax_segment(payment, sequence, "237", "6106  ", reference, " " * 20, " " * 10)
+    detail, cents = _federal_tax_segment(payment, sequence, "237", "6106  ", reference, " " * 20, " " * 10, darf_contributor_override=contributor_override)
     return detail, cents, "18"
 
 
@@ -941,6 +950,8 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     maintenance = isinstance(payments[0], BradescoScheduleInstruction)
     prepared = () if maintenance else tuple(_unpack_bradesco_entry(entry) for entry in payments)
     first = payments[0].original_payment if maintenance else prepared[0][0]
+    if type(first) is DarfContributorPayment:
+        first = first.payment
     concession_batch = isinstance(first, ConcessionPayment)
     fgts_batch = isinstance(first, FGTSPayment)
     gare_sp_batch = isinstance(first, GareSpPayment)
@@ -995,6 +1006,10 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 payment, retentions, segment_5_data, tax_segments_b = entry.original_payment, (), None, ()
             else:
                 payment, retentions, segment_5_data, tax_segments_b = prepared[entry_index]
+            contributor_override = None
+            if type(payment) is DarfContributorPayment:
+                reference = _payment_reference(payment)
+                payment, contributor_override = _darf_contributor(payment)
             if instruction and isinstance(payment, FGTSPayment):
                 reference = payment.payer_reference
                 raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
@@ -1097,13 +1112,13 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 reference = payment.payer_reference
                 if not darf_simples_batch:
                     raise _InvalidField("payments", mixed_batch)
-                detail, cents, method = _darf_simples_segment(payment, sequence)
+                detail, cents, method = _darf_simples_segment(payment, sequence, contributor_override=contributor_override)
                 records = _tax_segment_b_records(detail, tax_segments_b, sequence)
             elif isinstance(payment, (GpsPayment, DarfPayment)):
                 reference = payment.payer_reference
                 if not tax_batch or isinstance(payment, GpsPayment) != isinstance(first, GpsPayment):
                     raise _InvalidField("payments", mixed_batch)
-                detail, cents, method = _tax_segment(payment, sequence)
+                detail, cents, method = _tax_segment(payment, sequence, contributor_override=contributor_override)
                 records = _tax_segment_b_records(detail, tax_segments_b, sequence)
             else:
                 raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto, concessionária, FGTS, GARE-SP, GPS ou DARF.")

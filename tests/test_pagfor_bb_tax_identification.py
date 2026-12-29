@@ -15,6 +15,10 @@ from test_pagfor_bb_boleto_tax_return import contents, lot, tax
     ("02", "00052998224726", False),
     ("03", "00012345678901", True),
     ("04", "00123456789012", True),
+    ("06", "00123456789012", False),
+    ("07", "00123456789012", False),
+    ("08", "00123456789012", False),
+    ("09", "00123456789012", False),
 ])
 def test_bb_tax_identification_preserves_non_cpf_cnpj_and_blocks_invalid_documents(kind, document, expected):
     """Um CPF/CNPJ inválido não pode confirmar a guia; NIT/CEI mantêm tratamento anterior."""

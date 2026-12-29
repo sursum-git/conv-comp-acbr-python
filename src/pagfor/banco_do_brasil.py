@@ -10,7 +10,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _boleto_segments, _reject_unsupported_dda
 from ._cnab240_darj import _darj_segment
-from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment
 from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _acbr_supplier_segment_b_record, _concession_segment
@@ -21,7 +21,7 @@ from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, BBAccountMessagePayment, BBAccountScheduleCancellation, BBJudicialDepositPayment, BBPaymentWithComplementaryInformation,
     BBRetentionPayment, BBTaxSegmentBPayment, BBTedPayment, Beneficiary, BoletoPayment,
     Cnab240Retention, Company, ConcessionPayment,
-    DarfPayment, DarfSimplesPayment,
+    DarfContributorPayment, DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
     IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
@@ -354,11 +354,12 @@ def _tax_references(payment, movement: str) -> tuple[str, str]:
 
 
 def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, index: int,
-                            movement: str) -> tuple[str, int]:
+                            movement: str, contributor_override: tuple[str, str] | None = None) -> tuple[str, int]:
     revenue_code = "6106" if isinstance(payment, DarfSimplesPayment) else payment.revenue_code
     return _federal_tax_segment(
         payment, index, "001", _digits(revenue_code, 6, "revenue_code"),
         *_tax_references(payment, movement), "0" * 10, movement=movement,
+        darf_contributor_override=contributor_override,
     )
 
 
@@ -518,6 +519,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     for entry in input_entries)
     tax_b_entries = tuple(entry if isinstance(entry, BBTaxSegmentBPayment) else None for entry in entries)
     entries = tuple(entry.payment if isinstance(entry, BBTaxSegmentBPayment) else entry for entry in entries)
+    contributor_entries = tuple(entry if type(entry) is DarfContributorPayment else None for entry in entries)
+    entries = tuple(entry.payment if type(entry) is DarfContributorPayment else entry for entry in entries)
     rich_entries = tuple(_rich_b_entry(entry) for entry in entries)
     ted_entries = tuple(_ted_entry(entry) for entry in entries)
     payments = tuple(_unpack_payment(entry) for entry in entries)
@@ -577,8 +580,8 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         batch_service = "30"
     details = []
     total = 0
-    for index, ((payment, retentions), information, rich_entry, ted_entry, message_entry, tax_b_entry) in enumerate(
-        zip(payments, information_entries, rich_entries, ted_entries, message_entries, tax_b_entries), start=1,
+    for index, ((payment, retentions), information, rich_entry, ted_entry, message_entry, tax_b_entry, contributor) in enumerate(
+        zip(payments, information_entries, rich_entries, ted_entries, message_entries, tax_b_entries, contributor_entries), start=1,
     ):
         if not isinstance(
             payment,
@@ -596,6 +599,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         else:
             reference = payment.reference if isinstance(payment, (AccountPayment, PixTransferPayment)) else payment.payer_reference
         try:
+            contributor_override = _darf_contributor(contributor)[1] if contributor else None
             if tax_b_entry is not None:
                 if not isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment,
                                             DarjPayment, IpvaPayment, DpvatPayment, LicensingPayment)):
@@ -699,7 +703,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 )
                 details.append(detail)
             elif isinstance(payment, (DarfPayment, DarfSimplesPayment, GpsPayment)):
-                detail, cents = _bb_federal_tax_segment(payment, len(details) + 1, movement)
+                detail, cents = _bb_federal_tax_segment(payment, len(details) + 1, movement, contributor_override)
                 details.append(detail)
             elif isinstance(payment, DarjPayment):
                 detail, cents = _bb_darj_segment(payment, len(details) + 1, movement)
