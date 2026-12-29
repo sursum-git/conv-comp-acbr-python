@@ -83,7 +83,7 @@ def _neutral_account_segment_b(
     payment: AccountPayment, beneficiary: Beneficiary, sequence: int, layout: "_SupplierBatch", form: str,
 ) -> str:
     return _record(
-        layout.bank, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+        layout.bank, "00013", f"{sequence + 1:05d}", "B   ", layout.registration_fn(beneficiary.tax_id),
         " " * 30, "00000", " " * 50, "00000000", "  ", "0" * 83, " " * 15, layout.segment_b_tail(payment, form),
     )
 
@@ -148,7 +148,8 @@ def _acbr_supplier_segment_b_records(
     segments_b: tuple[AcbrSupplierSegmentB, ...], sequence: int, layout: "_SupplierBatch", form: str,
 ) -> tuple[str, ...]:
     return tuple(
-        _acbr_supplier_segment_b_record(segment, sequence + 1 + offset, layout, form)
+        _acbr_supplier_segment_b_record(segment, sequence + 1 + offset, layout, form,
+                                        registration_fn=layout.registration_fn)
         for offset, segment in enumerate(segments_b)
     )
 
@@ -330,6 +331,7 @@ class _SupplierBatch:
     compatibility_debit_indicators: tuple[str, ...] = ()
     acbr_supplier_segment_b: bool = False
     acbr_supplier_segment_c: bool = False
+    registration_fn: Callable[[str], str] = _registration
 
     finish_file = staticmethod(_finish_transfer_file)
 
@@ -350,7 +352,7 @@ class _SupplierBatch:
         agreement = company.agreement_code
         agreement_field = (" " * 20 if self.allow_empty_agreement and agreement == ""
                            else _identifier(agreement, 20, "agreement_code"))
-        return _registration(company.tax_id) + agreement_field
+        return self.registration_fn(company.tax_id) + agreement_field
 
     @staticmethod
     def origin_account_fields(account: BankAccount) -> str:
@@ -522,7 +524,8 @@ class _SupplierBatch:
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
             content = self._build(remittance, dda)
-            warnings = _supplier_document_warnings(remittance) if self.acbr_supplier_segment_b else ()
+            warnings = (_supplier_document_warnings(remittance, registration_fn=self.registration_fn)
+                        if self.acbr_supplier_segment_b else ())
             return GenerationResult(content=content, warnings=warnings)
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

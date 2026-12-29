@@ -5,7 +5,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _assemble_batches, _finish_transfer_file, _identifier, _record, _registration, _require_account_representation, _require_batch_remittances,
+    _assemble_batches, _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_account_representation, _require_batch_remittances,
     _required_postal_address, _tax_id_alphanumeric, _text,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
@@ -26,7 +26,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     records, cents = _boleto_segments(
         payment, sequence, "422", additional_pix_j52=True, optional_txid=True,
         qr_blank_barcode=True, qr_optional_nominal=True, j52_sacador_avalista=payment.sacador_avalista,
-        payer_reference_formatter=_payer_reference, our_number_formatter=_our_number,
+        payer_reference_formatter=_payer_reference, our_number_formatter=_our_number, tax_id_formatter=_tax_id_alphanumeric,
     )
     return records, "47", cents
 
@@ -84,7 +84,7 @@ class _SafraBatch(_SupplierBatch):
 _LAYOUT = _SafraBatch(
     bank="422", name="Banco Safra S.A", file_version="103", batch_version="000", debit_indicator="  ", ted_form="03",
     boleto_segments=_boleto, pix_detail_count=3, acbr_supplier_segment_b=True,
-    acbr_supplier_segment_c=True,
+    acbr_supplier_segment_c=True, registration_fn=_registration_alphanumeric,
 )
 
 
