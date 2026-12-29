@@ -24,6 +24,9 @@ BB, Banrisul, Bradesco e Santander aceitam `DarfContributorPayment` para informa
 
 Nos retornos, Banrisul, Bradesco e Santander mantêm essas identificações para conferência, sem baixa automática. No BB, NIT e CEI conservam as regras de baixa existentes. Os formatos e a aceitação dependem de homologação com o convênio. Consulte os guias de [BB](docs/pagfor-bb-darf-contribuinte.md), [Banrisul](docs/pagfor-banrisul-darf-contribuinte.md), [Bradesco](docs/pagfor-bradesco-contribuinte.md) e [Santander](docs/pagfor-santander-darf-contribuinte.md).
 
+As ocorrências dos retornos podem ser consultadas com `describe_occurrences`,
+usando os perfis explícitos do ACBr. [Exemplo e limitações](docs/pagfor-descricao-ocorrencias.md).
+
 ## CNPJ alfanumérico no PagFor
 
 No BB, Banrisul, Bradesco, Itaú, Santander, Caixa, Sicoob e Sicredi, GPS, DARF e DARF Simples aceitam CNPJ alfanumérico do contribuinte com `tax_profile="acbr_compatibility"`. Os campos seguem o ACBr e precisam de homologação com o banco; a baixa do retorno permanece manual. [BB](docs/pagfor-bb-cnpj-alfanumerico.md) · [Banrisul](docs/pagfor-banrisul-cnpj-alfanumerico.md) · [Bradesco](docs/pagfor-bradesco-cnpj-alfanumerico.md) · [Itaú](docs/pagfor-itau-cnpj-alfanumerico-tributos.md) · [Santander](docs/pagfor-santander-cnpj-alfanumerico.md) · [Caixa](docs/pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](docs/pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](docs/pagfor-sicredi-cnpj-alfanumerico.md)
