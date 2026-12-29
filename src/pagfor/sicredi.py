@@ -13,7 +13,10 @@ from ._cnab240 import (
 from ._cnab240_darj import _darj_segment
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _vehicle_tax_segment
 from ._cnab240_federal_tax import _acbr_federal_tax_profile, _darf_contributor, _federal_tax_segment, _resolve_acbr_federal_tax_compatibility
-from ._cnab240_supplier import _acbr_supplier_segment_b_address, _concession_segment
+from ._cnab240_supplier import (
+    _acbr_supplier_segment_b_address, _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c,
+    _concession_segment, _preflight_acbr_supplier_details, _unpack_acbr_supplier_payment,
+)
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
 from ._sicredi_cancellation import cancellation, cancellation_batches
@@ -21,7 +24,7 @@ from ._sicredi_legacy_cancellation import legacy_cancellation
 from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfContributorPayment, DarfPayment, DarfSimplesPayment,
+    AccountPayment, AcbrSupplierSegmentBPayment, AcbrSupplierSegmentCPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfContributorPayment, DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance,
     PixTransferPayment, PostalAddress, SicrediAccountDocument,
 )
@@ -63,6 +66,40 @@ _TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", Darf
               DarjPayment: "21", IpvaPayment: "25", DpvatPayment: "27", LicensingPayment: "26"}
 _CURRENT_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment, DarfContributorPayment)
 _CURRENT_PIX_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
+
+
+class _SicrediLegacySupplierLayout:
+    bank = "748"
+    name = "Sicredi legado"
+    acbr_supplier_segment_b = True
+    acbr_supplier_segment_c = True
+
+    @staticmethod
+    def acbr_supplier_segment_b_tail(segment, form, government_unit):
+        notice = _digits(segment.beneficiary_notice, 1, "beneficiary_notice", exact=True)
+        ispb = "00000000" if segment.ispb is None else _digits(segment.ispb, 8, "ispb", exact=True)
+        return notice + government_unit + ispb
+
+
+_LEGACY_SUPPLIER_LAYOUT = _SicrediLegacySupplierLayout()
+
+
+class _SicrediRichSegmentRegistration:
+    """Aplica a inscrição alfanumérica somente na montagem do A/B rico."""
+
+    def __init__(self, batch):
+        self.batch = batch
+
+    def __getattr__(self, name):
+        return getattr(self.batch, name)
+
+    _registration_field = staticmethod(_registration_alphanumeric)
+
+
+def _has_rich_b(entry):
+    if isinstance(entry, AcbrSupplierSegmentCPayment):
+        entry = entry.payment
+    return isinstance(entry, AcbrSupplierSegmentBPayment)
 
 
 def _current_identifier(value: str, width: int, field: str) -> None:
@@ -197,6 +234,8 @@ class _SicrediBatch(_TransferBatch042):
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
+        if self.file_layout == "082" and self.batch_layout == "042" and any(map(_has_rich_b, payments)):
+            return self._rich_supplier_details(remittance)
         first_payment = _underlying_tax(payments[0])
         first_type = next((kind for kind in (PixTransferPayment, *_TAX_FORMS) if isinstance(first_payment, kind)), None)
         if first_type is None:
@@ -226,6 +265,44 @@ class _SicrediBatch(_TransferBatch042):
         if first_type is PixTransferPayment:
             return records, "20", "45", total
         return records, "22", _TAX_FORMS[first_type], total
+
+    def _rich_supplier_details(self, remittance: PaymentRemittance) -> tuple[list[str], str, str, int]:
+        prepared = tuple(_unpack_acbr_supplier_payment(entry, _LEGACY_SUPPLIER_LAYOUT)
+                         for entry in remittance.payments)
+        _preflight_acbr_supplier_details(prepared)
+        entries = iter(prepared)
+        rich_registration = _SicrediRichSegmentRegistration(self)
+
+        def account_segments(payment, sequence):
+            _payment, segments_b, _retentions = next(entries)
+            if segments_b is None:
+                return self._segments(payment, sequence, remittance.company.tax_id)
+            beneficiary = payment.beneficiary
+            if (isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.tax_id, str)
+                    and any(char.isalpha() for char in beneficiary.tax_id)
+                    and not any(segment.tax_id == beneficiary.tax_id for segment in segments_b)):
+                raise _InvalidField("tax_id", "O CNPJ alfanumérico do favorecido deve constar em um segmento B.")
+            return _TransferBatch042._segments(rich_registration, payment, sequence, remittance.company.tax_id)
+
+        def append_details(records, payment, sequence, index):
+            _payment, segments_b, retentions = prepared[index]
+            if segments_b is not None:
+                if payment.ispb is not None and (not segments_b or any(s.ispb != payment.ispb for s in segments_b)):
+                    raise _InvalidField("ispb", "Informe o ISPB do pagamento em todos os segmentos B.")
+                records = (records[0], *(
+                    _acbr_supplier_segment_b_record(
+                        segment, sequence + offset + 1, _LEGACY_SUPPLIER_LAYOUT, "",
+                        registration_fn=_registration_alphanumeric,
+                    ) for offset, segment in enumerate(segments_b)
+                ))
+            return _append_acbr_supplier_segment_c(records, self.bank_code, sequence, retentions)
+
+        details, form, total = _account_or_boleto_details(
+            tuple(payment for payment, _segments, _retentions in prepared),
+            account_segments, None,
+            account_record_extension=append_details,
+        )
+        return details, "20", form, total
 
 
 @dataclass(frozen=True)

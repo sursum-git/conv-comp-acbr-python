@@ -1418,11 +1418,41 @@ def _single_batch_header_options(content: bytes, message: str | None, address: P
     return "\r\n".join(rows).encode("ascii")
 
 
+def _apply_payment_messages(rows: list[str], payments: tuple, messages: tuple[str | None, ...] | None) -> None:
+    """Acrescenta a mensagem individual somente onde há um A por pagamento."""
+    if messages is None:
+        return
+    if not isinstance(messages, tuple) or len(messages) != len(payments):
+        raise _InvalidField("payment_messages", "Informe uma mensagem ou None para cada pagamento do lote.")
+    positions = [index for index, row in enumerate(rows) if row[7] == "3" and row[13] == "A"]
+    if len(positions) != len(payments):
+        if any(message is not None for message in messages):
+            raise _InvalidField("payment_messages", "A mensagem individual exige segmento A para cada pagamento.")
+        return
+    for position, message in zip(positions, messages):
+        if message is None:
+            continue
+        if rows[position][177:217].strip():
+            raise _InvalidField("payment_messages", "A informação 2 já foi preenchida pelo pagamento; não a substitua.")
+        field = " " * 40 if message == "" else _text(message, 40, "payment_messages")
+        rows[position] = rows[position][:177] + field + rows[position][217:]
+
+
+def _single_payment_messages(content: bytes, remittance: PaymentRemittance, messages: tuple[str | None, ...] | None) -> bytes:
+    if messages is None:
+        return content
+    rows = content.decode("ascii").splitlines()
+    _apply_payment_messages(rows, remittance.payments, messages)
+    return ("\r\n".join(rows) + "\r\n").encode("ascii")
+
+
 def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bool = False,
                    allow_alphanumeric_cnpj: bool = False, batch_messages: tuple[str | None, ...] | None = None,
-                   company_addresses: tuple[PostalAddress | None, ...] | None = None) -> bytes:
+                   company_addresses: tuple[PostalAddress | None, ...] | None = None,
+                   payment_messages: tuple[tuple[str | None, ...] | None, ...] | None = None) -> bytes:
     remittances = _require_batch_remittances(remittances)
-    for values, field in ((batch_messages, "batch_messages"), (company_addresses, "company_addresses")):
+    for values, field in ((batch_messages, "batch_messages"), (company_addresses, "company_addresses"),
+                          (payment_messages, "payment_messages")):
         if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
             raise _InvalidField(field, "Informe uma entrada por lote.")
     def federal_batch(remittance: PaymentRemittance) -> bool:
@@ -1445,6 +1475,8 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bo
         message = None if batch_messages is None else batch_messages[index]
         address = None if company_addresses is None else company_addresses[index]
         rows[1] = _batch_header_options(rows[1], message, address)
+        _apply_payment_messages(rows, remittances[index].payments,
+                                None if payment_messages is None else payment_messages[index])
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -1564,7 +1596,8 @@ class SantanderPagForGenerator:
 
     def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None,
                  federal_tax_profile: str | None = None, tax_profile: str | None = None,
-                 batch_message: str | None = None, company_address: PostalAddress | None = None) -> GenerationResult:
+                 batch_message: str | None = None, company_address: PostalAddress | None = None,
+                 payment_messages: tuple[str | None, ...] | None = None) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
             return GenerationResult(errors=(profile,))
@@ -1574,7 +1607,8 @@ class SantanderPagForGenerator:
             if profile and manual_010:
                 raise _InvalidField("federal_tax_profile", "O perfil federal 010 não pode ser combinado com DARJ.")
             content = _build_acbr_darj(remittance) if profile else _build(remittance, manual_010=manual_010, allow_alphanumeric_cnpj=alpha)
-            return GenerationResult(content=_single_batch_header_options(content, batch_message, company_address))
+            content = _single_batch_header_options(content, batch_message, company_address)
+            return GenerationResult(content=_single_payment_messages(content, remittance, payment_messages))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -1583,14 +1617,16 @@ class SantanderPagForGenerator:
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *,
                          federal_tax_profile: str | None = None, tax_profile: str | None = None,
                          batch_messages: tuple[str | None, ...] | None = None,
-                         company_addresses: tuple[PostalAddress | None, ...] | None = None) -> GenerationResult:
+                         company_addresses: tuple[PostalAddress | None, ...] | None = None,
+                         payment_messages: tuple[tuple[str | None, ...] | None, ...] | None = None) -> GenerationResult:
         """Gera um arquivo Santander com lotes independentes de contexto comum."""
         try:
             manual_010 = _santander_federal_profile(federal_tax_profile)
             alpha = _santander_alphanumeric_profile(tax_profile, manual_010=manual_010, darj=False)
             return GenerationResult(content=_build_batches(remittances, manual_010=manual_010,
                                                            allow_alphanumeric_cnpj=alpha, batch_messages=batch_messages,
-                                                           company_addresses=company_addresses))
+                                                           company_addresses=company_addresses,
+                                                           payment_messages=payment_messages))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

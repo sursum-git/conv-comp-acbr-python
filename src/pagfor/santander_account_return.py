@@ -1,6 +1,6 @@
 """Leitura de retornos Santander de fornecedores em conta (A, B e Z)."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
@@ -58,6 +58,7 @@ class SantanderAccountReturnPayment:
     judicial: SantanderJudicialTedReturn | None = None
     purpose_complement: str = ""
     beneficiary_indicator: str | None = None
+    information_2: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +110,16 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
     amount, paid = _read_amount(row[119:134]), _read_amount(row[162:177])
     payer, ours = row[73:93].rstrip(" "), row[134:154].rstrip(" ")
     codes = _occurrences(row)
-    is_judicial = form == "03" and (row[177:180] == "JUD" or any(detail[231] == "J" for detail in b_rows))
+    judicial_prefix = form == "03" and row[177:180] == "JUD"
+    judicial_indicator = form == "03" and any(detail[231] == "J" for detail in b_rows)
+    structured_judicial = (judicial_prefix and row[180:198].isascii() and row[180:198].isdigit()
+                           and bool(row[198:212].strip()) and row[212:217] == "00000")
+    is_judicial = judicial_indicator or structured_judicial
     judicial = (SantanderJudicialTedReturn(row[180:198], row[198:212].rstrip(" "), row[212:217],
                                            b[231] if b else None, row[177:217]) if is_judicial else None)
+    # A free-text message may begin with JUD. Retain it, but do not settle an ambiguous return.
     settled = (service == "20" and form not in ("10", "20") and production
-               and not is_judicial
+               and not (judicial_prefix or judicial_indicator)
                and (b is None or b[18:32].isdigit() or (b[17] == "0" and b[18:32] == " " * 14))
                and row[14:17] == "000" and set(codes) == {"00"}
                and row[101:104] == "BRL"
@@ -133,6 +139,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
         tuple(detail[14:] for detail in b_rows), retentions,
         tuple(detail[14:] for detail in c_rows) if service == "20" else (), judicial, row[224:226],
         b[231] if b is not None and form == "03" else None,
+        information_2="" if is_judicial else row[177:217].rstrip(" "),
     )
 
 

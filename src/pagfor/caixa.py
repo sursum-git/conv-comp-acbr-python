@@ -761,16 +761,37 @@ def _build_acbr_vehicle_tax(remittance: PaymentRemittance | None, config: CaixaP
     return _finish_transfer_file("104", header, batch, details, total)
 
 
-def _build_acbr_darj(remittance: PaymentRemittance | None, config: CaixaPagForConfig) -> bytes:
+def _build_acbr_darj(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
+                     cancellation: _Cancellation | None = None) -> bytes:
     """Emite N8 estrutural somente mediante opt-in de compatibilidade ACBr."""
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     payments = _require_acbr_darj_payments(
         remittance.payments, mixed_message="DARJ exige um lote exclusivo na Caixa.",
     )
+    if cancellation is not None:
+        cancellation.validate(remittance)
     details, form, total = _acbr_darj_batch_details(
         payments, "104", mixed_message="DARJ exige um lote exclusivo na Caixa.",
+        movement="900" if cancellation is not None else "000",
     )
+    if cancellation is not None:
+        identities = set()
+        for payment, detail in zip(payments, details):
+            try:
+                reference = _digits(payment.payer_reference, 20, "payer_reference")
+                if int(reference) == 0:
+                    raise _InvalidField("payer_reference", "Informe o número positivo da guia original.")
+                if payment.our_number != "":
+                    raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
+                identity = (int(reference), detail[87:95], detail[95:110])
+                if identity in identities:
+                    raise _InvalidField("payer_reference", "Informe a identidade original única: Seu Número, data e valor.")
+                identities.add(identity)
+            except _InvalidField as error:
+                error.reference = payment.payer_reference
+                raise
+        total = 0
     header, batch = _headers(remittance, config, form)
     return _finish_transfer_file("104", header, batch, details, total)
 
@@ -1153,6 +1174,7 @@ class CaixaPagForGenerator:
                 "fgts": self.generate_fgts_cancellation,
                 "tax": self.generate_tax_cancellation,
                 "vehicle_tax_acbr": self.generate_acbr_vehicle_tax_cancellation,
+                "darj_acbr": self.generate_acbr_darj_cancellation,
                 "payroll": self.generate_payroll_cancellation,
             }
             if (not isinstance(operations, tuple) or len(operations) != len(remittances)
@@ -1289,11 +1311,19 @@ class CaixaPagForGenerator:
         cancellation = _Cancellation(original_agreement_code, last_file_sequence, _VEHICLE_TAX_PAYMENTS)
         return self._generate(remittance, cancellation=cancellation, acbr_vehicle_tax=True)
 
+    def generate_acbr_darj_cancellation(
+        self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
+        last_file_sequence: int,
+    ) -> GenerationResult:
+        """Solicita exclusão estrutural N8, sujeita a homologação Caixa."""
+        cancellation = _Cancellation(original_agreement_code, last_file_sequence, DarjPayment)
+        return self._generate(remittance, cancellation=cancellation, acbr_darj=True)
+
     def _generate(self, remittance: PaymentRemittance | None, *,
                   cancellation: _Cancellation | None = None, acbr_vehicle_tax: bool = False,
                   acbr_darj: bool = False, allow_alphanumeric_tax_cnpj: bool = False) -> GenerationResult:
         try:
-            content = (_build_acbr_darj(remittance, self.config) if acbr_darj
+            content = (_build_acbr_darj(remittance, self.config, cancellation=cancellation) if acbr_darj
                        else _build_acbr_vehicle_tax(remittance, self.config, cancellation=cancellation) if acbr_vehicle_tax
                        else _build(remittance, self.config, cancellation=cancellation,
                                    allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj))
