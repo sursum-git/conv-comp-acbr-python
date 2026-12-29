@@ -7,7 +7,7 @@ from functools import partial
 from ._boleto_return import _valid_barcode_digit
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _require_account_representation, _required_postal_address, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _tax_id_alphanumeric, _require_account_representation, _required_postal_address, _text, _transfer,
     _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _reject_unsupported_dda
@@ -32,7 +32,7 @@ _BANK = "041"
 _MAX_FILE_RECORDS = 999_999
 
 
-def _company_fields(company: Company) -> str:
+def _company_fields(company: Company, *, allow_alphanumeric: bool = False) -> str:
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
     account = company.bank_account
@@ -48,7 +48,8 @@ def _company_fields(company: Company) -> str:
     if account.branch_account_digit not in (None, " "):
         raise _InvalidField("branch_account_digit", "O DV combinado da conta da empresa deve ficar em branco.")
     return "".join((
-        _registration(company.tax_id), _digits(company.agreement_code, 6, "agreement_code"), " " * 14,
+        (_registration_alphanumeric if allow_alphanumeric else _registration)(company.tax_id),
+        _digits(company.agreement_code, 6, "agreement_code"), " " * 14,
         _account(account, None), _text(company.name, 30, "name"),
     ))
 
@@ -341,7 +342,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     if payment.pix_key is None and payment.pix_txid is None:
         return _conventional_boleto(
             payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
-            our_number_formatter=_zero_padded_reference, j52_movement="01",
+            our_number_formatter=_zero_padded_reference, j52_movement="01", tax_id_formatter=_tax_id_alphanumeric,
         )
     if payment.pix_key is None:
         raise _InvalidField("pix_txid", "Informe o TXID junto com a chave ou URL da cobrança Pix.")
@@ -353,7 +354,7 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
     records, cents = _boleto_segments(
         payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
         our_number_formatter=_zero_padded_reference, j52_movement="01", optional_txid=address == "dynamic",
-        qr_blank_barcode=True, qr_blank_beneficiary=True,
+        qr_blank_barcode=True, qr_blank_beneficiary=True, tax_id_formatter=_tax_id_alphanumeric,
     )
     return records, "47", cents
 
@@ -632,6 +633,7 @@ def _boleto_cancellation_details(payments: tuple[object, ...]) -> tuple[list[str
         records, form, cents = _conventional_boleto(
             payment, sequence, _BANK, payer_reference_formatter=_zero_padded_reference,
             our_number_formatter=_zero_padded_reference, j52_movement="01", movement="999",
+            tax_id_formatter=_tax_id_alphanumeric,
         )
         _check_boleto_cancellation_identity(records[0], barcodes, references, bank_references)
         return records, form, cents
@@ -741,7 +743,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch or darj else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
-    company = _company_fields(remittance.company)
+    company = _company_fields(remittance.company, allow_alphanumeric=isinstance(payments[0], BoletoPayment))
     header = _record(
         _BANK, "00000", " " * 9, company, "BANRISUL".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),

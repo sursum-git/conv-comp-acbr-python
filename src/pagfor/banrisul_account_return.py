@@ -105,14 +105,15 @@ def _internal_account(fields: str) -> bool:
 
 
 def _origin(row: str) -> bool:
-    return (_document(row[17], row[18:32]) and _positive_digits(row[32:38]) and row[38:52] == " " * 14
+    return (row[18:32].isascii() and row[18:32].isdigit() and _document(row[17], row[18:32])
+            and _positive_digits(row[32:38]) and row[38:52] == " " * 14
             and row[57] == "0" and _internal_account(row[52:72]) and _identifier(row[72:102]))
 
 
 def _beneficiary(b: str, amount: Decimal) -> bool:
     due = b[127:135]
     nominal = b[135:150]
-    return (b[14:17] == "   " and _document(b[17], b[18:32])
+    return (b[14:17] == "   " and b[18:32].isascii() and b[18:32].isdigit() and _document(b[17], b[18:32])
             and (due in ("0" * 8, " " * 8) or _read_date(due) is not None)
             and (nominal in ("0" * 15, " " * 15) or _read_amount(nominal) == amount)
             and not b[150:210].strip(" 0") and not b[225:240].strip(" 0"))
