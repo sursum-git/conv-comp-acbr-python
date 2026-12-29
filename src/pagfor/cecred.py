@@ -7,7 +7,7 @@ from functools import partial
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _tax_id_alphanumeric, _text, _transfer, _unique_schedule_number,
-    _require_batch_remittances,
+    _require_account_representation, _require_batch_remittances,
 )
 from ._cnab240_boleto import (
     _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
@@ -79,6 +79,7 @@ def _company_fields(company: Company) -> str:
     account = company.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária da empresa.")
+    _require_account_representation(account, allowed_types=(None, "01"))
     if account.bank_code != _BANK:
         raise _InvalidField("bank_code", "Informe uma conta de origem CECRED (085).")
     if account.branch_account_digit not in (None, " "):

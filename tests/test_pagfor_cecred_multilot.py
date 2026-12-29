@@ -3,7 +3,11 @@
 from dataclasses import replace
 from decimal import Decimal
 
+import pytest
+
 from pagfor import CecredPagForGenerator
+from test_pagfor_acbr_darj import DARJ
+from test_pagfor_acbr_federal_taxes import _gps
 from test_pagfor_cecred import boleto, concession, remittance  # noqa: F401
 from test_pagfor_cecred_pix import payment as pix_payment
 
@@ -35,6 +39,48 @@ def test_pix_profiles_remain_separate_from_legacy_batches(remittance):
     assert generator.generate_batches((pix, pix2), batch_options=options).content == generator.generate_pix_batches((pix, pix2)).content
     mixed = generator.generate_batches((remittance, pix), batch_options=({}, options[0]))
     assert mixed.content is None and mixed.errors[0].field == "remittances"
+
+
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "02"}, "account_type"),
+    ({"account_type": "03"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+def test_rejects_unrepresented_origin_in_all_legacy_profiles(remittance, boleto, concession, changes, field):
+    generator = CecredPagForGenerator()
+    scenarios = (
+        (remittance.payments[0], {}),
+        (boleto, {}),
+        (concession, {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}),
+        (_gps(), {"tax_profile": "acbr_compatibility"}),
+        (DARJ, {"darj_profile": "acbr_compatibility"}),
+    )
+    for payment, options in scenarios:
+        batch = replace(remittance, payments=(payment,))
+        assert not generator.generate(batch, **options).errors
+        origin = replace(batch.company.bank_account, **changes)
+        invalid = replace(batch, company=replace(batch.company, bank_account=origin))
+        results = (generator.generate(invalid, **options),
+                   generator.generate_batches((invalid,), batch_options=(options,)))
+        assert all(result.content is None and result.errors[0].field == field for result in results)
+    boleto_batch = replace(invalid, payments=(boleto,))
+    assert generator.generate_boleto_cancellation(boleto_batch).errors[0].field == field
+
+
+def test_checking_origin_and_pix_origin_validation_are_preserved(remittance):
+    generator = CecredPagForGenerator()
+    origin = replace(remittance.company.bank_account, account_type="01")
+    batch = replace(remittance, company=replace(remittance.company, bank_account=origin))
+    assert not generator.generate(batch).errors
+    pix = replace(batch, payments=(pix_payment(),))
+    assert not generator.generate(pix, pix_profile="ailos_103").errors
+    for changes in ({"account_type": "03"}, {"payment_account_number": "12345678901234567890"}):
+        bad_origin = replace(origin, **changes)
+        invalid = replace(pix, company=replace(pix.company, bank_account=bad_origin))
+        for result in (generator.generate(invalid, pix_profile="ailos_103"),
+                       generator.generate_pix_batches((invalid,)),
+                       generator.generate_batches((invalid,), batch_options=({"pix_profile": "ailos_103"},))):
+            assert result.content is None and result.errors[0].field == "account_type"
 
 
 def test_cancellation_and_validation_are_atomic(remittance, boleto):
