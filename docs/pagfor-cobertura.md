@@ -16,6 +16,8 @@ BB, Banrisul, Bradesco e Santander aceitam `DarfContributorPayment` com identifi
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
+`UnicredCooperativaPagForGenerator.generate_batches` combina lotes com opções individuais, mantendo os perfis já disponíveis. A combinação precisa de homologação. [Uso e limites](pagfor-unicred-multilote.md)
+
 Para conta HSBC legado, `parse_hsbc_account_return` oferece leitura estrutural opt-in do leitor-base ACBr e preserva os registros brutos. Os offsets do escritor divergem dos genéricos; a interpretação e o retorno real exigem confirmação e homologação. [Uso e limites](pagfor-hsbc-retorno-conta-acbr.md)
 
 `parse_unicred_return` lê retornos mistos de conta, Pix, boleto, arrecadação e tributos Unicred, preservando a ordem e sinalizando referências repetidas para conferência. A combinação precisa de homologação. [Uso e limites](pagfor-unicred-retorno-misto.md)

@@ -7,6 +7,7 @@ from ._cnab240 import (
     _InvalidField, _account, _cents, _digits, _record, _registration,
     _require_account_representation, _tax_id_alphanumeric,
 )
+from ._cnab240_unit_batches import _generate_unit_batches
 from ._cnab240_boleto import _conventional_boleto
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
@@ -218,6 +219,19 @@ _ACBR_DARJ_GENERATOR = _AcbrDarjBatch(
 
 class UnicredCooperativaPagForGenerator:
     """Gera A/B, J/J52, O, N8 DARJ e Pix de perfis explícitos do ACBr."""
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *,
+        batch_options: tuple[dict[str, object], ...] | None = None,
+    ) -> GenerationResult:
+        """Reúne lotes Unicred validados individualmente em um arquivo."""
+        return _generate_unit_batches(
+            remittances, batch_options, generate=self.generate, bank="136", name="Unicred",
+            allowed=frozenset({
+                "dda", "concession_profile", "concession_service", "concession_form",
+                "concession_debit_indicator", "pix_profile", "tax_profile", "darj_profile",
+            }),
+        )
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False,

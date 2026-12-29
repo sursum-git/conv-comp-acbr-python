@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de 
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Banrisul, Bradesco, Caixa, CECRED, Cresol, Inter, Itaú, Safra, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Banrisul, Bradesco, Caixa, CECRED, Cresol, Inter, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred também oferecem arquivos multilote por `generate_batches(...)`.
 
 `edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
@@ -1472,6 +1472,8 @@ Use uma modalidade por arquivo e `test_mode=False`. A TED com o mesmo CPF ou CNP
 **Retorno em conta.** `parse_unicred_account_return(conteudo)` lê, para conferência, retornos `136/103` de fornecedores `C/20`, lote `042`, nas formas `01`, `03`, `41` e Pix `45`. O A expõe dados previstos e efetivos, incluindo a finalidade TED; o B convencional e C são estruturados. Na forma Pix, B identificado preserva tipo da chave, inscrição, mensagem, UG e ISPB. D/E/F/Z ficam em `raw_complements`, sem interpretar ocorrência ou autenticação, pois a fonte Unicred não chama o leitor de Z. O leitor valida envelopes, sequenciais e contagens e aceita Ctrl-Z terminal; todos os itens ficam com `is_settled=False`. É paridade com a leitura ACBr, não confirmação de contrato de retorno, baixa ou homologação bancária. [Evidências e limites](docs/pagfor-cobertura.md#retorno-em-conta-na-unicred)
 
 **Retorno misto.** `parse_unicred_return(conteudo)` reúne lotes de conta, Pix, boletos, arrecadação e tributos em um único retorno, sem baixa automática. [Uso e limites](docs/pagfor-unicred-retorno-misto.md)
+
+**Remessa com vários lotes.** `UnicredCooperativaPagForGenerator().generate_batches(...)` reúne lotes com opções individuais; a combinação de modalidades precisa de homologação. [Uso e limites](docs/pagfor-unicred-multilote.md)
 
 Para pagar boletos em reais, informe o código de barras de 44 dígitos, o pagador e o beneficiário. O adaptador usa o serviço de fornecedores `20` e escolhe a forma `30` para títulos do banco `136` ou `31` para títulos de outros bancos. Envie cada forma em seu próprio lote. O J aceita as referências opcionais `payer_reference` e `our_number` com até 20 posições. O J52 convencional usa o movimento `01` do ACBr e aceita `sacador_avalista` opcional. Dados de Pix geram diagnóstico, pois o J52 específico da Unicred reserva esses campos à identificação das partes. [Referência de integração PagFor Unicred](https://www.cigam.com.br/wiki/index.php?title=GF_Transmite_Unicred)
 
