@@ -271,6 +271,7 @@ class SafraPagForGenerator:
             }
             files: list[list[str]] = []
             eof_flags: list[bool] = []
+            warnings: list[Diagnostic] = []
             for remittance, options in zip(remittances, batch_options):
                 if not isinstance(options, dict) or any(key not in allowed for key in options):
                     raise _InvalidField("batch_options", "Informe apenas opções de lote Safra reconhecidas.")
@@ -286,6 +287,7 @@ class SafraPagForGenerator:
                     raise _InvalidField("operation", "Informe supplier ou payroll para o lote Safra.")
                 if result.errors:
                     return result
+                warnings.extend(result.warnings)
                 content = result.content
                 eof = content.endswith(b"\x1a")
                 if eof:
@@ -298,7 +300,7 @@ class SafraPagForGenerator:
             if sum(len(rows) - 2 for rows in files) + 2 > 999999:
                 raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
             content = _assemble_batches(_BANK, header, [rows[1:-1] for rows in files], reserved)
-            return GenerationResult(content=content + (b"\x1a" if eof_flags[0] else b""))
+            return GenerationResult(content=content + (b"\x1a" if eof_flags[0] else b""), warnings=tuple(warnings))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

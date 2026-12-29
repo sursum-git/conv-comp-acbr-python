@@ -1,7 +1,7 @@
 # Sicredi: segmento B de compatibilidade ACBr
 
 O perfil legado `legacy_082_042` aceita `AcbrSupplierSegmentBPayment` para
-informar um ou vários segmentos B associados a um pagamento em conta.
+informar zero, um ou vários segmentos B associados a um pagamento em conta.
 Cada B recebe CPF/CNPJ, endereço, vencimento, valores, código de documento,
 aviso ao favorecido, código da unidade gestora e ISPB. Sem o wrapper, a geração
 mantém o segmento B convencional já existente.
@@ -29,16 +29,18 @@ pagamento_com_b = AcbrSupplierSegmentBPayment(pagamento, (detalhe,))
 
 `beneficiary_notice` deve ter um dígito; `ispb`, oito dígitos ou `None`
 (zeros). Se `AccountPayment.ispb` for preenchido, todos os segmentos B devem
-repetir esse valor. Pelo menos um segmento B deve conter o CPF ou CNPJ do
-favorecido informado no pagamento; a lista vazia e a ausência desse documento
-são rejeitadas para evitar sua perda no arquivo. É possível combinar com o segmento C usando
+repetir esse valor; a lista vazia é rejeitada nesse caso. Quando nenhum B
+contém o CPF/CNPJ do favorecido informado no pagamento, inclusive com lista
+vazia, a geração produz `beneficiary_document_not_transmitted` em `warnings`.
+O documento então não é transmitido: avalie o aviso antes de enviar a remessa.
+É possível combinar com o segmento C usando
 `AcbrSupplierSegmentCPayment(pagamento_com_b, (retencao,))`. Os totais somam
 os valores dos pagamentos, enquanto a numeração e a contagem consideram cada
 registro físico B e C.
 
-O CNPJ alfanumérico do favorecido é aceito nesta opção desde que esteja
-presente em pelo menos um dos segmentos B fornecidos. A identificação da
-empresa e o caminho convencional continuam com as regras anteriores.
+O CNPJ alfanumérico do favorecido é aceito nesta opção. Para transmiti-lo,
+informe-o em ao menos um segmento B; caso contrário, será emitido o aviso.
+A identificação da empresa e o caminho convencional continuam com as regras anteriores.
 
 Essa opção reproduz o escritor Sicredi do ACBr no perfil legado; a aceitação
 de cada combinação depende do convênio e deve ser homologada com o banco. O

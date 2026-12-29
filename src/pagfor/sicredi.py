@@ -15,7 +15,8 @@ from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _vehicle_tax_segme
 from ._cnab240_federal_tax import _acbr_federal_tax_profile, _darf_contributor, _federal_tax_segment, _resolve_acbr_federal_tax_compatibility
 from ._cnab240_supplier import (
     _acbr_supplier_segment_b_address, _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c,
-    _concession_segment, _preflight_acbr_supplier_details, _unpack_acbr_supplier_payment,
+    _concession_segment, _preflight_acbr_supplier_details, _supplier_document_warnings,
+    _unpack_acbr_supplier_payment,
 )
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
@@ -277,11 +278,6 @@ class _SicrediBatch(_TransferBatch042):
             _payment, segments_b, _retentions = next(entries)
             if segments_b is None:
                 return self._segments(payment, sequence, remittance.company.tax_id)
-            beneficiary = payment.beneficiary
-            if isinstance(beneficiary, Beneficiary):
-                registration = _registration_alphanumeric(beneficiary.tax_id)
-                if not any(_registration_alphanumeric(segment.tax_id) == registration for segment in segments_b):
-                    raise _InvalidField("tax_id", "O documento do favorecido deve constar em um segmento B.")
             return _TransferBatch042._segments(rich_registration, payment, sequence, remittance.company.tax_id)
 
         def append_details(records, payment, sequence, index):
@@ -854,7 +850,12 @@ class SicrediPagForGenerator:
         generator = _HISTORICAL_GENERATOR if historical_taxes is True else _GENERATOR
         if tax:
             generator = replace(generator, allow_alphanumeric_tax_cnpj=True)
-        return generator.generate(remittance, dda=dda)
+        result = generator.generate(remittance, dda=dda)
+        if result.errors:
+            return result
+        return replace(result, warnings=result.warnings + _supplier_document_warnings(
+            remittance, registration_fn=_registration_alphanumeric,
+        ))
 
     def generate_payroll(self, remittance: PaymentRemittance | None, *, batch_message: str | None = None,
                          payment_messages: tuple[str, ...] | None = None,

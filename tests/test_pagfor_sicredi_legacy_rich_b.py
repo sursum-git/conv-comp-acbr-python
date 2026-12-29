@@ -53,20 +53,30 @@ def test_empty_b_and_current_profile_rejection():
     wrapped = pagfor.AcbrSupplierSegmentBPayment(account(), ())
     generator = pagfor.SicrediPagForGenerator()
     result = generator.generate(remittance(wrapped))
-    assert result.content is None
-    assert (result.errors[0].field, result.errors[0].reference) == ("tax_id", "NF-1")
+    assert result.errors == ()
+    assert [row[13:14] for row in result.content.splitlines()[2:-2]] == [b"A"]
+    assert [(w.code, w.field, w.reference) for w in result.warnings] == [
+        ("beneficiary_document_not_transmitted", "tax_id", "NF-1")
+    ]
     assert generator.generate(remittance(wrapped), account_layout="current_089_045").errors
     assert generator.generate(remittance(wrapped), dda=True).errors
 
 
-def test_numeric_b_document_must_include_beneficiary():
+def test_numeric_b_document_warning_and_c_wrapper():
     generator = pagfor.SicrediPagForGenerator()
     other = segment(tax_id="12345678901")
     missing = generator.generate(remittance(pagfor.AcbrSupplierSegmentBPayment(account(), (other,))))
-    assert missing.content is None
-    assert (missing.errors[0].field, missing.errors[0].reference) == ("tax_id", "NF-1")
+    assert missing.errors == ()
+    assert missing.warnings[0].reference == "NF-1"
+    assert missing.content.splitlines()[3][17:32] == b"100012345678901"
     present = generator.generate(remittance(pagfor.AcbrSupplierSegmentBPayment(account(), (other, segment()))))
     assert present.errors == ()
+    assert present.warnings == ()
+    rich = pagfor.AcbrSupplierSegmentBPayment(account(), ())
+    with_c = pagfor.AcbrSupplierSegmentCPayment(rich, (pagfor.Cnab240Retention(income_tax=Decimal("1.25")),))
+    wrapped = generator.generate(remittance(with_c))
+    assert wrapped.errors == ()
+    assert wrapped.warnings[0].reference == "NF-1"
 
 
 def test_rich_b_preserves_alphanumeric_cnpj():
@@ -78,7 +88,9 @@ def test_rich_b_preserves_alphanumeric_cnpj():
     assert result.content.splitlines()[3][17:32] == b"212ABC34501DE35"
     assert pagfor.SicrediPagForGenerator().generate(remittance(payment)).errors
     missing = pagfor.AcbrSupplierSegmentBPayment(payment, ())
-    assert pagfor.SicrediPagForGenerator().generate(remittance(missing)).errors[0].field == "tax_id"
+    omitted = pagfor.SicrediPagForGenerator().generate(remittance(missing))
+    assert omitted.errors == ()
+    assert omitted.warnings[0].code == "beneficiary_document_not_transmitted"
 
 
 @pytest.mark.parametrize("wrapped,field", [

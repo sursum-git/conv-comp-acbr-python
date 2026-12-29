@@ -156,6 +156,33 @@ def _payment_reference(payment: object) -> str | None:
     return getattr(payment, "reference", getattr(payment, "payer_reference", None))
 
 
+def _supplier_document_warnings(
+    remittance: PaymentRemittance, *, registration_fn: Callable[[str], str] = _registration,
+) -> tuple[Diagnostic, ...]:
+    """Avisa quando o B escolhido não contém a inscrição informada no pagamento."""
+    warnings = []
+    for entry in remittance.payments:
+        if isinstance(entry, AcbrSupplierSegmentCPayment):
+            entry = entry.payment
+        if not isinstance(entry, AcbrSupplierSegmentBPayment):
+            continue
+        payment = entry.payment
+        try:
+            registration = registration_fn(payment.beneficiary.tax_id)
+            transmitted = any(registration_fn(segment.tax_id) == registration for segment in entry.segments_b)
+        except _InvalidField:
+            # O A não contém inscrição e o B pode ter sido omitido; não mudamos
+            # o contrato de geração que já aceitava esse caso.
+            transmitted = False
+        if not transmitted:
+            warnings.append(Diagnostic(
+                "beneficiary_document_not_transmitted",
+                "O CPF/CNPJ do favorecido não consta em nenhum segmento B do pagamento.",
+                "tax_id", payment.reference,
+            ))
+    return tuple(warnings)
+
+
 def _segment_c_payment(entry: object) -> object:
     return entry.payment if isinstance(entry, AcbrSupplierSegmentBPayment) else entry
 
@@ -491,7 +518,9 @@ class _SupplierBatch:
 
     def generate(self, remittance: PaymentRemittance | None, *, dda: bool = False) -> GenerationResult:
         try:
-            return GenerationResult(content=self._build(remittance, dda))
+            content = self._build(remittance, dda)
+            warnings = _supplier_document_warnings(remittance) if self.acbr_supplier_segment_b else ()
+            return GenerationResult(content=content, warnings=warnings)
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

@@ -75,6 +75,12 @@ def test_caixa_financial_return_uses_six_digit_reference_and_preserves_protocol(
     assert item.raw_b_complement == b()[14:].decode("latin-1") and item.is_settled
 
 
+def test_returned_individual_message_is_preserved_for_review():
+    item = read(change(a(), 178, "NF 123"), b(), z())
+    assert item.information == "NF 123".ljust(40)
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("form,route,account_kind,settled", [
     ("01", "000104", "1", True), ("05", "000104", "2", True), ("41", "018001", "1", True),
     ("41", "018001", "2", True), ("41", "888001", "1", False), ("41", "018000", "1", False),

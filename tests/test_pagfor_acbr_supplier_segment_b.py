@@ -103,12 +103,48 @@ def test_acbr_supplier_segment_b_empty_list_omits_b_without_changing_the_account
     result = pagfor.SafraPagForGenerator().generate(safra_remittance(wrapped))
 
     assert result.errors == ()
+    assert [(warning.code, warning.field, warning.reference) for warning in result.warnings] == [
+        ("beneficiary_document_not_transmitted", "tax_id", "NF-1")
+    ]
     header, batch, a, subtotal, trailer = result.content.decode("ascii").splitlines()
     assert [len(row) for row in (header, batch, a, subtotal, trailer)] == [240] * 5
     assert a[:43] == "4220001300001A0000004220456799876543210128Y"
     assert a[43:93] == "JOAO".ljust(30) + "NF-1".ljust(20)
     assert subtotal[17:41] == "000003000000000000001995"
     assert trailer[17:29] == "000001000005"
+
+
+@pytest.mark.parametrize("generator,remittance,payment", [
+    (pagfor.SafraPagForGenerator, safra_remittance, account_payment),
+    (pagfor.CresolPagForGenerator, cresol_remittance, cresol_account_payment),
+])
+def test_rich_b_document_warning_and_multilots(generator, remittance, payment):
+    original = payment()
+    matching = rich_segment(ispb=None)
+    differing = rich_segment(tax_id="12345678901", ispb=None)
+    absent = pagfor.AcbrSupplierSegmentBPayment(original, ())
+    other = pagfor.AcbrSupplierSegmentBPayment(original, (differing,))
+    included = pagfor.AcbrSupplierSegmentBPayment(original, (differing, matching))
+    for wrapped in (absent, other):
+        result = generator().generate(remittance(wrapped))
+        assert not result.errors
+        assert [(w.code, w.field, w.reference) for w in result.warnings] == [
+            ("beneficiary_document_not_transmitted", "tax_id", original.reference)
+        ]
+    assert generator().generate(remittance(included)).warnings == ()
+
+    combined = generator().generate_batches((remittance(included), remittance(absent), remittance(other)))
+    assert not combined.errors
+    assert [w.code for w in combined.warnings] == ["beneficiary_document_not_transmitted"] * 2
+    assert [w.reference for w in combined.warnings] == [original.reference] * 2
+
+
+def test_rich_b_warning_is_preserved_when_wrapped_by_segment_c():
+    wrapped = pagfor.AcbrSupplierSegmentBPayment(cresol_account_payment(), ())
+    with_c = pagfor.AcbrSupplierSegmentCPayment(wrapped, (pagfor.Cnab240Retention(),))
+    result = pagfor.CresolPagForGenerator().generate(cresol_remittance(with_c))
+    assert not result.errors
+    assert [w.code for w in result.warnings] == ["beneficiary_document_not_transmitted"]
 
 
 def test_acbr_supplier_segment_b_counts_each_rich_b_physically_but_sums_only_a_amounts():

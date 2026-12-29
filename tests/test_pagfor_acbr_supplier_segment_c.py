@@ -365,7 +365,6 @@ def test_cecred_acbr_supplier_segment_c_rejects_rich_b_wrapper():
     (
         (pagfor.BanrisulPagForGenerator, banrisul_remittance, banrisul_payment),
         (pagfor.HsbcPagForGenerator, hsbc_remittance, hsbc_payment),
-        (pagfor.SicrediPagForGenerator, sicredi_remittance, sicredi_payment),
         (pagfor.UnicredCooperativaPagForGenerator, unicred_remittance, unicred_payment),
     ),
 )
@@ -384,6 +383,20 @@ def test_acbr_supplier_segment_c_requires_a_direct_account_in_bank_specific_adap
     assert result.content is None
     error, = result.errors
     assert (error.field, error.reference) == ("payment", payment().reference)
+
+
+def test_sicredi_legacy_accepts_rich_b_and_retention_c():
+    rich_b = pagfor.AcbrSupplierSegmentB(
+        "01234567890", PostalAddress("Rua Um", "42", "São Paulo", "01001000", "SP"),
+    )
+    wrapped = pagfor.AcbrSupplierSegmentCPayment(
+        pagfor.AcbrSupplierSegmentBPayment(sicredi_payment(), (rich_b,)), (retention(),),
+    )
+    result = pagfor.SicrediPagForGenerator().generate(sicredi_remittance(wrapped))
+    assert not result.errors
+    details = result.content.splitlines()[2:-2]
+    assert [row[13:14] for row in details] == [b"A", b"B", b"C"]
+    assert details[1][17:32] == b"1" + b"01234567890".zfill(14)
 
 
 @pytest.mark.parametrize(

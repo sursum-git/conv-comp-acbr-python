@@ -27,7 +27,7 @@ from ._cnab240_supplier import (
 from .diagnostics import Diagnostic, GenerationResult
 from .cecred_pix import build_pix, build_pix_batches
 from .models import (
-    AcbrSupplierSegmentCPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CecredSupplierSegmentB, CecredSupplierSegmentBPayment, Company,
+    AcbrSupplierSegmentBPayment, AcbrSupplierSegmentCPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CecredSupplierSegmentB, CecredSupplierSegmentBPayment, Company,
     ConcessionPayment, PaymentRemittance,
 )
 
@@ -38,6 +38,10 @@ _MAX_DETAILS = 99999
 
 def _prepare_supplier_entry(entry):
     wrapped = entry.payment if isinstance(entry, AcbrSupplierSegmentCPayment) else entry
+    if isinstance(wrapped, AcbrSupplierSegmentBPayment):
+        error = _InvalidField("payment", "O B CECRED exige CecredSupplierSegmentBPayment.")
+        error.reference = getattr(wrapped.payment, "reference", None)
+        raise error
     if isinstance(wrapped, CecredSupplierSegmentBPayment):
         payment, segments_b = wrapped.payment, wrapped.segments_b
         if not isinstance(payment, AccountPayment):

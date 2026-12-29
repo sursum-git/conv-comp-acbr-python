@@ -11,5 +11,9 @@ modalidades também são rejeitadas quando recebem uma mensagem. Para contas de
 recursos vinculados, a Caixa pode exigir conteúdo específico; o integrador deve
 atender às condições do convênio e homologar o arquivo no banco.
 
+No retorno, o texto de A.178–217 é preservado em `payment.information`. Se o
+banco devolver esse campo preenchido, o pagamento permanece para conferência
+com `is_settled=False`.
+
 Fontes: [manual Caixa MO37270, A.32](https://www.caixa.gov.br/Downloads/pagamentos-de-salarios-fornecedores-e-auto-pagamento/Leiaute_CNAB240_Pagamentos_e_Debito_Automatico.pdf#page=16)
 e [gravador ACBr Caixa](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Bancos/PagFor.Caixa.GravarTxtRemessa.pas#L199-L248).
