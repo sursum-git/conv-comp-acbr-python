@@ -5,8 +5,9 @@ from datetime import datetime
 from functools import partial
 
 from ._cnab240 import (
-    _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
+    _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
     _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _tax_id_alphanumeric, _text, _transfer, _unique_schedule_number,
+    _require_batch_remittances,
 )
 from ._cnab240_boleto import (
     _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
@@ -326,6 +327,53 @@ class CecredPagForGenerator:
         """Gera arquivo exclusivo de transferências Pix Ailos com múltiplos lotes."""
         try:
             return GenerationResult(content=build_pix_batches(remittances))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *,
+        batch_options: tuple[dict[str, object], ...] | None = None,
+    ) -> GenerationResult:
+        """Reúne lotes CECRED válidos de um mesmo contexto e perfil de arquivo."""
+        try:
+            remittances = _require_batch_remittances(remittances)
+            if batch_options is None:
+                batch_options = ({},) * len(remittances)
+            if not isinstance(batch_options, tuple) or len(batch_options) != len(remittances):
+                raise _InvalidField("batch_options", "Informe uma opção para cada lote.")
+            allowed = {
+                "dda", "concession_profile", "concession_service", "concession_form",
+                "concession_debit_indicator", "tax_profile", "darj_profile", "pix_profile", "operation",
+            }
+            files = []
+            cancellations: set[str] = set()
+            for remittance, options in zip(remittances, batch_options):
+                if not isinstance(options, dict) or any(key not in allowed for key in options):
+                    raise _InvalidField("batch_options", "Informe apenas opções de lote CECRED reconhecidas.")
+                arguments = dict(options)
+                operation = arguments.pop("operation", "include")
+                if operation == "include":
+                    result = self.generate(remittance, **arguments)
+                elif operation == "cancel_boleto":
+                    if arguments:
+                        raise _InvalidField("batch_options", "A exclusão de boleto não aceita outras opções.")
+                    result = self.generate_boleto_cancellation(remittance)
+                else:
+                    raise _InvalidField("operation", "Informe include ou cancel_boleto para o lote CECRED.")
+                if result.errors:
+                    return result
+                if operation == "cancel_boleto":
+                    for payment in remittance.payments:
+                        _unique_schedule_number(payment.our_number, cancellations, "Ailos")
+                files.append(result.content.decode("ascii").splitlines())
+            header, reserved = files[0][0], files[0][-1][29:]
+            if any(rows[0] != header or rows[-1][29:] != reserved for rows in files[1:]):
+                raise _InvalidField("remittances", "Os lotes CECRED devem usar o mesmo cabeçalho e perfil de arquivo.")
+            if sum(len(rows) - 2 for rows in files) + 2 > 999999:
+                raise _InvalidField("remittances", "O arquivo admite até 999999 registros físicos.")
+            return GenerationResult(content=_assemble_batches(_BANK, header, [rows[1:-1] for rows in files], reserved))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

@@ -848,7 +848,8 @@ def _bradesco_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], 
     return records, "47", cents
 
 
-def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, sequence: int, seen: set[str]) -> str:
+def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, sequence: int, seen: set[str], *,
+                     allow_tax_reschedule: bool = False) -> str:
     number = _unique_schedule_number(instruction.our_number, seen, "Bradesco")
     if primary[13] == "A":
         date_start, number_start = 93, 134
@@ -868,7 +869,7 @@ def _schedule_record(instruction: BradescoScheduleInstruction, primary: str, seq
     fields[8:13] = f"{sequence:05d}"
     fields[number_start:number_start + 20] = number
     if instruction.action == "reschedule":
-        if primary[13] == "N":
+        if primary[13] == "N" and not allow_tax_reschedule:
             raise _InvalidField("action", "GPS e DARF Bradesco aceitam somente cancelamento.")
         if primary[13] == "O":
             raise _InvalidField("action", "A arrecadação Bradesco aceita somente cancelamento.")
@@ -932,7 +933,8 @@ def _build_payroll(remittance: PaymentRemittance | None, *, maintenance: bool = 
     return _finish_transfer_file("237", header, batch, details, total)
 
 
-def _build(remittance: PaymentRemittance, dda: bool, *, allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
+def _build(remittance: PaymentRemittance, dda: bool, *, allow_alphanumeric_tax_cnpj: bool = False,
+           allow_tax_reschedule: bool = False) -> bytes:
     if remittance.test_mode is not False:
         raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
@@ -1036,8 +1038,8 @@ def _build(remittance: PaymentRemittance, dda: bool, *, allow_alphanumeric_tax_c
                 raise _InvalidField("original_payment", "A manutenção de guias FGTS aguarda cobertura da remessa Bradesco.")
             if instruction and isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment)):
                 reference = payment.payer_reference
-                if entry.action != "cancel":
-                    raise _InvalidField("action", "Os tributos Bradesco aceitam somente cancelamento.")
+                if entry.action != "cancel" and not (allow_tax_reschedule and entry.action == "reschedule"):
+                    raise _InvalidField("action", "Os tributos Bradesco aceitam somente cancelamento; reagendamento exige perfil ACBr explícito.")
             if instruction and isinstance(payment, ConcessionPayment):
                 reference = payment.payer_reference
                 if entry.action != "cancel":
@@ -1148,7 +1150,8 @@ def _build(remittance: PaymentRemittance, dda: bool, *, allow_alphanumeric_tax_c
             if segment_5_data is not None and isinstance(payment, (ConcessionPayment, FGTSPayment, *_TAX_SEGMENT_B_PAYMENTS)):
                 records = (*records, _segment_5(segment_5_data, sequence + len(records), payment, method))
             if instruction:
-                records = (_schedule_record(entry, records[0], len(details) + 1, seen_numbers),)
+                records = (_schedule_record(entry, records[0], len(details) + 1, seen_numbers,
+                                            allow_tax_reschedule=allow_tax_reschedule),)
         except _InvalidField as error:
             error.reference = reference
             raise
@@ -1206,7 +1209,7 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
 def _build_batches(
     remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool, vehicle_tax_profile: bool,
     payroll_batches: tuple[int, ...] = (), payroll_maintenance_batches: tuple[int, ...] = (),
-    allow_alphanumeric_tax_cnpj: bool = False,
+    allow_alphanumeric_tax_cnpj: bool = False, allow_tax_reschedule: bool = False,
 ) -> bytes:
     remittances = _require_batch_remittances(remittances)
     if (not isinstance(payroll_batches, tuple)
@@ -1229,11 +1232,25 @@ def _build_batches(
     elif vehicle_tax_profile:
         builder = partial(_build_febraban_vehicle_tax, dda=dda)
     else:
-        builder = partial(_build, dda=dda, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj)
+        builder = partial(_build, dda=dda, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj,
+                          allow_tax_reschedule=allow_tax_reschedule)
     seen_numbers: set[str] = set()
     files = [(_build_payroll(remittance, maintenance=index in payroll_maintenance_batches, seen_numbers=seen_numbers)
               if index in selected_payroll else builder(remittance))
              .decode("ascii").splitlines() for index, remittance in enumerate(remittances, 1)]
+    if allow_tax_reschedule:
+        tax_instructions: set[tuple[str, str]] = set()
+        for rows in files:
+            form = rows[1][11:13]
+            if form not in ("16", "17", "18", "22", "23", "24"):
+                continue
+            for row in rows[2:-2]:
+                if row[7] != "3" or row[13] != "N" or row[14:17] not in ("519", "999"):
+                    continue
+                identity = (form, row[37:57])
+                if identity in tax_instructions:
+                    raise _InvalidField("our_number", "O arquivo contém mais de uma instrução para o mesmo Nosso Número e modalidade tributária.")
+                tax_instructions.add(identity)
     forms = [rows[1][11:13] for rows in files]
     pix_forms = {"45", "47"}
     if any(form in pix_forms for form in forms) and not all(form in pix_forms for form in forms):
@@ -1267,8 +1284,10 @@ class BradescoPagForGenerator:
 
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
-        tax_profile: str | None = None,
+        tax_profile: str | None = None, tax_reschedule_profile: str | None = None,
     ) -> GenerationResult:
+        if tax_reschedule_profile not in (None, "acbr_compatibility"):
+            return GenerationResult(errors=(Diagnostic("invalid_field", "Perfil de reagendamento tributário inválido.", "tax_reschedule_profile"),))
         darj = _resolve_acbr_darj_compatibility(darj_profile)
         federal_tax = tax_profile == "acbr_compatibility"
         tax = _resolve_febraban_vehicle_tax_compatibility(None if federal_tax else tax_profile)
@@ -1280,6 +1299,8 @@ class BradescoPagForGenerator:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
+        if tax_reschedule_profile and (darj or tax):
+            return GenerationResult(errors=(Diagnostic("invalid_field", "O reagendamento tributário ACBr cobre apenas N1 a N4.", "tax_reschedule_profile"),))
         try:
             if not isinstance(remittance, PaymentRemittance):
                 raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
@@ -1288,7 +1309,8 @@ class BradescoPagForGenerator:
             elif tax:
                 content = _build_febraban_vehicle_tax(remittance, dda)
             else:
-                content = _build(remittance, dda, allow_alphanumeric_tax_cnpj=federal_tax)
+                content = _build(remittance, dda, allow_alphanumeric_tax_cnpj=federal_tax,
+                                 allow_tax_reschedule=tax_reschedule_profile is not None)
             return GenerationResult(content=content)
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
@@ -1298,9 +1320,11 @@ class BradescoPagForGenerator:
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
         tax_profile: str | None = None, payroll_batches: tuple[int, ...] = (),
-        payroll_maintenance_batches: tuple[int, ...] = (),
+        payroll_maintenance_batches: tuple[int, ...] = (), tax_reschedule_profile: str | None = None,
     ) -> GenerationResult:
         """Gera um arquivo Multipag Bradesco com lotes independentes de contexto comum."""
+        if tax_reschedule_profile not in (None, "acbr_compatibility"):
+            return GenerationResult(errors=(Diagnostic("invalid_field", "Perfil de reagendamento tributário inválido.", "tax_reschedule_profile"),))
         darj = _resolve_acbr_darj_compatibility(darj_profile)
         federal_tax = tax_profile == "acbr_compatibility"
         tax = _resolve_febraban_vehicle_tax_compatibility(None if federal_tax else tax_profile)
@@ -1312,10 +1336,13 @@ class BradescoPagForGenerator:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
+        if tax_reschedule_profile and (darj or tax):
+            return GenerationResult(errors=(Diagnostic("invalid_field", "O reagendamento tributário ACBr cobre apenas N1 a N4.", "tax_reschedule_profile"),))
         try:
             return GenerationResult(content=_build_batches(
                 remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax, payroll_batches=payroll_batches,
                 payroll_maintenance_batches=payroll_maintenance_batches, allow_alphanumeric_tax_cnpj=federal_tax,
+                allow_tax_reschedule=tax_reschedule_profile is not None,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
