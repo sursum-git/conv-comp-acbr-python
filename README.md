@@ -4,7 +4,7 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de 
 
 `efd_fiscal` gera o TXT da EFD ICMS/IPI. O exemplo inclui documentos de entrada e saída, apuração e inventário.
 
-`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Banrisul, Bradesco, Caixa, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
+`pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; Banco do Brasil, Banrisul, Bradesco, Caixa, Inter, Itaú, Santander, Sicoob e Sicredi também oferecem arquivos multilote por `generate_batches(...)`.
 
 `edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
@@ -315,7 +315,7 @@ guia_com_endereco = BradescoTaxSegmentBPayment(
 )
 ```
 
-Além do endereço, o B aceita abatimento, desconto, juros, multa, aviso e unidade gestora; os valores auxiliares são `Decimal` e começam em zero. O complemento é exclusivo da inclusão N1–N4: manutenção, DARJ e os demais tipos de pagamento são rejeitados. A estrutura segue o escritor atual do ACBr, mas o aceite depende de homologação do convênio Bradesco. [Escritor B tributário ACBr](https://github.com/frones/ACBr/blob/master/Fontes/ACBrPagFor/Bancos/PagFor.Bradesco.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_bradesco_tax_segment_b.py)
+Além do endereço, o B aceita abatimento, desconto, juros, multa, aviso e unidade gestora; os valores auxiliares são `Decimal` e começam em zero. O mesmo wrapper também aceita IPVA, DPVAT e licenciamento com `tax_profile="febraban_compatibility"`, e DARJ com `darj_profile="acbr_compatibility"`. A inclusão segue os formatos dos respectivos perfis. O retorno tributário preserva todos os segmentos B em `raw_b_complements`, mantém o primeiro em `raw_b_complement` e deixa essas guias para conferência. Manutenção com B e os demais tipos de pagamento são rejeitados. A estrutura segue o escritor ACBr, mas o aceite depende de homologação do convênio Bradesco. [Escritor B tributário ACBr](https://github.com/frones/ACBr/blob/master/Fontes/ACBrPagFor/Bancos/PagFor.Bradesco.GravarTxtRemessa.pas) · [Testes posicionais](tests/test_pagfor_bradesco_compat_tax_segment_b.py)
 
 **Excluir, reagendar, bloquear ou liberar.** Use o pagamento da remessa original e o Nosso Número que o Bradesco atribuiu no retorno. A manutenção cobre crédito em conta (01), TED ou DOC histórico (03) e boletos convencionais (30/31). Monte um lote exclusivo de comandos da mesma modalidade, com uma instrução por Nosso Número. O cancelamento conserva a data original. No reagendamento, informe a nova data.
 
@@ -1469,6 +1469,8 @@ O perfil gera `136/103/C/20/45/042`, deixa P014 em branco e produz A+B por pagam
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem`. Para o exemplo de boleto, execute `python examples/generate_pagfor_unicred_cooperativa.py --boleto boletos.rem`; para o perfil contratual Unimed, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria contas.rem`; para a arrecadação de paridade ACBr, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria-acbr contas-acbr.rem`; para Pix de paridade ACBr, execute `python examples/generate_pagfor_unicred_cooperativa.py --pix-acbr pix-acbr.rem`; para DARJ estrutural, execute `python examples/generate_pagfor_unicred_cooperativa.py --darj-acbr darj_unicred.rem`.
 
 ## PagFor Banco Inter
+
+**Folha de pagamento.** Use `InterPagForGenerator().generate_payroll(remessa)` com `InterPayrollPayment` para crédito em conta Inter. O retorno fica para conferência, sem baixa automática. TED de folha aguarda especificação; homologue a remessa e o retorno com o banco. [Uso e limites](docs/pagfor-inter-folha.md) · [Exemplo](examples/generate_pagfor_inter_payroll.py)
 
 `parse_inter_legacy_return` lê em um único arquivo legado `103/000` lotes de conta, boleto, arrecadação e tributos. O resultado informa `batch_types` e compara os totais em `batch_total_matches`; todos os pagamentos permanecem para conferência, sem baixa automática. A homologação com retorno real está pendente. [Testes](tests/test_pagfor_inter_legacy_mixed_return.py)
 

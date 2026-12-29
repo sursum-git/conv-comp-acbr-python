@@ -17,6 +17,7 @@ from ._cnab240_supplier import (
     _SupplierBatch, _acbr_supplier_segment_b_optional_text, _concession_segment,
 )
 from .diagnostics import Diagnostic, GenerationResult
+from .inter_payroll import InterPayrollPayment, generate_inter_payroll
 from ._pix import _STATIC_KEY_WITH_ALPHANUMERIC_CNPJ, _pix_address_kind, _pix_banking_data, _pix_registration, _transfer_b_fields
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, GpsPayment,
@@ -328,6 +329,11 @@ def _current_build(remittance: PaymentRemittance | None, dda: bool,
 class InterPagForGenerator:
     """Remessa Banco Inter CNAB 240 para pagamentos, cobrança, arrecadação e tributos."""
 
+    def generate_payroll(self, remittance: PaymentRemittance | None, *,
+                         company_address: PostalAddress | None = None) -> GenerationResult:
+        """Gera folha Inter 107/046, com data de crédito explicitada por empregado."""
+        return generate_inter_payroll(self, remittance, company_address=company_address)
+
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, tax_profile: str | None = None,
         darj_profile: str | None = None, layout: str | None = None,
@@ -417,15 +423,20 @@ class InterPagForGenerator:
                 raise _InvalidField("darj_profile", "O perfil DARJ exige um lote de DARJ.")
             files = []
             for index, remittance in enumerate(remittances):
-                result = self.generate(
-                    remittance, dda=dda,
-                    tax_profile=tax_profile if first_is(remittance, tax_types) else None,
-                    darj_profile=darj_profile if first_is(remittance, DarjPayment) else None,
-                    layout=layout,
-                    boleto_documents=None if boleto_documents is None else boleto_documents[index],
-                    beneficiary_addresses=None if beneficiary_addresses is None else beneficiary_addresses[index],
-                    company_address=None if company_addresses is None else company_addresses[index],
-                )
+                if first_is(remittance, InterPayrollPayment):
+                    if dda or layout != "current_107" or (boleto_documents is not None and boleto_documents[index] is not None) or (beneficiary_addresses is not None and beneficiary_addresses[index] is not None):
+                        raise _InvalidField("payments", "Folha exige layout atual e dados próprios, sem DDA ou opções de boleto/fornecedor.")
+                    result = self.generate_payroll(remittance, company_address=None if company_addresses is None else company_addresses[index])
+                else:
+                    result = self.generate(
+                        remittance, dda=dda,
+                        tax_profile=tax_profile if first_is(remittance, tax_types) else None,
+                        darj_profile=darj_profile if first_is(remittance, DarjPayment) else None,
+                        layout=layout,
+                        boleto_documents=None if boleto_documents is None else boleto_documents[index],
+                        beneficiary_addresses=None if beneficiary_addresses is None else beneficiary_addresses[index],
+                        company_address=None if company_addresses is None else company_addresses[index],
+                    )
                 if result.errors:
                     return result
                 files.append(result.content.decode("ascii").splitlines())

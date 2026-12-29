@@ -134,6 +134,8 @@ from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
 from .hsbc import HsbcPagForGenerator
 from .inter import InterPagForGenerator
+from .inter_payroll import InterPayrollPayment
+from .inter_payroll_return import InterPayrollReturn, InterPayrollReturnBatch, InterPayrollReturnPayment, parse_inter_payroll_return
 from .inter_account_return import (
     InterAccountReturn, InterAccountReturnBatch, InterAccountReturnPayment, parse_inter_account_return,
 )
@@ -586,6 +588,11 @@ __all__ = [
     "parse_hsbc_tax_return",
     "IdentifiedParty",
     "InterPagForGenerator",
+    "InterPayrollPayment",
+    "InterPayrollReturn",
+    "InterPayrollReturnBatch",
+    "InterPayrollReturnPayment",
+    "parse_inter_payroll_return",
     "parse_inter_tax_return",
     "InterAccountReturn",
     "InterReturn",

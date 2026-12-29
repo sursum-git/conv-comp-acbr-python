@@ -184,6 +184,15 @@ class PostalAddress:
 
 
 @dataclass(frozen=True, slots=True)
+class InterPayrollPayment:
+    """Pagamento de folha Inter com data de crédito e endereço do empregado."""
+
+    payment: AccountPayment
+    credit_date: date
+    address: PostalAddress | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class CaixaPayrollPayment:
     """Crédito de folha Caixa com o endereço obrigatório do segmento B."""
 
@@ -559,7 +568,7 @@ class BradescoTaxSegmentB:
 class BradescoTaxSegmentBPayment:
     """Guia tributária Bradesco acompanhada de um ou mais segmentos B."""
 
-    payment: GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment
+    payment: "GpsPayment | DarfPayment | DarfSimplesPayment | GareSpPayment | IpvaPayment | DpvatPayment | LicensingPayment | DarjPayment"
     segments_b: tuple[BradescoTaxSegmentB, ...]
 
 
@@ -1066,6 +1075,7 @@ class PaymentRemittance:
         | GpsPayment
         | GnrePayment
         | IpvaPayment
+        | InterPayrollPayment
         | ItauElectronicInvoicePayment
         | ItauInvoicePayment
         | ItauAccountSegmentBPayment

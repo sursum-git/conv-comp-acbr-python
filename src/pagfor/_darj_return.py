@@ -33,7 +33,7 @@ def read_darj_return_guide(row: str) -> DarjReturnGuide:
     )
 
 
-def validate_darj_complement_order(complements: list[str]) -> None:
+def validate_darj_complement_order(complements: list[str], *, repeatable_b: bool = False) -> None:
     """Aceita somente N8 seguido de B opcional, W repetível e Z opcional."""
     order = {"B": 0, "W": 1, "Z": 2}
     previous = -1
@@ -41,7 +41,7 @@ def validate_darj_complement_order(complements: list[str]) -> None:
     for row in complements:
         segment = row[13]
         rank = order.get(segment)
-        if rank is None or rank < previous or (segment in seen and segment != "W"):
+        if rank is None or rank < previous or (segment in seen and segment != "W" and not (segment == "B" and repeatable_b)):
             raise ValueError("Complementos DARJ esperados em ordem B, W e Z.")
         previous = rank
         seen.add(segment)

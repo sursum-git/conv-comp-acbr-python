@@ -28,7 +28,7 @@ from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoAuthenticatedPayment, BradescoCheckPayment, BradescoOrderPayment, BradescoRetentionPayment,
     BradescoScheduleInstruction,
     BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
-    Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, FGTSPayment, GareSpPayment,
+    Cnab240Retention, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment,
     DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance,
     PixTransferPayment, PostalAddress,
 )
@@ -80,7 +80,7 @@ def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool)
     _validate_dda_flag(dda)
     if dda:
         raise _InvalidField("dda", "O vínculo DDA não é suportado pelos tributos veiculares Bradesco.")
-    payments = remittance.payments
+    payments, complements = _compatibility_tax_complements(remittance.payments, _VEHICLE_TAX_PAYMENTS)
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com ao menos uma guia veicular.")
     if len(payments) > 99999:
@@ -112,6 +112,7 @@ def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool)
         payments, "237", _bradesco_vehicle_tax_identifier,
         mixed_message="Separe os tipos de guia em lotes distintos.",
     )
+    details = _attach_compatibility_tax_complements(details, payments, complements)
     company = _company_fields(remittance.company)
     header = _bradesco_payment_header(remittance, company)
     batch = _bradesco_payment_batch(company, "22", form, "012", payment_indicator=True)
@@ -255,7 +256,7 @@ def _rich_b_records(entry: AcbrSupplierSegmentBPayment, payment: AccountPayment,
     return tuple(records)
 
 
-def _unpack_tax_segment_b(entry: object) -> tuple[object, tuple[BradescoTaxSegmentB, ...]]:
+def _unpack_tax_segment_b(entry: object, allowed: tuple[type, ...] = _TAX_SEGMENT_B_PAYMENTS) -> tuple[object, tuple[BradescoTaxSegmentB, ...]]:
     if not isinstance(entry, BradescoTaxSegmentBPayment):
         return entry, ()
     payment, segments_b = entry.payment, entry.segments_b
@@ -263,8 +264,8 @@ def _unpack_tax_segment_b(entry: object) -> tuple[object, tuple[BradescoTaxSegme
         error = _InvalidField("payment", "A combinação do segmento B tributário com o segmento 5 não é suportada.")
         error.reference = _payment_reference(payment.payment)
         raise error
-    if not isinstance(payment, _TAX_SEGMENT_B_PAYMENTS):
-        error = _InvalidField("payment", "O segmento B tributário Bradesco exige uma guia N1 a N4.")
+    if not isinstance(payment, allowed):
+        error = _InvalidField("payment", "O segmento B tributário Bradesco exige uma guia compatível com o perfil.")
         error.reference = _payment_reference(payment)
         raise error
     if (not isinstance(segments_b, tuple) or not segments_b
@@ -339,6 +340,30 @@ def _tax_segment_b_records(
         _tax_segment_b(segment, sequence + 1 + offset)
         for offset, segment in enumerate(segments_b)
     ))
+
+
+def _compatibility_tax_complements(entries, allowed):
+    """Separa B das guias antes de aplicar os validadores compartilhados."""
+    if not isinstance(entries, tuple) or not entries:
+        raise _InvalidField("payments", "Informe uma tupla com ao menos uma guia tributária.")
+    unpacked = tuple(_unpack_tax_segment_b(entry, allowed) for entry in entries)
+    if sum(1 + len(segments) for _, segments in unpacked) > _MAX_ACCOUNT_DETAIL_RECORDS:
+        raise _InvalidField("payments", "O lote admite até 99999 registros de detalhe.")
+    return tuple(payment for payment, _ in unpacked), tuple(segments for _, segments in unpacked)
+
+
+def _attach_compatibility_tax_complements(details, payments, complements):
+    """Numera N e B fisicamente sem alterar os valores das guias."""
+    result = []
+    for detail, payment, segments in zip(details, payments, complements):
+        sequence = len(result) + 1
+        detail = detail[:8] + f"{sequence:05d}" + detail[13:]
+        try:
+            result.extend(_tax_segment_b_records(detail, segments, sequence))
+        except _InvalidField as error:
+            error.reference = _payment_reference(payment)
+            raise
+    return result
 
 
 def _unpack_bradesco_payment(entry: object) -> tuple[object, tuple[Cnab240Retention, ...], BradescoSegment5 | None]:
@@ -1119,8 +1144,9 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     _validate_dda_flag(dda)
     if dda:
         raise _InvalidField("dda", "O perfil DARJ ACBr não aceita vínculo DDA.")
+    payments, complements = _compatibility_tax_complements(remittance.payments, (DarjPayment,))
     payments = _require_acbr_darj_payments(
-        remittance.payments, mixed_message="DARJ exige um lote exclusivo no Bradesco.",
+        payments, mixed_message="DARJ exige um lote exclusivo no Bradesco.",
     )
     company = _company_fields(remittance.company)
     header = _record(
@@ -1131,6 +1157,7 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     details, batch_form, total = _acbr_darj_batch_details(
         payments, "237", mixed_message="DARJ exige um lote exclusivo no Bradesco.",
     )
+    details = _attach_compatibility_tax_complements(details, payments, complements)
     batch = _record(
         "23700011C", "22", batch_form, "040", " ", company, " " * 70, "00000", " " * 35,
         "0" * 8, " " * 20,

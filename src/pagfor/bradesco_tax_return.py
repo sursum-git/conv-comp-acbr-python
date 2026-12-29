@@ -81,6 +81,7 @@ class BradescoTaxReturnPayment:
     authentication: BradescoTaxReturnAuthentication | None
     is_settled: bool
     darj: DarjReturnGuide | None = None
+    raw_b_complements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,8 +160,17 @@ def _payment(group: list[str], confirmed: bool, generated: date | None, form: st
     if form in _VEHICLE_FORMS and row[132:134] != form:
         raise ValueError("Forma tributária do registro N diverge do cabeçalho do lote.")
     if form == "21":
-        validate_darj_complement_order(extra)
-    tax, b, debit, auth = read_complements(extra, BradescoTaxReturnAuthentication, tax_form=form)
+        validate_darj_complement_order(extra, repeatable_b=True)
+    b_records = tuple(item for item in extra if item[13] == "B")
+    first_b = True
+    single_b_extra = []
+    for item in extra:
+        if item[13] == "B":
+            if not first_b:
+                continue
+            first_b = False
+        single_b_extra.append(item)
+    tax, b, debit, auth = read_complements(single_b_extra, BradescoTaxReturnAuthentication, tax_form=form)
     if form == "21" and debit is not None:
         raise ValueError("Complemento 5 não é suportado no retorno DARJ Bradesco.")
     payer, ours, name = (row[start:end].rstrip(" ") for start, end in ((17, 37), (37, 57), (57, 87)))
@@ -173,7 +183,7 @@ def _payment(group: list[str], confirmed: bool, generated: date | None, form: st
                and amount is not None and amount > 0 and _guide_matches(row, guide, form, day, amount)
                and ordinary_receipt(tax, b, debit, auth))
     return BradescoTaxReturnPayment(int(row[8:13]), row[14:17], payer, ours, name, day, amount, guide, row[110:230],
-                                    codes, tax, b, debit, auth, settled, darj)
+                                    codes, tax, b, debit, auth, settled, darj, b_records)
 
 
 def _guide_identity(payment: BradescoTaxReturnPayment):
