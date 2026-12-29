@@ -78,6 +78,17 @@ def test_reads_gps_n1_for_manual_conference():
     assert payment.authentication is None
 
 
+@pytest.mark.parametrize("reader", [parse_banrisul_tax_return, parse_banrisul_return])
+@pytest.mark.parametrize("form", ["16", "17", "18"])
+@pytest.mark.parametrize("revenue", ["123456", "001234"])
+def test_federal_tax_preserves_all_six_revenue_positions(reader, form, revenue):
+    payment, = reader(content(batch(n((111, revenue), form=form), form=form))).batches[0].payments
+
+    assert payment.guide.revenue_code == revenue
+    assert payment.raw_guide[:6] == revenue
+    assert not payment.is_settled
+
+
 def test_reads_darf_n2_for_manual_conference():
     returned = parse_banrisul_tax_return(content(batch(n(form="16"), form="16")))
 

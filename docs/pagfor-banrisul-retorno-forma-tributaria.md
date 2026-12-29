@@ -13,3 +13,5 @@ de retorno dependem de homologação bancária.
 
 O leitor-base ACBr identifica N1, N2 e N3 pelo código do complemento antes
 de interpretar os campos. [Leitor Delphi](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Base/Provider/CNAB240.LerTxtRetorno.pas#L1048-L1182)
+
+O código de receita pode ocupar seis posições; consulte [a leitura da receita tributária](pagfor-banrisul-retorno-receita-tributaria.md).

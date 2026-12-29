@@ -1,6 +1,6 @@
 """Retorno BanriPag de tributos para conferência manual."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 
@@ -86,6 +86,10 @@ def _payment(group: list[str], form: str) -> BanrisulTaxReturnPayment:
     darj = read_darj_return_guide(row) if form == "21" else None
     if darj is None:
         guide = read_federal_tax_guide(row, form, BanrisulTaxReturnGuide)
+        # O campo N1–N3 ocupa seis posições; mantenha a saída anterior quando
+        # as duas últimas forem a reserva em branco das remessas existentes.
+        if form in ("16", "17", "18") and row[114:116] != "  ":
+            guide = replace(guide, revenue_code=row[110:116].rstrip(" "))
     else:
         guide = BanrisulTaxReturnGuide(
             darj.revenue_code, darj.registration_type, darj.registration_number, "21",
