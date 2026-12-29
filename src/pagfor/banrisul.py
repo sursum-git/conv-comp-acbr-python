@@ -374,6 +374,10 @@ def _banrisul_tax_revenue(value: str, name: str) -> str:
 def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment, *,
                  contributor_override: tuple[str, str] | None = None) -> tuple[str, str]:
     if isinstance(payment, GpsPayment):
+        if payment.contributor_type == "CPF":
+            document = _digits(payment.contributor_id, 14, "contributor_id")
+            if not document.startswith("000"):
+                raise _InvalidField("contributor_id", "Informe um CPF de até 11 dígitos para a GPS.")
         return "17", _banrisul_tax_revenue(payment.revenue_code, "da GPS")
     if isinstance(payment, DarfPayment):
         revenue = _banrisul_tax_revenue(payment.revenue_code, "do DARF")

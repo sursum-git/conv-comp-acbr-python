@@ -16,3 +16,5 @@ usa campo de seis posições em N1/N2; a cópia do [manual BanriPag](https://pt.
 define seis posições alinhadas à esquerda. O writer do ACBr formata a receita
 numérica com pelo menos quatro dígitos. A implementação não habilita letras
 nesse campo.
+
+Para identificação do contribuinte por CPF na GPS, consulte [as regras de preenchimento](pagfor-banrisul-gps-cpf.md).
