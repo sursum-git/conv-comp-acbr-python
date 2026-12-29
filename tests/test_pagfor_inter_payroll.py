@@ -18,11 +18,12 @@ def test_payroll_positions_preserve_credit_date_and_alphanumeric_digits():
     generator = InterPagForGenerator()
     remittance = pix_remittance(payroll())
     origin = replace(remittance.company.bank_account, account_digit="X")
-    remittance = replace(remittance, company=replace(remittance.company, bank_account=origin))
+    remittance = replace(remittance, company=replace(remittance.company, bank_account=origin, agreement_code="FOLHA123"))
     result = generator.generate_payroll(remittance)
     assert not result.errors
     header, batch, a, b, subtotal, end = result.content.decode("ascii").splitlines()
     assert header[70] == batch[70] == "X" and batch[7:16] == "1C3001046"
+    assert header[32:52] == "FOLHA123".ljust(20) and batch[32:52] == " " * 20
     assert a[20:43] == "077000019000000012345X "
     assert a[93:101] == "15122026" and a[154:162] == "16122026"
     assert a[162:219] == " " * 57 and a[219:224] == "00004"
@@ -39,6 +40,10 @@ def test_payroll_mixed_with_pix_and_input_not_discarded():
     assert [row[7:16] for row in rows if row[7] == "1"] == ["1C3001046", "1C2045046"]
     invalid = replace(payroll(), payment=replace(payroll().payment, transfer_code="00010"))
     assert generator.generate_payroll(pix_remittance(invalid)).errors[0].field == "transfer_code"
+    invalid_agreement = replace(pix_remittance(payroll()), company=replace(pix_remittance(payroll()).company, agreement_code="X" * 21))
+    assert generator.generate_payroll(invalid_agreement).errors[0].field == "agreement_code"
+    invalid_agreement = replace(invalid_agreement, company=replace(invalid_agreement.company, agreement_code=" ?"))
+    assert generator.generate_payroll(invalid_agreement).errors[0].field == "agreement_code"
     invalid = replace(payroll(), credit_date=date(2026, 12, 19))
     assert generator.generate_payroll(pix_remittance(invalid)).errors[0].field == "payment_date"
 

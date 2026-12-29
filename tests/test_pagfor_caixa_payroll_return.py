@@ -107,6 +107,31 @@ def test_caixa_payroll_return_accepts_a_b_without_z_and_two_employees():
     assert all(payment.authentication is None and not payment.is_settled for payment in group.payments)
 
 
+@pytest.mark.parametrize("total", (0, 12345))
+def test_caixa_payroll_return_accepts_cancellation_with_zero_or_echoed_total(total):
+    cancellation = change(a(), 15, "900")
+    returned = pagfor.parse_caixa_payroll_return(content(batch(cancellation, b(), total=total)), production=True)
+
+    group, = returned.batches
+    payment, = group.payments
+    assert group.total_amount == Decimal(total) / 100
+    assert payment.movement == "9" and payment.is_settled is False
+
+
+@pytest.mark.parametrize("total", (12345, 14845, 13000))
+def test_caixa_payroll_return_mixed_inclusion_and_cancellation_totals(total):
+    cancellation = change(a(3, reference="000002", amount=2500), 15, "900")
+    payload = content(batch(a(), b(), cancellation, b(4), total=total))
+    if total == 13000:
+        with pytest.raises(ValueError, match="total financeiro"):
+            pagfor.parse_caixa_payroll_return(payload, production=True)
+        return
+    group, = pagfor.parse_caixa_payroll_return(payload, production=True).batches
+    assert [payment.movement for payment in group.payments] == ["0", "9"]
+    assert group.total_amount == Decimal(total) / 100
+    assert all(not payment.is_settled for payment in group.payments)
+
+
 def test_caixa_payroll_return_keeps_supplier_parser_separate():
     payroll = content(batch(a(), b()))
     supplier = content(batch(a(), b(), commitment="01"))

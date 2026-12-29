@@ -132,7 +132,7 @@ _UNICRED = _Profile("136", "Unicred Cooperativa", "103", "042", _FORMS)
 _INTER = _Profile("077", "Inter", "103", "000", _FORMS)
 _SICOOB_EXTRA = _Profile("756", "Sicoob compatibilidade ACBr", "087", "012", _GARE_FORMS + _VEHICLE_FORMS)
 _BANRISUL_EXTRA = _Profile("041", "Banrisul compatibilidade ACBr", "107", "107", _GARE_FORMS + _VEHICLE_FORMS)
-_SICREDI_HISTORICAL = _Profile("748", "Sicredi histórico", "082", "042", _FEDERAL_FORMS + _DARJ_FORMS)
+_SICREDI_HISTORICAL = _Profile("748", "Sicredi histórico", "082", "042", _FEDERAL_FORMS + _DARJ_FORMS + _VEHICLE_FORMS)
 
 
 def _guide(row: str, form: str, darj: DarjReturnGuide | None = None,
@@ -282,5 +282,5 @@ def parse_banrisul_acbr_tax_return(content: bytes) -> AcbrFederalTaxReturn:
 
 
 def parse_sicredi_historical_tax_return(content: bytes) -> AcbrFederalTaxReturn:
-    """Lê N1/N2/N3/N8 Sicredi 082/042 somente para conferência; sem baixa automática."""
+    """Lê N1/N2/N3/N5/N6/N7/N8 Sicredi 082/042 somente para conferência; sem baixa automática."""
     return _parse(content, _SICREDI_HISTORICAL)

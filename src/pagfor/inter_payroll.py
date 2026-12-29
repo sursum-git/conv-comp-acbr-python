@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from ._cnab240 import _InvalidField, _check_digit, _date_field, _digits
+from ._cnab240 import _InvalidField, _check_digit, _date_field, _digits, _identifier
 from .diagnostics import Diagnostic, GenerationResult
 from .models import AccountPayment, BankAccount, Beneficiary, Company, InterPayrollPayment, PaymentRemittance
 
@@ -13,6 +13,10 @@ def generate_inter_payroll(generator, remittance: PaymentRemittance | None, *, c
             raise _InvalidField("payments", "Informe uma tupla não vazia de pagamentos de folha.")
         if not isinstance(remittance.company, Company) or not isinstance(remittance.company.bank_account, BankAccount):
             raise _InvalidField("company", "Informe empresa com conta Inter.")
+        agreement = remittance.company.agreement_code
+        agreement_field = " " * 20 if agreement == "" else _identifier(agreement, 20, "agreement_code")
+        if agreement and (not agreement[0].isalnum() or any(not (c.isalnum() or c == " ") for c in agreement)):
+            raise _InvalidField("agreement_code", "Informe convênio alfanumérico alinhado à esquerda, sem caracteres especiais.")
         origin = remittance.company.bank_account
         origin_digit = _check_digit(origin.account_digit, "account_digit")
         payments, addresses, dates, digits = [], [], [], []
@@ -48,13 +52,13 @@ def generate_inter_payroll(generator, remittance: PaymentRemittance | None, *, c
             except _InvalidField as error:
                 error.reference = payment.reference
                 raise
-        adjusted_company = replace(remittance.company, bank_account=replace(origin, account_digit="0"))
+        adjusted_company = replace(remittance.company, agreement_code="", bank_account=replace(origin, account_digit="0"))
         result = generator.generate(replace(remittance, company=adjusted_company, payments=tuple(payments)), layout="current_107",
                                     beneficiary_addresses=tuple(addresses), company_address=company_address)
         if result.errors:
             return result
         rows = result.content.decode("ascii").splitlines()
-        rows[0] = rows[0][:70] + origin_digit + rows[0][71:]
+        rows[0] = rows[0][:32] + agreement_field + rows[0][52:70] + origin_digit + rows[0][71:]
         rows[1] = rows[1][:9] + "30" + rows[1][11:]
         rows[1] = rows[1][:70] + origin_digit + rows[1][71:]
         for index, (credit, digit) in enumerate(zip(dates, digits)):

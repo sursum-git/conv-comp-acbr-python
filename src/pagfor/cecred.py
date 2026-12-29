@@ -1,11 +1,12 @@
 """Remessa CECRED (Ailos) CNAB 240, arquivo 088 e lote 045."""
 
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _tax_id_alphanumeric, _text, _transfer, _unique_schedule_number,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _tax_id_alphanumeric, _text, _transfer, _unique_schedule_number,
 )
 from ._cnab240_boleto import (
     _SEPARATE_ACCOUNT_PAYMENTS, _account_or_boleto_details, _append_j53, _conventional_boleto, _preflight_dda,
@@ -18,19 +19,52 @@ from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from ._cnab240_supplier import (
-    _AcbrConcessionCompatibilityOptions, _append_acbr_supplier_segment_c, _concession_segment,
+    _AcbrConcessionCompatibilityOptions, _acbr_supplier_segment_b_government_unit, _append_acbr_supplier_segment_c, _concession_segment,
     _preflight_acbr_supplier_details, _resolve_acbr_concession_compatibility,
     _unpack_acbr_supplier_segment_c,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company,
+    AcbrSupplierSegmentCPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CecredSupplierSegmentB, CecredSupplierSegmentBPayment, Company,
     ConcessionPayment, PaymentRemittance,
 )
 
 
 _BANK = "085"
 _MAX_DETAILS = 99999
+
+
+def _prepare_supplier_entry(entry):
+    wrapped = entry.payment if isinstance(entry, AcbrSupplierSegmentCPayment) else entry
+    if isinstance(wrapped, CecredSupplierSegmentBPayment):
+        payment, segments_b = wrapped.payment, wrapped.segments_b
+        if not isinstance(payment, AccountPayment):
+            raise _InvalidField("payment", "O B CECRED exige um pagamento em conta.")
+        if not isinstance(segments_b, tuple) or not all(isinstance(b, CecredSupplierSegmentB) for b in segments_b):
+            error = _InvalidField("segments_b", "Informe uma tupla de segmentos B CECRED.")
+            error.reference = payment.reference
+            raise error
+        if isinstance(entry, AcbrSupplierSegmentCPayment):
+            _, retentions = _unpack_acbr_supplier_segment_c(replace(entry, payment=payment), name="CECRED", supported=True)
+        else:
+            retentions = ()
+        return payment, segments_b, retentions
+    payment, retentions = _unpack_acbr_supplier_segment_c(entry, name="CECRED", supported=True)
+    return payment, None, retentions
+
+
+def _supplier_b(segment, sequence):
+    def optional(value, width, field):
+        return " " * width if value == "" else _identifier(value, width, field)
+
+    return _record(
+        _BANK, "00013", f"{sequence:05d}", "B   ", _registration_alphanumeric(segment.tax_id),
+        optional(segment.information_10, 35, "information_10"),
+        optional(segment.information_11, 60, "information_11"),
+        optional(segment.information_12, 99, "information_12"),
+        _acbr_supplier_segment_b_government_unit(segment.government_unit_code),
+        "0" * 8 if segment.ispb is None else _digits(segment.ispb, 8, "ispb"),
+    )
 
 
 def _company_fields(company: Company) -> str:
@@ -49,7 +83,7 @@ def _company_fields(company: Company) -> str:
     ))
 
 
-def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, int]:
+def _segments(payment: AccountPayment, sequence: int, *, include_neutral_b: bool = True) -> tuple[str, str | None, str, int]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -73,10 +107,13 @@ def _segments(payment: AccountPayment, sequence: int) -> tuple[str, str, str, in
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
         "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
     )
-    identification = _record(
-        _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
-        " " * 194, "0" * 14,
-    )
+    registration = _registration(beneficiary.tax_id)
+    identification = None
+    if include_neutral_b:
+        identification = _record(
+            _BANK, "00013", f"{sequence + 1:05d}", "B   ", registration,
+            " " * 194, "0" * 14,
+        )
     return detail, identification, form, cents
 
 
@@ -122,20 +159,12 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, boleto_cancellati
                 error.reference = reference
                 raise
     prepared = tuple(
-        _unpack_acbr_supplier_segment_c(payment, name="CECRED", supported=True)
+        _prepare_supplier_entry(payment)
         for payment in payments
     )
-    for payment, _retentions in prepared:
-        if isinstance(payment, AcbrSupplierSegmentBPayment):
-            error = _InvalidField("payment", "O segmento C CECRED aceita somente o AccountPayment interno.")
-            error.reference = payment.payment.reference if isinstance(payment.payment, AccountPayment) else None
-            raise error
-    payments = tuple(payment for payment, _retentions in prepared)
+    payments = tuple(payment for payment, _segments_b, _retentions in prepared)
     _preflight_dda(payments, dda, mixed_account_message=_SEPARATE_ACCOUNT_PAYMENTS)
-    if any(retentions for _payment, retentions in prepared):
-        _preflight_acbr_supplier_details(tuple(
-            (payment, None, retentions) for payment, retentions in prepared
-        ))
+    _preflight_acbr_supplier_details(prepared)
 
     company = _company_fields(remittance.company)
     header = _record(
@@ -146,11 +175,25 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, boleto_cancellati
     serialize_boleto = partial(_boleto, company=remittance.company, dda=dda,
                                movement="999" if boleto_cancellation else "000")
 
-    def append_segment_c(records, _payment, sequence, index):
-        return _append_acbr_supplier_segment_c(records, _BANK, sequence, prepared[index][1])
+    account_index = 0
+
+    def account_segments(payment, sequence):
+        nonlocal account_index
+        include_neutral_b = prepared[account_index][1] is None
+        account_index += 1
+        return _segments(payment, sequence, include_neutral_b=include_neutral_b)
+
+    def append_complements(records, payment, sequence, index):
+        segments_b, retentions = prepared[index][1:]
+        if segments_b is not None:
+            records = (records[0], *(
+                _supplier_b(segment, sequence + 1 + offset)
+                for offset, segment in enumerate(segments_b)
+            ))
+        return _append_acbr_supplier_segment_c(records, _BANK, sequence, retentions)
 
     details, batch_form, total = _account_or_boleto_details(
-        payments, _segments, serialize_boleto, account_record_extension=append_segment_c,
+        payments, account_segments, serialize_boleto, account_record_extension=append_complements,
     )
     batch = _record(
         _BANK, "00011C20", batch_form, "045 ", company, " " * 110, "00000000", " " * 20,

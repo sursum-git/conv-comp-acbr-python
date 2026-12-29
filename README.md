@@ -52,7 +52,7 @@ Nos bancos BB, Caixa, Itaú, Santander, Banrisul e HSBC, as rotas de boleto não
 
 ## Retenções genéricas ACBr no segmento C
 
-CECRED/Ailos, Cresol e Safra aceitam `AcbrSupplierSegmentCPayment` para anexar uma tupla não vazia de `Cnab240Retention` a um pagamento em conta. O gerador grava `A → B* → C*`, com sequência física crescente; cada C preserva IR, ISS, IOF, deduções, acréscimos, conta substituta, INSS e conta creditada. O total financeiro continua sendo somente o valor de A, mas cada C entra nas contagens dos trailers. Cresol e Safra também permitem envolver um `AcbrSupplierSegmentBPayment` antes do wrapper C; CECRED aceita diretamente apenas `AccountPayment`.
+CECRED/Ailos, Cresol e Safra aceitam `AcbrSupplierSegmentCPayment` para anexar uma tupla não vazia de `Cnab240Retention` a um pagamento em conta. O gerador grava `A → B* → C*`, com sequência física crescente; cada C preserva IR, ISS, IOF, deduções, acréscimos, conta substituta, INSS e conta creditada. O total financeiro continua sendo somente o valor de A, mas cada C entra nas contagens dos trailers. Cresol e Safra também permitem envolver um `AcbrSupplierSegmentBPayment` antes do wrapper C; CECRED aceita seu próprio wrapper de segmento B.
 
 ```python
 from decimal import Decimal
@@ -1127,14 +1127,15 @@ Use `production=True` quando a origem do arquivo for produção. A baixa exige i
 
 Para homologar o DARJ histórico (N8, forma `21`), passe uma tupla de `DarjPayment` em `PaymentRemittance.payments` e chame `SicrediPagForGenerator().generate(remittance, historical_taxes=True)`. Informe a receita com até seis dígitos, CPF ou CNPJ, inscrição estadual de até oito posições, documento de origem de até 16 posições, vencimento e período ou parcela de até seis dígitos. O total soma principal, atualização, mora e multa. O guia público da cooperativa omite a forma `21`. Confirme a aceitação do convênio antes de usar essa opção em produção. [Escritor N8 do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L612-L647)
 
-Para conferir retornos tributários legados `748/082/C/22/042`, use `parse_sicredi_historical_tax_return(conteudo)`. A função lê GPS `17`, DARF `16`, DARF Simples `18` e DARJ `21`, preserva o complemento original e expõe os dados da guia; no DARJ, os campos específicos ficam em `payment.darj`. Todos os itens permanecem com `is_settled=False`. Esse leitor usa o perfil de compatibilidade ACBr e retorna `AcbrFederalTaxReturn`; a aceitação e os retornos reais ainda precisam de homologação. O leitor atual `parse_sicredi_tax_return` continua separado e aceita o perfil `089/012`.
+**IPVA, DPVAT e licenciamento históricos.** Use `IpvaPayment`, `DpvatPayment` ou `LicensingPayment` com `historical_taxes=True`. O arquivo corrige para 240 posições o registro de 239 posições do escritor ACBr. A aceitação exige homologação com a cooperativa. [Uso e limites](docs/pagfor-sicredi-veicular-historico.md)
+
+Para conferir retornos tributários legados `748/082/C/22/042`, use `parse_sicredi_historical_tax_return(conteudo)`. A função lê GPS `17`, DARF `16`, DARF Simples `18`, IPVA `25`, DPVAT `27`, licenciamento `26` e DARJ `21`, preserva o complemento original e expõe os dados da guia; no DARJ, os campos específicos ficam em `payment.darj`. Todos os itens permanecem com `is_settled=False`. Esse leitor usa o perfil de compatibilidade ACBr e retorna `AcbrFederalTaxReturn`; a aceitação e os retornos reais ainda precisam de homologação. O leitor atual `parse_sicredi_tax_return` continua separado e aceita o perfil `089/012`.
 
 Os demais complementos históricos aguardam um leiaute da cooperativa que resolva as seguintes lacunas no escritor Delphi.
 
 | Complemento | Lacuna |
 | --- | --- |
 | N4 GARE-SP | O detalhe depende de `idTributo`. A enumeração do ACBr omite os tipos GARE `22/23/24`. [Conversão do indicador](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Base/ACBrPagForConversao.pas#L963-L969) |
-| N5–N7 IPVA, DPVAT e licenciamento | Os campos somam 239 posições, e o validador do ACBr exige 240. [Gravação dos três complementos](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L548-L611) |
 | N9 FGTS | O escritor preenche as 120 posições do complemento com espaços. Faltam os dados que identificam o recolhimento. [Gravação do N9](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Sicredi.GravarTxtRemessa.pas#L649-L662) |
 
 ```shell
@@ -1322,6 +1323,8 @@ configure o perfil somente com manual aplicável ou arquivo real anonimizado e
 homologue o fluxo.
 
 ## PagFor CECRED (Ailos)
+
+**B com dados adicionais.** Use `CecredSupplierSegmentBPayment` para informar os campos 10/11/12; ele também pode ser combinado com retenções no segmento C. O retorno exige cuidado e o formato precisa de homologação da cooperativa. [Uso e limites](docs/pagfor-cecred-segmento-b.md)
 
 `CecredPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) para o banco `085`, com segmentos A/B por `AccountPayment` ou J/J52 por `BoletoPayment`. O adaptador segue o arquivo `088` e o lote `045` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`, com até 20 caracteres ASCII. A referência de cada pagamento também aceita até 20 posições. [Escritor CECRED do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)
 

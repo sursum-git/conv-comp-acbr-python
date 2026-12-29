@@ -67,9 +67,9 @@ def test_legacy_n8_preserves_invalid_values_for_review():
     assert item.is_settled is False
 
 
-def test_legacy_rejects_unimplemented_vehicle_form():
+def test_legacy_rejects_unimplemented_gare_form():
     with pytest.raises(ValueError):
-        pagfor.parse_sicredi_historical_tax_return(legacy_file(n(form="25", bank="748"), form="25"))
+        pagfor.parse_sicredi_historical_tax_return(legacy_file(n(form="25", bank="748"), form="22"))
 
 
 def test_legacy_rejects_mismatched_federal_detail_form():

@@ -11,6 +11,7 @@ from ._cnab240 import (
     _record, _registration, _registration_alphanumeric, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _zero_padded_reference,
 )
 from ._cnab240_darj import _darj_segment
+from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _vehicle_tax_segment
 from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segment
 from ._cnab240_supplier import _acbr_supplier_segment_b_address, _concession_segment
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
@@ -21,7 +22,8 @@ from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
-    DarjPayment, GpsPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress, SicrediAccountDocument,
+    DarjPayment, DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance,
+    PixTransferPayment, PostalAddress, SicrediAccountDocument,
 )
 
 
@@ -57,7 +59,8 @@ def _current_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], s
     return _boleto(payment, sequence, j52_movement="00", tax_id_formatter=_tax_id_alphanumeric)
 
 
-_TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18", DarjPayment: "21"}
+_TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18",
+              DarjPayment: "21", IpvaPayment: "25", DpvatPayment: "27", LicensingPayment: "26"}
 _CURRENT_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
 _CURRENT_PIX_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
 
@@ -73,13 +76,18 @@ def _current_payer_reference(value: str) -> None:
 
 
 def _tax_segment(
-    payment: ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment, sequence: int,
+    payment: ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment |
+             IpvaPayment | DpvatPayment | LicensingPayment, sequence: int,
 ) -> tuple[str, int]:
     reference = (" " * 20 if payment.payer_reference == ""
                  else _identifier(payment.payer_reference, 20, "payer_reference"))
     our_number = _bank_reference(payment.our_number, 20, "our_number")
     if isinstance(payment, ConcessionPayment):
         return _concession_segment(payment, sequence, "748", payer_reference=reference, our_number=our_number)
+    if isinstance(payment, _VEHICLE_TAX_PAYMENTS):
+        detail, cents = _vehicle_tax_segment(payment, sequence, "748", reference, our_number, " " * 10)
+        revenue = f"{int(_digits(payment.revenue_code, 6, 'revenue_code')):04d}".ljust(6)
+        return detail[:110] + revenue + detail[116:], cents
     if isinstance(payment, DarjPayment):
         revenue_number = int(_digits(payment.revenue_code, 6, "revenue_code"))
         return _darj_segment(
@@ -173,8 +181,8 @@ class _SicrediBatch(_TransferBatch042):
         first_type = next((kind for kind in (PixTransferPayment, *_TAX_FORMS) if isinstance(payments[0], kind)), None)
         if first_type is None:
             return super()._batch_details(remittance, dda)
-        if first_type is DarjPayment and not self.historical_taxes:
-            raise _InvalidField("payments", "DARJ Sicredi exige a opção historical_taxes=True para o leiaute histórico.")
+        if first_type in (DarjPayment, *_VEHICLE_TAX_PAYMENTS) and not self.historical_taxes:
+            raise _InvalidField("payments", "DARJ e tributos veiculares Sicredi exigem historical_taxes=True para o leiaute histórico.")
         if len(payments) > 10000:
             raise _InvalidField("payments", "O lote Sicredi admite até 10000 pagamentos desta modalidade.")
         records = []

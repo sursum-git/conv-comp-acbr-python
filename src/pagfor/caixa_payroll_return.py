@@ -94,10 +94,15 @@ def _payroll_batch(number: int, rows: list[str], _production: bool, *, generated
     payments = tuple(_payroll_payment(group, generated_on) for group in groups)
     total = _read_amount(trailer[23:41])
     amounts = [payment.scheduled_amount for payment in payments if payment.movement == "0"]
+    all_amounts = [payment.scheduled_amount for payment in payments]
+    # A Caixa informa que devolve o trailer recebido. Na exclusão, a própria
+    # remessa de folha pode levar o total dos salários em vez de zero.
+    valid_total = None not in amounts and total == sum(amounts)
+    if None not in all_amounts:
+        valid_total = valid_total or total == sum(all_amounts)
     if (
         total is None
-        or None in amounts
-        or total != sum(amounts)
+        or not valid_total
         or any(payment.movement not in ("0", "9") for payment in payments)
     ):
         raise ValueError(f"Lote {number}: total financeiro ou movimento inválido no retorno de folha Caixa.")

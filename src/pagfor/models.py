@@ -819,6 +819,24 @@ class AcbrSupplierSegmentBPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class CecredSupplierSegmentB:
+    """Informações do B CECRED nas formas de crédito interno, DOC e TED."""
+
+    tax_id: str
+    information_10: str = ""
+    information_11: str = ""
+    information_12: str = ""
+    government_unit_code: int = 0
+    ispb: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CecredSupplierSegmentBPayment:
+    payment: AccountPayment
+    segments_b: tuple[CecredSupplierSegmentB, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class BBTaxSegmentBPayment:
     """Guia tributária BB acompanhada de segmentos B do escritor ACBr."""
 
@@ -830,7 +848,7 @@ class BBTaxSegmentBPayment:
 class AcbrSupplierSegmentCPayment:
     """Pagamento em conta com segmentos C de retenção da compatibilidade ACBr."""
 
-    payment: AccountPayment | AcbrSupplierSegmentBPayment
+    payment: AccountPayment | AcbrSupplierSegmentBPayment | CecredSupplierSegmentBPayment
     retentions: tuple[Cnab240Retention, ...]
 
 
@@ -1043,6 +1061,7 @@ class PaymentRemittance:
         | BanrisulOrderScheduleInstruction
         | BanrisulTedCitPayment
         | AcbrSupplierSegmentBPayment
+        | CecredSupplierSegmentBPayment
         | AcbrSupplierSegmentCPayment
         | BBAccountScheduleCancellation
         | BBJudicialDepositPayment
