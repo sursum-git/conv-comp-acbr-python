@@ -6,7 +6,7 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_account_representation, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text,
     _transfer,
 )
 from ._cnab240_boleto import (
@@ -131,6 +131,7 @@ def _company_fields(company: Company) -> str:
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
     account = _account_fields(company.bank_account)
+    _require_account_representation(company.bank_account, allowed_types=(None, "01"))
     if company.bank_account.bank_code != _BANK:
         raise _InvalidField("bank_code", "Informe uma conta de origem Sicoob (756).")
     return "".join((
