@@ -1476,6 +1476,20 @@ def qr(boleto):
                    addition=Decimal("0"), pix_key="pix.exemplo.com.br/qr/abc")
 
 
+@pytest.mark.parametrize("pix_key", ["nome@example.com", "pix.exemplo.com.br/qr/abc"])
+def test_qr_pix_uses_alphanumeric_cnpj_for_payer_and_beneficiary(remittance, qr, pix_key):
+    payer_id, beneficiary_id = "12ABC34501DE35", "23DEF45602FG42"
+    payment = replace(qr, pix_key=pix_key, payer=replace(qr.payer, tax_id=payer_id),
+                      beneficiary=replace(qr.beneficiary, tax_id=beneficiary_id))
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.errors == ()
+    j52 = result.content.decode("ascii").splitlines()[3]
+    assert j52[19:35] == "20" + payer_id
+    assert j52[75:91] == "20" + beneficiary_id
+
+
 @pytest.mark.parametrize("tax_id", ["", "0", "0" * 11, "0" * 14, "0" * 15])
 def test_dynamic_qr_receiver_document_can_be_omitted(remittance, qr, tax_id):
     payment = replace(qr, beneficiary=IdentifiedParty("João e Filhos", tax_id))
@@ -1498,7 +1512,7 @@ def test_omission_is_rejected_on_boletos_and_static_qr(remittance, boleto, qr, t
 
 @pytest.mark.parametrize("changes,field", [
     ({"beneficiary": IdentifiedParty("", "")}, "beneficiary.name"),
-    ({"beneficiary": IdentifiedParty("José", "00ABC456000189")}, "beneficiary.tax_id"),
+    ({"beneficiary": IdentifiedParty("José", "00abc456000189")}, "beneficiary.tax_id"),
     ({"payer": IdentifiedParty("Empresa", "")}, "payer.tax_id"),
     ({"payer": IdentifiedParty("Empresa", "0" * 11)}, "payer.tax_id"),
     ({"payer": IdentifiedParty("Empresa", "0" * 14)}, "payer.tax_id"),

@@ -34,4 +34,6 @@ complementos B/C/J52. O perfil é, portanto, estrutural: confirme as regras do
 convênio e homologue remessa e retorno antes de utilizá-lo. A exclusão Pix
 `999` permanece indisponível porque G012 não confirma a instrução `99`.
 
+O QR também aceita [CNPJ alfanumérico nas inscrições do J52](pagfor-santander-qr-cnpj-alfanumerico.md), sujeito à homologação.
+
 [Manual Santander v11.7, Pix e G011/G012](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=15) · [Nosso Número, G017](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=45) · [Writer ACBr A/J](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Bancos/PagFor.Santander.GravarTxtRemessa.pas#L206-L357) · [Testes](../tests/test_pagfor_santander_pix_schedule.py)

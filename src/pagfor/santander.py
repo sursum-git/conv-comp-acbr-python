@@ -794,9 +794,8 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]
         if not dynamic_qr:
             raise _InvalidField("beneficiary.tax_id", "Informe o CPF ou CNPJ do recebedor.")
         beneficiary_field = "0" * 16 + _text(receiver.name, 40, "beneficiary.name")
-    j52_options = {"tax_id_formatter": _tax_id_alphanumeric} if payment.pix_key is None else {}
     j52 = _j52_segments(payment, sequence + 1, "033", (complement,), beneficiary_field=beneficiary_field,
-                        **j52_options)
+                        tax_id_formatter=_tax_id_alphanumeric)
     return [detail, *j52], paid, form
 
 

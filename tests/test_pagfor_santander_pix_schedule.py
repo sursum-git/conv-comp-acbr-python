@@ -33,6 +33,20 @@ def test_pix_maintenance_preserves_original_records(remittance, qr, kind, action
     assert after[:2] + after[3:] == before[:2] + before[3:]
 
 
+def test_pix_qr_maintenance_preserves_alphanumeric_cnpj_j52(remittance, qr):
+    payment = replace(qr, payer=replace(qr.payer, tax_id="12ABC34501DE35"),
+                      beneficiary=replace(qr.beneficiary, tax_id="23DEF45602FG42"))
+    generator = SantanderPagForGenerator()
+    initial = generator.generate(replace(remittance, payments=(payment,)))
+    entry = SantanderScheduleInstruction(payment, "BANK-1", "block", pix_maintenance_profile="structural")
+    blocked = generator.generate(replace(remittance, payments=(entry,)))
+
+    assert not initial.errors and not blocked.errors
+    assert initial.content.decode("ascii").splitlines()[3] == blocked.content.decode("ascii").splitlines()[3]
+    cancel = replace(entry, action="cancel")
+    assert generator.generate(replace(remittance, payments=(cancel,))).errors[0].field == "action"
+
+
 def test_pix_maintenance_requires_opt_in_and_rejects_cancel_and_duplicate(remittance):
     payment = pix(remittance)
     generator = SantanderPagForGenerator()

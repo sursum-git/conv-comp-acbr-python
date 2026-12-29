@@ -150,6 +150,18 @@ def test_santander_pix_qr_return_is_manual_even_when_confirmed():
     assert item.is_settled is False
 
 
+def test_santander_pix_qr_return_preserves_alphanumeric_cnpj_without_settlement():
+    payer_id, beneficiary_id = "12ABC34501DE35", "23DEF45602FG42"
+    j52 = detail("J 0052", 2, 1, (20, "20" + payer_id + "EMPRESA"),
+                 (76, "20" + beneficiary_id + "BENEFICIARIO"), (132, "pix.exemplo.com.br/qr/abc"))
+
+    item = read(pix_j(), j52, z(seq=3), form="47", version="031")
+
+    assert item.pix_j52.payer.registration_number == "0" + payer_id
+    assert item.pix_j52.beneficiary.registration_number == "0" + beneficiary_id
+    assert item.is_settled is False
+
+
 @pytest.mark.parametrize("version", ["030", "031"])
 @pytest.mark.parametrize("pix_key,txid", [
     ("https://pix.example/qr/" + "A" * 56, "53TXID"),
