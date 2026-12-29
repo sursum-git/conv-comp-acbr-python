@@ -14,7 +14,7 @@ from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
-from ._cnab240_federal_tax import _federal_tax_segment
+from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES, _federal_tax_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _acbr_supplier_segment_b_record, _concession_segment
@@ -493,10 +493,16 @@ def _tax_segment(
         if revenue == "0000":
             raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
         form, field = "17", "contributor_id"
-        if payment.contributor_type not in ("CPF", "CNPJ"):
-            raise _InvalidField("contributor_type", "Informe CPF ou CNPJ para a GPS Caixa.")
-        cpf = payment.contributor_type == "CPF"
-        document = _digits(payment.contributor_id, 11 if cpf else 14, field, exact=True).zfill(14)
+        kind = payment.contributor_type
+        if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
+            raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para a GPS Caixa.")
+        cpf = (kind == "CPF") if kind in ("CPF", "CNPJ") else None
+        if cpf is None:
+            document = _digits(payment.contributor_id, 14, field)
+            if not document.strip("0"):
+                raise _InvalidField(field, "Informe uma identificação de contribuinte diferente de zero.")
+        else:
+            document = _digits(payment.contributor_id, 11 if cpf else 14, field, exact=True).zfill(14)
         competence = _digits(payment.competence, 6, "competence", exact=True)
         if competence[2:] == "0000":
             raise _InvalidField("competence", "Informe uma competência com ano diferente de 0000.")
@@ -515,7 +521,7 @@ def _tax_segment(
             raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
         document = _tax_id(payment.taxpayer_tax_id, field)
         cpf = len(payment.taxpayer_tax_id) == 11
-    if not valid_numeric_registration(document, cpf=cpf):
+    if cpf is not None and not valid_numeric_registration(document, cpf=cpf):
         raise _InvalidField(field, "Informe um CPF ou CNPJ válido.")
     detail, cents = _federal_tax_segment(
         payment, sequence, "104", "  " + revenue, payment.payer_reference.ljust(20), " " * 20, " " * 10,

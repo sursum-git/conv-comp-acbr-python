@@ -1,0 +1,9 @@
+# Alteração de data de crédito interno Banrisul
+
+`BanrisulPagForGenerator().generate_transfer_rescheduling(remessa, original_agreement_code=..., last_file_sequence=...)` solicita a alteração da data de créditos internos agendados. Cada item da remessa deve ser `BanrisulTransferReschedule(pagamento_original, nova_data)`, importado de `pagfor`. O pagamento original deve ser um `AccountPayment` de crédito interno Banrisul, sem TED, DOC ou Pix. Não combine o reagendamento com outras modalidades no mesmo lote.
+
+O gerador reaproveita os dados originais do A/B, mantém o total financeiro e troca o movimento do A para `519` e a data para a data informada. A nova data deve ser igual ou posterior à geração do arquivo. É obrigatório usar o mesmo convênio da inclusão e o NSA imediatamente posterior ao último enviado. A referência deve ser identificável, alinhada à esquerda e diferente de apenas zeros. Referências repetidas no lote são rejeitadas; o arquivo multilote também rejeita referência repetida entre lotes de alteração ou entre alteração e inclusão de crédito interno, usando `operations=("reschedule_transfer", ...)`.
+
+O manual BanriPag de 29/01/2025 documenta movimento 5 e instrução 19 para alteração da data no segmento A; TED e Pix aceitam somente inclusão e exclusão. A ficha informa que o Nosso Número em A é preenchido apenas no retorno, mas não especifica a chave usada para localizar a alteração nem a totalização específica desse movimento. A reconstituição A/B e o total permanecem uma escolha estrutural compatível com a implementação de exclusão existente: confirme esses pontos com o convênio e homologue remessa e retorno antes de produção. Não há baixa automática para o retorno 519.
+
+[Manual BanriPag, segmento A e trailer](https://banrisul.com.br/bob/data/Contas_a_Pagar_BanriPag_-_Layout_FEBRABAN_CNAB_240_versao_29012025.pdf?cache=0#page=14) · [Testes](../tests/test_pagfor_banrisul_transfer_rescheduling.py)

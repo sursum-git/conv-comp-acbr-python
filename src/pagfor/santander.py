@@ -32,7 +32,7 @@ from .models import (
     Cnab240Retention, DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
     IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
-    SantanderConventionalSegmentBPayment, SantanderJudicialTedPayment, SantanderOrderPayment, SantanderScheduleInstruction,
+    SantanderConventionalSegmentBPayment, SantanderJudicialTedPayment, SantanderOrderPayment, SantanderCashPayment, SantanderScheduleInstruction,
     SantanderDpvatPayment, SantanderLicensingPayment, SantanderOctPayment, SantanderRetentionPayment, SantanderStaticQrPixPayment,
     SantanderTaxScheduleInstruction, SantanderVehicleTaxQuery,
 )
@@ -382,10 +382,34 @@ def _santander_order_payment_segments(payment: SantanderOrderPayment, sequence: 
     return detail, _conventional_segment_b(b_data, sequence + 1), cents
 
 
+def _santander_cash_segments(payment: SantanderCashPayment, sequence: int) -> tuple[str, str, int]:
+    """Forma 20: usa os dados bancários explícitos do convênio para autenticação."""
+    if not isinstance(payment.payment, SantanderOrderPayment):
+        raise _InvalidField("payment", "Informe os dados de pagamento Santander.")
+    account = payment.destination_account
+    if not isinstance(account, BankAccount):
+        raise _InvalidField("destination_account", "Informe os dados bancários declarados pelo convênio.")
+    if account.branch_digit != " " or account.branch_account_digit not in (None, " "):
+        raise _InvalidField("destination_account", "Os DVs de agência e combinado devem ficar em branco.")
+    if account.account_type is not None or account.payment_account_number is not None:
+        raise _InvalidField("destination_account", "Conta de pagamento e tipo de conta não fazem parte desta operação.")
+    bank = _digits(account.bank_code, 3, "bank_code", exact=True)
+    branch = _digits(account.branch_number, 5, "branch_number")
+    if bank == "000" or branch == "00000":
+        raise _InvalidField("destination_account", "Informe banco e agência válidos para autenticação.")
+    if branch != _digits(payment.payment.withdrawal_branch, 5, "withdrawal_branch", exact=True):
+        raise _InvalidField("withdrawal_branch", "A agência do pagamento deve coincidir com a agência informada para autenticação.")
+    number = _digits(account.account_number, 12, "account_number")
+    digit = _check_digit(account.account_digit, "account_digit", allow_blank=True)
+    chamber = _digits(payment.clearing_house_code, 3, "clearing_house_code", exact=True)
+    a, b, cents = _santander_order_payment_segments(payment.payment, sequence)
+    return a[:17] + chamber + bank + branch + " " + number + digit + " " + a[43:], b, cents
+
+
 def _build_santander_order_payments(
     remittance: PaymentRemittance,
-    payments: tuple[SantanderOrderPayment | SantanderScheduleInstruction, ...],
-    generated: datetime,
+    payments: tuple[SantanderOrderPayment | SantanderCashPayment | SantanderScheduleInstruction, ...],
+    generated: datetime, *, cash: bool = False,
 ) -> bytes:
     if len(payments) > 49999:
         raise _InvalidField("payments", "O lote comporta até 49999 Ordens de Pagamento/Recibo Santander.")
@@ -400,9 +424,10 @@ def _build_santander_order_payments(
     seen_numbers: set[str] = set()
     for entry in payments:
         payment = entry.original_payment if isinstance(entry, SantanderScheduleInstruction) else entry
-        reference = payment.reference if isinstance(payment, SantanderOrderPayment) else None
+        reference = payment.payment.reference if cash and isinstance(payment, SantanderCashPayment) and isinstance(payment.payment, SantanderOrderPayment) else payment.reference if isinstance(payment, SantanderOrderPayment) else None
         try:
-            a, b, cents = _santander_order_payment_segments(payment, len(details) + 1)
+            a, b, cents = (_santander_cash_segments(payment, len(details) + 1) if cash
+                           else _santander_order_payment_segments(payment, len(details) + 1))
             if isinstance(entry, SantanderScheduleInstruction):
                 a = _schedule_account_line(entry, a, seen_numbers)
         except _InvalidField as error:
@@ -411,7 +436,7 @@ def _build_santander_order_payments(
         details.extend((a, b))
         total += cents
     batch = _record(
-        "03300011C", "20", "10", "031", " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        "03300011C", "20", "20" if cash else "10", "031", " ", company, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
     )
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
@@ -962,6 +987,19 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
         if manual_010 or not all(isinstance(payment, SantanderOctPayment) for payment in payments):
             raise _InvalidField("payments", "OCT exige lote exclusivo e não aceita o perfil federal 010.")
         return _build_santander_oct(remittance, payments, generated)
+    def is_cash_entry(entry: object) -> bool:
+        return isinstance(entry, SantanderCashPayment) or (
+            isinstance(entry, SantanderScheduleInstruction) and isinstance(entry.original_payment, SantanderCashPayment)
+        )
+
+    cash_entry = next((entry for entry in payments if is_cash_entry(entry)), None)
+    if cash_entry is not None:
+        if manual_010:
+            raise _InvalidField("payments", "Pagamento para autenticação não usa perfil tributário 010.")
+        maintenance = isinstance(payments[0], SantanderScheduleInstruction)
+        if not all(is_cash_entry(entry) and isinstance(entry, SantanderScheduleInstruction) == maintenance for entry in payments):
+            raise _InvalidField("payments", "Separe inclusões e instruções de pagamento para autenticação em lotes próprios.")
+        return _build_santander_order_payments(remittance, payments, generated, cash=True)
     def is_order_entry(entry: object) -> bool:
         return isinstance(entry, SantanderOrderPayment) or (
             isinstance(entry, SantanderScheduleInstruction) and isinstance(entry.original_payment, SantanderOrderPayment)

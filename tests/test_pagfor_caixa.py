@@ -1650,7 +1650,7 @@ def test_caixa_linked_funds_keeps_sequences_and_trailers_for_homogeneous_batch(r
     ("gps", "payer_reference", "REF029"), ("gps", "payer_reference", "1" * 21), ("gps", "our_number", "29"),
     ("gps", "revenue_code", "0000"), ("gps", "revenue_code", "21A0"), ("gps", "revenue_code", "211"),
     ("gps", "contributor_id", "12345678000194"), ("gps", "contributor_id", "52998224725"),
-    ("gps", "contributor_type", "NIT_PIS_PASEP"), ("gps", "competence", "132026"), ("gps", "competence", "110000"),
+    ("gps", "contributor_type", "DESCONHECIDO"), ("gps", "competence", "132026"), ("gps", "competence", "110000"),
     ("gps", "payment_date", "18122026"), ("gps", "tax_amount", Decimal("0")),
     ("gps", "other_entities_amount", Decimal("1.001")), ("gps", "monetary_update_amount", Decimal("NaN")),
     ("darf", "revenue_code", "6106"), ("darf", "taxpayer_tax_id", "52998224726"), ("darf", "period", None),

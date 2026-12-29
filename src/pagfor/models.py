@@ -49,6 +49,14 @@ class AccountPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BanrisulTransferReschedule:
+    """Nova data de um crédito interno Banrisul já agendado."""
+
+    original_payment: AccountPayment
+    new_payment_date: date
+
+
+@dataclass(frozen=True, slots=True)
 class BBTedPayment:
     """TED BB com forma explícita de titularidade, sem alterar o padrão 03."""
 
@@ -755,10 +763,19 @@ class SantanderOrderPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderCashPayment:
+    """Pagamento Santander da forma 20 com dados de destino explícitos."""
+
+    payment: SantanderOrderPayment
+    destination_account: BankAccount
+    clearing_house_code: str
+
+
+@dataclass(frozen=True, slots=True)
 class SantanderScheduleInstruction:
     """Manutenção Santander identificada pelo Nosso Número retornado pelo banco."""
 
-    original_payment: AccountPayment | BoletoPayment | ConcessionPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment
+    original_payment: AccountPayment | BoletoPayment | ConcessionPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment | SantanderCashPayment
     our_number: str
     action: Literal["block", "unblock", "cancel"]
 
@@ -1059,6 +1076,7 @@ class PaymentRemittance:
         | BanrisulPayrollPayment
         | BanrisulOrderPayment
         | BanrisulOrderScheduleInstruction
+        | BanrisulTransferReschedule
         | BanrisulTedCitPayment
         | AcbrSupplierSegmentBPayment
         | CecredSupplierSegmentBPayment
@@ -1111,6 +1129,7 @@ class PaymentRemittance:
         | SantanderConventionalSegmentBPayment
         | SantanderOctPayment
         | SantanderOrderPayment
+        | SantanderCashPayment
         | SantanderJudicialTedPayment
         | SantanderRetentionPayment
         | SantanderScheduleInstruction

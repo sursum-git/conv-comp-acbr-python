@@ -111,7 +111,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
     is_judicial = form == "03" and (row[177:180] == "JUD" or any(detail[231] == "J" for detail in b_rows))
     judicial = (SantanderJudicialTedReturn(row[180:198], row[198:212].rstrip(" "), row[212:217],
                                            b[231] if b else None, row[177:217]) if is_judicial else None)
-    settled = (service == "20" and form != "10" and production
+    settled = (service == "20" and form not in ("10", "20") and production
                and not is_judicial
                and (b is None or b[18:32].isdigit() or (b[17] == "0" and b[18:32] == " " * 14))
                and row[14:17] == "000" and set(codes) == {"00"}
@@ -138,7 +138,7 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, generated_on
                  require_identification: bool = False):
     header, trailer = rows[0], rows[-1]
     service, form = header[9:11], header[11:13]
-    valid_route = ((service == "20" and form in ("01", "03", "05", "10", "45")) or (service == "23" and form == "03"))
+    valid_route = ((service == "20" and form in ("01", "03", "05", "10", "20", "45")) or (service == "23" and form == "03"))
     if (len(rows) < 3 or header[7:9] != "1C" or not valid_route or header[13:16] != "031"
             or trailer[7] != "5" or trailer[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Santander C/20 ou C/23 de pagamentos em conta, versão 031.")
