@@ -210,6 +210,9 @@ def test_preserves_numeric_employee_ispb_for_portability_manual_review():
     ).batches[0].payments[0]
 
     assert payment.employee.ispb == "12345678"
+    assert payment.employee.occurrences == ()
+    assert payment.employee.raw_occurrences == "00" + "12345678"
+    assert payment.employee.raw_segment_b[232:240] == "12345678"
     assert not payment.is_settled
 
 

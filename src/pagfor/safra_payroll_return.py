@@ -1,6 +1,6 @@
 """Leitura de retorno da folha Safra Produto 590 (422/103/C/30/01/046)."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
@@ -34,7 +34,7 @@ _BANK_NAME = "BANCO SAFRA S/A".ljust(30)
 
 @dataclass(frozen=True, slots=True)
 class SafraPayrollReturnEmployee:
-    """Dados próprios do empregado no segmento B da folha Produto 590."""
+    """Dados do segmento B; o campo final não é interpretado como ocorrências."""
 
     sequence: int
     registration_type: str
@@ -46,6 +46,7 @@ class SafraPayrollReturnEmployee:
     raw_b_complement: str
     occurrences: tuple[str, ...]
     raw_occurrences: str
+    raw_segment_b: str = field(default="", repr=False, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,7 +93,8 @@ def _employee(row: str) -> SafraPayrollReturnEmployee:
         raise ValueError("Segmento B de folha Safra inválido.")
     return SafraPayrollReturnEmployee(
         int(row[8:13]), row[17], row[18:32], row[127:137].rstrip(" "), row[147:197].rstrip(" "),
-        row[207:218].rstrip(" "), row[232:240].rstrip(" "), row[14:230], _occurrences(row), row[230:],
+        row[207:218].rstrip(" "), row[232:240].rstrip(" "), row[14:230], (), row[230:],
+        raw_segment_b=row,
     )
 
 
