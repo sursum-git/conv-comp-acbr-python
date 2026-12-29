@@ -112,6 +112,51 @@ def test_reads_settled_safra_payroll_a_b_z_and_employee_fields():
     assert payment.is_settled
 
 
+@pytest.mark.parametrize("location", ("file_header", "file_trailer", "batch_header", "batch_trailer", "z"))
+def test_unconfirmed_control_occurrences_prevent_settlement(location):
+    details = (a(), b(), z(codes="BD" if location == "z" else "00"))
+    batch = list(payroll_batch(*details))
+    if location in ("batch_header", "batch_trailer"):
+        index = 0 if location == "batch_header" else -1
+        batch[index] = batch[index][:230] + b"BD" + batch[index][232:]
+    result = pagfor.parse_safra_payroll_return(return_file(
+        batch,
+        header_codes="BD" if location == "file_header" else "",
+        trailer_codes="BD" if location == "file_trailer" else "",
+    ), production=True)
+
+    assert not result.batches[0].payments[0].is_settled
+    if location == "file_header":
+        assert result.header_occurrences == ("BD",)
+        assert result.raw_header_occurrences == "BD" + " " * 8
+    if location == "file_trailer":
+        assert result.trailer_occurrences == ("BD",)
+        assert result.raw_trailer_occurrences == "BD" + " " * 8
+
+
+def test_unconfirmed_batch_occurrence_only_blocks_its_own_payments():
+    second_a = a(lot=2, p135="NOSSO-0002".ljust(20))
+    second_z = z(lot=2, p15="B" * 64, p79="Q" * 25)
+    result = pagfor.parse_safra_payroll_return(return_file(
+        payroll_batch(a(), b(), z(), codes="BD"),
+        payroll_batch(second_a, b(lot=2), second_z, lot=2),
+    ), production=True)
+
+    assert [batch.payments[0].is_settled for batch in result.batches] == [False, True]
+
+
+def test_unconfirmed_file_occurrence_blocks_payments_in_every_batch():
+    second_a = a(lot=2, p135="NOSSO-0002".ljust(20))
+    second_z = z(lot=2, p15="B" * 64, p79="Q" * 25)
+    result = pagfor.parse_safra_payroll_return(return_file(
+        payroll_batch(a(), b(), z()),
+        payroll_batch(second_a, b(lot=2), second_z, lot=2),
+        trailer_codes="BD",
+    ), production=True)
+
+    assert all(not batch.payments[0].is_settled for batch in result.batches)
+
+
 def test_keeps_confirmation_portability_and_nonproduction_for_manual_review():
     confirmation = pagfor.parse_safra_payroll_return(
         return_file(payroll_batch(a(p231="BD"), b(), codes="BD")), production=True,

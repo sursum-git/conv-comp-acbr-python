@@ -19,6 +19,7 @@ from ._cnab240_return import (
     _occurrences,
     _physical_groups,
     _positive_digits,
+    _raw_occurrences_are_blank_or_confirmed,
     _read_amount,
     _read_date,
     _read_lots,
@@ -78,6 +79,10 @@ class SafraPayrollReturn(AccountReturn):
     """Arquivo de retorno de folha Safra Produto 590."""
 
     batches: tuple[SafraPayrollReturnBatch, ...]
+    header_occurrences: tuple[str, ...] = field(default=(), kw_only=True)
+    trailer_occurrences: tuple[str, ...] = field(default=(), kw_only=True)
+    raw_header_occurrences: str = field(default="", kw_only=True)
+    raw_trailer_occurrences: str = field(default="", kw_only=True)
 
 
 def _employee(row: str) -> SafraPayrollReturnEmployee:
@@ -130,6 +135,7 @@ def _payment(rows: list[str], *, production: bool) -> SafraPayrollReturnPayment:
         and scheduled_amount > Decimal("0")
         and effective_amount == scheduled_amount
         and authentication is not None
+        and _raw_occurrences_are_blank_or_confirmed(z[230:])
         and identifiable_text(authentication.code)
         and identifiable_text(authentication.protocol)
         and portability == "NAO"
@@ -186,7 +192,9 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, identity: st
         raise ValueError(f"Lote {number}: esperado ao menos um pagamento de folha Safra.")
     total = _read_amount(trailer[23:41])
     amounts = tuple(payment.scheduled_amount for payment in payments)
-    if total is None or None in amounts or total != sum(amounts):
+    if (total is None or None in amounts or total != sum(amounts)
+            or not _raw_occurrences_are_blank_or_confirmed(header[230:])
+            or not _raw_occurrences_are_blank_or_confirmed(trailer[230:])):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)
     return SafraPayrollReturnBatch(
         number, "01", _BATCH_VERSION, header[18:32], header[32:52].rstrip(" "), header[52:72],
@@ -251,8 +259,8 @@ def parse_safra_payroll_return(content: bytes, *, production: bool = False) -> S
         raise ValueError("Esperado retorno de folha Safra com cabeçalho e trailer válidos.")
     header, trailer = rows[0], rows[-1]
     sequence = header[157:163]
-    _occurrences(header)
-    _occurrences(trailer)
+    header_occurrences = _occurrences(header)
+    trailer_occurrences = _occurrences(trailer)
     if not _positive_digits(sequence) or not _file_controls(header, trailer):
         raise ValueError("Esperado retorno Safra Produto 590 versão 103 e controles de arquivo válidos.")
     batches = _read_lots(
@@ -262,4 +270,12 @@ def parse_safra_payroll_return(content: bytes, *, production: bool = False) -> S
         "Esperado ao menos um lote de folha salarial Safra.",
     )
     batches = unique_account_identities(batches, normalize=lambda value: value or None)
-    return SafraPayrollReturn(_FILE_VERSION, int(sequence), _read_date(header[143:151]), batches)
+    if not (_raw_occurrences_are_blank_or_confirmed(header[230:])
+            and _raw_occurrences_are_blank_or_confirmed(trailer[230:])):
+        batches = tuple(replace(batch, payments=tuple(replace(payment, is_settled=False)
+                                                    for payment in batch.payments)) for batch in batches)
+    return SafraPayrollReturn(
+        _FILE_VERSION, int(sequence), _read_date(header[143:151]), batches,
+        header_occurrences=header_occurrences, trailer_occurrences=trailer_occurrences,
+        raw_header_occurrences=header[230:], raw_trailer_occurrences=trailer[230:],
+    )
