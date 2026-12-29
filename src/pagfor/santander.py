@@ -859,7 +859,7 @@ def _schedule_account(instruction: SantanderScheduleInstruction, a: str, bs: tup
         payment = payment.payment
     account_type = payment.beneficiary.bank_account.account_type
     b = bs[0] if bs else None
-    destination = _destination(a, form, b) if b is not None else form in ("01", "03")
+    destination = _destination(a, form, b) if b is not None or form == "05" else form in ("01", "03")
     if form == "03" and payment.clearing_house_code == "888" and account_type in (None, "01", "03"):
         # Verifica os dados convencionais com a mesma regra da TED 018; o banco 000
         # e o ISPB são validados em _segments e preservados no A/B original.
@@ -871,11 +871,13 @@ def _schedule_account(instruction: SantanderScheduleInstruction, a: str, bs: tup
             bool(bs) and bool(a[43:73].strip()) and bool(account.payment_account_number.strip("0"))
             and all(b[17:32] == _registration_alphanumeric(payment.beneficiary.tax_id) for b in bs)
         )
-    valid_account_type = account_type in (None, "01") or (account_type == "03" and form == "03" and a[224:226] == "PP")
+    valid_account_type = account_type in (None, "01") or (account_type == "03" and (
+        form == "05" or (form == "03" and a[224:226] == "PP")
+    ))
     valid_account_type = valid_account_type or (account_type == "02" and form == "03")
     if (not valid_account_type or not destination
             or (form == "03" and (payment.transfer_method != "TED" or a[219:224] not in _SCHEDULE_TED_PURPOSES))):
-        raise _InvalidField("original_payment", "Informe crédito em conta corrente ou TED ordinária para conta corrente, poupança ou conta de pagamento.")
+        raise _InvalidField("original_payment", "Informe crédito em conta corrente ou poupança, ou TED ordinária compatível.")
     return _schedule_account_line(instruction, a, seen)
 
 
@@ -1253,8 +1255,6 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
                     raise _InvalidField("account_type", "Separe crédito em conta corrente e poupança em lotes distintos.")
                 if batch_service is not None and entry_service != batch_service:
                     raise _InvalidField("payments", "Separe TED convencional e TED para conta de pagamento em lotes distintos.")
-                if instruction and form == "05":
-                    raise _InvalidField("original_payment", "O agendamento Santander não aceita crédito em poupança.")
                 if instruction:
                     a, *complements = records
                     bs = tuple(record for record in complements if record[13] == "B")

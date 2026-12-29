@@ -1098,13 +1098,11 @@ def test_schedule_rejects_special_or_incomplete_original_payments(remittance, bo
     pay = remittance.payments[0]
     ted = external(pay, "TED", "018", "00010")
     invalid_digit = replace(ted.beneficiary.bank_account, account_digit="X")
-    savings = replace(pay.beneficiary.bank_account, account_type="03")
     for original in (
         pix_transfer(remittance), external(pay, "DOC", "700", "07"), replace(ted, transfer_code="00012"),
         replace(ted, transfer_code="00000"), replace(ted, ispb="01234567"),
         replace(ted, beneficiary=replace(ted.beneficiary, tax_id="00000000000")),
         replace(ted, beneficiary=replace(ted.beneficiary, bank_account=invalid_digit)),
-        replace(pay, beneficiary=replace(pay.beneficiary, bank_account=savings)),
     ):
         instruction = pagfor.SantanderScheduleInstruction(original, "001", "block")
         result = generate(replace(remittance, payments=(instruction,)))
@@ -1879,21 +1877,16 @@ def test_santander_savings_credit_rejects_external_and_transfer_routes(remittanc
     assert [(error.field, error.reference) for error in result.errors] == [("account_type", original.reference)]
 
 
-def test_santander_savings_credit_rejects_mixed_form_and_schedule(remittance):
-    """Catches form 01/05 mixing or a schedule instruction silently accepting savings."""
+def test_santander_savings_credit_rejects_mixed_form(remittance):
+    """A current-account batch must not silently accept savings."""
     current, = remittance.payments
     savings = replace(current, reference="NF-p", beneficiary=replace(
         current.beneficiary, bank_account=replace(current.beneficiary.bank_account, account_type="03"),
     ))
 
     mixed = generate(replace(remittance, payments=(current, savings)))
-    scheduled = generate(replace(
-        remittance, payments=(pagfor.SantanderScheduleInstruction(savings, "POUP-01", "block"),),
-    ))
-
     assert mixed.content is None
     assert [(error.field, error.reference) for error in mixed.errors] == [("account_type", savings.reference)]
-    assert [(error.field, error.reference) for error in scheduled.errors] == [("original_payment", savings.reference)]
 
 
 @pytest.mark.parametrize("account_type", [None, "01"])

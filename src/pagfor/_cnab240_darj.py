@@ -35,7 +35,7 @@ def _require_acbr_darj_payments(payments, *, mixed_message: str, limit: int = 99
     return payments
 
 
-def _acbr_darj_batch_details(payments, bank: str, *, mixed_message: str) -> tuple[list[str], str, int]:
+def _acbr_darj_batch_details(payments, bank: str, *, mixed_message: str, movement: str = "000") -> tuple[list[str], str, int]:
     """Monta N8 com as normalizações do writer genérico do ACBr."""
     payments = _require_acbr_darj_payments(payments, mixed_message=mixed_message)
     details = []
@@ -51,7 +51,7 @@ def _acbr_darj_batch_details(payments, bank: str, *, mixed_message: str) -> tupl
                 registration=_zero_padded_reference(payment.state_registration, 8, "state_registration"),
                 origin=_zero_padded_reference(payment.origin_document, 16, "origin_document"),
                 period=_digits(payment.period_or_installment, 6, "period_or_installment"), occurrences=" " * 10,
-                allow_alphanumeric_cnpj=True,
+                allow_alphanumeric_cnpj=True, movement=movement,
             )
         except _InvalidField as error:
             error.reference = reference
