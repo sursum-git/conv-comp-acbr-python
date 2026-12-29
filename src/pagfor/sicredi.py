@@ -55,6 +55,7 @@ def _boleto(payment: BoletoPayment, sequence: int, *, j52_movement: str = "01", 
     records, cents = _boleto_segments(
         payment, sequence, "748", payer_reference_formatter=_payer_reference,
         our_number_formatter=_bank_reference, optional_txid=True, j52_movement=j52_movement, qr_blank_barcode=True,
+        tax_id_formatter=tax_id_formatter,
     )
     return records, "47", cents
 

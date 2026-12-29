@@ -47,6 +47,26 @@ def test_current_dynamic_qr_uses_dedicated_form(remittance, boleto):
         assert rejected.errors
 
 
+def test_current_dynamic_qr_accepts_alphanumeric_cnpj_in_j52_and_cancellation(remittance, boleto):
+    payer = replace(boleto.payer, tax_id="12ABC34501DE35")
+    beneficiary = replace(boleto.beneficiary, tax_id="12DEF34501AB35")
+    qr = replace(boleto, barcode="", pix_key="pix.exemplo.com.br/qr/Ref123",
+                 payer=payer, beneficiary=beneficiary)
+    generator = SicrediPagForGenerator()
+
+    for layout in ("legacy_082_042", "current_089_040"):
+        original = generator.generate(replace(remittance, payments=(qr,)), boleto_layout=layout)
+        assert original.errors == ()
+        j52 = original.content.decode("ascii").splitlines()[3]
+        assert j52[19:35] == "20" + payer.tax_id
+        assert j52[75:91] == "20" + beneficiary.tax_id
+
+    canceled = generator.generate_cancellation(original.content, payer_references=("REF-A",),
+                                                last_file_sequence=78, generated_at=datetime(2026, 12, 11))
+    assert canceled.errors == ()
+    assert canceled.content.decode("ascii").splitlines()[3] == j52
+
+
 @pytest.mark.parametrize(("dda", "linked", "field"), [(True, False, "dda"), (False, True, "dda_linked")])
 def test_current_boleto_rejects_undocumented_j53(remittance, boleto, dda, linked, field):
     item = replace(remittance, payments=(replace(boleto, dda_linked=linked),))
