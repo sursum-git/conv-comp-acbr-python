@@ -279,6 +279,8 @@ Para uma TED comum via ISPB, informe `transfer_method="TED"`, `clearing_house_co
 
 O wrapper de B pode ser envolvido em `AcbrSupplierSegmentCPayment` para incluir retenções genéricas do ACBr na remessa. Esse C segue a compatibilidade ACBr e não o C de conta substituta descrito pelo BRR; a combinação exige homologação específica e não é aceita na exclusão.
 
+Nas transferências Banrisul, os cabeçalhos e o B aceitam CNPJ alfanumérico conforme os perfis descritos. A aceitação depende de homologação. [Detalhes](pagfor-banrisul-transferencia-cnpj-alfanumerico.md)
+
 ### Transferência Pix no Banrisul
 
 `PixTransferPayment` com `pix_key=None` seleciona o B05 por dados bancários. Informe `Beneficiary` com nome, CPF/CNPJ numérico diferente de zero e `BankAccount`. Informe o COMPE de três dígitos, a agência e a conta com números diferentes de zero, além dos respectivos DVs. Para o banco `041`, a agência tem até quatro dígitos significativos e a conta tem até nove. Com o preenchimento à esquerda, A.24–28 começa por `0` e A.30–41 começa por `000`. O DV da agência admite branco e o DV combinado admite `None`, espaço ou `"0"`. O campo `account_type` é obrigatório e aceita `01` (corrente), `02` (pagamento) ou `03` (poupança). Deixe `message=""`. O `pix_txid` é opcional, com até 35 posições. [Layout BanriPag, B05](https://www.banrisul.com.br/bob/data/Contas_a_Pagar_BanriPag_-_Layout_FEBRABAN_CNAB_240_versao_29012025.pdf?cache=56#page=19)

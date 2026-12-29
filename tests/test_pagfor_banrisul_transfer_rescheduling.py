@@ -28,6 +28,17 @@ def test_alteracao_data_credito_preserva_dados_e_valor(remittance):
     assert subtotal[17:41] == "000004000000000000001995" and trailer[17:29] == "000001000006"
 
 
+def test_alteracao_credito_preserva_cnpj_alfanumerico(remittance):
+    payment = replace(remittance.payments[0], beneficiary=replace(remittance.payments[0].beneficiary, tax_id="23DEF45602FG42"))
+    company = replace(remittance.company, tax_id="12ABC34501DE35")
+    entry = BanrisulTransferReschedule(payment, date(2026, 12, 20))
+    result = reschedule(replace(remittance, company=company, payments=(entry,)))
+    assert not result.errors
+    header, batch, detail, complement, *_ = result.content.decode("ascii").splitlines()
+    assert header[17:32] == batch[17:32] == "212ABC34501DE35"
+    assert detail[14:17] == "519" and complement[17:32] == "223DEF45602FG42"
+
+
 def test_alteracao_recusa_ted_data_passada_e_referencia_repetida(remittance):
     original, = remittance.payments
     current = BanrisulTransferReschedule(original, date(2026, 12, 20))

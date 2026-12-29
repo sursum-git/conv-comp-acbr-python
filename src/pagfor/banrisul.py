@@ -114,7 +114,7 @@ def _pix_banking_segments(payment: PixTransferPayment, sequence: int, *, movemen
             raise _InvalidField("branch_number", "Informe a agência Banrisul com até quatro dígitos significativos.")
         if not destination[9:21].startswith("000"):
             raise _InvalidField("account_number", "Informe a conta Banrisul com até nove dígitos significativos.")
-    registration = _registration(beneficiary.tax_id)
+    registration = _registration_alphanumeric(beneficiary.tax_id)
     if not beneficiary.tax_id.strip("0"):
         raise _InvalidField("tax_id", "Informe o CPF ou CNPJ do favorecido.")
     name = _text(beneficiary.name, 30, "name")
@@ -146,7 +146,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int, *, generated_date:
     detail = _detail_a(
         payment, sequence, chamber, "0" * 8 + " " + "0" * 12 + "  ", name, cents, movement=movement,
     )
-    registration = "0" * 15 if beneficiary.tax_id in (None, "") else _registration(beneficiary.tax_id)
+    registration = "0" * 15 if beneficiary.tax_id in (None, "") else _registration_alphanumeric(beneficiary.tax_id)
     fields = _transfer_b_fields(payment, registration, static_keys=_INTERNATIONAL_STATIC_KEY,
                                 reserved_width=35, message_width=60, key_width=99, allow_txid=True,
                                 document_in_registration_only=True, allow_ispb=True)
@@ -180,7 +180,7 @@ def _segments(payment: AccountPayment, sequence: int, *, movement: str = "000",
     detail = _detail_a(payment, sequence, payment.clearing_house_code, destination,
                        _text(beneficiary.name, 30, "name"), cents, doc, ted, movement)
     identification = _record(
-        _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration(beneficiary.tax_id),
+        _BANK, "00013", f"{sequence + 1:05d}", "B   ", _registration_alphanumeric(beneficiary.tax_id),
         " " * 30, "00000", " " * 50, "0" * 8, "  ", "0" * 83, " " * 15, "0", " " * 14,
     )
     return detail, identification, form, cents
@@ -228,13 +228,14 @@ def _rich_ted_b(entry: AcbrSupplierSegmentBPayment, sequence: int) -> str:
             or not isinstance(entry.segments_b[0], AcbrSupplierSegmentB)):
         raise _InvalidField("segments_b", "Informe exatamente um segmento B para a TED.")
     segment = entry.segments_b[0]
-    if _registration(segment.tax_id) != _registration(payment.beneficiary.tax_id):
+    if _registration_alphanumeric(segment.tax_id) != _registration_alphanumeric(payment.beneficiary.tax_id):
         raise _InvalidField("tax_id", "O documento do segmento B deve corresponder ao favorecido.")
     address = _required_postal_address(segment.address)
     if segment.due_date is None:
         raise _InvalidField("due_date", "Informe o vencimento do documento no segmento B.")
     ispb = _digits(payment.ispb, 8, "ispb", exact=True)
-    record = _acbr_supplier_segment_b_record(segment, sequence, _BanrisulTedBLayout(ispb), "03")
+    record = _acbr_supplier_segment_b_record(segment, sequence, _BanrisulTedBLayout(ispb), "03",
+                                             registration_fn=_registration_alphanumeric)
     return record[:32] + "".join(address) + record[127:]
 
 
@@ -743,7 +744,10 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch or darj else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
-    company = _company_fields(remittance.company, allow_alphanumeric=isinstance(payments[0], BoletoPayment))
+    first_payment = payments[0].original_payment if isinstance(payments[0], BanrisulTransferReschedule) else payments[0]
+    company = _company_fields(remittance.company, allow_alphanumeric=isinstance(
+        first_payment, (AccountPayment, BoletoPayment, PixTransferPayment),
+    ))
     header = _record(
         _BANK, "00000", " " * 9, company, "BANRISUL".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"),

@@ -66,6 +66,15 @@ def test_credit_and_composite_authentication_in_payment_file():
     assert read(data[:-1]) == parsed
 
 
+def test_alphanumeric_beneficiary_is_preserved_for_manual_review():
+    document = "12ABC34501DE35"
+    complement = record((1, "0410001300002B"), (18, "2" + document))
+    payment = read(content(batch(a(), complement, z(3)))).batches[0].payments[0]
+
+    assert payment.beneficiary_document == document
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize("opts", [{"production": False}, {"payment_file": False}])
 def test_requires_known_production_and_payment_file(opts):
     data = content(batch(a()))

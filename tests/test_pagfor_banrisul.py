@@ -185,6 +185,24 @@ def pix(remittance):
                                      account.amount, account.reference, "Financeiro@Exemplo.com")
 
 
+@pytest.mark.parametrize("fixture_name", ["account", "pix", "pix_by_account"])
+def test_transfer_alpha_cnpj_preserved_in_inclusion_and_cancellation(remittance, request, fixture_name):
+    payment = remittance.payments[0] if fixture_name == "account" else request.getfixturevalue(fixture_name)
+    company_id, beneficiary_id = "12ABC34501DE35", "23DEF45602FG42"
+    payment = replace(payment, beneficiary=replace(payment.beneficiary, tax_id=beneficiary_id))
+    remittance = replace(remittance, company=replace(remittance.company, tax_id=company_id), payments=(payment,))
+
+    initial = generate(remittance)
+    cancellation = cancel_transfer(remittance)
+
+    assert not initial.errors and not cancellation.errors
+    before = initial.content.decode("ascii").splitlines()
+    after = cancellation.content.decode("ascii").splitlines()
+    assert before[0][17:32] == before[1][17:32] == "2" + company_id
+    assert before[3][17:32] == "2" + beneficiary_id
+    assert after[3] == before[3] and after[2][14:17] == "999"
+
+
 @pytest.mark.parametrize("key,tax_id,code,address", [
     ("+5551999999999", "01234567890", "01", "+5551999999999"),
     ("+14155552671", "01234567890", "01", "+14155552671"),
