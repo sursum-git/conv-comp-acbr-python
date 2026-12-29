@@ -14,7 +14,7 @@ def receipt(code, protocol, *, lot, seq):
 def mixed_lots():
     return (
         account_batch(a(lot=1), b(lot=1), receipt("A", "P", lot=1, seq=3), lot=1),
-        account_batch(a((135, "FOLHA-0002"), lot=2), b(lot=2), receipt("B", "Q", lot=2, seq=3),
+        account_batch(a((74, "DOC-FOLHA".ljust(20)), (135, "FOLHA-0002"), lot=2), b(lot=2), receipt("B", "Q", lot=2, seq=3),
                       lot=2, service="30", header=((103, "FOLHA DEZEMBRO".ljust(40)),)),
         boleto_batch(j(lot=3), j52(lot=3), receipt("C", "R", lot=3, seq=3), lot=3),
         concession_batch(o(lot=4), receipt("D", "S", lot=4, seq=2), lot=4),
@@ -36,6 +36,52 @@ def test_shared_receipt_identifiers_across_families_prevent_settlement(field):
     code, protocol = ("A", "R") if field == "code" else ("C", "P")
     boleto = boleto_batch(j(lot=2), j52(lot=2), receipt(code, protocol, lot=2, seq=3), lot=2)
     result = pagfor.parse_sicoob_return(contents(account, boleto), production=True)
+    assert [batch.payments[0].is_settled for batch in result.batches] == [False, False]
+
+
+@pytest.mark.parametrize("family", ["boleto", "concession", "tax"])
+def test_shared_company_reference_across_families_requires_review(family):
+    reference = "REF-COMUM".ljust(20)
+    account = account_batch(a((74, reference)), b(), receipt("A", "P", lot=1, seq=3))
+    if family == "boleto":
+        other = boleto_batch(j((183, reference), lot=2), j52(lot=2), receipt("B", "Q", lot=2, seq=3), lot=2)
+    elif family == "concession":
+        other = concession_batch(o((123, reference), lot=2), receipt("B", "Q", lot=2, seq=2), lot=2)
+    else:
+        other = tax_batch(n((18, reference), lot=2), receipt("B", "Q", lot=2, seq=2), lot=2)
+    result = pagfor.parse_sicoob_return(contents(account, other), production=True)
+    assert result.batch_types == ("account", family)
+    assert [batch.payments[0].payer_reference for batch in result.batches] == [reference.rstrip(), reference.rstrip()]
+    assert [batch.payments[0].is_settled for batch in result.batches] == [False, False]
+
+
+def test_company_reference_does_not_collide_with_bank_reference():
+    reference = "COMUM-01".ljust(20)
+    account = account_batch(a((74, reference)), b(), receipt("A", "P", lot=1, seq=3))
+    boleto = boleto_batch(j((203, reference), lot=2), j52(lot=2), receipt("B", "Q", lot=2, seq=3), lot=2)
+    result = pagfor.parse_sicoob_return(contents(account, boleto), production=True)
+    assert [batch.payments[0].is_settled for batch in result.batches] == [True, True]
+
+
+def test_company_reference_across_supplier_and_payroll_requires_review():
+    reference = "REF-COMUM".ljust(20)
+    supplier = account_batch(a((74, reference)), b(), receipt("A", "P", lot=1, seq=3))
+    payroll = account_batch(a((74, reference), (135, "OUTRO-NUMERO".ljust(20)), lot=2), b(lot=2),
+                            receipt("B", "Q", lot=2, seq=3), lot=2, service="30",
+                            header=((103, "FOLHA DEZEMBRO".ljust(40)),))
+    result = pagfor.parse_sicoob_return(contents(supplier, payroll), production=True)
+    assert result.batch_types == ("account", "payroll")
+    assert [batch.payments[0].payer_reference for batch in result.batches] == [reference.rstrip(), reference.rstrip()]
+    assert [batch.payments[0].is_settled for batch in result.batches] == [False, False]
+
+
+def test_duplicate_company_reference_same_family_requires_review():
+    reference = "REF-COMUM".ljust(20)
+    first = account_batch(a((74, reference)), b(), receipt("A", "P", lot=1, seq=3))
+    second = account_batch(a((74, reference), (135, "OUTRO-NUMERO".ljust(20)), lot=2), b(lot=2),
+                           receipt("B", "Q", lot=2, seq=3), lot=2)
+    result = pagfor.parse_sicoob_return(contents(first, second), production=True)
+    assert result.batch_types == ("account", "account")
     assert [batch.payments[0].is_settled for batch in result.batches] == [False, False]
 
 

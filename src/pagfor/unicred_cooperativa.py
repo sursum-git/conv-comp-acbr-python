@@ -3,7 +3,10 @@
 from dataclasses import dataclass, replace
 from functools import partial
 
-from ._cnab240 import _InvalidField, _account, _cents, _digits, _record, _registration, _tax_id_alphanumeric
+from ._cnab240 import (
+    _InvalidField, _account, _cents, _digits, _record, _registration,
+    _require_account_representation, _tax_id_alphanumeric,
+)
 from ._cnab240_boleto import _conventional_boleto
 from ._cnab240_federal_tax import (
     _acbr_tax_batch_details, _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
@@ -59,6 +62,7 @@ def _concession_details(
 def _pix_destination(account: BankAccount) -> str:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
+    _require_account_representation(account, allowed_types=(None,))
     combined = None if account.branch_account_digit == " " else account.branch_account_digit
     return _digits(account.bank_code, 3, "bank_code", exact=True) + _account(
         account, combined, allow_blank_branch_digit=True,

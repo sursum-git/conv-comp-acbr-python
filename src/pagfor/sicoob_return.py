@@ -63,6 +63,12 @@ def _post_process(tagged, production):
     batches = tuple(batch for _, batch in tagged)
     for field in ("code", "protocol"):
         batches = _check_duplicate_multikeys(batches, lambda payment: _authentication_keys(payment, field))
+    # A referência da empresa não é o Nosso Número; repetição pede conferência.
+    def company_reference(payment):
+        value = payment.payer_reference.rstrip(" ")
+        return value if aligned_identifier(value) else None
+
+    batches = _check_duplicate_keys(batches, company_reference)
     tagged = tuple((tag, batch) for (tag, _), batch in zip(tagged, batches))
     normalize = lambda value: value.lstrip(" ")
     tagged = _replace_tagged_family(tagged, "account",
