@@ -451,6 +451,51 @@ def boleto():
     )
 
 
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "02"}, "account_type"),
+    ({"account_type": "03"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+def test_sicredi_rejects_unrepresented_origin_across_profiles(remittance, boleto, concession, changes, field):
+    generator = pagfor.SicrediPagForGenerator()
+    account = remittance.payments[0]
+    gps = _non_concession_current_profile_payment("gps", remittance, boleto)
+    scenarios = (
+        (account, {}), (pix_transfer(), {}), (boleto, {}), (concession, {}), (gps, {}),
+        (account, {"account_layout": "current_089_045"}),
+        (pix_transfer(), {"account_layout": "current_089_045"}),
+        (boleto, {"boleto_layout": "current_089_040"}),
+        (concession, {"concession_layout": "current_089_012"}),
+        (gps, {"concession_layout": "current_089_012"}),
+    )
+    for payment, options in scenarios:
+        batch = replace(remittance, payments=(payment,))
+        assert not generator.generate(batch, **options).errors
+        origin = replace(batch.company.bank_account, **changes)
+        invalid = replace(batch, company=replace(batch.company, bank_account=origin))
+        result = generator.generate(invalid, **options)
+        assert result.content is None and result.errors[0].field == field
+
+    origin = replace(remittance.company.bank_account, **changes)
+    invalid = replace(remittance, company=replace(remittance.company, bank_account=origin))
+    results = (
+        generator.generate_payroll(invalid),
+        generator.generate_payroll_cancellation(invalid),
+        generator.generate_payroll_batches((invalid,)),
+        generator.generate_batches((invalid,), layout="current_089", channel="internet"),
+    )
+    assert all(result.content is None and result.errors[0].field == field for result in results)
+
+
+def test_sicredi_accepts_explicit_checking_origin(remittance):
+    generator = pagfor.SicrediPagForGenerator()
+    origin = replace(remittance.company.bank_account, account_type="01")
+    batch = replace(remittance, company=replace(remittance.company, bank_account=origin))
+    assert not generator.generate(batch).errors
+    assert not generator.generate(batch, account_layout="current_089_045").errors
+    assert not generator.generate_payroll(batch).errors
+
+
 @pytest.mark.parametrize("issuer,form", [("748", "30"), ("001", "31")])
 def test_sicredi_titles_write_service_03_j_and_j52(remittance, boleto, issuer, form):
     first = replace(boleto, barcode=issuer + boleto.barcode[3:])

@@ -8,7 +8,7 @@ from ._account_return import aligned_identifier
 from ._cnab240_transfer_042 import _TransferBatch042
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits, _identifier,
-    _record, _registration, _registration_alphanumeric, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _zero_padded_reference,
+    _record, _registration, _registration_alphanumeric, _require_account_representation, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _zero_padded_reference,
 )
 from ._cnab240_darj import _darj_segment
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _vehicle_tax_segment
@@ -221,6 +221,11 @@ def _pix_segment_b(payment: PixTransferPayment, sequence: int, registration: str
 class _SicrediBatch(_TransferBatch042):
     historical_taxes: bool = False
     allow_alphanumeric_tax_cnpj: bool = False
+
+    def _company_fields(self, company: Company) -> str:
+        fields = super()._company_fields(company)
+        _require_account_representation(company.bank_account, allowed_types=(None, "01"))
+        return fields
 
     def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
         beneficiary, registration, destination, banking_block = _pix_fields(payment)
