@@ -32,6 +32,17 @@ def generate_payroll(remittance, **options):
     return pagfor.SicoobPagForGenerator().generate_payroll(remittance, **options)
 
 
+def test_sicoob_supplier_rejects_bb_specific_complement_atomically(remittance):
+    payment, = remittance.payments
+    invalid = replace(payment, reference="BB-B", bb_conventional_b=True)
+
+    result = generate(replace(remittance, payments=(payment, invalid)))
+
+    assert result.content is None
+    error, = result.errors
+    assert (error.code, error.field, error.reference) == ("invalid_field", "bb_conventional_b", "BB-B")
+
+
 def test_sicoob_siape_payroll_preserves_positions_and_supports_multilot(remittance):
     first, = remittance.payments
     siape = pagfor.SicoobSiapePayrollPayment(first, "12345", "123456789", "123456", "3")

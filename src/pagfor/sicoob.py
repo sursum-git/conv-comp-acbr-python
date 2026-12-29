@@ -198,6 +198,8 @@ def _conventional_transfer_fields(
 def _segments(
     payment: AccountPayment | PixTransferPayment, sequence: int, *, company_registration: str | None = None,
 ) -> tuple[str, str, str, int]:
+    if isinstance(payment, AccountPayment) and payment.bb_conventional_b is not False:
+        raise _InvalidField("bb_conventional_b", "O complemento exclusivo do BB não se aplica ao Sicoob.")
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         if isinstance(payment, PixTransferPayment):
