@@ -164,7 +164,7 @@ def _tax_segment(
     return segment
 
 
-def _pix_destination(account: BankAccount) -> str:
+def _pix_destination(account: BankAccount, *, substitute_blank_digit: bool = True) -> str:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
     bank_code = _digits(account.bank_code, 3, "bank_code", exact=True)
@@ -173,7 +173,7 @@ def _pix_destination(account: BankAccount) -> str:
     for field, value in (("bank_code", bank_code), ("branch_number", branch_number), ("account_number", account_number)):
         if not value.strip("0"):
             raise _InvalidField(field, "Informe dados bancários identificáveis do favorecido.")
-    if account.account_digit == " ":
+    if account.account_digit == " " and substitute_blank_digit:
         account = replace(account, account_digit="0")
     combined = None if account.branch_account_digit == " " else account.branch_account_digit
     return bank_code + _account(
@@ -182,7 +182,8 @@ def _pix_destination(account: BankAccount) -> str:
 
 
 def _pix_fields(payment: PixTransferPayment, *, registration_fn=_registration,
-                allow_missing_tax_id: bool = False) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
+                allow_missing_tax_id: bool = False,
+                substitute_blank_banking_digit: bool = True) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
     beneficiary = payment.beneficiary
     if (isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.bank_account, BankAccount)
             and beneficiary.bank_account.payment_account_number is not None):
@@ -191,7 +192,7 @@ def _pix_fields(payment: PixTransferPayment, *, registration_fn=_registration,
         if not isinstance(beneficiary, Beneficiary):
             raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")
         account = beneficiary.bank_account
-        destination = _pix_destination(account)
+        destination = _pix_destination(account, substitute_blank_digit=substitute_blank_banking_digit)
         registration, banking_block = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type,
                                                          registration_fn=registration_fn)
         return beneficiary, registration, destination, banking_block
@@ -403,11 +404,12 @@ class _SicrediCurrentPixBatch(_SicrediCurrentBatch):
     def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
         beneficiary, registration, destination, banking_block = _pix_fields(
             payment, registration_fn=_registration_alphanumeric, allow_missing_tax_id=True,
+            substitute_blank_banking_digit=False,
         )
         if destination is None:
             destination = "0" * 8 + " " + "0" * 13 + " "
             if isinstance(beneficiary, Beneficiary):
-                destination = _pix_destination(beneficiary.bank_account)
+                destination = _pix_destination(beneficiary.bank_account, substitute_blank_digit=False)
                 if beneficiary.bank_account.account_type is not None:
                     raise _InvalidField("account_type", "O tipo de conta não é representado no Pix por chave Sicredi.")
         reference = _identifier(payment.reference, 20, "reference")

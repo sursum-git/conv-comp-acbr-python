@@ -86,6 +86,18 @@ def test_pix_transfer_sicredi_supplied_account_with_missing_dv(remittance):
     assert result.content.decode().splitlines()[2][20:43] == "7480432150000000001230X"
 
 
+def test_pix_current_rejects_missing_dv_when_account_is_supplied(remittance):
+    payee = remittance.payments[0].beneficiary
+    account = replace(payee.bank_account, account_digit=" ")
+    item = replace(pix_transfer(), beneficiary=replace(payee, bank_account=account))
+
+    result = generate(replace(remittance, payments=(item,)), account_layout="current_089_045")
+
+    assert result.content is None
+    assert result.errors[0].field == "account_digit"
+    assert result.errors[0].reference == item.reference
+
+
 @pytest.mark.parametrize("changes,field", [
     ({"pix_key": "pix.example.com/cob/a"}, "pix_key"),
     ({"pix_key": "+12"}, "pix_key"),
@@ -1042,6 +1054,7 @@ def test_sicredi_current_pix_cancellation_rejects_invalid_a_or_b(
     ({"bank_code": "000"}, "bank_code"),
     ({"branch_number": "00000"}, "branch_number"),
     ({"account_number": "0"}, "account_number"),
+    ({"account_digit": " "}, "account_digit"),
 ])
 def test_sicredi_current_pix_banking_data_rejects_unidentified_destination_atomically(
     remittance, pix_banking_transfer, account_changes, field,
@@ -1059,6 +1072,17 @@ def test_sicredi_current_pix_banking_data_rejects_unidentified_destination_atomi
     assert result.content is None
     error, = result.errors
     assert (error.code, error.field, error.reference) == ("invalid_field", field, invalid.reference)
+
+
+def test_sicredi_current_pix_banking_data_preserves_explicit_zero_digit(remittance, pix_banking_transfer):
+    payee = pix_banking_transfer.beneficiary
+    account = replace(payee.bank_account, account_digit="0")
+    payment = replace(pix_banking_transfer, beneficiary=replace(payee, bank_account=account))
+
+    result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
+
+    assert result.errors == ()
+    assert result.content.decode("ascii").splitlines()[2][41] == "0"
 
 
 @pytest.mark.parametrize("kind", ["internal", "ted", "ted_ispb"])
