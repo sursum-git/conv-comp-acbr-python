@@ -195,6 +195,17 @@ def test_caixa_tax_requires_financial_evidence_and_preserves_manual_cases(detail
     assert payment.raw_guide == details[0][110:230].decode("latin-1")
 
 
+@pytest.mark.parametrize("reader", [pagfor.parse_caixa_tax_return, pagfor.parse_caixa_return])
+@pytest.mark.parametrize("lote,registro", [("16", "17"), ("17", "16")])
+def test_caixa_federal_tax_with_mismatched_type_preserves_raw_without_decoding(reader, lote, registro):
+    detail = n(form=registro)
+    payment, = reader(file(detail, z(), form=lote), production=True).batches[0].payments
+
+    assert payment.guide is None
+    assert payment.raw_guide == detail[110:230].decode("latin-1")
+    assert not payment.is_settled
+
+
 @pytest.mark.parametrize("form", ["16", "17"])
 @pytest.mark.parametrize("revenue", ["     1", "999999", "000211", "  0000"])
 def test_caixa_tax_requires_four_revenue_digits_after_two_spaces(form, revenue):

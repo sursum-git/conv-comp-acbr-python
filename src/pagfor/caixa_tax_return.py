@@ -108,6 +108,10 @@ class CaixaTaxReturn:
 def _guide(row: str, form: str) -> CaixaTaxReturnGuide | None:
     if form in _DARJ_FORMS:
         return None
+    if form in _FEDERAL_FORMS and row[132:134] != form:
+        # Uma divergência não permite escolher com segurança qual dos dois
+        # leiautes descreve o restante do registro; preserve apenas o bruto.
+        return None
     if form in _MANUAL_FEDERAL_FORMS:
         return replace(read_federal_tax_guide(row, form, CaixaTaxReturnGuide), revenue_code=row[110:116])
     if form in _GARE_FORMS:
