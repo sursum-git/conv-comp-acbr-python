@@ -115,6 +115,7 @@ def _company_fields(remittance: PaymentRemittance, *, pix: bool = False, alphanu
         raise _InvalidField("company", "Empresa obrigatória.")
     if not isinstance(company.bank_account, BankAccount):
         raise _InvalidField("bank_account", "Conta da empresa obrigatória.")
+    _require_account_representation(company.bank_account, allowed_types=(None, "01"))
     if company.bank_account.bank_code != "001":
         raise _InvalidField("bank_code", "A conta de origem deve pertencer ao Banco do Brasil (001).")
     registration = (_pix_registration(company.tax_id) if pix else
