@@ -75,6 +75,8 @@ def _pix_banking_destination(account: BankAccount) -> tuple[str, str]:
     for field, value in (("bank_code", bank), ("branch_number", branch), ("account_number", number)):
         if not value.strip("0"):
             raise _InvalidField(field, "Informe os dados bancários identificáveis do favorecido.")
+    _digits(account.branch_digit, 1, "branch_digit", exact=True)
+    _digits(account.account_digit, 1, "account_digit", exact=True)
     if account.branch_account_digit not in (None, " "):
         raise _InvalidField("branch_account_digit", "Deixe o DV combinado em branco no Pix Inter.")
     if account.payment_account_number is not None:
