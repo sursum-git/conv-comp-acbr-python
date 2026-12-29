@@ -46,7 +46,7 @@ class BanrisulBoletoReturnJ52:
 
 @dataclass(frozen=True, slots=True)
 class BanrisulBoletoReturnPixJ52:
-    """J52 Pix da forma 47, exposto somente para conferência manual."""
+    """J52 Pix, exposto somente para conferência manual."""
 
     sequence: int
     payer: BanrisulBoletoReturnParty
@@ -101,7 +101,8 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
     j53 = next((line for line in extra if _boleto_segment(line) == "J53"), None)
     z = next((line for line in extra if line[13] == "Z"), None)
     supplement = BanrisulBoletoReturnJ52._read(j52[0]) if form != "47" else None
-    pix_supplement = _pix_j52(j52[0]) if form == "47" else None
+    pix_supplement = (_pix_j52(j52[0]) if form == "47" else
+                      _pix_j52(j52[1]) if len(j52) == 2 else None)
     auth = _read_authentication(z) if z else None
     fields = BoletoFields.read(row)
     settled = (confirmed and fields.confirmed_in_reais(row, form, generated, own_bank="041")

@@ -1180,6 +1180,8 @@ python examples/generate_pagfor_sicredi.py --darj-historico darj.rem
 
 ## PagFor Banrisul
 
+**Retorno de boleto com Pix.** Quando o retorno contém dois complementos J52, `pix_j52` interpreta o segundo como Pix, seguindo a ordem indicada na tabela do manual. Os dados brutos dos complementos ficam disponíveis e o pagamento permanece para conferência. [Detalhes e limites](docs/pagfor-banrisul-retorno-pix.md)
+
 **Alteração de data.** Para reagendar crédito interno, use `BanrisulTransferReschedule` e `generate_transfer_rescheduling`. A identificação do agendamento e o total do trailer precisam ser homologados com o banco. [Uso e limites](docs/pagfor-banrisul-alteracao-credito.md)
 
 `BanrisulTedCitPayment` informa o identificador CIT de uma TED, inclusive na exclusão. A interpretação e o retorno exigem homologação. [Uso e limites](docs/pagfor-banrisul-ted-cit.md)

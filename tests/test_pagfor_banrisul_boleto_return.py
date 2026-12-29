@@ -117,10 +117,14 @@ def test_qr_boleto_return_rejects_z_before_j52():
         _payment([line.decode("latin-1") for line in (j(), z(2), supplement(seq=3))], "47", False, None)
 
 
-def test_hybrid_pix_and_unknown_j53_preserved_for_review():
-    qr = supplement((132, "pix.exemplo.com/cobranca"), seq=3)
-    item = read(j(), supplement(), qr, z(4))
+@pytest.mark.parametrize("form,bank", [("30", "041"), ("31", "237")])
+def test_hybrid_pix_and_unknown_j53_preserved_for_review(form, bank):
+    qr = supplement((132, "pix.exemplo.com/cobranca"), (211, "TXID-123"), seq=3)
+    item = read(j(bank=bank), supplement(), qr, z(4), form=form)
     assert not item.is_settled and item.j52 is not None and "pix.exemplo.com" in item.raw_j52[1]
+    assert item.pix_j52.sequence == 3
+    assert item.pix_j52.pix_key == "pix.exemplo.com/cobranca"
+    assert item.pix_j52.pix_txid == "TXID-123"
     unknown = read(j(), supplement(), record((1,"0410001300003J 0153"), (20,"EXTRA")), z(4))
     assert not unknown.is_settled and "EXTRA" in unknown.raw_j53
 
