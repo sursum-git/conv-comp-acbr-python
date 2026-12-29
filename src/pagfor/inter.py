@@ -25,7 +25,14 @@ from .models import (
 )
 
 
-class _InterPixBatch(_SupplierBatch):
+class _InterBatch(_SupplierBatch):
+    def company_fields(self, company: Company) -> str:
+        fields = super().company_fields(company)
+        _require_account_representation(company.bank_account, allowed_types=(None, "01"))
+        return fields
+
+
+class _InterPixBatch(_InterBatch):
     """Cabeçalhos e trailers do manual Inter V1.21, seção 6."""
 
     finish_file = staticmethod(partial(_finish_transfer_file, batch_reserved="0" * 18 + " " * 181,
@@ -133,7 +140,7 @@ def _inter_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str
     return records, "47" if payment.pix_key is not None else form, cents
 
 
-_LAYOUT = _SupplierBatch(
+_LAYOUT = _InterBatch(
     bank="077", name="Banco Inter", file_version="103", batch_version="000", debit_indicator="  ",
     ted_form="03", ted_chambers=("000", "018"), boleto_segments=_inter_boleto, allow_empty_agreement=True,
     allow_concession=True, pix_detail_count=3, pix_segments=_pix_segments, acbr_supplier_segment_c=True,

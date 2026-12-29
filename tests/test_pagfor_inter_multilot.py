@@ -5,6 +5,8 @@ import pagfor
 import pytest
 
 from test_pagfor_inter import ACCOUNT, BOLETO, PIX, darj, gps, pix_remittance, remittance
+from test_pagfor_inter_current import ACCOUNT as CURRENT_ACCOUNT
+from test_pagfor_inter_payroll import payroll
 from test_pagfor_inter_account_return import a, b, batch as account_batch, content
 from test_pagfor_inter_boleto_return import batch as boleto_batch, j, j52
 from test_pagfor_inter_concession_return import batch as concession_batch, o
@@ -25,6 +27,40 @@ def test_pix_lots_keep_header_details_totals_and_file_trailer():
     assert [rows[index][3:7] for index in (1, 2, 3, 4, 5, 6, 7, 8)] == ["0001"] * 4 + ["0002"] * 4
     assert rows[-1][17:29] == "000002000010"
     assert all(len(row) == 240 for row in rows)
+
+
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "03"}, "account_type"),
+    ({"account_type": "02"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+def test_inter_rejects_unrepresented_origin_in_all_profiles(changes, field):
+    generator = pagfor.InterPagForGenerator()
+    scenarios = (
+        (remittance(ACCOUNT), {}),
+        (remittance(gps()), {"tax_profile": "acbr_compatibility"}),
+        (remittance(darj()), {"darj_profile": "acbr_compatibility"}),
+        (pix_remittance(PIX), {}),
+        (pix_remittance(CURRENT_ACCOUNT), {"layout": "current_107"}),
+        (pix_remittance(payroll()), {"layout": "current_107"}),
+    )
+    for batch, options in scenarios:
+        is_payroll = isinstance(batch.payments[0], pagfor.InterPayrollPayment)
+        single = generator.generate_payroll(batch) if is_payroll else generator.generate(batch, **options)
+        assert not single.errors
+        account = replace(batch.company.bank_account, **changes)
+        invalid = replace(batch, company=replace(batch.company, bank_account=account))
+        single = generator.generate_payroll(invalid) if is_payroll else generator.generate(invalid, **options)
+        multi = generator.generate_batches((invalid,), **options)
+        assert all(result.content is None and result.errors[0].field == field for result in (single, multi))
+
+
+def test_inter_accepts_explicit_checking_origin():
+    generator = pagfor.InterPagForGenerator()
+    for batch, options in ((remittance(ACCOUNT), {}), (pix_remittance(PIX), {"layout": "current_107"})):
+        account = replace(batch.company.bank_account, account_type="01")
+        batch = replace(batch, company=replace(batch.company, bank_account=account))
+        assert not generator.generate(batch, **options).errors
 
 
 def test_legacy_lots_support_distinct_modalities_and_explicit_tax_profiles():
