@@ -118,7 +118,25 @@ def test_envelope_controls(idx,pos,value):
 
 
 @pytest.mark.parametrize("group", [batch(a()), batch(b(seq=1)), batch(a(), b(seq=3)), batch(a(), b(), b(seq=3,p14="Z")),
-                                  batch(a(), b(), b(seq=3,p14="C")), batch(a(), b(), version="000"), batch(a(), b(), form="31")])
+                                  batch(a(), b(seq=2,p14="C")), batch(a(), b(), b(seq=3,p14="C"), b(seq=4,p14="C")),
+                                  batch(a(), b(), version="000"), batch(a(), b(), form="31")])
 def test_unsupported_shapes_do_not_yield_partial_file(group):
     with pytest.raises(ValueError):
         read(content(group))
+
+
+def test_optional_segment_c_is_preserved_for_conference_in_direct_and_mixed_returns():
+    raw_c = record((1, "0770001300003C"), (15, "CAMPOS LIVRES"), (231, "@!RETORNO"))
+    data = content(batch(a(), b(), raw_c))
+    direct = read(data).batches[0].payments[0]
+    mixed = pagfor.parse_inter_return(data, production=True).batches[0].payments[0]
+    assert direct.raw_c_complement.encode("latin-1") == raw_c
+    assert mixed.raw_c_complement.encode("latin-1") == raw_c
+    assert not direct.is_settled and not mixed.is_settled
+    assert read(content(batch(a(), b()))).batches[0].payments[0].raw_c_complement is None
+
+
+def test_optional_segment_c_is_preserved_on_pix_return():
+    raw_c = record((1, "0770001300003C"), (15, "DADOS C"))
+    item = read(content(batch(a(), b(p15="02", p128="pix@example.com"), raw_c, form="45"))).batches[0].payments[0]
+    assert item.raw_c_complement.encode("latin-1") == raw_c and not item.is_settled

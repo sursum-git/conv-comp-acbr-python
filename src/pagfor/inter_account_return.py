@@ -37,6 +37,7 @@ class InterAccountReturnPayment:
     pix_key: str
     raw_b_complement: str
     is_settled: bool
+    raw_c_complement: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,14 +62,15 @@ class InterAccountReturn:
 
 
 def _payment(group: list[str], form: str, confirmed: bool, generated: date | None) -> InterAccountReturnPayment:
-    if len(group) != 2:
+    if len(group) not in (2, 3) or group[1][13] != "B":
         raise ValueError("O retorno Inter exige um segmento B imediatamente após cada A.")
-    a, b = group
+    a, b = group[:2]
+    complement_c = group[2] if len(group) == 3 else None
     pix = form == "45"
     scheduled, effective = _read_date(a[93:101]), _read_date(a[154:162])
     amount, paid = _read_amount(a[119:134]), _read_amount(a[162:177])
     codes = _occurrences(a)
-    settled = (confirmed and form == "01" and codes == ("00",) and a[14:23] == "000000077"
+    settled = (complement_c is None and confirmed and form == "01" and codes == ("00",) and a[14:23] == "000000077"
                and _account(a[23:43]) and _identifier(a[43:73]) and _identifier(a[73:93])
                and a[101:119] == "BRL" + "0" * 15 and a[134:154] == " " * 20
                and a[177:199] == " " * 22 and a[199:201] == "01" and a[201:219] == " " * 18
@@ -83,7 +85,7 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         a[73:93].rstrip(" "), a[134:154].rstrip(" "), scheduled, amount, effective, paid,
         a[199:201], a[219:224].rstrip(" "), codes, b[17], b[18:32].rstrip(" "), b[232:240],
         a[177:191].rstrip(" ") if pix else "", b[14:17].rstrip(" ") if pix else "",
-        b[32:67].rstrip(" ") if pix else "", b[127:226].rstrip(" ") if pix else "", b, settled,
+        b[32:67].rstrip(" ") if pix else "", b[127:226].rstrip(" ") if pix else "", b, settled, complement_c,
     )
 
 
@@ -100,7 +102,7 @@ def _batch(number: int, rows: list[str], confirmed: bool, *, origin: str, genera
                  and trailer[41:230] == "0" * 18 + " " * 171
                  and head_codes in ((), ("00",)) and tail_codes in ((), ("00",)))
     payments = tuple(_payment(group, form, confirmed, generated)
-                     for group in _physical_groups(number, rows[1:-1], "AB"))
+                     for group in _physical_groups(number, rows[1:-1], "ABC"))
     amounts = [p.scheduled_amount for p in payments]
     if None in amounts or sum(amounts) != total:
         payments = tuple(replace(p, is_settled=False) for p in payments)

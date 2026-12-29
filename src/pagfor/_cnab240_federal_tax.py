@@ -175,10 +175,14 @@ def _gps_complement(payment: GpsPayment, allow_thirteenth_salary: bool,
 
 
 def _darf_complement(payment: DarfPayment | DarfSimplesPayment,
-                     allow_alphanumeric_cnpj: bool = False) -> tuple[str, int]:
-    formatter = _tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id
-    document = formatter(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    kind = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
+                     allow_alphanumeric_cnpj: bool = False,
+                     contributor_override: tuple[str, str] | None = None) -> tuple[str, int]:
+    if contributor_override is None:
+        formatter = _tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id
+        document = formatter(payment.taxpayer_tax_id, "taxpayer_tax_id")
+        kind = "01" if len(payment.taxpayer_tax_id) == 14 else "02"
+    else:
+        kind, document = contributor_override
     principal, penalty, interest, total = _darf_amounts(payment)
     amounts = f"{principal:015d}{penalty:015d}{interest:015d}"
     period = _date_field(payment.period, "period")
@@ -195,12 +199,13 @@ def _federal_tax_segment(
     payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int, bank: str,
     revenue: str, payer_reference: str, our_number: str, occurrences: str, *, allow_thirteenth_salary: bool = False,
     movement: str = "000", allow_alphanumeric_cnpj: bool = False,
+    darf_contributor_override: tuple[str, str] | None = None,
 ) -> tuple[str, int]:
     if isinstance(payment, GpsPayment):
         complement, total = _gps_complement(payment, allow_thirteenth_salary, allow_alphanumeric_cnpj)
         name = _text(payment.contributor_name, 30, "contributor_name")
     else:
-        complement, total = _darf_complement(payment, allow_alphanumeric_cnpj)
+        complement, total = _darf_complement(payment, allow_alphanumeric_cnpj, darf_contributor_override)
         name = _text(payment.taxpayer_name, 30, "taxpayer_name")
     return _record(bank, "00013", f"{sequence:05d}", "N", movement, payer_reference, our_number, name,
                    _date_field(payment.payment_date, "payment_date"), f"{total:015d}",

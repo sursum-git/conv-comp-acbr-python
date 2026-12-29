@@ -138,7 +138,7 @@ def test_sicoob_tax_batches_reject_mixing_in_both_orders(remittance, request, fi
     ("gps", "revenue_code", "0000"),
     ("gps", "contributor_id", "1"),
     ("gps", "contributor_id", "11222333000180"),
-    ("gps", "contributor_type", "NIT_PIS_PASEP"),
+    ("gps", "contributor_type", "DESCONHECIDO"),
     ("gps", "competence", "010000"),
     ("gps", "tax_amount", Decimal("0")),
     ("darf", "taxpayer_tax_id", "52998224724"),

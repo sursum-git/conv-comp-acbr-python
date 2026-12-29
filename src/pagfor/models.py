@@ -453,10 +453,19 @@ class DarfPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class CaixaDarfContributorPayment:
+    """DARF Caixa com identificação de contribuinte diferente de CPF/CNPJ."""
+
+    payment: DarfPayment
+    contributor_type: str
+    contributor_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class CaixaLinkedFundsPayment:
     """Extensão Caixa para O/N2 de fundos vinculados com CPF/CNPJ do favorecido."""
 
-    payment: ConcessionPayment | DarfPayment
+    payment: ConcessionPayment | DarfPayment | CaixaDarfContributorPayment
     beneficiary_tax_id: str
 
 
@@ -508,7 +517,7 @@ class GpsPayment:
 class CaixaTaxPrintPayment:
     """GPS ou DARF Caixa com dados opcionais de impressão no segmento B."""
 
-    payment: GpsPayment | DarfPayment | CaixaLinkedFundsPayment
+    payment: GpsPayment | DarfPayment | CaixaDarfContributorPayment | CaixaLinkedFundsPayment
     address: PostalAddress
     phone: str = ""
 
@@ -1099,6 +1108,7 @@ class PaymentRemittance:
         | CaixaInstallmentPayment
         | CaixaJudicialDepositPayment
         | CaixaLinkedFundsPayment
+        | CaixaDarfContributorPayment
         | CaixaOrderPayment
         | CaixaRetentionPayment
         | CaixaTaxPrintPayment

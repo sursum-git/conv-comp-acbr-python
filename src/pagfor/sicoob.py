@@ -17,7 +17,7 @@ from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
 from ._cnab240_federal_tax import (
-    _ACBR_TAX_PAYMENTS, _FEDERAL_TAX_PAYMENTS, _acbr_tax_batch_details, _federal_tax_batch_details,
+    _ACBR_TAX_PAYMENTS, _FEDERAL_TAX_PAYMENTS, _GPS_CONTRIBUTOR_CODES, _acbr_tax_batch_details, _federal_tax_batch_details,
     _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from ._cnab240_fgts import _FGTS_AGREEMENT_BY_REVENUE, _fgts_collection_barcode, _fgts_w1_segment
@@ -236,9 +236,15 @@ def _boleto(payment: BoletoPayment, sequence: int, *, company: Company, dda: boo
 
 
 def _gps_registration(payment: GpsPayment) -> None:
-    if payment.contributor_type not in ("CPF", "CNPJ"):
-        raise _InvalidField("contributor_type", "Informe CPF ou CNPJ para a GPS Sicoob.")
-    cpf = payment.contributor_type == "CPF"
+    kind = payment.contributor_type
+    if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
+        raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para a GPS Sicoob.")
+    if kind not in ("CPF", "CNPJ"):
+        document = _digits(payment.contributor_id, 14, "contributor_id")
+        if not document.strip("0"):
+            raise _InvalidField("contributor_id", "Informe uma identificação de contribuinte diferente de zero.")
+        return
+    cpf = kind == "CPF"
     document = _digits(payment.contributor_id, 11 if cpf else 14, "contributor_id", exact=True)
     if not valid_numeric_registration(document.zfill(14), cpf=cpf):
         raise _InvalidField("contributor_id", "Informe um CPF ou CNPJ válido.")
