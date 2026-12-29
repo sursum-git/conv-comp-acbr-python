@@ -7,8 +7,8 @@ import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _require_account_representation,
-    _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_account_representation,
+    _require_batch_remittances, _tax_id_alphanumeric, _text,
 )
 from ._cnab240_boleto import _boleto_segments, _validate_dda_flag
 from ._cnab240_darj import _resolve_acbr_darj_compatibility
@@ -134,8 +134,7 @@ def _pix_segments(payment: PixTransferPayment, sequence: int) -> tuple[tuple[str
 def _inter_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]:
     records, cents = _boleto_segments(payment, sequence, "077", additional_pix_j52=True, optional_txid=True,
                                        j52_sacador_avalista=payment.sacador_avalista,
-                                       tax_id_formatter=(_tax_id_alphanumeric if payment.pix_key is None
-                                                         and payment.pix_txid is None else _tax_id))
+                                       tax_id_formatter=_tax_id_alphanumeric)
     form = "30" if payment.barcode.startswith("077") else "31"
     return records, "47" if payment.pix_key is not None else form, cents
 
@@ -144,6 +143,7 @@ _LAYOUT = _InterBatch(
     bank="077", name="Banco Inter", file_version="103", batch_version="000", debit_indicator="  ",
     ted_form="03", ted_chambers=("000", "018"), boleto_segments=_inter_boleto, allow_empty_agreement=True,
     allow_concession=True, pix_detail_count=3, pix_segments=_pix_segments, acbr_supplier_segment_c=True,
+    registration_fn=_registration_alphanumeric,
 )
 _PIX_LAYOUT = _InterPixBatch(bank="077", name="Banco Inter", file_version="107", batch_version="046",
                              debit_indicator="  ", ted_form="03", pix_segments=_pix_segments)
