@@ -303,6 +303,11 @@ def _current_build(remittance: PaymentRemittance | None, dda: bool,
         try:
             if type(payment) is not first_type:
                 raise _InvalidField("payments", "Separe modalidades de pagamento em lotes distintos.")
+            if (isinstance(payment, (AccountPayment, ConcessionPayment)) or
+                    (isinstance(payment, BoletoPayment) and payment.pix_key is None)):
+                _date_field(payment.payment_date, "payment_date")
+                if payment.payment_date.weekday() >= 5:
+                    raise _InvalidField("payment_date", "Informe um dia útil e confira também os feriados.")
             sequence = len(details) + 1
             if isinstance(payment, AccountPayment):
                 address = None if beneficiary_addresses is None else beneficiary_addresses[index]
