@@ -8,7 +8,9 @@ from functools import partial
 from re import fullmatch
 from typing import TypeVar
 
-from ._acbr_account_return import AcbrAccountReturnRetention, _retention
+from ._acbr_account_return import (
+    AcbrAccountReturnBeneficiary, AcbrAccountReturnRetention, _Profile, _beneficiary, _retention,
+)
 from ._account_return import (
     AccountReturn, AccountReturnBatch, AccountReturnPayment, ReturnAuthentication,
     aligned_identifier, read_authentication, unique_account_identities,
@@ -53,6 +55,7 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
     raw_information: str = ""
     raw_segment_a: str = field(default="", repr=False, compare=False, kw_only=True)
     beneficiary_notice: str = field(default="", kw_only=True)
+    beneficiaries: tuple[AcbrAccountReturnBeneficiary, ...] = field(default=(), kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,6 +73,8 @@ class SicoobAccountReturn(AccountReturn):
 
 _ORDINARY_TED = frozenset(f"{n:05d}" for n in range(1, 12))
 _PIX_INITIATIONS = frozenset(("01", "02", "03", "04", "05"))
+_CONVENTIONAL_B_PROFILE = _Profile("756", "Sicoob", "087", ("01", "05", "41", "43"), "045",
+                                   b_has_occurrences=False)
 
 
 def _origin(row: str, valid_company_name: Callable[[str], bool]) -> bool:
@@ -120,6 +125,8 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
     z = next((row for row in extra if row[13] == "Z"), None)
     auth = read_authentication(z, SicoobReturnAuthentication) if z is not None else None
     pix = _pix_b(b) if form == "45" else None
+    beneficiaries = (tuple(value for row in b_rows if (value := _beneficiary(row, _CONVENTIONAL_B_PROFILE)) is not None)
+                     if service == "20" and form != "45" else ())
     scheduled, effective = _read_date(a[93:101]), _read_date(a[154:162])
     amount, paid = _read_amount(a[119:134]), _read_amount(a[162:177])
     payer, ours = a[73:93].rstrip(" "), a[134:154].rstrip(" ")
@@ -140,6 +147,7 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
         raw_information=a[177:217],
         raw_segment_a=a,
         beneficiary_notice=a[229],
+        beneficiaries=beneficiaries,
     )
 
 
