@@ -111,7 +111,8 @@ def _tax_fields(row: str, form: str) -> tuple[str, int]:
     elif form == "16":
         components = (row[159:174], row[174:189], row[189:204])
         valid = (
-            revenue != "6106" and registration_type in ("01", "02") and registration.isascii() and registration.isdigit()
+            revenue != "6106" and registration_type in _GPS_REGISTRATION_TYPES and registration.isascii() and registration.isdigit()
+            and (registration_type in ("01", "02") or _positive_digits(registration))
             and _read_date(row[134:142]) is not None and row[142:159].isascii() and row[142:159].isdigit()
             and _positive_digits(components[0]) and all(value.isascii() and value.isdigit() for value in components[1:])
             and _read_date(row[204:212]) is not None and row[212:230] == " " * 18
@@ -119,7 +120,8 @@ def _tax_fields(row: str, form: str) -> tuple[str, int]:
     else:
         components = (row[164:179], row[179:194], row[194:209])
         valid = (
-            revenue == "6106" and registration_type in ("01", "02") and registration.isascii() and registration.isdigit()
+            revenue == "6106" and registration_type in _GPS_REGISTRATION_TYPES and registration.isascii() and registration.isdigit()
+            and (registration_type in ("01", "02") or _positive_digits(registration))
             and _read_date(row[134:142]) is not None and row[142:157].isascii() and row[142:157].isdigit()
             and row[157:164].isascii() and row[157:164].isdigit() and _positive_digits(components[0])
             and all(value.isascii() and value.isdigit() for value in components[1:]) and row[209:230] == " " * 21

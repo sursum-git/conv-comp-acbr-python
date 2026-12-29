@@ -10,7 +10,7 @@ from ._cnab240 import (
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
 from ._cnab240_gare_sp import generic_gare_sp_segment
 from .diagnostics import Diagnostic
-from .models import DarfPayment, DarfSimplesPayment, GareSpPayment, GpsPayment
+from .models import DarfContributorPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, GpsPayment
 
 
 _GPS_CONTRIBUTOR_CODES = {
@@ -174,6 +174,20 @@ def _gps_complement(payment: GpsPayment, allow_thirteenth_salary: bool,
             + f"{tax:015d}{other:015d}{update:015d}" + " " * 45), total
 
 
+def _darf_contributor(entry: DarfContributorPayment) -> tuple[DarfPayment | DarfSimplesPayment, tuple[str, str]]:
+    """Valida a inscrição alternativa sem descartar um documento informado."""
+    if not isinstance(entry.payment, (DarfPayment, DarfSimplesPayment)):
+        raise _InvalidField("payment", "Informe uma DARF para a identificação alternativa.")
+    if entry.payment.taxpayer_tax_id != "":
+        raise _InvalidField("taxpayer_tax_id", "Deixe taxpayer_tax_id vazio ao informar outro tipo de contribuinte.")
+    if entry.contributor_type not in ("NIT_PIS_PASEP", "CEI", "NB", "TITLE", "DEBCAD", "REFERENCE"):
+        raise _InvalidField("contributor_type", "Informe um tipo alternativo aceito para DARF.")
+    document = _digits(entry.contributor_id, 14, "contributor_id")
+    if not document.strip("0"):
+        raise _InvalidField("contributor_id", "Informe uma identificação de contribuinte diferente de zero.")
+    return entry.payment, (_GPS_CONTRIBUTOR_CODES[entry.contributor_type], document)
+
+
 def _darf_complement(payment: DarfPayment | DarfSimplesPayment,
                      allow_alphanumeric_cnpj: bool = False,
                      contributor_override: tuple[str, str] | None = None) -> tuple[str, int]:
@@ -217,7 +231,7 @@ def _federal_tax_batch_details(
     profile: Callable[[GpsPayment | DarfPayment | DarfSimplesPayment], tuple[str, str]],
     identifier: Callable[[str, str], str], *, mixed_message: str,
     allow_thirteenth_salary: bool = False, movement: str = "000", occurrences: str = " " * 10,
-    allow_alphanumeric_cnpj: bool = False,
+    allow_alphanumeric_cnpj: bool = False, allow_darf_contributor: bool = False,
 ) -> tuple[list[str], str, int]:
     """Monta um lote homogêneo de GPS, DARF ou DARF Simples.
 
@@ -225,23 +239,33 @@ def _federal_tax_batch_details(
     normalizar referência/Nosso Número no ``identifier``. O formato físico N e
     a atribuição de diagnósticos permanecem comuns.
     """
-    first_type = next((kind for kind in _FEDERAL_TAX_PAYMENTS if isinstance(payments[0], kind)), None)
+    if allow_darf_contributor and type(payments[0]) is DarfContributorPayment:
+        try:
+            first, _ = _darf_contributor(payments[0])
+        except _InvalidField as error:
+            error.reference = getattr(payments[0].payment, "payer_reference", None)
+            raise
+    else:
+        first = payments[0]
+    first_type = next((kind for kind in _FEDERAL_TAX_PAYMENTS if isinstance(first, kind)), None)
     if first_type is None:
         raise _InvalidField("payments", mixed_message)
     details = []
     total = 0
-    for sequence, payment in enumerate(payments, 1):
+    for sequence, entry in enumerate(payments, 1):
+        payment = entry.payment if allow_darf_contributor and type(entry) is DarfContributorPayment else entry
         reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
         try:
+            override = _darf_contributor(entry)[1] if allow_darf_contributor and type(entry) is DarfContributorPayment else None
             if not isinstance(payment, first_type):
                 raise _InvalidField("payments", mixed_message)
-            form, revenue = profile(payment)
+            form, revenue = profile(payment, contributor_override=override) if override else profile(payment)
             payer_reference = identifier(payment.payer_reference, "payer_reference")
             our_number = identifier(payment.our_number, "our_number")
             detail, cents = _federal_tax_segment(
                 payment, sequence, bank, revenue.ljust(6), payer_reference, our_number, occurrences,
                 allow_thirteenth_salary=allow_thirteenth_salary, movement=movement,
-                allow_alphanumeric_cnpj=allow_alphanumeric_cnpj,
+                allow_alphanumeric_cnpj=allow_alphanumeric_cnpj, darf_contributor_override=override,
             )
         except _InvalidField as error:
             error.reference = reference

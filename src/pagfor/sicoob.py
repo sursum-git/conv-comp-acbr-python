@@ -33,7 +33,7 @@ from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AcbrSupplierSegmentCPayment, AccountPayment, BankAccount, Beneficiary,
-    BoletoPayment, Company, ConcessionPayment, DarfPayment,
+    BoletoPayment, Company, ConcessionPayment, DarfContributorPayment, DarfPayment,
     DarfSimplesPayment, DarjPayment, FGTSPayment, GpsPayment, PaymentRemittance, PixTransferPayment, PostalAddress,
     SicoobAccountMessagePayment, SicoobSiapePayrollPayment,
 )
@@ -250,7 +250,8 @@ def _gps_registration(payment: GpsPayment) -> None:
         raise _InvalidField("contributor_id", "Informe um CPF ou CNPJ válido.")
 
 
-def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment) -> tuple[str, str]:
+def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment, *,
+                 contributor_override: tuple[str, str] | None = None) -> tuple[str, str]:
     if isinstance(payment, GpsPayment):
         _gps_registration(payment)
         competence = _digits(payment.competence, 6, "competence", exact=True)
@@ -261,9 +262,10 @@ def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment) -> tupl
             raise _InvalidField("revenue_code", "Informe o código da receita da GPS.")
         return "17", revenue
 
-    document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-    if not valid_numeric_registration(document, cpf=len(payment.taxpayer_tax_id) == 11):
-        raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
+    if contributor_override is None:
+        document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+        if not valid_numeric_registration(document, cpf=len(payment.taxpayer_tax_id) == 11):
+            raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
     if isinstance(payment, DarfSimplesPayment):
         if payment.due_date is not None:
             raise _InvalidField("due_date", "O DARF Simples N3 do Sicoob não possui campo de vencimento.")
@@ -282,7 +284,7 @@ def _tax_identifier(value: str, field: str) -> str:
 def _tax_batch_details(payments) -> tuple[list[str], str, int]:
     return _federal_tax_batch_details(
         payments, _BANK, _tax_profile, _tax_identifier,
-        mixed_message="Informe um único tipo de tributo por lote Sicoob.",
+        mixed_message="Informe um único tipo de tributo por lote Sicoob.", allow_darf_contributor=True,
     )
 
 
@@ -416,7 +418,10 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
     if tax_profile:
         if dda:
             raise _InvalidField("dda", "O perfil tributário ACBr não aceita DDA.")
-        _require_acbr_tax_payments(payments, mixed_message="Informe um único tipo de tributo por lote Sicoob.")
+        _require_acbr_tax_payments(
+            tuple(payment.payment if type(payment) is DarfContributorPayment else payment for payment in payments),
+            mixed_message="Informe um único tipo de tributo por lote Sicoob.",
+        )
     prepared_segment_c = _prepare_acbr_supplier_segment_c(payments, name="Sicoob", supported=True)
     rich_b_entries = tuple(payment if isinstance(payment, AcbrSupplierSegmentBPayment) else None
                            for payment, _retentions in prepared_segment_c)
@@ -436,7 +441,8 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
     payments = tuple(payment.payment if isinstance(payment, AcbrSupplierSegmentBPayment) else payment
                      for payment, _retentions in prepared_segment_c)
     fgts_batch = isinstance(payments[0], FGTSPayment)
-    tax_batch = isinstance(payments[0], _ACBR_TAX_PAYMENTS if tax_profile else _FEDERAL_TAX_PAYMENTS)
+    tax_batch = (type(payments[0]) is DarfContributorPayment
+                 or isinstance(payments[0], _ACBR_TAX_PAYMENTS if tax_profile else _FEDERAL_TAX_PAYMENTS))
     limit = 49999 if fgts_batch else 99999 if tax_batch or isinstance(payments[0], ConcessionPayment) else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
@@ -458,7 +464,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
     if tax_batch:
         details, batch_form, total = (_acbr_tax_batch_details(
             payments, _BANK, mixed_message="Informe um único tipo de tributo por lote Sicoob."
-        ) if tax_profile and not isinstance(payments[0], _FEDERAL_TAX_PAYMENTS) else _tax_batch_details(payments))
+        ) if tax_profile and type(payments[0]) is not DarfContributorPayment and not isinstance(payments[0], _FEDERAL_TAX_PAYMENTS) else _tax_batch_details(payments))
     elif not fgts_batch:
         serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
         supplier_segments = partial(_segments, company_registration=_registration_alphanumeric(remittance.company.tax_id))
@@ -541,7 +547,8 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, dar
         raise _InvalidField("darj_profile", "O perfil DARJ exige ao menos um lote tributário.")
     def is_tax(remittance):
         return bool(isinstance(remittance.payments, tuple) and remittance.payments
-                    and isinstance(remittance.payments[0], _ACBR_TAX_PAYMENTS))
+                    and (type(remittance.payments[0]) is DarfContributorPayment
+                         or isinstance(remittance.payments[0], _ACBR_TAX_PAYMENTS)))
 
     if tax_profile and not any(is_tax(remittance) and index not in payroll_names
                                for index, remittance in enumerate(remittances, 1)):

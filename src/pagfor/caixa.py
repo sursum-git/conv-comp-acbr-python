@@ -14,7 +14,7 @@ from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
-from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES, _federal_tax_segment
+from ._cnab240_federal_tax import _GPS_CONTRIBUTOR_CODES, _darf_contributor, _federal_tax_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _acbr_supplier_segment_b_record, _concession_segment
@@ -23,7 +23,7 @@ from ._pix import _is_cobv_location
 from ._tax_return import valid_numeric_registration
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaInstallmentPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment, CaixaDarfContributorPayment,
+    AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CaixaInstallmentPayment, CaixaJudicialDepositPayment, CaixaLinkedFundsPayment, DarfContributorPayment,
     CaixaOrderPayment, CaixaPayrollPayment, CaixaRetentionPayment, CaixaTaxPrintPayment, Cnab240Retention, Company, ConcessionPayment, DarfPayment,
     DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment, GpsPayment, IdentifiedParty, PaymentRemittance,
     PostalAddress,
@@ -485,7 +485,7 @@ def _boleto(payment: BoletoPayment, sequence: int, company: Company, *, cancella
 
 def _tax_segment(
     payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int, *, movement: str = "000",
-    contributor: CaixaDarfContributorPayment | None = None,
+    contributor: DarfContributorPayment | None = None,
 ) -> tuple[str, int, str]:
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
@@ -518,14 +518,7 @@ def _tax_segment(
             document = _tax_id(payment.taxpayer_tax_id, field)
             cpf = len(payment.taxpayer_tax_id) == 11
         else:
-            if payment.taxpayer_tax_id != "":
-                raise _InvalidField(field, "Deixe taxpayer_tax_id vazio ao informar outro tipo de contribuinte.")
-            kind = contributor.contributor_type
-            if kind not in ("NIT_PIS_PASEP", "CEI", "NB", "TITLE", "DEBCAD", "REFERENCE"):
-                raise _InvalidField("contributor_type", "Informe um tipo alternativo aceito para DARF Caixa.")
-            document = _digits(contributor.contributor_id, 14, "contributor_id")
-            if not document.strip("0"):
-                raise _InvalidField("contributor_id", "Informe uma identificação de contribuinte diferente de zero.")
+            _, (_, document) = _darf_contributor(contributor)
             cpf = None
     else:
         revenue, form, field = "6106", "18", "taxpayer_tax_id"
@@ -655,7 +648,7 @@ def _with_linked_funds_beneficiary(detail: str, beneficiary_tax_id: str) -> str:
 
 def _diagnostic_reference(payment: object) -> str | None:
     """Obtém a referência também quando o pagamento está envolvido pela extensão Caixa."""
-    if isinstance(payment, (CaixaTaxPrintPayment, CaixaDarfContributorPayment, CaixaLinkedFundsPayment, CaixaOrderPayment)):
+    if isinstance(payment, (CaixaTaxPrintPayment, DarfContributorPayment, CaixaLinkedFundsPayment, CaixaOrderPayment)):
         return _diagnostic_reference(payment.payment)
     original = payment
     if isinstance(original, (AccountPayment, CaixaJudicialDepositPayment)):
@@ -760,7 +753,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     for item in print_payments:
         if item is not None:
             original = item.payment.payment if isinstance(item.payment, CaixaLinkedFundsPayment) else item.payment
-            if isinstance(original, CaixaDarfContributorPayment):
+            if isinstance(original, DarfContributorPayment):
                 original = original.payment
             if cancellation is not None or not isinstance(original, (GpsPayment, DarfPayment)):
                 error = _InvalidField("payments", "A impressão Caixa aceita somente inclusão de GPS ou DARF.")
@@ -784,7 +777,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     linked_funds_batch = cancellation is None and isinstance(payments[0], CaixaLinkedFundsPayment)
     order_payment_batch = cancellation is None and isinstance(payments[0], CaixaOrderPayment)
     linked_funds_original = payments[0].payment if linked_funds_batch else None
-    if isinstance(linked_funds_original, CaixaDarfContributorPayment):
+    if isinstance(linked_funds_original, DarfContributorPayment):
         linked_funds_original = linked_funds_original.payment
     linked_funds_payment_type = type(linked_funds_original) if linked_funds_batch else None
     if cancellation is not None:
@@ -798,10 +791,10 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
     else:
         payment_types = (
             AccountPayment, BoletoPayment, CaixaJudicialDepositPayment, ConcessionPayment, DarfPayment, FGTSPayment,
-            DarfSimplesPayment, GareSpPayment, GpsPayment, CaixaDarfContributorPayment,
+            DarfSimplesPayment, GareSpPayment, GpsPayment, DarfContributorPayment,
         )
     batch_type = next((kind for kind in payment_types if isinstance(payments[0], kind)), None)
-    if batch_type is CaixaDarfContributorPayment:
+    if batch_type is DarfContributorPayment:
         batch_type = DarfPayment
     fgts_batch = batch_type is FGTSPayment
     single_detail = linked_funds_batch or batch_type in (
@@ -835,7 +828,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
         if order_payment is not None and not isinstance(order_payment.payment, AccountPayment):
             raise _InvalidField("payment", "Informe um AccountPayment para a Ordem de Pagamento Caixa.")
         original = linked_funds.payment if linked_funds is not None else order_payment.payment if order_payment is not None else payment
-        contributor = original if isinstance(original, CaixaDarfContributorPayment) else None
+        contributor = original if isinstance(original, DarfContributorPayment) else None
         if contributor is not None:
             original = contributor.payment
             if not isinstance(original, DarfPayment):
@@ -846,7 +839,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
             installment_fields = _installment_fields(installment) if installment is not None else None
             if installment is not None and not isinstance(payment, (AccountPayment, CaixaOrderPayment, CaixaJudicialDepositPayment)):
                 raise _InvalidField("payment", "O parcelamento Caixa exige conta, OP ou guia judicial.")
-            if not isinstance(payment, batch_type) and not (batch_type is DarfPayment and isinstance(payment, CaixaDarfContributorPayment)):
+            if not isinstance(payment, batch_type) and not (batch_type is DarfPayment and isinstance(payment, DarfContributorPayment)):
                 raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
             if linked_funds is not None and not isinstance(original, (ConcessionPayment, DarfPayment)):
                 raise _InvalidField("payment", "Fundos vinculados Caixa aceitam somente arrecadação ou DARF.")
@@ -1218,7 +1211,7 @@ class CaixaPagForGenerator:
                                   last_file_sequence: int) -> GenerationResult:
         """Exclui agendamentos N1 a N4 preservando os dados da guia original."""
         cancellation = _Cancellation(original_agreement_code, last_file_sequence,
-                                     (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, CaixaDarfContributorPayment))
+                                     (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, DarfContributorPayment))
         return self._generate(remittance, cancellation=cancellation)
 
     def generate_acbr_vehicle_tax_cancellation(

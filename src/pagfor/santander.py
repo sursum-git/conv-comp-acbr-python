@@ -566,15 +566,32 @@ def _segments(
         ))
         b_records = (_record("03300013", f"{sequence + 1:05d}", fields, " " * 6, ispb),)
     else:
+        ted_ispb = not judicial and payment.transfer_method == "TED" and payment.clearing_house_code == "888"
+        if ted_ispb:
+            if destination != "000":
+                raise _InvalidField("bank_code", "Informe 000 para TED por ISPB sem código COMPE.")
+            ispb = _digits(payment.ispb, 8, "ispb", exact=True)
+            if ispb == "00000000":
+                raise _InvalidField("ispb", "Informe o ISPB da instituição de destino.")
+            if payment_account:
+                _validate_pix_payment_account_representation(beneficiary_account)
+                if not payment_account_number.strip("0"):
+                    raise _InvalidField("payment_account_number", "Informe uma conta de pagamento identificável.")
+            elif not account[:5].strip("0") or not account[6:18].strip("0"):
+                raise _InvalidField("bank_account", "Informe agência e conta identificáveis do favorecido.")
+        elif not judicial and payment.ispb is not None:
+            if beneficiary_account.account_type == "03":
+                raise _InvalidField("account_type", "Poupança externa com ISPB exige TED na câmara 888.")
+            raise _InvalidField("ispb", "Informe ISPB somente para TED na câmara 888.")
+        if not judicial and payment.transfer_method == "TED" and destination == "000" and not ted_ispb:
+            raise _InvalidField("bank_code", "Informe o COMPE do banco ou use TED por ISPB na câmara 888.")
         if payment_account:
             if payment.transfer_method != "TED":
                 raise _InvalidField("transfer_method", "Conta de pagamento Santander aceita somente TED.")
-            if payment.clearing_house_code != "018":
-                raise _InvalidField("clearing_house_code", "Informe a câmara 018 para TED em conta de pagamento.")
+            if payment.clearing_house_code not in ("018", "888"):
+                raise _InvalidField("clearing_house_code", "Informe a câmara 018 ou 888 para TED em conta de pagamento.")
             if destination == "033":
                 raise _InvalidField("bank_code", "A conta de pagamento TED deve usar banco favorecido externo.")
-            if payment.ispb is not None:
-                raise _InvalidField("ispb", "Conta de pagamento Santander não aceita ISPB nesta rota.")
         if beneficiary_account.account_type == "03" and destination == "033":
             if payment.transfer_method is not None or payment.transfer_code is not None or payment.ispb is not None:
                 raise _InvalidField("account_type", "Crédito em poupança interna não aceita TED, DOC ou ISPB.")
@@ -583,12 +600,12 @@ def _segments(
             form, doc, ted, chamber = "05", "  ", "     ", "000"
         else:
             if beneficiary_account.account_type == "03":
-                if payment.transfer_method != "TED" or payment.ispb is not None or judicial:
-                    raise _InvalidField("account_type", "Poupança externa exige TED convencional sem ISPB.")
-                if destination == "000":
-                    raise _InvalidField("bank_code", "Informe o código COMPE da poupança externa.")
+                if payment.transfer_method != "TED" or judicial:
+                    raise _InvalidField("account_type", "Poupança externa exige TED convencional.")
+                if destination == "000" and not ted_ispb:
+                    raise _InvalidField("bank_code", "Informe o código COMPE ou use TED por ISPB.")
                 complementary_purpose = "PP"
-            chambers = ("018", "810", "888") if judicial else ("018",)
+            chambers = ("018", "810", "888") if judicial else ("018", "888")
             form, doc, ted = _transfer(payment, destination, "033", ted_chambers=chambers)
             chamber = payment.clearing_house_code
             if form == "01" and chamber != "000":
@@ -605,6 +622,10 @@ def _segments(
             not b_records or any(b[17:32] != _registration_alphanumeric(beneficiary.tax_id) for b in b_records)
         ):
             raise _InvalidField("segments_b", "A TED para poupança exige B com a inscrição do favorecido.")
+        if ted_ispb:
+            if not b_records or any(b[17:32] != _registration_alphanumeric(beneficiary.tax_id) for b in b_records):
+                raise _InvalidField("segments_b", "A TED por ISPB exige B com a inscrição do favorecido.")
+            b_records = tuple(b[:232] + ispb for b in b_records)
     cents = _cents(payment.amount)
     detail = _record(
         "03300013", f"{sequence:05d}", "A000", chamber, destination, account,

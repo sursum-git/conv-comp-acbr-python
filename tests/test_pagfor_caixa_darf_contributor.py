@@ -85,3 +85,15 @@ def test_no_conflicting_data_or_unknown_registration(remittance, darf):
     for item, field in invalid:
         result = generate(replace(remittance, payments=(item,)))
         assert result.content is None and result.errors[0].field == field
+
+
+def test_caixa_accepts_generic_darf_wrapper_but_keeps_simples_out_of_scope(remittance, darf):
+    generic = pagfor.DarfContributorPayment(replace(darf, taxpayer_tax_id=""), "CEI", "123456789012")
+    result = generate(replace(remittance, payments=(generic,)))
+    assert not result.errors
+    assert result.content.decode("ascii").splitlines()[2][116:134] == "04" + "00123456789012" + "16"
+    simples = pagfor.DarfSimplesPayment("", "Contribuinte", darf.period, darf.principal_amount,
+                                      darf.penalty_amount, darf.principal_amount, darf.penalty_amount,
+                                      darf.interest_amount, darf.payment_date, darf.payer_reference, "")
+    rejected = generate(replace(remittance, payments=(replace(generic, payment=simples),)))
+    assert rejected.content is None and rejected.errors[0].field == "payment"

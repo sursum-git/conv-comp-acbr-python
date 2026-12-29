@@ -12,7 +12,7 @@ from ._cnab240 import (
 )
 from ._cnab240_darj import _darj_segment
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _vehicle_tax_segment
-from ._cnab240_federal_tax import _acbr_federal_tax_profile, _federal_tax_segment
+from ._cnab240_federal_tax import _acbr_federal_tax_profile, _darf_contributor, _federal_tax_segment
 from ._cnab240_supplier import _acbr_supplier_segment_b_address, _concession_segment
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
@@ -21,7 +21,7 @@ from ._sicredi_legacy_cancellation import legacy_cancellation
 from .sicredi_account_return import _SICREDI_TED_PURPOSES
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
-    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfPayment, DarfSimplesPayment,
+    AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, DarfContributorPayment, DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance,
     PixTransferPayment, PostalAddress, SicrediAccountDocument,
 )
@@ -61,7 +61,7 @@ def _current_boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], s
 
 _TAX_FORMS = {ConcessionPayment: "11", GpsPayment: "17", DarfPayment: "16", DarfSimplesPayment: "18",
               DarjPayment: "21", IpvaPayment: "25", DpvatPayment: "27", LicensingPayment: "26"}
-_CURRENT_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment)
+_CURRENT_TAX_PAYMENTS = (GpsPayment, DarfPayment, DarfSimplesPayment, DarfContributorPayment)
 _CURRENT_PIX_KEYS = re.compile(_SISPAG_STATIC_KEY.pattern + "|" + _CNPJ.pattern)
 
 
@@ -75,10 +75,18 @@ def _current_payer_reference(value: str) -> None:
         raise _InvalidField("payer_reference", "Informe um Seu Número identificável e alinhado à esquerda.")
 
 
+def _underlying_tax(payment):
+    """Mantém a modalidade ao descrever um contribuinte alternativo."""
+    return payment.payment if type(payment) is DarfContributorPayment else payment
+
+
 def _tax_segment(
     payment: ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment |
              IpvaPayment | DpvatPayment | LicensingPayment, sequence: int,
 ) -> tuple[str, int]:
+    contributor = None
+    if type(payment) is DarfContributorPayment:
+        payment, contributor = _darf_contributor(payment)
     reference = (" " * 20 if payment.payer_reference == ""
                  else _identifier(payment.payer_reference, 20, "payer_reference"))
     our_number = _bank_reference(payment.our_number, 20, "our_number")
@@ -99,7 +107,7 @@ def _tax_segment(
         )
     revenue = "6106" if isinstance(payment, DarfSimplesPayment) else _digits(payment.revenue_code, 4, "revenue_code")
     segment = _federal_tax_segment(payment, sequence, "748", revenue + "  ", reference, our_number, " " * 10,
-                                  allow_thirteenth_salary=True)
+                                  allow_thirteenth_salary=True, darf_contributor_override=contributor)
     if isinstance(payment, GpsPayment):
         if payment.other_entities_amount != 0:
             raise _InvalidField("other_entities_amount", "A GPS Sicredi exige zero para outras entidades.")
@@ -178,7 +186,8 @@ class _SicrediBatch(_TransferBatch042):
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
         payments = remittance.payments
-        first_type = next((kind for kind in (PixTransferPayment, *_TAX_FORMS) if isinstance(payments[0], kind)), None)
+        first_payment = _underlying_tax(payments[0])
+        first_type = next((kind for kind in (PixTransferPayment, *_TAX_FORMS) if isinstance(first_payment, kind)), None)
         if first_type is None:
             return super()._batch_details(remittance, dda)
         if first_type in (DarjPayment, *_VEHICLE_TAX_PAYMENTS) and not self.historical_taxes:
@@ -189,7 +198,7 @@ class _SicrediBatch(_TransferBatch042):
         total = 0
         for payment in payments:
             try:
-                if not isinstance(payment, first_type):
+                if not isinstance(_underlying_tax(payment), first_type):
                     raise _InvalidField("payments", "Separe os tipos de pagamento em lotes distintos.")
                 sequence = len(records) + 1
                 if isinstance(payment, PixTransferPayment):
@@ -199,7 +208,8 @@ class _SicrediBatch(_TransferBatch042):
                     record, cents = _tax_segment(payment, sequence)
                     records.append(record)
             except _InvalidField as error:
-                error.reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
+                original = _underlying_tax(payment)
+                error.reference = getattr(original, "payer_reference", getattr(original, "reference", None))
                 raise
             total += cents
         if first_type is PixTransferPayment:
@@ -277,10 +287,13 @@ class _SicrediCurrentTaxBatch(_SicrediCurrentBatch):
     """Perfil atual Sicredi 089/012 para GPS, DARF e DARF Simples."""
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
-        for payment in remittance.payments:
+        for entry in remittance.payments:
+            payment = _underlying_tax(entry)
             reference = getattr(payment, "payer_reference", getattr(payment, "reference", None))
             try:
-                if not isinstance(payment, _CURRENT_TAX_PAYMENTS):
+                if type(entry) is DarfContributorPayment:
+                    payment, _ = _darf_contributor(entry)
+                if not isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment)):
                     raise _InvalidField(
                         "payments", "O perfil atual Sicredi 089/012 aceita somente GPS, DARF ou DARF Simples.",
                     )
