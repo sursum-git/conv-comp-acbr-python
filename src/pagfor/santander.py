@@ -196,7 +196,7 @@ def _static_qr_entry(entry: object) -> bool:
     return isinstance(entry, SantanderStaticQrPixPayment)
 
 
-def _validate_pix_maintenance_profile(entry: SantanderScheduleInstruction) -> None:
+def _validate_maintenance_profiles(entry: SantanderScheduleInstruction) -> None:
     original = entry.original_payment
     pix = isinstance(original, (PixTransferPayment, SantanderStaticQrPixPayment)) or (
         isinstance(original, BoletoPayment) and original.pix_key is not None
@@ -209,6 +209,15 @@ def _validate_pix_maintenance_profile(entry: SantanderScheduleInstruction) -> No
         raise _InvalidField("pix_maintenance_profile", "A opção aplica-se somente à manutenção Pix.")
     if pix and entry.action not in ("block", "unblock"):
         raise _InvalidField("action", "A manutenção Pix aceita apenas block ou unblock.")
+    oct_payment = isinstance(original, SantanderOctPayment)
+    if entry.oct_maintenance_profile not in (None, "structural"):
+        raise _InvalidField("oct_maintenance_profile", "Informe o perfil structural ou omita-o.")
+    if oct_payment and entry.oct_maintenance_profile != "structural":
+        raise _InvalidField("original_payment", "Manutenção de OCT exige perfil structural explícito.")
+    if not oct_payment and entry.oct_maintenance_profile is not None:
+        raise _InvalidField("oct_maintenance_profile", "A opção aplica-se somente à manutenção OCT.")
+    if oct_payment and entry.action not in ("block", "unblock"):
+        raise _InvalidField("action", "A manutenção OCT aceita apenas block ou unblock.")
 
 
 def _unpack_conventional_segment_b(
@@ -960,7 +969,7 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
     for entry in payments:
         if isinstance(entry, SantanderScheduleInstruction):
-            _validate_pix_maintenance_profile(entry)
+            _validate_maintenance_profiles(entry)
     if len(payments) > 49999:
         raise _InvalidField("payments", "O lote comporta até 49999 empregados na folha Santander.")
     if credit_history_codes is not None and not isinstance(credit_history_codes, Mapping):
@@ -1055,7 +1064,7 @@ def _build_payroll_batches(
     return _assemble_batches("033", header, [rows[1:-1] for rows in files], " " * 211)
 
 
-def _build_santander_oct(remittance: PaymentRemittance, payments: tuple[SantanderOctPayment, ...], generated: datetime) -> bytes:
+def _build_santander_oct(remittance: PaymentRemittance, payments: tuple[SantanderOctPayment | SantanderScheduleInstruction, ...], generated: datetime) -> bytes:
     if len(payments) > 99999:
         raise _InvalidField("payments", "O lote OCT comporta até 99999 pagamentos.")
     company = _company_fields(remittance.company)
@@ -1066,10 +1075,13 @@ def _build_santander_oct(remittance: PaymentRemittance, payments: tuple[Santande
     )
     details = []
     total = 0
-    service = payments[0].service
+    first = payments[0].original_payment if isinstance(payments[0], SantanderScheduleInstruction) else payments[0]
+    service = first.service
     if service not in ("10", "20", "22", "50", "60", "70", "75", "80", "90", "98"):
         raise _InvalidField("service", "Informe um tipo de serviço de pagamento Santander válido.")
-    for payment in payments:
+    seen_numbers: set[str] = set()
+    for entry in payments:
+        payment = entry.original_payment if isinstance(entry, SantanderScheduleInstruction) else entry
         try:
             if payment.service != service:
                 raise _InvalidField("service", "Separe tipos de serviço OCT em lotes distintos.")
@@ -1081,9 +1093,14 @@ def _build_santander_oct(remittance: PaymentRemittance, payments: tuple[Santande
             purpose = " " * 40 if payment.purpose_description == "" else _text(payment.purpose_description, 40, "purpose_description")
             reference = " " * 20 if payment.reference == "" else _identifier(payment.reference, 20, "reference")
             cents = _cents(payment.amount)
-            details.append(_record("03300013", f"{len(details)+1:05d}", "I000", code, sender, purpose,
-                                   f"{cents:015d}", _date_field(payment.payment_date, "payment_date"),
-                                   reference, " " * 20, agreement, " " * 56))
+            detail = _record("03300013", f"{len(details)+1:05d}", "I000", code, sender, purpose,
+                             f"{cents:015d}", _date_field(payment.payment_date, "payment_date"),
+                             reference, " " * 20, agreement, " " * 56)
+            if isinstance(entry, SantanderScheduleInstruction):
+                number = _unique_schedule_number(entry.our_number, seen_numbers, "Santander")
+                movement = {"block": "510", "unblock": "511"}[entry.action]
+                detail = detail[:14] + movement + detail[17:155] + number + detail[175:]
+            details.append(detail)
             total += cents
         except _InvalidField as error:
             error.reference = payment.reference
@@ -1110,10 +1127,16 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
     for entry in payments:
         if isinstance(entry, SantanderScheduleInstruction):
-            _validate_pix_maintenance_profile(entry)
-    if any(isinstance(payment, SantanderOctPayment) for payment in payments):
-        if manual_010 or not all(isinstance(payment, SantanderOctPayment) for payment in payments):
-            raise _InvalidField("payments", "OCT exige lote exclusivo e não aceita o perfil federal 010.")
+            _validate_maintenance_profiles(entry)
+    def is_oct_entry(entry: object) -> bool:
+        return isinstance(entry, SantanderOctPayment) or (
+            isinstance(entry, SantanderScheduleInstruction) and isinstance(entry.original_payment, SantanderOctPayment)
+        )
+    if any(is_oct_entry(payment) for payment in payments):
+        maintenance = isinstance(payments[0], SantanderScheduleInstruction)
+        if (manual_010 or not all(is_oct_entry(payment) and isinstance(payment, SantanderScheduleInstruction) == maintenance
+                                  for payment in payments)):
+            raise _InvalidField("payments", "Separe inclusões e manutenção OCT em lotes exclusivos, sem perfil federal 010.")
         return _build_santander_oct(remittance, payments, generated)
     def is_cash_entry(entry: object) -> bool:
         return isinstance(entry, SantanderCashPayment) or (

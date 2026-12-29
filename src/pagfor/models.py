@@ -813,10 +813,11 @@ class SantanderCashPayment:
 class SantanderScheduleInstruction:
     """Manutenção Santander identificada pelo Nosso Número retornado pelo banco."""
 
-    original_payment: AccountPayment | BoletoPayment | ConcessionPayment | PixTransferPayment | SantanderStaticQrPixPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment | SantanderCashPayment
+    original_payment: AccountPayment | BoletoPayment | ConcessionPayment | PixTransferPayment | SantanderStaticQrPixPayment | SantanderOctPayment | SantanderConventionalSegmentBPayment | SantanderOrderPayment | SantanderCashPayment
     our_number: str
     action: Literal["block", "unblock", "cancel"]
     pix_maintenance_profile: str | None = field(default=None, kw_only=True)
+    oct_maintenance_profile: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
