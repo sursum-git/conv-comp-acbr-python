@@ -343,6 +343,8 @@ def _segments(payment: AccountPayment, sequence: int, document: str, *, movement
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido.")
+    if not isinstance(beneficiary.bank_account, BankAccount):
+        raise _InvalidField("bank_account", "Informe a conta bancária do favorecido.")
     destination = _digits(beneficiary.bank_account.bank_code, 3, "bank_code", exact=True)
     form, purpose = _transfer_fields(payment, destination)
     detail, identification, cents = _account_segments(
