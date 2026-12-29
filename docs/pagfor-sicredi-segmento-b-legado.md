@@ -1,7 +1,7 @@
 # Sicredi: segmento B de compatibilidade ACBr
 
 O perfil legado `legacy_082_042` aceita `AcbrSupplierSegmentBPayment` para
-informar zero, um ou vários segmentos B associados a um pagamento em conta.
+informar um ou vários segmentos B associados a um pagamento em conta.
 Cada B recebe CPF/CNPJ, endereço, vencimento, valores, código de documento,
 aviso ao favorecido, código da unidade gestora e ISPB. Sem o wrapper, a geração
 mantém o segmento B convencional já existente.
@@ -29,8 +29,9 @@ pagamento_com_b = AcbrSupplierSegmentBPayment(pagamento, (detalhe,))
 
 `beneficiary_notice` deve ter um dígito; `ispb`, oito dígitos ou `None`
 (zeros). Se `AccountPayment.ispb` for preenchido, todos os segmentos B devem
-repetir esse valor; a lista vazia é rejeitada nesse caso. A lista vazia sem
-ISPB gera apenas o segmento A. É possível combinar com o segmento C usando
+repetir esse valor. Pelo menos um segmento B deve conter o CPF ou CNPJ do
+favorecido informado no pagamento; a lista vazia e a ausência desse documento
+são rejeitadas para evitar sua perda no arquivo. É possível combinar com o segmento C usando
 `AcbrSupplierSegmentCPayment(pagamento_com_b, (retencao,))`. Os totais somam
 os valores dos pagamentos, enquanto a numeração e a contagem consideram cada
 registro físico B e C.

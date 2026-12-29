@@ -16,7 +16,7 @@ BB, Banrisul, Bradesco e Santander aceitam `DarfContributorPayment` com identifi
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
-No Santander, `payment_messages` informa mensagem individual no segmento A; OP e TED judicial não têm seus dados sobrescritos. Mensagens que possam ser confundidas com informação judicial mantêm o retorno para conferência. [Uso e limites](pagfor-santander-mensagem-individual.md)
+Na Caixa e no Santander, `payment_messages` informa mensagem individual no segmento A. Dados judiciais e de OP já preenchidos não são sobrescritos. No Santander, mensagens que possam ser confundidas com informação judicial mantêm o retorno para conferência. [Caixa](pagfor-caixa-informacao-individual.md) · [Santander](pagfor-santander-mensagem-individual.md)
 
 No Sicoob, `payment_indicator` seleciona P014 em conta, Pix, tributos e folha, quando previsto no lote; os indicadores `02` e `03` ficam para conferência no retorno. A modalidade e seu uso dependem de convênio e homologação. [Uso e limites](pagfor-sicoob-forma-pagamento.md)
 

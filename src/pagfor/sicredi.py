@@ -278,10 +278,10 @@ class _SicrediBatch(_TransferBatch042):
             if segments_b is None:
                 return self._segments(payment, sequence, remittance.company.tax_id)
             beneficiary = payment.beneficiary
-            if (isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.tax_id, str)
-                    and any(char.isalpha() for char in beneficiary.tax_id)
-                    and not any(segment.tax_id == beneficiary.tax_id for segment in segments_b)):
-                raise _InvalidField("tax_id", "O CNPJ alfanumérico do favorecido deve constar em um segmento B.")
+            if isinstance(beneficiary, Beneficiary):
+                registration = _registration_alphanumeric(beneficiary.tax_id)
+                if not any(_registration_alphanumeric(segment.tax_id) == registration for segment in segments_b):
+                    raise _InvalidField("tax_id", "O documento do favorecido deve constar em um segmento B.")
             return _TransferBatch042._segments(rich_registration, payment, sequence, remittance.company.tax_id)
 
         def append_details(records, payment, sequence, index):

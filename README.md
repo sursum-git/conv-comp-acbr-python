@@ -435,6 +435,8 @@ Use `test_mode=False`. O gerador rejeita `test_mode=True` com um diagnóstico no
 
 ## PagFor Caixa
 
+`payment_messages` informa mensagens individuais nos pagamentos em conta, inclusive em vários lotes. [Uso e limites](docs/pagfor-caixa-informacao-individual.md)
+
 **Exclusões em vários lotes.** `generate_cancellation_batches(remessas, operations=("account", "tax"), original_agreement_code=..., last_file_sequence=...)` reúne exclusões das modalidades suportadas, validando cada lote, convênio, NSA e duplicidades. Use uma operação por lote: `account`, `order`, `boleto`, `concession`, `fgts`, `tax` ou `payroll`. As combinações e os resultados ainda precisam ser homologados com a Caixa.
 
 `generate_tax_cancellation` também gera exclusão estrutural de DARF Simples e GARE-SP em lotes próprios, preservando os dados da guia. A aceitação dessas exclusões e a chave de identificação precisam ser homologadas com a Caixa.

@@ -53,10 +53,20 @@ def test_empty_b_and_current_profile_rejection():
     wrapped = pagfor.AcbrSupplierSegmentBPayment(account(), ())
     generator = pagfor.SicrediPagForGenerator()
     result = generator.generate(remittance(wrapped))
-    assert result.errors == ()
-    assert [row[13:14] for row in result.content.splitlines()[2:-2]] == [b"A"]
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("tax_id", "NF-1")
     assert generator.generate(remittance(wrapped), account_layout="current_089_045").errors
     assert generator.generate(remittance(wrapped), dda=True).errors
+
+
+def test_numeric_b_document_must_include_beneficiary():
+    generator = pagfor.SicrediPagForGenerator()
+    other = segment(tax_id="12345678901")
+    missing = generator.generate(remittance(pagfor.AcbrSupplierSegmentBPayment(account(), (other,))))
+    assert missing.content is None
+    assert (missing.errors[0].field, missing.errors[0].reference) == ("tax_id", "NF-1")
+    present = generator.generate(remittance(pagfor.AcbrSupplierSegmentBPayment(account(), (other, segment()))))
+    assert present.errors == ()
 
 
 def test_rich_b_preserves_alphanumeric_cnpj():

@@ -235,6 +235,30 @@ def _batch_option_values(values: tuple | None, count: int, field: str) -> tuple:
     return values
 
 
+def _payment_messages(content: bytes, payments: tuple, messages: tuple[str | None, ...] | None) -> bytes:
+    """Preenche A.32 apenas nas modalidades de crédito em conta Caixa."""
+    if messages is None:
+        return content
+    if not isinstance(messages, tuple) or len(messages) != len(payments):
+        raise _InvalidField("payment_messages", "Informe uma mensagem ou None para cada pagamento do lote.")
+    rows = content.decode("ascii").splitlines()
+    if rows[1][9:11] != "20" or rows[1][11:13] not in ("01", "03", "05", "41"):
+        if any(message is not None for message in messages):
+            raise _InvalidField("payment_messages", "A informação individual exige pagamento em conta Caixa.")
+        return content
+    positions = [i for i, row in enumerate(rows) if row[7] == "3" and row[13] == "A"]
+    if len(positions) != len(payments):
+        raise _InvalidField("payment_messages", "A informação individual exige um segmento A por pagamento.")
+    for position, message in zip(positions, messages):
+        if message is None:
+            continue
+        if rows[position][177:217].strip():
+            raise _InvalidField("payment_messages", "A informação 2 já está preenchida pelo pagamento.")
+        field = " " * 40 if message == "" else _text(message, 40, "payment_messages")
+        rows[position] = rows[position][:177] + field + rows[position][217:]
+    return ("\r\n".join(rows) + "\r\n").encode("ascii")
+
+
 def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, str]:
     if payment.beneficiary.bank_account.account_type == "03":
         if (destination != "104" or payment.transfer_method is not None or payment.transfer_code is not None
@@ -1065,6 +1089,7 @@ class CaixaPagForGenerator:
 
     def generate(
         self, remittance: PaymentRemittance | None, *, tax_profile: str | None = None, darj_profile: str | None = None,
+        payment_messages: tuple[str | None, ...] | None = None,
     ) -> GenerationResult:
         """Gera a remessa padrão ou usa os perfis tributários explícitos do ACBr."""
         tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
@@ -1078,20 +1103,28 @@ class CaixaPagForGenerator:
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
         federal = bool(tax and _is_federal_tax_batch(remittance))
-        return self._generate(remittance, acbr_vehicle_tax=bool(tax and not federal), acbr_darj=darj,
-                              allow_alphanumeric_tax_cnpj=federal)
+        result = self._generate(remittance, acbr_vehicle_tax=bool(tax and not federal), acbr_darj=darj,
+                                allow_alphanumeric_tax_cnpj=federal)
+        if result.errors:
+            return result
+        try:
+            return GenerationResult(content=_payment_messages(result.content, remittance.payments, payment_messages))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
 
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *,
         tax_profile: str | None = None, darj_profile: str | None = None,
         batch_messages: tuple[str | None, ...] | None = None,
         batch_addresses: tuple[PostalAddress | None, ...] | None = None,
+        payment_messages: tuple[tuple[str | None, ...] | None, ...] | None = None,
     ) -> GenerationResult:
         """Reúne lotes Caixa válidos em um arquivo com cabeçalho e convênio comuns."""
         try:
             remittances = _require_batch_remittances(remittances)
             messages = _batch_option_values(batch_messages, len(remittances), "batch_messages")
             addresses = _batch_option_values(batch_addresses, len(remittances), "batch_addresses")
+            individual_messages = _batch_option_values(payment_messages, len(remittances), "payment_messages")
             tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
             if isinstance(tax, Diagnostic):
                 return GenerationResult(errors=(tax,))
@@ -1109,13 +1142,14 @@ class CaixaPagForGenerator:
             batches = []
             record_count = 2
             previous_document = None
-            for remittance, message, address in zip(remittances, messages, addresses):
+            for remittance, message, address, individual in zip(remittances, messages, addresses, individual_messages):
                 first = first_payment(remittance)
                 result = self.generate(
                     remittance,
                     tax_profile=tax_profile if tax and (isinstance(first, _VEHICLE_TAX_PAYMENTS)
                                                        or _is_federal_tax_batch(remittance)) else None,
                     darj_profile=darj_profile if darj and isinstance(first, DarjPayment) else None,
+                    payment_messages=individual,
                 )
                 if result.errors:
                     return result
