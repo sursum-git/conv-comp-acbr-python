@@ -541,10 +541,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     pix = isinstance(first_payment, PixTransferPayment)
     alphanumeric_registration = not payroll and (
         isinstance(first_payment, (AccountPayment, BBAccountScheduleCancellation))
-        or (isinstance(first_payment, BoletoPayment) and all(
-            not isinstance(payment, BoletoPayment) or (payment.pix_key is None and payment.pix_txid is None)
-            for payment, _retentions in payments
-        ))
+        or isinstance(first_payment, BoletoPayment)
     )
     company_fields = _company_fields(remittance, pix=pix, alphanumeric_registration=alphanumeric_registration)
     bank_name = "BANCO DO BRASIL SA" if pix else "BANCO DO BRASIL"
@@ -701,8 +698,7 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     occurrence="0" * 10, our_number_formatter=_identifier if cancel_scheduled else _text,
                     movement=movement, j52_movement=movement[1:],
                     j52_sacador_avalista=payment.sacador_avalista if payment.pix_key is None else None,
-                    tax_id_formatter=(_tax_id_alphanumeric
-                                      if payment.pix_key is None and payment.pix_txid is None else _tax_id),
+                    tax_id_formatter=_tax_id_alphanumeric,
                     optional_txid=fgts_pix, qr_blank_barcode=fgts_pix,
                 )
                 if fgts_pix and cents != (int(records[0][99:114]) - int(records[0][114:129])

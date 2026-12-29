@@ -38,6 +38,23 @@ def test_bb_fgts_pix_j_and_j52(remittance, fgts_pix, barcode, cancel):
     assert trailer[17:29] == "000001000006"
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+def test_bb_fgts_pix_accepts_alphanumeric_company_cnpj(remittance, fgts_pix, cancel):
+    document = "12ABC34501DE35"
+    company = replace(remittance.company, tax_id=document)
+    payment = replace(fgts_pix, payer=replace(fgts_pix.payer, tax_id=document))
+
+    result = PagForGenerator().generate(replace(remittance, company=company, payments=(payment,)),
+                                        cancel_scheduled=cancel)
+
+    assert result.errors == ()
+    header, batch, j, j52_row, *_ = result.content.decode("ascii").splitlines()
+    assert header[17:32] == batch[17:32] == "2" + document
+    assert j[14:17] == ("999" if cancel else "000")
+    assert j52_row[19:35] == "20" + document
+    assert j52_row[76:91] == "000360305000104"
+
+
 @pytest.mark.parametrize("field,value,expected", [
     ("pix_txid", "X123", "pix_txid"),
     ("pix_key", "destino@example.com", "pix_key"),
@@ -71,3 +88,21 @@ def test_bb_fgts_pix_return_is_for_review(reader):
     assert payment.j52.pix_location == "pix.example.com/fgts/guia-123"
     assert payment.j52.pix_txid == ""
     assert payment.j52.sacador_avalista is None
+
+
+@pytest.mark.parametrize("reader", [parse_bb_boleto_return, parse_bb_return])
+@pytest.mark.parametrize("form", ["31", "47"])
+def test_bb_pix_return_with_alphanumeric_payer_stays_for_review(reader, form):
+    j = bytearray(retorno_j())
+    if form == "47":
+        j[17:61] = b"0" * 44
+    complement = bytearray(j52(extra="pix.example.com/fgts/guia-123".ljust(79) + " " * 30))
+    complement[19:35] = b"2012ABC34501DE35"
+    rows = contents(lot(bytes(j), bytes(complement), form=form), stage="PROCESSAMEJ").splitlines()
+    for index in (0, 1):
+        rows[index] = rows[index][:17] + b"212ABC34501DE35" + rows[index][32:]
+
+    payment = reader(b"\r\n".join(rows) + b"\r\n").batches[0].payments[0]
+
+    assert payment.j52.payer.registration_number == "012ABC34501DE35"
+    assert payment.is_settled is False

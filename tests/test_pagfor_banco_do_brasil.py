@@ -716,6 +716,27 @@ def test_pix_boleto_changes_only_j52_final_fields(remittance, boleto, key, txid)
     assert lines[3][210:240] == txid.encode("ascii").ljust(30)
 
 
+@pytest.mark.parametrize("cancel", [False, True])
+def test_bb_pix_boleto_accepts_alphanumeric_cnpj_in_header_and_j52(remittance, boleto, cancel):
+    document = "12ABC34501DE35"
+    recipient = "12DEF34501AB35"
+    company = replace(remittance.company, tax_id=document)
+    payer = replace(boleto.payer, tax_id=document)
+    beneficiary = replace(boleto.beneficiary, tax_id=recipient)
+    payment = replace(boleto, payer=payer, beneficiary=beneficiary, pix_key="chave@example.com", pix_txid="TXID")
+
+    result = PagForGenerator().generate(replace(remittance, company=company, payments=(payment,)),
+                                        cancel_scheduled=cancel)
+
+    assert result.errors == ()
+    header, batch, j, j52, *_ = result.content.splitlines()
+    assert header[17:32] == batch[17:32] == ("2" + document).encode("ascii")
+    assert j[14:17] == (b"999" if cancel else b"000")
+    assert j52[19:35] == ("20" + document).encode("ascii")
+    assert j52[75:91] == ("20" + recipient).encode("ascii")
+    assert j52[131:210].rstrip() == b"chave@example.com"
+
+
 @pytest.mark.parametrize("key, txid, field", [
     (None, "Tx1", "pix_key"), ("Chave", None, "pix_txid"),
     ("", "Tx1", "pix_key"), ("Chave", "  ", "pix_txid"),

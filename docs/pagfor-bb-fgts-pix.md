@@ -25,3 +25,5 @@ arquivo_cnab = resultado.content
 O arquivo contém lote `C/98/47`, J com código de barras zerado e J52 com URL e TXID em branco. Cada lote deve ser exclusivo dessa forma. `cancel_scheduled=True` produz exclusão estrutural J `999` e J52 `99`, usando os dados informados; preserve os dados originais e homologue o cancelamento. O retorno pode ser lido por `parse_bb_boleto_return` ou `parse_bb_return`: `j52.pix_location` e `j52.pix_txid` preservam esses campos, e a baixa automática fica desativada.
 
 A [instrução BB de 27/02/2024 para FGTS Digital](https://pt.scribd.com/document/960816985/BB-Cnab240-Para-FGTS-Digital) limita expressamente a forma 47 descrita a esse pagamento, sem estendê-la a outros QR Codes. A fonte é uma cópia da instrução e não substitui a confirmação da versão atual junto ao banco. A aceitação da remessa, da exclusão e do retorno depende de homologação do convênio.
+
+Para CNPJ alfanumérico no FGTS Digital e nos demais boletos com Pix, consulte [as regras de identificação](pagfor-bb-qr-cnpj-alfanumerico.md).
