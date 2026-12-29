@@ -44,7 +44,7 @@ from ._darj_return import DarjReturnGuide
 from ._gare_sp_return import GareSpReturnGuide
 from ._acbr_boleto_return import (
     AcbrBoletoReturn, AcbrBoletoReturnAuthentication, AcbrBoletoReturnBatch,
-    AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnParty,
+    AcbrBoletoReturnComplement, AcbrBoletoReturnJ52, AcbrBoletoReturnJ53, AcbrBoletoReturnJ99, AcbrBoletoReturnParty,
     AcbrBoletoReturnPayment, AcbrBoletoReturnPixJ52,
     parse_cecred_boleto_return, parse_cresol_boleto_return, parse_hsbc_boleto_return, parse_inter_legacy_boleto_return,
     parse_safra_boleto_return, parse_sicredi_legacy_boleto_return, parse_unicred_boleto_return,
@@ -372,6 +372,7 @@ __all__ = [
     "AcbrBoletoReturnComplement",
     "AcbrBoletoReturnJ52",
     "AcbrBoletoReturnJ53",
+    "AcbrBoletoReturnJ99",
     "AcbrBoletoReturnParty",
     "AcbrBoletoReturnPayment",
     "AcbrBoletoReturnPixJ52",

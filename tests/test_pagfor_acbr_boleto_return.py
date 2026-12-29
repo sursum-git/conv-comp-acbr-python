@@ -174,6 +174,23 @@ def test_reads_j52_j53_z_and_keeps_all_physical_complements_including_j99():
     assert not payment.is_settled
 
 
+def test_j99_exposes_overlapping_acbr_slices_without_settling_or_losing_raw_record():
+    payload = "1234567890" + "DOCUMENTO-123456789012345" + "31022026" + "PROTOCOLO-ACBR"
+    j99 = raw("J99", (20, payload), sequence=2)
+    payment, = parse_cecred_boleto_return(content(batch(j(), j99))).batches[0].payments
+
+    item, = payment.j99s
+    row = j99.decode("ascii")
+    assert (item.sequence, item.movement, item.authentication_slice) == (2, "00", "1234567890")
+    assert item.document_slice == row[29:54]
+    assert item.payment_date_slice == "31022026"  # Mesmo texto inválido não bloqueia a conferência.
+    assert item.protocol_slice == row[38:108]
+    assert item.protocol_slice.startswith(item.document_slice[9:] + item.payment_date_slice)
+    assert item.raw_record == row
+    assert payment.complements[0].kind == "J99"
+    assert not payment.is_settled
+
+
 def test_reads_safra_qr_pix_with_conventional_and_pix_j52_for_manual_conference():
     returned = parse_safra_boleto_return(content(
         batch(j(bank="422"), j52(bank="422"), pix_j52(bank="422"), bank="422", form="47", version="000"),

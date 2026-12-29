@@ -73,6 +73,19 @@ class AcbrBoletoReturnJ53:
 
 
 @dataclass(frozen=True, slots=True)
+class AcbrBoletoReturnJ99:
+    """Recortes do J99 do leitor-base ACBr; não comprovam o leiaute do banco."""
+
+    sequence: int
+    movement: str
+    authentication_slice: str
+    document_slice: str
+    payment_date_slice: str
+    protocol_slice: str
+    raw_record: str
+
+
+@dataclass(frozen=True, slots=True)
 class AcbrBoletoReturnAuthentication:
     sequence: int
     code: str
@@ -106,6 +119,7 @@ class AcbrBoletoReturnPayment:
     complements: tuple[AcbrBoletoReturnComplement, ...]
     is_settled: bool
     pix_j52s: tuple[AcbrBoletoReturnPixJ52, ...] = ()
+    j99s: tuple[AcbrBoletoReturnJ99, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -208,6 +222,16 @@ def _j53(row: str) -> AcbrBoletoReturnJ53:
     )
 
 
+def _j99(row: str) -> AcbrBoletoReturnJ99:
+    # Os recortes do Delphi se sobrepõem: protocolo 39–108 inclui partes de
+    # documento 30–54 e data 55–62. Preservá-los como texto evita inventar
+    # um significado bancário para essa divergência.
+    return AcbrBoletoReturnJ99(
+        int(row[8:13]), row[15:17], row[19:29], row[29:54], row[54:62],
+        row[38:108], row,
+    )
+
+
 def _authentication(row: str) -> AcbrBoletoReturnAuthentication:
     return AcbrBoletoReturnAuthentication(
         int(row[8:13]), row[14:78].rstrip(" "), row[78:103].rstrip(" "), row[103:230],
@@ -241,12 +265,13 @@ def _payment(group: list[str], profile: _Profile, form: str) -> AcbrBoletoReturn
         j52s = tuple(_j52(detail, profile.j52_has_occurrences) for detail in j52_rows)
         pix_j52s = ()
     j53s = tuple(_j53(detail) for detail in detail_rows if _boleto_segment(detail) == "J53")
+    j99s = tuple(_j99(detail) for detail in detail_rows if _boleto_segment(detail) == "J99")
     authentications = tuple(_authentication(detail) for detail in detail_rows if _boleto_segment(detail) == "Z")
     return AcbrBoletoReturnPayment(
         fields.sequence, fields.movement, fields.barcode, fields.beneficiary_name, fields.due_date,
         fields.title_amount, fields.discount, fields.addition, fields.payment_date, fields.payment_amount,
         fields.payer_reference, fields.our_number, fields.currency_code, fields.occurrences, row[17:230], row[230:],
-        j52s, j53s, authentications, complements, False, pix_j52s,
+        j52s, j53s, authentications, complements, False, pix_j52s, j99s,
     )
 
 
