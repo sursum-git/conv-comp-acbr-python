@@ -6,7 +6,7 @@ from decimal import Decimal
 from functools import partial
 from itertools import groupby
 
-from ._cnab240_return import _occurrences, _read_amount, _read_date, _read_lots, _read_rows
+from ._cnab240_return import _check_duplicate_keys, _occurrences, _read_amount, _read_date, _read_lots, _read_rows
 
 
 @dataclass(frozen=True, slots=True)
@@ -331,8 +331,12 @@ def parse_itau_account_return(content: bytes, *, production: bool = False,
     """Lê C/20 em conta; opcionalmente exige inscrição numérica em A ou B para baixa."""
     if not isinstance(require_identification, bool):
         raise TypeError("Informe require_identification como booleano.")
-    return ItauAccountReturn(*_read_itau_file(
-        content, production, partial(_parse_batch, require_identification=require_identification), "pagamentos em conta"))
+    version, generated_on, batches = _read_itau_file(
+        content, production, partial(_parse_batch, require_identification=require_identification), "pagamentos em conta")
+    batches = _check_duplicate_keys(batches, lambda payment: (
+        payment.authentication.code.lstrip(" ") or None if payment.authentication else None))
+    batches = _check_duplicate_keys(batches, lambda payment: payment.our_number.lstrip(" ") or None)
+    return ItauAccountReturn(version, generated_on, batches)
 
 
 def _read_itau_rows(content: bytes) -> list[str]:

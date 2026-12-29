@@ -47,8 +47,10 @@ def z():
 
 
 def test_repeated_logical_sequence_invoices_authentication_and_totals():
-    first = lot(a(), b(), c("NF001", 12000), c("NF002", 345), z(), a(seq=2, codes="BD"), total=24690)
-    second = lot(change(a(number=2), 21, "033"), form="41", number=2)
+    pending = change(a(seq=2, codes="BD"), 135, "OUTRO-NUMERO".ljust(15))
+    first = lot(a(), b(), c("NF001", 12000), c("NF002", 345), z(), pending, total=24690)
+    second_detail = change(change(a(number=2), 21, "033"), 135, "BANCO-NUMERO-2".ljust(15))
+    second = lot(second_detail, form="41", number=2)
     result = parse_itau_account_return(file(first, second), production=True)
     assert result.file_version == "080" and result.batches[0].number == 1
     paid, scheduled = result.batches[0].payments
