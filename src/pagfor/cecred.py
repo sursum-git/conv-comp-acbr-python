@@ -24,6 +24,7 @@ from ._cnab240_supplier import (
     _unpack_acbr_supplier_segment_c,
 )
 from .diagnostics import Diagnostic, GenerationResult
+from .cecred_pix import build_pix, build_pix_batches
 from .models import (
     AcbrSupplierSegmentCPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, CecredSupplierSegmentB, CecredSupplierSegmentBPayment, Company,
     ConcessionPayment, PaymentRemittance,
@@ -321,13 +322,36 @@ class CecredPagForGenerator:
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
+    def generate_pix_batches(self, remittances: tuple[PaymentRemittance, ...]) -> GenerationResult:
+        """Gera arquivo exclusivo de transferências Pix Ailos com múltiplos lotes."""
+        try:
+            return GenerationResult(content=build_pix_batches(remittances))
+        except _InvalidField as error:
+            return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+        except _InvalidRecordWidth as error:
+            return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
+
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False,
         concession_profile: str | None = None, concession_service: str | None = None,
         concession_form: str | None = None, concession_debit_indicator: str | None = None,
-        tax_profile: str | None = None, darj_profile: str | None = None,
+        tax_profile: str | None = None, darj_profile: str | None = None, pix_profile: str | None = None,
     ) -> GenerationResult:
         """Gera J53 por boleto com dda_linked=True ou para todos os boletos com dda=True."""
+        if pix_profile is not None:
+            if pix_profile != "ailos_103":
+                return GenerationResult(errors=(Diagnostic("invalid_field", "Informe pix_profile como ailos_103.", "pix_profile"),))
+            if dda is not False or any(value is not None for value in (
+                concession_profile, concession_service, concession_form, concession_debit_indicator,
+                tax_profile, darj_profile,
+            )):
+                return GenerationResult(errors=(Diagnostic("invalid_field", "Pix Ailos exige lote próprio sem outros perfis.", "pix_profile"),))
+            try:
+                return GenerationResult(content=build_pix(remittance))
+            except _InvalidField as error:
+                return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
+            except _InvalidRecordWidth as error:
+                return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
         tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))

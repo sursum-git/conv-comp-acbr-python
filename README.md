@@ -1358,6 +1358,8 @@ homologue o fluxo.
 
 ## PagFor CECRED (Ailos)
 
+**Pix por arquivo.** O perfil `pix_profile="ailos_103"` gera transferências por chave ou dados bancários; `parse_cecred_pix_return()` lê o retorno para conferência. O leiaute consultado possui divergências que precisam ser confirmadas na homologação da cooperativa. [Uso e limites](docs/pagfor-cecred-pix.md)
+
 **B com dados adicionais.** Use `CecredSupplierSegmentBPayment` para informar os campos 10/11/12; ele também pode ser combinado com retenções no segmento C. Para retorno com a mesma estrutura, use `parse_cecred_account_return(conteudo, b_layout="acbr_information")`; a leitura é para conferência e precisa de homologação da cooperativa. [Uso e limites](docs/pagfor-cecred-segmento-b.md)
 
 `CecredPagForGenerator().generate(remittance)` gera um lote de fornecedores (serviço `20`) para o banco `085`, com segmentos A/B por `AccountPayment` ou J/J52 por `BoletoPayment`. O adaptador segue o arquivo `088` e o lote `045` do ACBr. Informe o convênio da cooperativa em `Company.agreement_code`, com até 20 caracteres ASCII. A referência de cada pagamento também aceita até 20 posições. [Escritor CECRED do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.BancoCECRED.GravarTxtRemessa.pas)

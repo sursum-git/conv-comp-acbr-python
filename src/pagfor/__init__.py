@@ -129,6 +129,7 @@ from .caixa_tax_return import (
     parse_caixa_tax_return,
 )
 from .cecred import CecredPagForGenerator
+from .cecred_pix_return import CecredPixReturn, CecredPixReturnBatch, CecredPixReturnPayment, parse_cecred_pix_return
 from .cresol import CresolPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .generator import PagForGenerator
@@ -572,6 +573,10 @@ __all__ = [
     "CaixaOrderReturnPayment",
     "parse_caixa_payroll_return",
     "CecredPagForGenerator",
+    "CecredPixReturn",
+    "CecredPixReturnBatch",
+    "CecredPixReturnPayment",
+    "parse_cecred_pix_return",
     "CecredAccountReturnInformationB",
     "CecredSupplierSegmentB",
     "CecredSupplierSegmentBPayment",
