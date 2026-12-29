@@ -17,8 +17,10 @@ def w(batch=1, sequence=2, text="COMPLEMENTO W", codes=""):
 
 
 def contents(*batches, stage="PROCESSAMEJ", sep=b"\r\n"):
-    rows = [record((1, "00100000"), (143, "2"), (181, stage))]
+    identity = b"2" + b"12345678000195"
+    rows = [record((1, "00100000"), (18, identity.decode("ascii")), (143, "2"), (181, stage))]
     for batch in batches:
-        rows.extend(batch)
+        rows.extend(row[:17] + identity + row[32:] if row[7:8] == b"1" and row[17:32] == b" " * 15 else row
+                    for row in batch)
     rows.append(record((1, "00199999"), (18, f"{len(batches):06d}{len(rows) + 1:06d}")))
     return sep.join(rows) + sep

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import TypeVar
 
-from ._cnab240_return import _check_duplicate_keys, _read_lots, _read_rows
+from ._cnab240_return import _check_duplicate_keys, _document, _read_lots, _read_rows
 
 
 _Batch = TypeVar("_Batch")
@@ -52,12 +52,24 @@ def _read_batches(content: bytes, parse_batch: Callable[[int, list[str], bool], 
     if len(rows) < 2 or rows[0][:8] != "00100000" or rows[0][142] != "2" or rows[-1][:8] != "00199999":
         raise ValueError("Esperados cabeçalho de retorno do BB e trailer de arquivo.")
     kind = _return_kind(rows[0][180:191], allow_j_marker)
+    # A identificação é estrutural: a integração ainda deve comparar a empresa esperada.
     # CNPJ alfanumérico ainda não foi homologado para conciliação automática.
+    file_registration = rows[0][17:32]
+    file_document = file_registration[1:]
+    valid_file_document = file_document.isascii() and file_document.isdigit() and _document(
+        file_registration[0], file_document,
+    )
     processing = (kind == "PROCESSAMEN" and rows[0][50:52] == "  "
-                  and not any(char.isalpha() for char in rows[0][18:32]))
+                  and valid_file_document)
     def read_batch(number: int, records: list[str], confirmed: bool) -> _Batch:
-        # O lote também pode trazer documento da empresa, independentemente do arquivo.
-        return parse_batch(number, records, confirmed and not any(char.isalpha() for char in records[0][18:32]))
+        # Um lote divergente permanece disponível, mas seus pagamentos não são baixados.
+        batch_registration = records[0][17:32]
+        batch_document = batch_registration[1:]
+        valid_batch_document = batch_document.isascii() and batch_document.isdigit() and _document(
+            batch_registration[0], batch_document,
+        )
+        return parse_batch(number, records, confirmed and valid_batch_document
+                           and batch_registration == file_registration)
 
     batches = _read_lots(rows, read_batch, processing, empty_message)
     return kind, _check_duplicate_identifiers(batches)

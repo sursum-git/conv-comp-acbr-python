@@ -50,4 +50,5 @@ def test_bb_preserves_distinct_company_headers_without_losing_non_ascii_bytes():
     assert result_one.raw_header.encode("latin-1") == first[:240]
     assert result_two.raw_header.encode("latin-1") == second[:240]
     assert result_one.raw_header[18:32] != result_two.raw_header[18:32]
-    assert result_one.batches == result_two.batches
+    assert result_one.batches[0].payments[0].is_settled
+    assert not result_two.batches[0].payments[0].is_settled
