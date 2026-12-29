@@ -18,3 +18,27 @@ O campo foi acrescentado como argumento opcional nomeado; chamadas posicionais
 existentes continuam aceitas. O cabeçalho não aparece na representação textual
 do resultado e não participa da comparação entre objetos. Os retornos mistos de
 CECRED, Cresol, Safra e Unicred já expõem `raw_header`.
+
+Para consultar a inscrição e a sequência sem extrair as posições manualmente:
+
+```python
+from pagfor import extract_return_file_header
+
+dados = extract_return_file_header(resultado.raw_header)
+tipo_inscricao = dados.registration_type
+numero_inscricao = dados.registration_number
+sequencia_arquivo = dados.file_sequence
+```
+
+A função aceita o cabeçalho como texto Latin-1 ou bytes e retorna também
+`bank_code`. Os campos são textos brutos: o número conserva todas as 14
+posições, inclusive zeros e letras, e a sequência conserva suas seis posições.
+A função exige 240 posições, código de banco suportado e identificação de
+cabeçalho de arquivo. A extração não valida o documento, a titularidade ou a origem do arquivo e não
+determina a baixa. No retorno financeiro SISPAG Itaú 080/081 a sequência é
+`None`: as posições comuns são reservadas. O leiaute DDA Itaú usa outro formato
+e é rejeitado pela função.
+
+São aceitos cabeçalhos de retornos financeiros mistos dos bancos BB, Santander,
+Banrisul, Inter, CECRED, Caixa, Cresol, Unicred, Bradesco, Itaú, Safra, Sicredi
+e Sicoob. Nos perfis estruturais, a extração não substitui a homologação.

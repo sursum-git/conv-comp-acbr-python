@@ -138,6 +138,7 @@ from .cecred_pix_return import CecredPixReturn, CecredPixReturnBatch, CecredPixR
 from .cresol import CresolPagForGenerator
 from .diagnostics import Diagnostic, GenerationResult
 from .occurrences import OccurrenceDescription, describe_occurrences
+from .return_header import ReturnFileHeader, extract_return_file_header
 from .generator import PagForGenerator
 from .hsbc import HsbcPagForGenerator
 from .inter import InterPagForGenerator
@@ -355,6 +356,8 @@ from .unicred_account_return import (
 )
 
 __all__ = [
+    "ReturnFileHeader",
+    "extract_return_file_header",
     "OccurrenceDescription",
     "describe_occurrences",
     "AcbrInformativeW",
