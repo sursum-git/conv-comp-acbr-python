@@ -218,6 +218,15 @@ def _validate_maintenance_profiles(entry: SantanderScheduleInstruction) -> None:
         raise _InvalidField("oct_maintenance_profile", "A opção aplica-se somente à manutenção OCT.")
     if oct_payment and entry.action not in ("block", "unblock"):
         raise _InvalidField("action", "A manutenção OCT aceita apenas block ou unblock.")
+    fgts_payment = isinstance(original, FGTSPayment)
+    if entry.fgts_maintenance_profile not in (None, "structural"):
+        raise _InvalidField("fgts_maintenance_profile", "Informe o perfil structural ou omita-o.")
+    if fgts_payment and entry.fgts_maintenance_profile != "structural":
+        raise _InvalidField("original_payment", "Manutenção de FGTS exige perfil structural explícito.")
+    if not fgts_payment and entry.fgts_maintenance_profile is not None:
+        raise _InvalidField("fgts_maintenance_profile", "A opção aplica-se somente à manutenção FGTS.")
+    if fgts_payment and entry.action not in ("block", "unblock"):
+        raise _InvalidField("action", "A manutenção FGTS aceita apenas block ou unblock.")
 
 
 def _unpack_conventional_segment_b(
@@ -969,7 +978,11 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
     for entry in payments:
         if isinstance(entry, SantanderScheduleInstruction):
-            _validate_maintenance_profiles(entry)
+            try:
+                _validate_maintenance_profiles(entry)
+            except _InvalidField as error:
+                error.reference = _payment_reference(entry.original_payment)
+                raise
     if len(payments) > 49999:
         raise _InvalidField("payments", "O lote comporta até 49999 empregados na folha Santander.")
     if credit_history_codes is not None and not isinstance(credit_history_codes, Mapping):
@@ -1127,7 +1140,11 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
     for entry in payments:
         if isinstance(entry, SantanderScheduleInstruction):
-            _validate_maintenance_profiles(entry)
+            try:
+                _validate_maintenance_profiles(entry)
+            except _InvalidField as error:
+                error.reference = _payment_reference(entry.original_payment)
+                raise
     def is_oct_entry(entry: object) -> bool:
         return isinstance(entry, SantanderOctPayment) or (
             isinstance(entry, SantanderScheduleInstruction) and isinstance(entry.original_payment, SantanderOctPayment)
@@ -1270,9 +1287,7 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
             pix_instruction = isinstance(entry, SantanderScheduleInstruction) and (
                 isinstance(payment, PixTransferPayment) or (isinstance(payment, BoletoPayment) and payment.pix_key is not None)
             )
-            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, (AccountPayment, PixTransferPayment, BoletoPayment, ConcessionPayment)):
-                if isinstance(payment, FGTSPayment):
-                    reference = payment.payer_reference
+            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, (AccountPayment, PixTransferPayment, BoletoPayment, ConcessionPayment, FGTSPayment)):
                 raise _InvalidField("original_payment", "Informe um pagamento em conta, uma TED, boleto ou arrecadação Santander.")
             if isinstance(entry, SantanderTaxScheduleInstruction):
                 reference = _payment_reference(payment)
@@ -1355,6 +1370,8 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
                 if not fgts_batch:
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
                 records, cents = _fgts_segments(payment, len(details) + 1)
+                if instruction:
+                    records = (_schedule_concession(entry, records[0], seen_numbers), *records[1:])
                 form = "11"
             elif isinstance(payment, GareSpPayment):
                 reference = payment.payer_reference
