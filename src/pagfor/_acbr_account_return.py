@@ -211,13 +211,18 @@ def _beneficiary(row: str, profile: _Profile) -> AcbrAccountReturnBeneficiary | 
     """O leitor Delphi ignora B quando há iniciação Pix nas posições 15–16."""
     if row[14:16].strip():
         return None
+    return _read_conventional_b(row, b_has_occurrences=profile.b_has_occurrences)
+
+
+def _read_conventional_b(row: str, *, b_has_occurrences: bool) -> AcbrAccountReturnBeneficiary:
+    """Lê campos comuns do B convencional sem assumir semântica dos últimos bytes."""
     return AcbrAccountReturnBeneficiary(
         int(row[8:13]), row[17], row[18:32].rstrip(" "), row[32:62].rstrip(" "),
         row[62:67].rstrip(" "), row[67:82].rstrip(" "), row[82:97].rstrip(" "),
         row[97:117].rstrip(" "), row[117:125], row[125:127].rstrip(" "), _read_date(row[127:135]),
         _read_amount(row[135:150]), _read_amount(row[150:165]), _read_amount(row[165:180]),
         _read_amount(row[180:195]), _read_amount(row[195:210]), row[210:225].rstrip(" "),
-        row[14:230], _occurrences(row) if profile.b_has_occurrences else (), row[230:],
+        row[14:230], _occurrences(row) if b_has_occurrences else (), row[230:],
     )
 
 

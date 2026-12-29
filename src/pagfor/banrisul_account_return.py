@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 from functools import partial
 
-from ._acbr_account_return import AcbrAccountReturnRetention, _retention
+from ._acbr_account_return import AcbrAccountReturnBeneficiary, AcbrAccountReturnRetention, _read_conventional_b, _retention
 from ._cnab240_return import (
     _check_bank_numbers, _check_duplicate_keys, _document, _occurrences, _physical_groups, _positive_digits, _read_amount,
     _read_date, _read_lots, _read_rows,
@@ -68,6 +68,8 @@ class BanrisulAccountReturnPayment:
     retentions: tuple[AcbrAccountReturnRetention, ...] = field(default=(), kw_only=True)
     raw_c_complements: tuple[str, ...] = field(default=(), kw_only=True)
     raw_information: str = field(default="", kw_only=True)
+    beneficiary: AcbrAccountReturnBeneficiary | None = field(default=None, kw_only=True)
+    beneficiary_notice: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,6 +170,9 @@ def _payment(group: list[str], form: str, confirmed: bool, generated: date | Non
         pix_account_type=pix[67:123].rstrip(" ") if pix and pix[14:16] == "05" else None,
         retentions=tuple(_retention(item) for item in c_rows) if retention_compatible else (),
         raw_c_complements=tuple(item[14:] for item in c_rows) if retention_compatible else (),
+        beneficiary=_read_conventional_b(b, b_has_occurrences=False)
+        if b is not None and form != "45" and b[14:17] == "   " else None,
+        beneficiary_notice=row[229],
     )
 
 

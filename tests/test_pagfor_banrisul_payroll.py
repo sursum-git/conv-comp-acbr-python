@@ -3,6 +3,7 @@ from dataclasses import replace
 import pytest
 
 import pagfor
+from pagfor_bb_return_fixtures import record
 from test_pagfor_banrisul import remittance
 from test_pagfor_banrisul_account_return import a, b, batch, content, z
 
@@ -101,6 +102,36 @@ def test_payroll_return_remains_for_manual_reconciliation():
     mixed = pagfor.parse_banrisul_return(data, production=True, payment_file=True)
     assert mixed.batch_types == ("payroll",)
     assert not mixed.batches[0].payments[0].is_settled
+
+
+def test_payroll_return_exposes_conventional_b_and_notice_in_both_readers():
+    complement = record((1, "0410001300002B"), (18, "223DEF45602FG42"), (33, "RUA CENTRAL"),
+                        (63, "00012"), (68, "SALA 2"), (83, "CENTRO"), (98, "PORTO ALEGRE"),
+                        (118, "90010123"), (126, "RS"), (128, "15122026"), (136, f"{12345:015d}"),
+                        (211, "DOC-1"), (226, "0"), (227, "123456"), (233, "01234567"))
+    rows = batch(a(p230="7"), complement, z(3))
+    rows[0] = rows[0][:9] + b"30" + rows[0][11:]
+    payload = content(rows)
+    direct = pagfor.parse_banrisul_payroll_return(payload).batches[0].payments[0]
+    mixed = pagfor.parse_banrisul_return(payload, production=True, payment_file=True).batches[0].payments[0]
+
+    for payment in (direct, mixed):
+        beneficiary = payment.beneficiary
+        assert (beneficiary.registration_type, beneficiary.registration_number) == ("2", "23DEF45602FG42")
+        assert (beneficiary.street, beneficiary.address_number, beneficiary.address_complement) == ("RUA CENTRAL", "00012", "SALA 2")
+        assert (beneficiary.district, beneficiary.city, beneficiary.postal_code, beneficiary.state) == ("CENTRO", "PORTO ALEGRE", "90010123", "RS")
+        assert (beneficiary.document_code, beneficiary.occurrences, beneficiary.raw_occurrences) == ("DOC-1", (), complement[230:].decode("ascii"))
+        assert payment.beneficiary_notice == "7" and payment.ispb == "01234567"
+        assert payment.raw_b_complement == complement[14:].decode("ascii")
+        assert not payment.is_settled
+
+
+def test_payroll_return_without_b_and_pix_batch_do_not_expose_conventional_b():
+    payroll = batch(a())
+    payroll[0] = payroll[0][:9] + b"30" + payroll[0][11:]
+    assert pagfor.parse_banrisul_payroll_return(content(payroll)).batches[0].payments[0].beneficiary is None
+    pix = pagfor.parse_banrisul_return(content(batch(a(), b(), form="45"))).batches[0].payments[0]
+    assert pix.beneficiary is None
 
 
 def test_payroll_cancellation_preserves_original_details(remittance):
