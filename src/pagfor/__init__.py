@@ -230,6 +230,7 @@ from .sicoob_concession_return import (
     SicoobConcessionReturnPayment, parse_sicoob_concession_return,
 )
 from .sicredi import SicrediPagForGenerator
+from .sicredi_payroll_filename import sicredi_payroll_filename
 from .sicredi_dda_return import (
     SicrediDdaBatch, SicrediDdaH, SicrediDdaParty, SicrediDdaReturn, SicrediDdaTitle,
     parse_sicredi_dda_return,
@@ -821,6 +822,7 @@ __all__ = [
     "SicoobReturn",
     "parse_sicoob_return",
     "SicrediPagForGenerator",
+    "sicredi_payroll_filename",
     "SicrediDdaBatch",
     "SicrediDdaH",
     "SicrediDdaParty",

@@ -696,6 +696,8 @@ Os perfis de remessa `082` e `089`, inclusive folha e multilote, aceitam conta d
 
 ### Folha salarial Sicredi
 
+Para nomear a remessa, `sicredi_payroll_filename` aplica a nomenclatura diária do banco. [Uso e limites](pagfor-sicredi-folha-arquivo.md)
+
 Mensagens de lote e empregado e endereços opcionais podem ser informados na inclusão, no cancelamento e no multilote. Na exclusão, o chamador deve reenviar as opções idênticas às da inclusão para os empregados selecionados. Cada arquivo multilote aceita apenas inclusões ou apenas cancelamentos, conforme o guia de folha. Os campos de mensagem também são expostos no retorno para conferência. [Guia Sicredi](https://developers.sicredi.com.br/public/docs/getting-started-cnabs-240-payroll)
 
 Na exclusão parcial, os detalhes são renumerados desde `00001`, inclusive B. O guia exige sequência contínua e também determina que B não seja alterado, sem esclarecer a seleção parcial. Confirme a regra de sequência com a cooperativa; a API não compara os dados reenviados com o arquivo original.
