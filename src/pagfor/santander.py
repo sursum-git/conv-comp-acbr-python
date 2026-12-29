@@ -11,6 +11,7 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _reject_unsupported_dda
+from ._cnab240_batch_address import _batch_address_fields
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
@@ -1394,9 +1395,28 @@ def _build_acbr_darj(remittance: PaymentRemittance | None) -> bytes:
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
+def _batch_header_options(row: str, message: str | None, address: PostalAddress | None) -> str:
+    """Preenche informações opcionais sem alterar os demais campos do lote."""
+    message_field = row[102:142] if message in (None, "") else _text(message, 40, "batch_message")
+    address_field = row[142:222] if address is None else _batch_address_fields(address)
+    return row[:102] + message_field + address_field + row[222:]
+
+
+def _single_batch_header_options(content: bytes, message: str | None, address: PostalAddress | None) -> bytes:
+    if message is None and address is None:
+        return content
+    rows = content.decode("ascii").split("\r\n")
+    rows[1] = _batch_header_options(rows[1], message, address)
+    return "\r\n".join(rows).encode("ascii")
+
+
 def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bool = False,
-                   allow_alphanumeric_cnpj: bool = False) -> bytes:
+                   allow_alphanumeric_cnpj: bool = False, batch_messages: tuple[str | None, ...] | None = None,
+                   company_addresses: tuple[PostalAddress | None, ...] | None = None) -> bytes:
     remittances = _require_batch_remittances(remittances)
+    for values, field in ((batch_messages, "batch_messages"), (company_addresses, "company_addresses")):
+        if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
+            raise _InvalidField(field, "Informe uma entrada por lote.")
     def federal_batch(remittance: PaymentRemittance) -> bool:
         if not isinstance(remittance.payments, tuple) or not remittance.payments:
             return False
@@ -1413,6 +1433,10 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bo
         raise _InvalidField("federal_tax_profile", "O perfil federal 010 exige ao menos um lote GPS ou DARF.")
     files = [_build(remittance, manual_010=flag, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj).decode("ascii").splitlines()
              for remittance, flag in zip(remittances, federal_flags)]
+    for index, rows in enumerate(files):
+        message = None if batch_messages is None else batch_messages[index]
+        address = None if company_addresses is None else company_addresses[index]
+        rows[1] = _batch_header_options(rows[1], message, address)
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -1520,7 +1544,8 @@ class SantanderPagForGenerator:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None,
-                 federal_tax_profile: str | None = None, tax_profile: str | None = None) -> GenerationResult:
+                 federal_tax_profile: str | None = None, tax_profile: str | None = None,
+                 batch_message: str | None = None, company_address: PostalAddress | None = None) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
             return GenerationResult(errors=(profile,))
@@ -1529,20 +1554,24 @@ class SantanderPagForGenerator:
             alpha = _santander_alphanumeric_profile(tax_profile, manual_010=manual_010, darj=profile)
             if profile and manual_010:
                 raise _InvalidField("federal_tax_profile", "O perfil federal 010 não pode ser combinado com DARJ.")
-            return GenerationResult(content=_build_acbr_darj(remittance) if profile else _build(remittance, manual_010=manual_010, allow_alphanumeric_cnpj=alpha))
+            content = _build_acbr_darj(remittance) if profile else _build(remittance, manual_010=manual_010, allow_alphanumeric_cnpj=alpha)
+            return GenerationResult(content=_single_batch_header_options(content, batch_message, company_address))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *,
-                         federal_tax_profile: str | None = None, tax_profile: str | None = None) -> GenerationResult:
+                         federal_tax_profile: str | None = None, tax_profile: str | None = None,
+                         batch_messages: tuple[str | None, ...] | None = None,
+                         company_addresses: tuple[PostalAddress | None, ...] | None = None) -> GenerationResult:
         """Gera um arquivo Santander com lotes independentes de contexto comum."""
         try:
             manual_010 = _santander_federal_profile(federal_tax_profile)
             alpha = _santander_alphanumeric_profile(tax_profile, manual_010=manual_010, darj=False)
             return GenerationResult(content=_build_batches(remittances, manual_010=manual_010,
-                                                           allow_alphanumeric_cnpj=alpha))
+                                                           allow_alphanumeric_cnpj=alpha, batch_messages=batch_messages,
+                                                           company_addresses=company_addresses))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

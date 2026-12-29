@@ -10,6 +10,7 @@ from ._cnab240 import (
     _require_account_representation, _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _reject_unsupported_dda
+from ._cnab240_batch_address import _batch_address_fields
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
@@ -48,10 +49,12 @@ _MAX_FILE_RECORDS = 999999
 
 @dataclass(frozen=True, slots=True)
 class CaixaPagForConfig:
-    """Parâmetro de transmissão fornecido pela Caixa e ambiente P ou T."""
+    """Configuração Caixa; mensagem e endereço de empresa opcionais por arquivo."""
 
     transmission_parameter: str
     environment: str
+    batch_message: str = ""
+    company_address: PostalAddress | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +201,9 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
     )
     if service is None:
         service = "22" if form in ("11", "16", "17", "18", "21", "22", "23", "24", "25", "26", "27") else "20"
+    message = " " * 40 if config.batch_message == "" else _text(config.batch_message, 40, "batch_message")
+    address = (" " * 30 + "00000" + " " * 35 + "0" * 8 + " " * 2
+               if config.company_address is None else _batch_address_fields(config.company_address, numeric_number=False))
     header = _record(
         "10400000", " " * 9, context.registration, context.agreement[:6], context.parameter, config.environment,
         "    0000   ", context.account, context.name, "CAIXA".ljust(30), " " * 10, "1",
@@ -206,9 +212,27 @@ def _headers(remittance: PaymentRemittance, config: CaixaPagForConfig, form: str
     )
     batch = _record(
         "10400011C", service, form, "041 ", context.registration, context.agreement, context.parameter, " " * 6,
-        context.account, context.name, " " * 70, "00000", " " * 35, "0" * 8, " " * 20,
+        context.account, context.name, message, address, " " * 18,
     )
     return header, batch
+
+
+def _batch_header_overrides(rows: list[str], message: str | None, address: PostalAddress | None) -> None:
+    """Aplica opções do lote após o gerador validar seus demais registros."""
+    if message is not None:
+        field = " " * 40 if message == "" else _text(message, 40, "batch_message")
+        rows[1] = rows[1][:102] + field + rows[1][142:]
+    if address is not None:
+        field = _batch_address_fields(address, numeric_number=False)
+        rows[1] = rows[1][:142] + field + rows[1][222:]
+
+
+def _batch_option_values(values: tuple | None, count: int, field: str) -> tuple:
+    if values is None:
+        return (None,) * count
+    if not isinstance(values, tuple) or len(values) != count:
+        raise _InvalidField(field, "Informe uma opção ou None para cada lote.")
+    return values
 
 
 def _transfer_fields(payment: AccountPayment, destination: str) -> tuple[str, str]:
@@ -1039,10 +1063,14 @@ class CaixaPagForGenerator:
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *,
         tax_profile: str | None = None, darj_profile: str | None = None,
+        batch_messages: tuple[str | None, ...] | None = None,
+        batch_addresses: tuple[PostalAddress | None, ...] | None = None,
     ) -> GenerationResult:
         """Reúne lotes Caixa válidos em um arquivo com cabeçalho e convênio comuns."""
         try:
             remittances = _require_batch_remittances(remittances)
+            messages = _batch_option_values(batch_messages, len(remittances), "batch_messages")
+            addresses = _batch_option_values(batch_addresses, len(remittances), "batch_addresses")
             tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
             if isinstance(tax, Diagnostic):
                 return GenerationResult(errors=(tax,))
@@ -1060,7 +1088,7 @@ class CaixaPagForGenerator:
             batches = []
             record_count = 2
             previous_document = None
-            for remittance in remittances:
+            for remittance, message, address in zip(remittances, messages, addresses):
                 first = first_payment(remittance)
                 result = self.generate(
                     remittance,
@@ -1071,6 +1099,7 @@ class CaixaPagForGenerator:
                 if result.errors:
                     return result
                 rows = result.content.decode("ascii").splitlines()
+                _batch_header_overrides(rows, message, address)
                 if header is None:
                     header = rows[0]
                 elif rows[0] != header:
@@ -1107,10 +1136,14 @@ class CaixaPagForGenerator:
     def generate_cancellation_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, operations: tuple[str, ...],
         original_agreement_code: str, last_file_sequence: int, tax_profile: str | None = None,
+        batch_messages: tuple[str | None, ...] | None = None,
+        batch_addresses: tuple[PostalAddress | None, ...] | None = None,
     ) -> GenerationResult:
         """Combina lotes de exclusão, preservando os dados originais de cada modalidade."""
         try:
             remittances = _require_batch_remittances(remittances)
+            messages = _batch_option_values(batch_messages, len(remittances), "batch_messages")
+            addresses = _batch_option_values(batch_addresses, len(remittances), "batch_addresses")
             generators = {
                 "account": self.generate_account_cancellation,
                 "order": self.generate_order_cancellation,
@@ -1136,7 +1169,7 @@ class CaixaPagForGenerator:
             record_count = 2
             keys = set()
             order_references = set()
-            for remittance, operation in zip(remittances, operations):
+            for remittance, operation, message, address in zip(remittances, operations, messages, addresses):
                 options = ({"tax_profile": tax_profile}
                            if operation == "tax" and tax and _is_federal_tax_batch(remittance) else {})
                 result = generators[operation](remittance, original_agreement_code=original_agreement_code,
@@ -1144,6 +1177,7 @@ class CaixaPagForGenerator:
                 if result.errors:
                     return result
                 rows = result.content.decode("ascii").splitlines()
+                _batch_header_overrides(rows, message, address)
                 if header is None:
                     header = rows[0]
                 elif rows[0] != header:

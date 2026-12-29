@@ -14,6 +14,8 @@ O [Project de conversão](https://github.com/users/sursum-git/projects/3) e o [g
 
 Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identificar as operações disponíveis por banco, a revisão Delphi comparada e as pendências de conversão e homologação.
 
+Caixa, Itaú e Santander aceitam endereço opcional da empresa nos cabeçalhos de lote; Caixa e Santander também aceitam mensagem. Consulte as opções e os limites de cada banco: [Caixa](docs/pagfor-caixa-cabecalho-lote.md), [Itaú](docs/pagfor-itau-endereco-lote.md) e [Santander](docs/pagfor-santander-header-lote.md).
+
 O [guia CONEMB 3.1](docs/edi-proceda-conemb31.md) registra o escopo convertido do ACBrEDIConhectos, os perfis de compatibilidade e as limitações que exigem amostra homologada.
 
 ## Identificação alternativa em DARF

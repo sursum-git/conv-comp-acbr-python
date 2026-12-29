@@ -9,6 +9,7 @@ from ._cnab240 import (
     _require_batch_remittances, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
+from ._cnab240_batch_address import _batch_address_fields
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier, _reject_unsupported_dda
 from ._cnab240_federal_tax import _resolve_acbr_federal_tax_compatibility
 from ._itau_collection import _confirmed_barcode
@@ -22,7 +23,7 @@ from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment,
     GnrePayment, IdentifiedParty, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment, ItauElectronicInvoicePayment, ItauInformativeWPayment, ItauInvoice, ItauInvoicePayment, ItauScheduleInstruction,
     ItauTaxSegmentB, MunicipalTaxPayment,
-    ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauPayrollStatementInstruction, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment,
+    ItauOrderPayment, ItauCheckPayment, ItauPayrollPayment, ItauPayrollStatementInstruction, ItauSalaryCardPayment, PaymentRemittance, PixTransferPayment, PostalAddress,
 )
 
 
@@ -833,11 +834,27 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081",
     )
 
 
+def _with_batch_address(content: bytes, address: PostalAddress | None) -> bytes:
+    """Preenche o endereço da empresa no header de lote sem alterar os detalhes."""
+    if address is None:
+        return content
+    fields = _batch_address_fields(address)
+    rows = content.decode("ascii").splitlines()
+    rows[1] = rows[1][:142] + fields + rows[1][222:]
+    return ("\r\n".join(rows) + "\r\n").encode("ascii")
+
+
 def _build_batches(remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081",
-                   allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
+                   allow_alphanumeric_tax_cnpj: bool = False,
+                   batch_addresses: tuple[PostalAddress | None, ...] | None = None) -> bytes:
     remittances = _require_batch_remittances(remittances)
-    files = [_build(remittance, file_layout=file_layout, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj)
-             .decode("ascii").splitlines() for remittance in remittances]
+    if batch_addresses is None:
+        batch_addresses = (None,) * len(remittances)
+    if not isinstance(batch_addresses, tuple) or len(batch_addresses) != len(remittances):
+        raise _InvalidField("batch_addresses", "Informe um endereço ou None para cada lote.")
+    files = [_with_batch_address(
+        _build(remittance, file_layout=file_layout, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj), address,
+    ).decode("ascii").splitlines() for remittance, address in zip(remittances, batch_addresses)]
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -852,25 +869,29 @@ class ItauPagForGenerator:
     """Gera um lote SISPAG de fornecedores ou tributos."""
 
     def generate(self, remittance: PaymentRemittance | None, *, file_layout: str = "081",
-                 tax_profile: str | None = None) -> GenerationResult:
+                 tax_profile: str | None = None, batch_address: PostalAddress | None = None) -> GenerationResult:
         tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
         try:
-            return GenerationResult(content=_build(remittance, file_layout=file_layout, allow_alphanumeric_tax_cnpj=tax))
+            content = _build(remittance, file_layout=file_layout, allow_alphanumeric_tax_cnpj=tax)
+            return GenerationResult(content=_with_batch_address(content, batch_address))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081",
-                         tax_profile: str | None = None) -> GenerationResult:
+                         tax_profile: str | None = None,
+                         batch_addresses: tuple[PostalAddress | None, ...] | None = None) -> GenerationResult:
         """Gera um arquivo SISPAG com lotes independentes de contexto comum."""
         tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
         try:
-            return GenerationResult(content=_build_batches(remittances, file_layout=file_layout, allow_alphanumeric_tax_cnpj=tax))
+            return GenerationResult(content=_build_batches(
+                remittances, file_layout=file_layout, allow_alphanumeric_tax_cnpj=tax, batch_addresses=batch_addresses,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
