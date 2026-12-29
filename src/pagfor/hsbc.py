@@ -14,6 +14,7 @@ from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
 from ._cnab240_supplier import _append_acbr_supplier_segment_c, _prepare_acbr_supplier_segment_c
+from ._cnab240_unit_batches import _generate_unit_batches
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AccountPayment, BankAccount, Beneficiary, BoletoPayment, Company, ConcessionPayment, PaymentRemittance,
@@ -234,6 +235,16 @@ def _build_acbr_darj(remittance: PaymentRemittance | None) -> bytes:
 
 class HsbcPagForGenerator:
     """Gera um lote de fornecedores ou DARJ no leiaute HSBC 020."""
+
+    def generate_batches(
+        self, remittances: tuple[PaymentRemittance, ...], *,
+        batch_options: tuple[dict[str, object], ...] | None = None,
+    ) -> GenerationResult:
+        """Reúne lotes HSBC legados validados individualmente no mesmo arquivo."""
+        return _generate_unit_batches(
+            remittances, batch_options, generate=self.generate, bank=_BANK, name="HSBC",
+            allowed=frozenset({"tax_profile", "darj_profile"}),
+        )
 
     def generate(
         self, remittance: PaymentRemittance | None, *, tax_profile: str | None = None,

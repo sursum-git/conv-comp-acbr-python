@@ -704,14 +704,14 @@ class SantanderLicensingPayment:
 class BradescoScheduleInstruction:
     """Manutenção Multipag identificada pelo Nosso Número retornado pelo banco.
 
-    Para tributos N1–N4 e arrecadação O, somente ``action="cancel"`` é
-    aceita. ``block`` e ``unblock`` são exclusivos de pagamentos A/J
-    convencionais.
+    Para tributos N, o reagendamento e a manutenção das guias veiculares
+    exigem perfis explícitos. Arrecadação O aceita somente cancelamento.
+    ``block`` e ``unblock`` são exclusivos de pagamentos A/J convencionais.
     """
 
     original_payment: (
         AccountPayment | BradescoOrderPayment | BoletoPayment | ConcessionPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment
-        | GpsPayment
+        | GpsPayment | IpvaPayment | DpvatPayment | LicensingPayment
     )
     our_number: str
     action: Literal["cancel", "reschedule", "block", "unblock"]

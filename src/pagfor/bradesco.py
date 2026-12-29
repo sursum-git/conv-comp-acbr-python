@@ -67,7 +67,8 @@ def _bradesco_vehicle_tax_identifier(value: str, field: str) -> str:
     return _identifier(value, 20, field)
 
 
-def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool) -> bytes:
+def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool, *,
+                                allow_maintenance: bool = False) -> bytes:
     """Emite N5--N7 Bradesco com as 240 posições do padrão FEBRABAN."""
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
@@ -80,7 +81,17 @@ def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool)
     _validate_dda_flag(dda)
     if dda:
         raise _InvalidField("dda", "O vínculo DDA não é suportado pelos tributos veiculares Bradesco.")
-    payments, complements = _compatibility_tax_complements(remittance.payments, _VEHICLE_TAX_PAYMENTS)
+    entries = remittance.payments
+    maintenance = isinstance(entries, tuple) and bool(entries) and isinstance(entries[0], BradescoScheduleInstruction)
+    if maintenance:
+        if not allow_maintenance:
+            raise _InvalidField("tax_reschedule_profile", "A manutenção veicular exige perfil ACBr explícito.")
+        if not all(isinstance(entry, BradescoScheduleInstruction) for entry in entries):
+            raise _InvalidField("payments", "Separe inclusões e instruções em lotes distintos.")
+        payments = tuple(entry.original_payment for entry in entries)
+        complements = tuple(() for _ in entries)
+    else:
+        payments, complements = _compatibility_tax_complements(entries, _VEHICLE_TAX_PAYMENTS)
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com ao menos uma guia veicular.")
     if len(payments) > 99999:
@@ -112,6 +123,16 @@ def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool)
         payments, "237", _bradesco_vehicle_tax_identifier,
         mixed_message="Separe os tipos de guia em lotes distintos.",
     )
+    if maintenance:
+        seen_numbers: set[str] = set()
+        updated = []
+        for sequence, (entry, detail, payment) in enumerate(zip(entries, details, payments), 1):
+            try:
+                updated.append(_schedule_record(entry, detail, sequence, seen_numbers, allow_tax_reschedule=True))
+            except _InvalidField as error:
+                error.reference = _payment_reference(payment)
+                raise
+        details = updated
     details = _attach_compatibility_tax_complements(details, payments, complements)
     company = _company_fields(remittance.company)
     header = _bradesco_payment_header(remittance, company)
@@ -1230,7 +1251,7 @@ def _build_batches(
     if darj_profile:
         builder = partial(_build_acbr_darj, dda=dda)
     elif vehicle_tax_profile:
-        builder = partial(_build_febraban_vehicle_tax, dda=dda)
+        builder = partial(_build_febraban_vehicle_tax, dda=dda, allow_maintenance=allow_tax_reschedule)
     else:
         builder = partial(_build, dda=dda, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj,
                           allow_tax_reschedule=allow_tax_reschedule)
@@ -1242,7 +1263,7 @@ def _build_batches(
         tax_instructions: set[tuple[str, str]] = set()
         for rows in files:
             form = rows[1][11:13]
-            if form not in ("16", "17", "18", "22", "23", "24"):
+            if form not in ("16", "17", "18", "22", "23", "24", "25", "26", "27"):
                 continue
             for row in rows[2:-2]:
                 if row[7] != "3" or row[13] != "N" or row[14:17] not in ("519", "999"):
@@ -1299,15 +1320,15 @@ class BradescoPagForGenerator:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
-        if tax_reschedule_profile and (darj or tax):
-            return GenerationResult(errors=(Diagnostic("invalid_field", "O reagendamento tributário ACBr cobre apenas N1 a N4.", "tax_reschedule_profile"),))
+        if tax_reschedule_profile and darj:
+            return GenerationResult(errors=(Diagnostic("invalid_field", "O reagendamento tributário ACBr não cobre DARJ.", "tax_reschedule_profile"),))
         try:
             if not isinstance(remittance, PaymentRemittance):
                 raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
             if darj:
                 content = _build_acbr_darj(remittance, dda)
             elif tax:
-                content = _build_febraban_vehicle_tax(remittance, dda)
+                content = _build_febraban_vehicle_tax(remittance, dda, allow_maintenance=tax_reschedule_profile is not None)
             else:
                 content = _build(remittance, dda, allow_alphanumeric_tax_cnpj=federal_tax,
                                  allow_tax_reschedule=tax_reschedule_profile is not None)
@@ -1336,8 +1357,8 @@ class BradescoPagForGenerator:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
-        if tax_reschedule_profile and (darj or tax):
-            return GenerationResult(errors=(Diagnostic("invalid_field", "O reagendamento tributário ACBr cobre apenas N1 a N4.", "tax_reschedule_profile"),))
+        if tax_reschedule_profile and darj:
+            return GenerationResult(errors=(Diagnostic("invalid_field", "O reagendamento tributário ACBr não cobre DARJ.", "tax_reschedule_profile"),))
         try:
             return GenerationResult(content=_build_batches(
                 remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax, payroll_batches=payroll_batches,
