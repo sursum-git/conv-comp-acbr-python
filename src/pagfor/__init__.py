@@ -354,8 +354,10 @@ from .unicred_account_return import (
     UnicredAccountReturn, UnicredAccountReturnBatch, UnicredAccountReturnPayment,
     UnicredAccountReturnPixBeneficiary, UnicredAccountReturnRawComplement, parse_unicred_account_return,
 )
+from .providers import get_pagfor_generator
 
 __all__ = [
+    "get_pagfor_generator",
     "ReturnFileHeader",
     "extract_return_file_header",
     "OccurrenceDescription",

@@ -6,6 +6,8 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de 
 
 `pagfor` gera remessas CNAB 240 para Banco do Brasil, Banco Inter, Banrisul, Bradesco, Caixa, CECRED (Ailos), Cresol, HSBC, Itaú, Safra, Santander, Sicoob, Sicredi e Unicred Cooperativa. Por padrão, cada arquivo tem um lote; os adaptadores também oferecem arquivos multilote por `generate_batches(...)`. O HSBC usa perfil legado, cuja disponibilidade atual precisa ser confirmada.
 
+Para selecionar o gerador pelo código do banco, use `get_pagfor_generator`. [Exemplo e configuração](docs/pagfor-selecao-banco.md)
+
 `edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
 ## Rastreabilidade
