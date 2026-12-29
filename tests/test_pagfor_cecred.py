@@ -23,6 +23,27 @@ def generate(remittance):
     return pagfor.CecredPagForGenerator().generate(remittance)
 
 
+def test_alphanumeric_company_and_beneficiary_in_088_account_and_return(remittance):
+    company_id = "12ABC34501DE35"
+    beneficiary_id = "12DEF34501AB35"
+    account, = remittance.payments
+    payment = replace(account, beneficiary=replace(account.beneficiary, tax_id=beneficiary_id))
+    remittance = replace(remittance, company=replace(remittance.company, tax_id=company_id), payments=(payment,))
+
+    result = generate(remittance)
+
+    assert result.errors == ()
+    rows = result.content.splitlines()
+    assert rows[0][17:32] == rows[1][17:32] == b"2" + company_id.encode()
+    assert rows[3][17:32] == b"2" + beneficiary_id.encode()
+    rows[0] = rows[0][:142] + b"2" + rows[0][143:]
+    content = b"\r\n".join(rows) + b"\r\n"
+    for returned in (pagfor.parse_cecred_account_return(content), pagfor.parse_cecred_return(content)):
+        item, = returned.batches[0].payments
+        assert item.beneficiaries[0].registration_number == beneficiary_id
+        assert not item.is_settled
+
+
 @pytest.fixture
 def boleto():
     return BoletoPayment(
@@ -30,6 +51,16 @@ def boleto():
         Decimal("0.05"), date(2026, 12, 15), Decimal("24.30"), "Ref-1", "nOsSo1",
         IdentifiedParty("José", "01234567890"), IdentifiedParty("Comércio", "12345678000194"),
     )
+
+
+def test_alphanumeric_company_in_boleto_inclusion_and_cancellation(remittance, boleto):
+    company_id = "12ABC34501DE35"
+    remittance = replace(remittance, company=replace(remittance.company, tax_id=company_id), payments=(boleto,))
+    generator = pagfor.CecredPagForGenerator()
+    for result in (generator.generate(remittance), generator.generate_boleto_cancellation(remittance)):
+        assert result.errors == ()
+        rows = result.content.splitlines()
+        assert rows[0][17:32] == rows[1][17:32] == b"2" + company_id.encode()
 
 
 @pytest.mark.parametrize("bank,form", [("085", "30"), ("237", "31")])

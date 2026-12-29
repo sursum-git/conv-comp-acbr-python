@@ -42,6 +42,16 @@ def test_mixed_return_and_optional_information_layout(remittance, boleto, conces
     assert default.batches[0].payments[0].beneficiaries[0].street == "LIVRE10"
 
 
+def test_mixed_return_preserves_alphanumeric_company_across_all_088_profiles(remittance, boleto, concession):
+    company_id = "12ABC34501DE35"
+    remittance = replace(remittance, company=replace(remittance.company, tax_id=company_id))
+    result = parse_cecred_return(_return_data(remittance, boleto, concession), b_layout="acbr_information")
+
+    assert result.batch_types == ("account", "boleto", "concession", "tax")
+    assert all(batch.company_tax_id == company_id for batch in result.batches)
+    assert all(not payment.is_settled for batch in result.batches for payment in batch.payments)
+
+
 @pytest.mark.parametrize("line,start,end,value", [
     (0, 0, 3, b"133"), (0, 142, 143, b"1"), (0, 163, 166, b"046"),
     (1, 13, 16, b"999"), (-1, 17, 23, b"000003"),

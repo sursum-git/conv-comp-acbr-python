@@ -6,7 +6,7 @@ from functools import partial
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _assemble_batches, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _tax_id_alphanumeric, _text, _transfer, _unique_schedule_number,
+    _finish_transfer_file, _identifier, _record, _registration_alphanumeric, _tax_id_alphanumeric, _text, _transfer, _unique_schedule_number,
     _require_account_representation, _require_batch_remittances,
 )
 from ._cnab240_boleto import (
@@ -85,7 +85,7 @@ def _company_fields(company: Company) -> str:
     if account.branch_account_digit not in (None, " "):
         raise _InvalidField("branch_account_digit", "O DV combinado da conta da empresa deve ficar em branco.")
     return "".join((
-        _registration(company.tax_id), _identifier(company.agreement_code, 20, "agreement_code"),
+        _registration_alphanumeric(company.tax_id), _identifier(company.agreement_code, 20, "agreement_code"),
         _account(account, None, allow_blank_branch_digit=True), _text(company.name, 30, "name"),
     ))
 
@@ -114,7 +114,7 @@ def _segments(payment: AccountPayment, sequence: int, *, include_neutral_b: bool
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
         "BRL", "0" * 15, f"{cents:015d}", " " * 20, "0" * 23, " " * 40, doc, ted, " " * 5, "0", " " * 10,
     )
-    registration = _registration(beneficiary.tax_id)
+    registration = _registration_alphanumeric(beneficiary.tax_id)
     identification = None
     if include_neutral_b:
         identification = _record(
