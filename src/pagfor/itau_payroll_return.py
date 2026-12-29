@@ -52,10 +52,11 @@ def _trailer(trailer: str) -> tuple[str, str]:
     raise ValueError("Trailer de folha Itaú incompatível com os perfis SISPAG ou ACBr.")
 
 
-def _complete_identity(header: str) -> bool:
+def _complete_identity(header: str, *, allow_salary_marker: bool = False) -> bool:
+    agreements = (" " * 20, "1707" + " " * 16) if allow_salary_marker else (" " * 20,)
     return (
         _identified_origin(header)
-        and header[32:52] == " " * 20
+        and header[32:52] in agreements
         and header[57] == " "
         and header[70] == " "
         and bool(header[72:102].strip())
@@ -93,13 +94,8 @@ def _parse_batch(number: int, rows: list[str], _production: bool, *, generated_o
         or form not in _FORMS
         or header[13:16] != "040"
         or header[16] != " "
-        or not (header[17:102] == file_header[17:102] or (
-            header[17:32] == file_header[17:32]
-            and file_header[32:52] == " " * 20
-            and header[32:52] == "1707" + " " * 16
-            and header[52:102] == file_header[52:102]
-        ))
         or not _complete_identity(file_header)
+        or not _complete_identity(header, allow_salary_marker=True)
         or file_trailer[29:] != " " * 211
         or trailer[7] != "5"
         or trailer[8:17] != " " * 9

@@ -148,16 +148,47 @@ def test_itau_payroll_return_preserves_repeated_e_and_f_per_employee_in_mixed_pa
         assert not first.is_settled and not second.is_settled
 
 
-def test_itau_payroll_return_accepts_1707_only_in_batch_agreement_without_weakening_identity():
+def test_itau_payroll_return_accepts_1707_only_in_batch_agreement():
     rows = lot(a())
     rows[0] = change(rows[0], 33, "1707")
     payload = file(rows)
     for returned in (pagfor.parse_itau_payroll_return(payload), pagfor.parse_itau_return(payload)):
         assert len(returned.batches[0].payments) == 1
     bad_lot = list(rows)
-    bad_lot[0] = change(bad_lot[0], 59, "999999999999")
+    bad_lot[0] = change(bad_lot[0], 33, "1708")
     with pytest.raises(ValueError):
         pagfor.parse_itau_payroll_return(file(bad_lot))
+
+
+@pytest.mark.parametrize("form", ("01", "60"))
+@pytest.mark.parametrize("marker", ("    ", "1707"))
+def test_payroll_return_reads_lots_with_distinct_company_and_debit_account(form, marker):
+    first = lot(a())
+    second = lot(a(number=2), number=2, form=form)
+    second[0] = change(second[0], 18, "298765432000198")
+    second[0] = change(second[0], 33, marker)
+    second[0] = change(second[0], 53, "05432 000000009876 3")
+    second[0] = change(second[0], 73, "EMPRESA FILIAL".ljust(30))
+    payload = file(first, second)
+
+    for parser in (pagfor.parse_itau_payroll_return, pagfor.parse_itau_return):
+        result = parser(payload, production=True)
+        assert result.batches[1].company_tax_id == "98765432000198"
+        assert result.batches[1].debit_account == "05432 000000009876 3"
+        assert all(not payment.is_settled for batch in result.batches for payment in batch.payments)
+
+
+@pytest.mark.parametrize(("position", "value"), [
+    (19, "0" * 14),
+    (59, "0" * 12),
+    (73, " " * 30),
+])
+def test_itau_payroll_return_rejects_invalid_identity_in_lot(position, value):
+    rows = lot(a())
+    rows[0] = change(rows[0], position, value)
+    for parser in (pagfor.parse_itau_payroll_return, pagfor.parse_itau_return):
+        with pytest.raises(ValueError):
+            parser(file(rows))
 
 
 def test_itau_payroll_return_keeps_supplier_parser_separate():
