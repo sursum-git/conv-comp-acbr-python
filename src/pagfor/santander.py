@@ -6,7 +6,7 @@ import re
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _assemble_batches, _cents, _check_digit, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _transfer,
+    _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric, _require_account_representation, _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _transfer,
     _unique_schedule_number, _zero_padded_reference,
 )
 from .diagnostics import Diagnostic, GenerationResult
@@ -51,6 +51,8 @@ _MAX_ACCOUNT_DETAIL_RECORDS = 99999
 def _account_fields(account: BankAccount, *, beneficiary: bool, pix: bool = False) -> str:
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
+    if not beneficiary:
+        _require_account_representation(account, allowed_types=(None, "01"))
     if account.branch_account_digit not in (None, " "):
         raise _InvalidField("branch_account_digit", "O DV combinado deve ficar em branco.")
     branch_digit = _check_digit(account.branch_digit, "branch_digit", allow_blank=True)
