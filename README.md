@@ -24,7 +24,7 @@ Nos retornos, Banrisul, Bradesco e Santander mantêm essas identificações para
 
 ## CNPJ alfanumérico no PagFor
 
-No BB, Santander, Caixa, Sicoob e Sicredi, GPS, DARF e DARF Simples aceitam CNPJ alfanumérico do contribuinte com `tax_profile="acbr_compatibility"`. Os campos seguem o ACBr e precisam de homologação com o banco; a baixa do retorno permanece manual. [BB](docs/pagfor-bb-cnpj-alfanumerico.md) · [Santander](docs/pagfor-santander-cnpj-alfanumerico.md) · [Caixa](docs/pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](docs/pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](docs/pagfor-sicredi-cnpj-alfanumerico.md)
+No BB, Bradesco, Santander, Caixa, Sicoob e Sicredi, GPS, DARF e DARF Simples aceitam CNPJ alfanumérico do contribuinte com `tax_profile="acbr_compatibility"`. Os campos seguem o ACBr e precisam de homologação com o banco; a baixa do retorno permanece manual. [BB](docs/pagfor-bb-cnpj-alfanumerico.md) · [Bradesco](docs/pagfor-bradesco-cnpj-alfanumerico.md) · [Santander](docs/pagfor-santander-cnpj-alfanumerico.md) · [Caixa](docs/pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](docs/pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](docs/pagfor-sicredi-cnpj-alfanumerico.md)
 
 Os fluxos revisados aceitam CNPJ sem pontuação, com letras maiúsculas ou números nas 12 primeiras posições e dois dígitos numéricos ao final. A biblioteca verifica o formato nesses campos, mas não os dígitos verificadores. A alteração acompanha os escritores ACBr recentes e precisa ser homologada com cada banco.
 
@@ -967,6 +967,8 @@ O arquivo usa `033/060/C/14/<25|27|26>/010`, um N por consulta, valor e total ze
 
 ## PagFor Sicoob
 
+**Captura DDA.** `parse_sicoob_dda_return()` lê títulos G/H no perfil estrutural do ACBr, com dados brutos para conferência. O envelope do arquivo real ainda precisa ser confirmado com o Sicoob. [Uso e limites](docs/pagfor-sicoob-dda-acbr.md)
+
 `SicoobAccountMessagePayment` acrescenta uma mensagem ao segmento A de pagamentos em conta e folha. Se o retorno contiver essa informação, o lançamento permanece para conferência. [Uso e limites](docs/pagfor-sicoob-mensagem-conta.md)
 
 No Pix Sicoob e Sicredi, `payment_account_number` separado é rejeitado porque esses perfis não o serializam; para a conta de pagamento suportada, informe o número em `account_number` conforme o respectivo leiaute.
@@ -1047,6 +1049,8 @@ Use `test_mode=False`. A homologação com o Sicoob está pendente. O guia atual
 **DARJ (N8, perfil ACBr).** Use uma tupla exclusiva de `DarjPayment` e chame `SicoobPagForGenerator().generate(remittance, darj_profile="acbr_compatibility")`. O perfil reproduz a fonte ACBr em `087/C/22/21/012`, com débito `01` e trailer tributário reservado em branco. `parse_sicoob_tax_return(conteudo, production=True)` lê este retorno para conferência e expõe `payment.darj`; B, W e Z são preservados, inclusive B em `raw_b_complement`. `is_settled` permanece `False` para DARJ. `dda=True` é rejeitado; não há manutenção nem baixa automática. Homologue remessa e retorno do convênio antes de produção. Gere o arquivo fictício com `python examples/generate_pagfor_sicoob.py --darj-acbr darj_sicoob.rem`.
 
 ## PagFor Sicredi
+
+**Captura DDA.** `parse_sicredi_dda_return()` lê títulos G/H no perfil estrutural do ACBr, com datas e registros brutos disponíveis para conferência. O envelope do arquivo real ainda precisa ser confirmado com o Sicredi. [Uso e limites](docs/pagfor-sicredi-captura-dda-acbr.md)
 
 `generate_legacy_cancellation` seleciona pagamentos da remessa original 082/042 e preserva seus complementos. O uso depende de homologação. [Uso e limites](docs/pagfor-sicredi-cancelamento-legado.md)
 

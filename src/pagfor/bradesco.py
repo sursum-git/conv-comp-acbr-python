@@ -54,7 +54,7 @@ def _resolve_febraban_vehicle_tax_compatibility(tax_profile: str | None) -> Diag
         return False
     if tax_profile != _FEBRABAN_VEHICLE_TAX_PROFILE:
         return Diagnostic(
-            "invalid_field", "Informe tax_profile como febraban_compatibility.", "tax_profile",
+            "invalid_field", "Informe tax_profile como febraban_compatibility ou acbr_compatibility.", "tax_profile",
         )
     return True
 
@@ -721,7 +721,8 @@ def _our_number(value: str, width: int, field: str) -> str:
     return " " * width if value == "" else _identifier(value, width, field)
 
 
-def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, contributor_override: tuple[str, str] | None = None) -> tuple[str, int, str]:
+def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, contributor_override: tuple[str, str] | None = None,
+                 allow_alphanumeric_cnpj: bool = False) -> tuple[str, int, str]:
     revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
     if revenue == "0000":
         raise _InvalidField("revenue_code", "Informe um código de receita diferente de zero.")
@@ -733,7 +734,11 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, contributo
         if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
             raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para a GPS Bradesco.")
         cpf = (kind == "CPF") if kind in ("CPF", "CNPJ") else None
-        if cpf is None:
+        if (allow_alphanumeric_cnpj and kind == "CNPJ" and isinstance(payment.contributor_id, str)
+                and any(char.isalpha() for char in payment.contributor_id)):
+            document = _tax_id_alphanumeric(payment.contributor_id, field)
+            cpf = None
+        elif cpf is None:
             document = _digits(payment.contributor_id, 14, field)
             if not document.strip("0"):
                 raise _InvalidField(field, "Informe uma identificação de contribuinte diferente de zero.")
@@ -746,27 +751,35 @@ def _tax_segment(payment: GpsPayment | DarfPayment, sequence: int, *, contributo
         form, field = "16", "taxpayer_tax_id"
         if revenue == "6106":
             raise _InvalidField("revenue_code", "A receita 6106 identifica DARF Simples (N3).")
-        document = _tax_id(payment.taxpayer_tax_id, field) if contributor_override is None else contributor_override[1]
-        cpf = len(payment.taxpayer_tax_id) == 11 if contributor_override is None else None
+        if contributor_override is None:
+            document = (_tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id)(payment.taxpayer_tax_id, field)
+            cpf = None if any(char.isalpha() for char in document) else len(payment.taxpayer_tax_id) == 11
+        else:
+            document, cpf = contributor_override[1], None
     if cpf is not None and not valid_numeric_registration(document, cpf=cpf):
         raise _InvalidField(field, "Informe um CPF ou CNPJ válido.")
     reference = _identifier(payment.payer_reference, 20, "payer_reference")
-    detail, cents = _federal_tax_segment(payment, sequence, "237", revenue + "  ", reference, " " * 20, " " * 10, darf_contributor_override=contributor_override)
+    detail, cents = _federal_tax_segment(payment, sequence, "237", revenue + "  ", reference, " " * 20, " " * 10,
+                                         darf_contributor_override=contributor_override,
+                                         allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
     return detail, cents, form
 
 
-def _darf_simples_segment(payment: DarfSimplesPayment, sequence: int, *, contributor_override: tuple[str, str] | None = None) -> tuple[str, int, str]:
+def _darf_simples_segment(payment: DarfSimplesPayment, sequence: int, *, contributor_override: tuple[str, str] | None = None,
+                          allow_alphanumeric_cnpj: bool = False) -> tuple[str, int, str]:
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe o Nosso Número em branco na inclusão de tributos Bradesco.")
     if payment.due_date is not None:
         raise _InvalidField("due_date", "Não informe vencimento na inclusão de DARF Simples Bradesco.")
     if contributor_override is None:
-        document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-        cpf = len(payment.taxpayer_tax_id) == 11
-        if not valid_numeric_registration(document, cpf=cpf):
+        document = (_tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id)(payment.taxpayer_tax_id, "taxpayer_tax_id")
+        cpf = None if any(char.isalpha() for char in document) else len(payment.taxpayer_tax_id) == 11
+        if cpf is not None and not valid_numeric_registration(document, cpf=cpf):
             raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
     reference = _identifier(payment.payer_reference, 20, "payer_reference")
-    detail, cents = _federal_tax_segment(payment, sequence, "237", "6106  ", reference, " " * 20, " " * 10, darf_contributor_override=contributor_override)
+    detail, cents = _federal_tax_segment(payment, sequence, "237", "6106  ", reference, " " * 20, " " * 10,
+                                         darf_contributor_override=contributor_override,
+                                         allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
     return detail, cents, "18"
 
 
@@ -919,7 +932,7 @@ def _build_payroll(remittance: PaymentRemittance | None, *, maintenance: bool = 
     return _finish_transfer_file("237", header, batch, details, total)
 
 
-def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
+def _build(remittance: PaymentRemittance, dda: bool, *, allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
     if remittance.test_mode is not False:
         raise _InvalidField("test_mode", "O modo de teste do Bradesco depende do convênio e não é indicado no arquivo.")
     if type(remittance.sequence) is not int or not 1 <= remittance.sequence <= 999999:
@@ -929,6 +942,14 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com pelo menos um pagamento.")
+    if allow_alphanumeric_tax_cnpj:
+        for entry in payments:
+            if isinstance(entry, BradescoScheduleInstruction):
+                entry = entry.original_payment
+            while isinstance(entry, (BradescoTaxSegmentBPayment, BradescoSegment5Payment)):
+                entry = entry.payment
+            if isinstance(entry, _VEHICLE_TAX_PAYMENTS):
+                raise _InvalidField("tax_profile", "Tributos veiculares exigem o perfil febraban_compatibility.")
     order_bases = tuple(entry.payment if isinstance(entry, BradescoSegment5Payment) else entry for entry in payments)
     order_bases = tuple(entry.payment if isinstance(entry, BradescoRetentionPayment) else entry for entry in order_bases)
     if any(isinstance(payment, BradescoOrderPayment) for payment in order_bases):
@@ -1112,13 +1133,15 @@ def _build(remittance: PaymentRemittance, dda: bool) -> bytes:
                 reference = payment.payer_reference
                 if not darf_simples_batch:
                     raise _InvalidField("payments", mixed_batch)
-                detail, cents, method = _darf_simples_segment(payment, sequence, contributor_override=contributor_override)
+                detail, cents, method = _darf_simples_segment(payment, sequence, contributor_override=contributor_override,
+                                                               allow_alphanumeric_cnpj=allow_alphanumeric_tax_cnpj)
                 records = _tax_segment_b_records(detail, tax_segments_b, sequence)
             elif isinstance(payment, (GpsPayment, DarfPayment)):
                 reference = payment.payer_reference
                 if not tax_batch or isinstance(payment, GpsPayment) != isinstance(first, GpsPayment):
                     raise _InvalidField("payments", mixed_batch)
-                detail, cents, method = _tax_segment(payment, sequence, contributor_override=contributor_override)
+                detail, cents, method = _tax_segment(payment, sequence, contributor_override=contributor_override,
+                                                     allow_alphanumeric_cnpj=allow_alphanumeric_tax_cnpj)
                 records = _tax_segment_b_records(detail, tax_segments_b, sequence)
             else:
                 raise _InvalidField("payments", "Informe um pagamento em conta, Pix por chave, boleto, concessionária, FGTS, GARE-SP, GPS ou DARF.")
@@ -1183,6 +1206,7 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
 def _build_batches(
     remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool, vehicle_tax_profile: bool,
     payroll_batches: tuple[int, ...] = (), payroll_maintenance_batches: tuple[int, ...] = (),
+    allow_alphanumeric_tax_cnpj: bool = False,
 ) -> bytes:
     remittances = _require_batch_remittances(remittances)
     if (not isinstance(payroll_batches, tuple)
@@ -1205,7 +1229,7 @@ def _build_batches(
     elif vehicle_tax_profile:
         builder = partial(_build_febraban_vehicle_tax, dda=dda)
     else:
-        builder = partial(_build, dda=dda)
+        builder = partial(_build, dda=dda, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj)
     seen_numbers: set[str] = set()
     files = [(_build_payroll(remittance, maintenance=index in payroll_maintenance_batches, seen_numbers=seen_numbers)
               if index in selected_payroll else builder(remittance))
@@ -1246,12 +1270,13 @@ class BradescoPagForGenerator:
         tax_profile: str | None = None,
     ) -> GenerationResult:
         darj = _resolve_acbr_darj_compatibility(darj_profile)
-        tax = _resolve_febraban_vehicle_tax_compatibility(tax_profile)
+        federal_tax = tax_profile == "acbr_compatibility"
+        tax = _resolve_febraban_vehicle_tax_compatibility(None if federal_tax else tax_profile)
         if isinstance(darj, Diagnostic):
             return GenerationResult(errors=(darj,))
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
-        if darj and tax:
+        if darj and (tax or federal_tax):
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
@@ -1263,7 +1288,7 @@ class BradescoPagForGenerator:
             elif tax:
                 content = _build_febraban_vehicle_tax(remittance, dda)
             else:
-                content = _build(remittance, dda)
+                content = _build(remittance, dda, allow_alphanumeric_tax_cnpj=federal_tax)
             return GenerationResult(content=content)
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
@@ -1277,19 +1302,20 @@ class BradescoPagForGenerator:
     ) -> GenerationResult:
         """Gera um arquivo Multipag Bradesco com lotes independentes de contexto comum."""
         darj = _resolve_acbr_darj_compatibility(darj_profile)
-        tax = _resolve_febraban_vehicle_tax_compatibility(tax_profile)
+        federal_tax = tax_profile == "acbr_compatibility"
+        tax = _resolve_febraban_vehicle_tax_compatibility(None if federal_tax else tax_profile)
         if isinstance(darj, Diagnostic):
             return GenerationResult(errors=(darj,))
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
-        if darj and tax:
+        if darj and (tax or federal_tax):
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
         try:
             return GenerationResult(content=_build_batches(
                 remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax, payroll_batches=payroll_batches,
-                payroll_maintenance_batches=payroll_maintenance_batches,
+                payroll_maintenance_batches=payroll_maintenance_batches, allow_alphanumeric_tax_cnpj=federal_tax,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

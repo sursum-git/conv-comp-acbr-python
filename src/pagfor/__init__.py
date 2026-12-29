@@ -199,6 +199,10 @@ from .santander_tax_return import (
 )
 from .santander_return import SantanderReturn, parse_santander_return
 from .sicoob import SicoobPagForGenerator
+from .sicoob_dda_return import (
+    SicoobDdaBatch, SicoobDdaH, SicoobDdaParty, SicoobDdaReturn, SicoobDdaTitle,
+    parse_sicoob_dda_return,
+)
 from .sicoob_boleto_return import (
     SicoobBoletoReturn, SicoobBoletoReturnBatch, SicoobBoletoReturnJ52, SicoobBoletoReturnParty,
     SicoobBoletoReturnPayment, SicoobBoletoReturnPixJ52, parse_sicoob_boleto_return,
@@ -217,6 +221,10 @@ from .sicoob_concession_return import (
     SicoobConcessionReturnPayment, parse_sicoob_concession_return,
 )
 from .sicredi import SicrediPagForGenerator
+from .sicredi_dda_return import (
+    SicrediDdaBatch, SicrediDdaH, SicrediDdaParty, SicrediDdaReturn, SicrediDdaTitle,
+    parse_sicredi_dda_return,
+)
 from .sicredi_boleto_return import (
     SicrediBoletoReturn, SicrediBoletoReturnBatch, SicrediBoletoReturnJ52, SicrediBoletoReturnParty, SicrediBoletoReturnPixJ52,
     SicrediBoletoReturnPayment, parse_sicredi_boleto_return,
@@ -741,6 +749,12 @@ __all__ = [
     "SantanderReturn",
     "parse_santander_return",
     "SicoobPagForGenerator",
+    "SicoobDdaBatch",
+    "SicoobDdaH",
+    "SicoobDdaParty",
+    "SicoobDdaReturn",
+    "SicoobDdaTitle",
+    "parse_sicoob_dda_return",
     "SicoobAccountReturn",
     "SicoobBoletoReturn",
     "SicoobBoletoReturnBatch",
@@ -768,6 +782,12 @@ __all__ = [
     "SicoobReturn",
     "parse_sicoob_return",
     "SicrediPagForGenerator",
+    "SicrediDdaBatch",
+    "SicrediDdaH",
+    "SicrediDdaParty",
+    "SicrediDdaReturn",
+    "SicrediDdaTitle",
+    "parse_sicredi_dda_return",
     "SicrediAccountDocument",
     "SicrediBoletoReturn",
     "SicrediBoletoReturnBatch",

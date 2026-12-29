@@ -369,6 +369,14 @@ Nas formas 30/31, a baixa exige data de pagamento até a geração, valor pago i
 
 Na forma 47, o mesmo leitor aceita lotes C/20 nas versões 030 (nota G031) e 031 (cabeçalho Pix do manual), sempre no arquivo 060. Cada pagamento exige J seguido de um J52 Pix, com um Z opcional. B e J53 são erros estruturais. O campo `pix_txid` lê as posições 18–61 de J. O campo `pix_j52` contém um `SantanderBoletoReturnPixJ52` com pagador, beneficiário e chave ou URL Pix (posições 132–210 de J52). A forma 47 serve exclusivamente para conferência manual e mantém `is_settled=False` mesmo com `production=True`, ocorrência `00` e Z presente. A homologação com retorno real está pendente. [Manual Santander, seção 3.2.1.2, p. 17](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=17) · [Testes posicionais da forma 47](../tests/test_pagfor_santander_boleto_return.py)
 
+### Captura DDA no Sicoob
+
+`parse_sicoob_dda_return()` lê G/H conforme o leitor base do ACBr e preserva o arquivo para conferência. A versão e o envelope de retorno real ainda precisam de confirmação. [Uso e limites](pagfor-sicoob-dda-acbr.md)
+
+### Captura DDA no Sicredi
+
+`parse_sicredi_dda_return()` lê G/H com datas ISO do leitor ACBr e preserva o arquivo para conferência. A versão e o envelope de retorno real ainda precisam de confirmação. [Uso e limites](pagfor-sicredi-captura-dda-acbr.md)
+
 ### Captura DDA no Banrisul
 
 `parse_banrisul_dda_return` lê arquivos `041` de versão `084` ou superior e lotes `I/03` de versão `022` ou superior. Cada registro tem 240 bytes e termina em CRLF. Um único byte `0x1A` encerra o arquivo após o último CRLF. Cada título exige G, H e Y-03 em sequência, com o mesmo movimento nos três segmentos. A API preserva os registros originais em `raw_segments`, os eventos repetidos e as datas e valores brutos. [Estrutura do arquivo e delimitadores](https://banrisul.com.br/bob/site/link/midias/46938_DDA_Sacado_Eletronico_leiaute_padrao_FEBRABAN_vrs28122009.pdf#page=4)
@@ -579,7 +587,7 @@ A especificação de integração da Unimed Lavras descreve A/B, usa lote `046` 
 
 ## Guias tributárias e complemento W
 
-Em GPS, DARF e DARF Simples, BB, Santander, Caixa, Sicoob e Sicredi aceitam CNPJ alfanumérico do contribuinte mediante `tax_profile="acbr_compatibility"`; a baixa continua manual e o aceite bancário depende de homologação. Para DARF Itaú com CPF, a remessa segue o alinhamento à esquerda do SISPAG. [BB](pagfor-bb-cnpj-alfanumerico.md) · [Santander](pagfor-santander-cnpj-alfanumerico.md) · [Caixa](pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](pagfor-sicredi-cnpj-alfanumerico.md) · [Itaú](pagfor-itau-darf-cpf.md)
+Em GPS, DARF e DARF Simples, BB, Bradesco, Santander, Caixa, Sicoob e Sicredi aceitam CNPJ alfanumérico do contribuinte mediante `tax_profile="acbr_compatibility"`; a baixa continua manual e o aceite bancário depende de homologação. Para DARF Itaú com CPF, a remessa segue o alinhamento à esquerda do SISPAG. [BB](pagfor-bb-cnpj-alfanumerico.md) · [Bradesco](pagfor-bradesco-cnpj-alfanumerico.md) · [Santander](pagfor-santander-cnpj-alfanumerico.md) · [Caixa](pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](pagfor-sicredi-cnpj-alfanumerico.md) · [Itaú](pagfor-itau-darf-cpf.md)
 
 Os perfis tributários genéricos ACBr de CECRED/Ailos, Cresol, Safra, Unicred, HSBC e Inter aceitam CNPJ alfanumérico do contribuinte em N1–N3 com `tax_profile="acbr_compatibility"`. A mudança não amplia os cabeçalhos da empresa nem valida dígitos verificadores; o retorno permanece para conferência e o aceite bancário depende de homologação. [Testes](../tests/test_pagfor_acbr_federal_cnpj_alpha.py)
 
