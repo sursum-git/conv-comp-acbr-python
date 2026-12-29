@@ -74,6 +74,8 @@ O recurso reproduz o segmento C herdado do ACBr nos perfis `085/088/045`, `133/0
 
 ## PagFor Banco do Brasil
 
+**FGTS Digital por Pix.** A remessa e a exclusão estrutural aceitam QR Code dinâmico de FGTS Digital na forma `47`. O retorno fica para conferência, sem baixa automática. O leiaute consultado restringe essa modalidade ao FGTS Digital; confirme o convênio com o banco. [Como usar e limites](docs/pagfor-bb-fgts-pix.md)
+
 `BBTaxSegmentBPayment` acrescenta complementos B às guias tributárias N1–N8 no perfil ACBr. O retorno com B permanece para conferência. [Uso e limites](docs/pagfor-bb-tributos-segmento-b.md)
 
 `BBAccountMessagePayment` informa uma mensagem no segmento A de pagamentos em conta; o retorno preserva as posições recebidas em `raw_information`. [Uso e limites](docs/pagfor-bb-mensagem-conta.md)
@@ -762,6 +764,8 @@ Para acrescentar informações W a outras guias ou arrecadações Itaú no perfi
 **Segmento B tributário.** Para acrescentar identificação e endereço a uma guia N1–N9, envolva-a em `ItauTaxSegmentBPayment(guia, (ItauTaxSegmentB(tax_id, PostalAddress(...), email=""), ...))`. Cada B vem logo após o N e antes do W de GARE-SP, repete o sequencial lógico do N como no ACBr e entra somente na contagem física dos trailers; ele não altera os valores financeiros. O wrapper aceita mais de um B. Homologue o arquivo e a versão do leiaute com o convênio antes de produção. [Escritor Itaú do ACBr](https://github.com/frones/ACBr/blob/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos/PagFor.Itau.GravarTxtRemessa.pas#L590-L896) · [Testes posicionais](tests/test_pagfor_itau_tributos.py)
 
 ## PagFor Santander
+
+**TED para instituição financeira.** `SantanderFinancialInstitutionTedPayment` gera os segmentos A e B para TED com câmara `810`, inclusive quando agência e conta são omitidas. O retorno permanece para conferência. A operação depende de homologação. [Como usar e limites](docs/pagfor-santander-ted-instituicao-financeira.md)
 
 **Caixa “Autenticação”.** A forma 20 aceita `SantanderCashPayment`, com dados do convênio informados explicitamente. A leitura do retorno fica para conferência; remessa e manutenção precisam de homologação. [Uso e limites](docs/pagfor-santander-autenticacao.md)
 

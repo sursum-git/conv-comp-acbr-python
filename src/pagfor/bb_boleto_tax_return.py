@@ -29,6 +29,8 @@ class BBBoletoReturnJ52:
     beneficiary: BBReturnParty
     sacador_avalista: BBReturnParty | None
     raw_complement: str
+    pix_location: str | None = None
+    pix_txid: str | None = None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -85,7 +87,7 @@ class BBPaymentReturn(Generic[_Item]):
     batches: tuple[BBPaymentReturnBatch[_Item], ...]
 
 
-_FORMS = {"J": {"30", "31"}, "N": {"16", "17", "18", "21", "22", "23", "24", "25", "26", "27"}}
+_FORMS = {"J": {"30", "31", "47"}, "N": {"16", "17", "18", "21", "22", "23", "24", "25", "26", "27"}}
 _TAX_NUMERIC_END = {"16": 212, "17": 185, "18": 209, "22": 229, "23": 229, "24": 229}
 _TAX_AMOUNT_FIELDS = {
     "17": ((140, 155), (155, 170), (170, 185)),
@@ -170,7 +172,7 @@ def _payment(row: str, sequence: int, form: str, processing: bool) -> BBBoletoRe
                       and addition is not None and title_amount - discount + addition == amount)
         return BBBoletoReturnPayment(
             sequence=sequence, movement=movement, payment_date=payment_date, payment_amount=amount,
-            occurrences=codes, is_settled=eligible and currency == "09" and matches_form and valid_barcode and consistent,
+            occurrences=codes, is_settled=form != "47" and eligible and currency == "09" and matches_form and valid_barcode and consistent,
             barcode=barcode.rstrip(" "), beneficiary_name=beneficiary_name, due_date=due_date,
             title_amount=title_amount, discount=discount, addition=addition, currency_code=currency,
             payer_reference=row[182:202].rstrip(" "), our_number=row[202:222].rstrip(" "),
@@ -213,7 +215,7 @@ def _identified_for_settlement(party: BBReturnParty) -> bool:
             and bool(party.name.strip()) and party.name.isprintable())
 
 
-def _add_j52(payment: BBBoletoReturnPayment, sequence: int, row: str) -> BBBoletoReturnPayment:
+def _add_j52(payment: BBBoletoReturnPayment, sequence: int, row: str, form: str) -> BBBoletoReturnPayment:
     instruction = row[15:17]
     if instruction != payment.movement[1:]:
         raise ValueError(f"Detalhe {sequence}: instrução do J52 divergente do J.")
@@ -222,7 +224,11 @@ def _add_j52(payment: BBBoletoReturnPayment, sequence: int, row: str) -> BBBolet
     candidate = _party(raw)
     guarantor = candidate if raw[56:] == " " * 53 and _identified(candidate) else None
     conventional = guarantor is not None or raw == "0" * 16 + " " * 93
-    complement = BBBoletoReturnJ52(sequence, instruction, payer, beneficiary, guarantor, raw)
+    if form == "47":
+        guarantor = None
+    complement = BBBoletoReturnJ52(sequence, instruction, payer, beneficiary, guarantor, raw,
+                                  raw[:79].rstrip(" ") if form == "47" else None,
+                                  raw[79:].rstrip(" ") if form == "47" else None)
     return replace(payment, j52=complement, is_settled=payment.is_settled and conventional
                    and _identified_for_settlement(payer) and _identified_for_settlement(beneficiary)
                    and (guarantor is None or _identified_for_settlement(guarantor)))
@@ -250,7 +256,7 @@ def _parse_batch(number: int, records: list[str], processing: bool, *, principal
         if segment == principal:
             payments.append(_payment(row, sequence, form, may_settle))
         elif segment == "J52" and previous_segment == "J":
-            payments[-1] = _add_j52(payments[-1], sequence, row)
+            payments[-1] = _add_j52(payments[-1], sequence, row, form)
         elif principal == "N" and segment == "B" and previous_segment in ("N", "B"):
             previous = payments[-1]
             payments[-1] = replace(previous, raw_b_complements=(*previous.raw_b_complements, row), is_settled=False)

@@ -74,6 +74,13 @@ class SantanderJudicialTedPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class SantanderFinancialInstitutionTedPayment:
+    """TED Santander cujo beneficiário é uma instituição financeira."""
+
+    payment: AccountPayment
+
+
+@dataclass(frozen=True, slots=True)
 class SicrediAccountDocument:
     """Dados opcionais do documento no segmento B de pagamento Sicredi."""
 
@@ -1146,6 +1153,7 @@ class PaymentRemittance:
         | SantanderOrderPayment
         | SantanderCashPayment
         | SantanderJudicialTedPayment
+        | SantanderFinancialInstitutionTedPayment
         | SantanderRetentionPayment
         | SantanderScheduleInstruction
         | SantanderTaxScheduleInstruction

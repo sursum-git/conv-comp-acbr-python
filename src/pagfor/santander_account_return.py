@@ -57,6 +57,7 @@ class SantanderAccountReturnPayment:
     raw_c_complements: tuple[str, ...] = ()
     judicial: SantanderJudicialTedReturn | None = None
     purpose_complement: str = ""
+    beneficiary_indicator: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +132,7 @@ def _payment(rows: list[str], service: str, form: str, production: bool,
         b[14:] if b else None, auth, settled, c[127:147].rstrip(" ") if c else None, c[14:] if c else None,
         tuple(detail[14:] for detail in b_rows), retentions,
         tuple(detail[14:] for detail in c_rows) if service == "20" else (), judicial, row[224:226],
+        b[231] if b is not None and form == "03" else None,
     )
 
 

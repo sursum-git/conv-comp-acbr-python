@@ -14,7 +14,7 @@ from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment
 from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _acbr_supplier_segment_b_record, _concession_segment
-from ._pix import _STATIC_KEY, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields
+from ._pix import _STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields
 from .bb_complementary import _bb_information_records
 from .diagnostics import Diagnostic, GenerationResult
 from .models import (
@@ -676,6 +676,17 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 _reject_unsupported_dda(payment, "Banco do Brasil")
                 if payment.sacador_avalista is not None and (payment.pix_key is not None or payment.pix_txid is not None):
                     raise _InvalidField("sacador_avalista", "O J52 Pix reserva a posição do sacador/avalista.")
+                fgts_pix = payment.pix_key is not None and payment.barcode in ("", " " * 44, "0" * 44)
+                if fgts_pix:
+                    if _pix_address_kind(payment.pix_key, allow_https=False) != "dynamic":
+                        raise _InvalidField("pix_key", "Informe a URL do QR Code dinâmico do FGTS Digital.")
+                    if payment.pix_txid not in (None, ""):
+                        raise _InvalidField("pix_txid", "Deixe o TXID em branco no FGTS Digital BB.")
+                    if not isinstance(payment.beneficiary, IdentifiedParty) or payment.beneficiary.tax_id != "00360305000104":
+                        raise _InvalidField("beneficiary.tax_id", "Informe o CNPJ da Caixa para FGTS Digital.")
+                    if not isinstance(payment.payer, IdentifiedParty) or payment.payer.tax_id != remittance.company.tax_id:
+                        raise _InvalidField("payer.tax_id", "Informe o CPF ou CNPJ da empresa convenente.")
+                    payment = replace(payment, barcode="0" * 44)
                 records, cents = _boleto_segments(
                     payment, len(details) + 1, "001",
                     occurrence="0" * 10, our_number_formatter=_identifier if cancel_scheduled else _text,
@@ -683,8 +694,12 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                     j52_sacador_avalista=payment.sacador_avalista if payment.pix_key is None else None,
                     tax_id_formatter=(_tax_id_alphanumeric
                                       if payment.pix_key is None and payment.pix_txid is None else _tax_id),
+                    optional_txid=fgts_pix, qr_blank_barcode=fgts_pix,
                 )
-                method = "30" if records[0][17:20] == "001" else "31"
+                if fgts_pix and cents != (int(records[0][99:114]) - int(records[0][114:129])
+                                          + int(records[0][129:144])):
+                    raise _InvalidField("payment_amount", "O pagamento deve corresponder ao valor da guia com descontos e acréscimos.")
+                method = "47" if fgts_pix else "30" if records[0][17:20] == "001" else "31"
                 if batch_method and method != batch_method:
                     raise _InvalidField("barcode", "Separe boletos BB e de outros bancos em lotes distintos.")
                 batch_method = method

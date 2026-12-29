@@ -32,7 +32,7 @@ from .models import (
     Cnab240Retention, DarfContributorPayment, DarfPayment, DarfSimplesPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
     IdentifiedParty, IpvaPayment, LicensingPayment,
     PaymentRemittance, PixTransferPayment, PostalAddress, SantanderConventionalSegmentB,
-    SantanderConventionalSegmentBPayment, SantanderJudicialTedPayment, SantanderOrderPayment, SantanderCashPayment, SantanderScheduleInstruction,
+    SantanderConventionalSegmentBPayment, SantanderJudicialTedPayment, SantanderFinancialInstitutionTedPayment, SantanderOrderPayment, SantanderCashPayment, SantanderScheduleInstruction,
     SantanderDpvatPayment, SantanderLicensingPayment, SantanderOctPayment, SantanderRetentionPayment, SantanderStaticQrPixPayment,
     SantanderTaxScheduleInstruction, SantanderVehicleTaxQuery,
 )
@@ -182,7 +182,7 @@ def _uses_payment_account_segment_c(payment: object, *, static_qr: bool = False)
 def _payment_reference(payment: object) -> str | None:
     if type(payment) is DarfContributorPayment:
         return getattr(payment.payment, "payer_reference", None)
-    if isinstance(payment, SantanderJudicialTedPayment):
+    if isinstance(payment, (SantanderJudicialTedPayment, SantanderFinancialInstitutionTedPayment)):
         return _payment_reference(payment.payment)
     if isinstance(payment, (SantanderDpvatPayment, SantanderLicensingPayment)):
         return _payment_reference(payment.payment)
@@ -246,9 +246,9 @@ def _retention_payment(
 def _unpack_santander_payment(
     entry: object,
 ) -> tuple[object, tuple[SantanderConventionalSegmentB, ...] | None, tuple[Cnab240Retention, ...]]:
-    if isinstance(entry, SantanderJudicialTedPayment):
+    if isinstance(entry, (SantanderJudicialTedPayment, SantanderFinancialInstitutionTedPayment)):
         if not isinstance(entry.payment, AccountPayment):
-            raise _InvalidField("payment", "Informe um pagamento em conta para a TED judicial Santander.")
+            raise _InvalidField("payment", "Informe um pagamento em conta para a TED especial Santander.")
         return entry.payment, None, ()
     if isinstance(entry, SantanderStaticQrPixPayment):
         if not isinstance(entry.payment, PixTransferPayment):
@@ -506,7 +506,7 @@ def _segments(
     sequence: int,
     conventional_segments_b: tuple[SantanderConventionalSegmentB, ...] | None = None,
     retentions: tuple[Cnab240Retention, ...] = (),
-    *, static_qr: bool = False, judicial: bool = False,
+    *, static_qr: bool = False, special_ted: bool = False,
 ) -> tuple[tuple[str, ...], int, str, str]:
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
@@ -539,12 +539,12 @@ def _segments(
         )
         if static_qr and not payment_account_number.strip("0"):
             raise _InvalidField("payment_account_number", "Informe um número de conta de pagamento identificável.")
-    elif judicial and all(value in (None, "", " ") for value in (
+    elif special_ted and all(value in (None, "", " ") for value in (
         beneficiary_account.branch_number, beneficiary_account.branch_digit, beneficiary_account.account_number,
         beneficiary_account.account_digit, beneficiary_account.branch_account_digit,
     )):
         if beneficiary_account.payment_account_number is not None:
-            raise _InvalidField("payment_account_number", "A TED judicial não aceita conta de pagamento nesta rota.")
+            raise _InvalidField("payment_account_number", "A TED especial não aceita conta de pagamento nesta rota.")
         account, payment_account_number = "00000 " + "0" * 12 + "  ", None
     else:
         if not pix and beneficiary_account.payment_account_number is not None:
@@ -569,7 +569,7 @@ def _segments(
         ))
         b_records = (_record("03300013", f"{sequence + 1:05d}", fields, " " * 6, ispb),)
     else:
-        ted_ispb = not judicial and payment.transfer_method == "TED" and payment.clearing_house_code == "888"
+        ted_ispb = not special_ted and payment.transfer_method == "TED" and payment.clearing_house_code == "888"
         if ted_ispb:
             if destination != "000":
                 raise _InvalidField("bank_code", "Informe 000 para TED por ISPB sem código COMPE.")
@@ -582,11 +582,11 @@ def _segments(
                     raise _InvalidField("payment_account_number", "Informe uma conta de pagamento identificável.")
             elif not account[:5].strip("0") or not account[6:18].strip("0"):
                 raise _InvalidField("bank_account", "Informe agência e conta identificáveis do favorecido.")
-        elif not judicial and payment.ispb is not None:
+        elif not special_ted and payment.ispb is not None:
             if beneficiary_account.account_type == "03":
                 raise _InvalidField("account_type", "Poupança externa com ISPB exige TED na câmara 888.")
             raise _InvalidField("ispb", "Informe ISPB somente para TED na câmara 888.")
-        if not judicial and payment.transfer_method == "TED" and destination == "000" and not ted_ispb:
+        if not special_ted and payment.transfer_method == "TED" and destination == "000" and not ted_ispb:
             raise _InvalidField("bank_code", "Informe o COMPE do banco ou use TED por ISPB na câmara 888.")
         if payment_account:
             if payment.transfer_method != "TED":
@@ -603,12 +603,12 @@ def _segments(
             form, doc, ted, chamber = "05", "  ", "     ", "000"
         else:
             if beneficiary_account.account_type == "03":
-                if payment.transfer_method != "TED" or judicial:
+                if payment.transfer_method != "TED" or special_ted:
                     raise _InvalidField("account_type", "Poupança externa exige TED convencional.")
                 if destination == "000" and not ted_ispb:
                     raise _InvalidField("bank_code", "Informe o código COMPE ou use TED por ISPB.")
                 complementary_purpose = "PP"
-            chambers = ("018", "810", "888") if judicial else ("018", "888")
+            chambers = ("018", "810", "888") if special_ted else ("018", "888")
             form, doc, ted = _transfer(payment, destination, "033", ted_chambers=chambers)
             chamber = payment.clearing_house_code
             if form == "01" and chamber != "000":
@@ -679,6 +679,41 @@ def _judicial_ted_records(entry: SantanderJudicialTedPayment, records: tuple[str
     a = a[:177] + "JUD" + process + defendant + "0" * 5 + a[217:]
     b = b[:231] + "J" + ispb
     return a, b
+
+
+def _validate_financial_institution_ted(entry: SantanderFinancialInstitutionTedPayment) -> None:
+    payment = entry.payment
+    if not isinstance(payment, AccountPayment):
+        raise _InvalidField("payment", "Informe uma TED para instituição financeira.")
+    if payment.transfer_method != "TED" or payment.clearing_house_code != "810":
+        raise _InvalidField("clearing_house_code", "Para TED a instituição financeira, informe TED e câmara 810.")
+    if payment.ispb is not None:
+        raise _InvalidField("ispb", "A rota 888 com ISPB para beneficiário IF requer confirmação bancária.")
+    if payment.bb_conventional_b is not False:
+        raise _InvalidField("bb_conventional_b", "Informe o B convencional Santander.")
+    if not isinstance(payment.beneficiary, Beneficiary) or not isinstance(payment.beneficiary.bank_account, BankAccount):
+        raise _InvalidField("beneficiary", "Informe o beneficiário e o banco de destino.")
+    account = payment.beneficiary.bank_account
+    if account.bank_code in ("000", "033"):
+        raise _InvalidField("bank_code", "Informe o COMPE de uma instituição de destino externa.")
+    if account.account_type not in (None, "01") or account.payment_account_number is not None:
+        raise _InvalidField("account_type", "Informe conta corrente ou omita os dados de agência e conta.")
+    supplied = any(value not in (None, "", " ") for value in (
+        account.branch_number, account.branch_digit, account.account_number, account.account_digit,
+        account.branch_account_digit,
+    ))
+    if supplied:
+        branch = _digits(account.branch_number, 5, "branch_number")
+        number = _digits(account.account_number, 12, "account_number")
+        if not branch.strip("0") or not number.strip("0"):
+            raise _InvalidField("bank_account", "Informe agência e conta não zeradas ou omita ambas.")
+
+
+def _financial_institution_ted_records(records: tuple[str, ...]) -> tuple[str, ...]:
+    if len(records) != 2 or records[1][13] != "B":
+        raise _InvalidField("payment", "A TED para instituição financeira exige um segmento B.")
+    a, b = records
+    return a, b[:231] + "S" + b[232:]
 
 
 def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], int, str]:
@@ -1132,6 +1167,10 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
             if instruction != maintenance or (instruction and type(entry) is not instruction_type):
                 raise _InvalidField("payments", "Envie as instruções de manutenção separadas das inclusões.")
             payment, conventional_segments_b, retentions = prepared[entry_index]
+            if isinstance(entry, SantanderScheduleInstruction) and isinstance(
+                entry.original_payment, (SantanderJudicialTedPayment, SantanderFinancialInstitutionTedPayment),
+            ):
+                raise _InvalidField("original_payment", "A manutenção de TED judicial ou para instituição financeira ainda não possui leiaute confirmado.")
             if isinstance(entry, SantanderTaxScheduleInstruction) and conventional_segments_b is not None:
                 raise _InvalidField("original_payment", "A manutenção tributária não aceita segmentos B adicionais.")
             if instruction and retentions:
@@ -1157,6 +1196,8 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                     )
             if isinstance(payment, (AccountPayment, PixTransferPayment)):
                 reference = payment.reference
+                if isinstance(entry, SantanderFinancialInstitutionTedPayment):
+                    _validate_financial_institution_ted(entry)
                 payment_type = PixTransferPayment if isinstance(payment, PixTransferPayment) else AccountPayment
                 if not isinstance(first, payment_type):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
@@ -1171,12 +1212,12 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 records, cents, form, entry_service = _segments(
                     payment, len(details) + 1, conventional_segments_b, retentions,
                     static_qr=isinstance(entry, SantanderStaticQrPixPayment),
-                    judicial=isinstance(entry, SantanderJudicialTedPayment),
+                    special_ted=isinstance(entry, (SantanderJudicialTedPayment, SantanderFinancialInstitutionTedPayment)),
                 )
                 if isinstance(entry, SantanderJudicialTedPayment):
                     records = _judicial_ted_records(entry, records, form)
-                elif isinstance(entry, SantanderScheduleInstruction) and isinstance(entry.original_payment, SantanderJudicialTedPayment):
-                    raise _InvalidField("original_payment", "A manutenção de TED judicial ainda não possui leiaute confirmado.")
+                elif isinstance(entry, SantanderFinancialInstitutionTedPayment):
+                    records = _financial_institution_ted_records(records)
                 if isinstance(payment, AccountPayment) and payment.transfer_method != first.transfer_method:
                     raise _InvalidField("transfer_method", "Separe crédito interno, TED e DOC em lotes distintos.")
                 if isinstance(payment, AccountPayment) and batch_form is not None and form != batch_form:
