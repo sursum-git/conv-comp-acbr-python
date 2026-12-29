@@ -168,6 +168,7 @@ def _header_context(remittance: PaymentRemittance, config: CaixaPagForConfig, *,
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
     account = _account_fields(company.bank_account)
+    _require_account_representation(company.bank_account, allowed_types=(None, "01"))
     if company.bank_account.bank_code != "104":
         raise _InvalidField("bank_code", "A conta da empresa deve pertencer à Caixa (104).")
     agreement = _digits(company.agreement_code, 12, "agreement_code", exact=True)
