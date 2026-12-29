@@ -134,6 +134,24 @@ def test_payroll_return_without_b_and_pix_batch_do_not_expose_conventional_b():
     assert pix.beneficiary is None
 
 
+def test_payroll_return_preserves_complete_authentication_record_in_both_readers():
+    segment = bytearray(z(3))
+    segment[54:55] = b"X"
+    segment[73:78] = b"EXTRA"
+    segment[93:101] = b"RESTO-Z!"
+    rows = batch(a(), b(), bytes(segment))
+    rows[0] = rows[0][:9] + b"30" + rows[0][11:]
+    payload = content(rows)
+
+    direct = pagfor.parse_banrisul_payroll_return(payload).batches[0].payments[0]
+    mixed = pagfor.parse_banrisul_return(payload, production=True, payment_file=True).batches[0].payments[0]
+    assert direct.authentication.raw_record == mixed.authentication.raw_record == segment.decode("ascii")
+    assert direct.authentication.raw_record[54] == "X"
+    assert direct.authentication == replace(direct.authentication, raw_record="")
+    assert "RESTO-Z!" not in repr(direct.authentication)
+    assert not direct.is_settled and not mixed.is_settled
+
+
 def test_payroll_cancellation_preserves_original_details(remittance):
     generator = pagfor.BanrisulPagForGenerator()
     item = pagfor.BanrisulPayrollPayment(remittance.payments[0], "12")

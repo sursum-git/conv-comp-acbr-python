@@ -24,3 +24,8 @@ permanecem brutos em `beneficiary.raw_occurrences`; por conterem campos próprio
 do Banrisul, `beneficiary.occurrences` permanece vazia. A mesma leitura está
 disponível no retorno financeiro misto. O B Pix não é interpretado como B
 convencional e a folha continua exclusivamente para conferência.
+
+Quando houver autenticação, `payment.authentication.raw_record` preserva as 240
+posições originais do segmento Z, inclusive áreas que o leitor não interpreta.
+Essa preservação também se aplica aos demais leitores que compartilham a
+autenticação Banrisul; não altera as regras de baixa.

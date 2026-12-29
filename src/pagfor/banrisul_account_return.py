@@ -19,6 +19,7 @@ class BanrisulReturnAuthentication:
     authentication_1: str
     authentication_2: str
     occurrences: tuple[str, ...]
+    raw_record: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,7 +138,8 @@ def _authentication_key(payment: BanrisulAccountReturnPayment) -> tuple[str, str
 
 
 def _read_authentication(z: str):
-    return BanrisulReturnAuthentication(int(z[8:13]), z[14:54].rstrip(" "), z[55:73], z[78:93], _occurrences(z))
+    return BanrisulReturnAuthentication(int(z[8:13]), z[14:54].rstrip(" "), z[55:73], z[78:93], _occurrences(z),
+                                       raw_record=z)
 
 
 def _payment(group: list[str], form: str, confirmed: bool, generated: date | None, *, retention_compatible: bool):
