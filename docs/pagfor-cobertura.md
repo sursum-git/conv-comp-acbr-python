@@ -26,6 +26,8 @@ No Bradesco, IPVA, DPVAT e licenciamento admitem cancelamento e reagendamento es
 
 `HsbcPagForGenerator.generate_batches` combina lotes do perfil HSBC legado com opções por lote e validação atômica. A disponibilidade atual e a aceitação precisam de confirmação junto ao convênio. [Uso e limites](pagfor-hsbc-multilote.md)
 
+`parse_hsbc_return` reúne os retornos estruturais de conta, boleto, arrecadação e tributos para conferência, preservando os registros originais; o leiaute efetivo precisa ser confirmado. [Uso e limites](pagfor-hsbc-retorno-misto.md)
+
 `UnicredCooperativaPagForGenerator.generate_batches` combina lotes com opções individuais, mantendo os perfis já disponíveis. A combinação precisa de homologação. [Uso e limites](pagfor-unicred-multilote.md)
 
 Para conta HSBC legado, `parse_hsbc_account_return` oferece leitura estrutural opt-in do leitor-base ACBr e preserva os registros brutos. Os offsets do escritor divergem dos genéricos; a interpretação e o retorno real exigem confirmação e homologação. [Uso e limites](pagfor-hsbc-retorno-conta-acbr.md)

@@ -7,6 +7,7 @@ from .cecred import CecredPagForGenerator
 from .cresol import CresolPagForGenerator
 from .generator import PagForGenerator
 from .hsbc import HsbcPagForGenerator
+from .hsbc_return import parse_hsbc_return
 from .inter import InterPagForGenerator
 from .itau import ItauPagForGenerator
 from .safra import SafraPagForGenerator
@@ -98,11 +99,14 @@ def get_pagfor_mixed_return_reader(bank_code: str, *, profile: str | None = None
     """Retorna o leitor financeiro misto nativo sem interpretar o arquivo.
 
     Inter (077) e Sicredi (748) exigem ``profile='current'`` ou ``'legacy'``.
+    HSBC (269) exige ``profile='legacy'`` e a opção de layout no leitor.
     As demais opções e os critérios de conciliação pertencem ao leitor retornado.
     """
     _validate_bank_code(bank_code)
     if bank_code == "269":
-        raise ValueError("HSBC legado (269) não possui leitor misto; use os leitores específicos.")
+        if profile != "legacy":
+            raise ValueError("HSBC legado (269): informe profile='legacy'.")
+        return parse_hsbc_return
     if bank_code in _PROFILED_MIXED_READERS:
         if profile not in ("current", "legacy"):
             raise ValueError(f"Banco {bank_code}: informe profile como 'current' ou 'legacy'.")

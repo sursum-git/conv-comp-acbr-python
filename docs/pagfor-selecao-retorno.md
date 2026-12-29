@@ -31,9 +31,16 @@ ler_legado = get_pagfor_mixed_return_reader("748", profile="legacy")
 Os perfis Inter correspondem aos arquivos atual `107` e legado `103`; os
 perfis Sicredi, ao atual `089` e legado `082`.
 
+Para HSBC legado (`269`), selecione `profile="legacy"` e passe
+`layout="acbr_compatibility"` ao leitor retornado:
+
+```python
+ler_hsbc = get_pagfor_mixed_return_reader("269", profile="legacy")
+resultado_hsbc = ler_hsbc(conteudo, layout="acbr_compatibility")
+```
+
 Os outros leitores mistos não aceitam `profile`. Código inválido ou sem leitor
-misto gera `ValueError`. HSBC legado (`269`) não possui leitor misto; use um
-dos leitores específicos da modalidade e informe suas opções obrigatórias.
+misto gera `ValueError`.
 
 Esta seleção não cobre todos os formatos especiais: captura DDA usa leitores
 próprios; Pix CECRED/Ailos usa leitor separado; e folha Safra usa

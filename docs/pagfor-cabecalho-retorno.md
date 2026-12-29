@@ -40,5 +40,5 @@ determina a baixa. No retorno financeiro SISPAG Itaú 080/081 a sequência é
 e é rejeitado pela função.
 
 São aceitos cabeçalhos de retornos financeiros mistos dos bancos BB, Santander,
-Banrisul, Inter, CECRED, Caixa, Cresol, Unicred, Bradesco, Itaú, Safra, Sicredi
-e Sicoob. Nos perfis estruturais, a extração não substitui a homologação.
+Banrisul, Inter, CECRED, Caixa, Cresol, Unicred, Bradesco, HSBC legado, Itaú,
+Safra, Sicredi e Sicoob. Nos perfis estruturais, a extração não substitui a homologação.

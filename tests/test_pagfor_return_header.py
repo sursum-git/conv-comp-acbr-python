@@ -19,7 +19,7 @@ def header(bank: str, *, version: str = "080") -> str:
 
 
 @pytest.mark.parametrize("bank", [
-    "001", "033", "041", "077", "085", "104", "133", "136", "237", "341", "422", "748", "756",
+    "001", "033", "041", "077", "085", "104", "133", "136", "237", "269", "341", "422", "748", "756",
 ])
 def test_extracts_fields_without_normalizing_or_authenticating(bank):
     raw = header(bank)

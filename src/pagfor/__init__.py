@@ -15,6 +15,7 @@ from .cresol_return import CresolDuplicateReference, CresolReturn, parse_cresol_
 from .cecred_return import CecredDuplicateReference, CecredReturn, parse_cecred_return
 from .unicred_return import UnicredDuplicateReference, UnicredReturn, parse_unicred_return
 from .hsbc_account_return import HsbcAccountReturn, parse_hsbc_account_return
+from .hsbc_return import HsbcReturn, parse_hsbc_return
 from .safra_return import SafraDuplicateReference, SafraReturn, parse_safra_return
 from .banrisul_dda_return import (
     BanrisulDdaReturn, BanrisulDdaReturnBatch, BanrisulDdaReturnH, BanrisulDdaReturnParty,
@@ -597,6 +598,8 @@ __all__ = [
     "parse_unicred_return",
     "HsbcAccountReturn",
     "parse_hsbc_account_return",
+    "HsbcReturn",
+    "parse_hsbc_return",
     "CecredPixReturn",
     "CecredPixReturnBatch",
     "CecredPixReturnPayment",

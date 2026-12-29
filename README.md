@@ -1645,6 +1645,8 @@ python examples/generate_pagfor_safra.py darj_safra.rem --darj-acbr
 
 ## PagFor HSBC (leiaute legado)
 
+`parse_hsbc_return(conteudo, layout="acbr_compatibility")` lê lotes mistos de conta, boleto, arrecadação e tributos para conferência, preservando os registros originais. [Uso e limitações](docs/pagfor-hsbc-retorno-misto.md)
+
 O J52 convencional preserva o `sacador_avalista` quando informado. A aceitação do leiaute legado e do complemento depende de homologação com o convênio.
 
 `HsbcPagForGenerator().generate(remittance)` usa o arquivo e o lote versão `020`, com serviço de fornecedores `20`. No ACBr, o provedor `pagHSBC` corresponde a HSBC Banco de Investimento, código `269`. O código `399` corresponde a `pagKirtonBank`. A origem deve usar o código `269`.

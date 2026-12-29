@@ -28,6 +28,7 @@ def test_returns_existing_native_reader(bank, reader):
     ("077", "legacy", pagfor.parse_inter_legacy_return),
     ("748", "current", pagfor.parse_sicredi_return),
     ("748", "legacy", pagfor.parse_sicredi_legacy_return),
+    ("269", "legacy", pagfor.parse_hsbc_return),
 ])
 def test_profile_selects_explicit_native_reader(bank, profile, reader):
     assert get_pagfor_mixed_return_reader(bank, profile=profile) is reader
@@ -45,6 +46,8 @@ def test_rejects_unsupported_or_inapplicable_selections():
         get_pagfor_mixed_return_reader("001", profile="legacy")
     with pytest.raises(ValueError, match="HSBC"):
         get_pagfor_mixed_return_reader("269")
+    with pytest.raises(ValueError, match="legacy"):
+        get_pagfor_mixed_return_reader("269", profile="current")
     with pytest.raises(ValueError, match="999"):
         get_pagfor_mixed_return_reader("999")
     with pytest.raises(ValueError, match="três dígitos"):
