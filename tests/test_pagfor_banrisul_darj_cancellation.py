@@ -32,6 +32,8 @@ def test_cancellation_requires_reference_and_rejects_ambiguous_guides(remittance
     missing = replace(remittance, payments=(DARJ,))
     result = generator.generate_tax_cancellation(missing, darj_profile=PROFILE, **OPTIONS)
     assert result.content is None and result.errors[0].field == "payer_reference"
+    bank_only = replace(remittance, payments=(replace(DARJ, our_number="BANCO-1"),))
+    assert not generator.generate_tax_cancellation(bank_only, darj_profile=PROFILE, **OPTIONS).errors
     first = replace(DARJ, payer_reference="1", our_number="BANCO-1")
     second = replace(first, payer_reference="2")
     duplicate = generator.generate_tax_cancellation(replace(remittance, payments=(first, second)), darj_profile=PROFILE, **OPTIONS)
