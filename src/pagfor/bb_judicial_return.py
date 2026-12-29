@@ -29,7 +29,7 @@ def _judicial_batch(number, records, processing):
     payments = tuple(
         BBJudicialReturnPayment(
             **{field.name: getattr(payment, field.name) for field in fields(BBAccountReturnPayment)},
-            judicial_identifier=row[177:217].rstrip(" "), raw_information=row[177:217],
+            judicial_identifier=row[177:217].rstrip(" "),
         )
         for payment, row in zip(batch.payments, a_rows, strict=True)
     )
