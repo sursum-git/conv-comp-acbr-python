@@ -1,13 +1,13 @@
 """Retorno financeiro Multipag Bradesco com diferentes modalidades por lote."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
 from operator import attrgetter
 
 from ._account_return import unique_account_identities
 from ._bradesco_collection_return import read_collection_batch
-from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _replace_tagged_family as _replace_family
+from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _raw_file_header, _replace_tagged_family as _replace_family
 from .bradesco_account_return import BradescoAccountReturnBatch, _batch as _account_batch, _read_multipag_return
 from .bradesco_boleto_return import BradescoBoletoReturnBatch, _batch as _boleto_batch
 from .bradesco_concession_return import BradescoConcessionReturnBatch, _payment as _concession_payment
@@ -24,6 +24,7 @@ class BradescoReturn:
     batches: tuple[BradescoAccountReturnBatch | BradescoBoletoReturnBatch |
                    BradescoConcessionReturnBatch | BradescoTaxReturnBatch, ...]
     batch_types: tuple[str, ...]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 _CONCESSION = partial(read_collection_batch, principal="O", forms=("11",), payment_reader=_concession_payment,
@@ -90,4 +91,5 @@ def parse_bradesco_return(content: bytes, *, production: bool = False,
         "Esperado ao menos um lote financeiro Bradesco.",
     )
     batches = _post_process(tagged) if confirmed else tuple(batch for _, batch in tagged)
-    return BradescoReturn(version, sequence, generated_on, marker, batches, tuple(family for family, _ in tagged))
+    return BradescoReturn(version, sequence, generated_on, marker, batches, tuple(family for family, _ in tagged),
+                          raw_header=_raw_file_header(content))

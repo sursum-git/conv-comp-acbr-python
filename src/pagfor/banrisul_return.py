@@ -1,12 +1,12 @@
 """Retorno financeiro BanriPag com modalidades em lotes distintos."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from operator import attrgetter
 from functools import partial
 
 from ._acbr_federal_tax_return import AcbrFederalTaxReturnBatch, _BANRISUL_EXTRA, _batch as _acbr_tax_batch
-from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _check_duplicate_multikeys, _replace_tagged_family
+from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _check_duplicate_multikeys, _raw_file_header, _replace_tagged_family
 from .banrisul_account_return import BanrisulAccountReturnBatch, _batch as _account_batch, _read_banripag_return
 from .banrisul_boleto_return import BanrisulBoletoReturnBatch, _batch as _boleto_batch
 from .banrisul_concession_return import BanrisulConcessionReturnBatch, _batch as _concession_batch
@@ -23,6 +23,7 @@ class BanrisulReturn:
     batches: tuple[BanrisulAccountReturnBatch | BanrisulBoletoReturnBatch |
                    BanrisulConcessionReturnBatch | BanrisulTaxReturnBatch | AcbrFederalTaxReturnBatch, ...]
     batch_types: tuple[str, ...]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 def _batch(number, rows, confirmed, *, origin, generated):
@@ -85,4 +86,4 @@ def parse_banrisul_return(content: bytes, *, production: bool = False, payment_f
     )
     batches = _post_process(tagged) if confirmed else tuple(batch for _, batch in tagged)
     return BanrisulReturn(version, sequence, generated, message, codes, batches,
-                          tuple(family for family, _ in tagged))
+                          tuple(family for family, _ in tagged), raw_header=_raw_file_header(content))

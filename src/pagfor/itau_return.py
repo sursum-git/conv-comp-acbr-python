@@ -1,11 +1,11 @@
 """Leitor de retornos SISPAG com modalidades financeiras em lotes separados."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
 from operator import attrgetter
 
-from ._cnab240_return import _check_duplicate_keys, _replace_tagged_family as _replace_family
+from ._cnab240_return import _check_duplicate_keys, _raw_file_header, _replace_tagged_family as _replace_family
 from .itau_account_return import ItauAccountReturnBatch, _parse_batch as _account_batch, _read_itau_file
 from .itau_boleto_tax_return import ItauPaymentReturnBatch, _parse_batch as _payment_batch
 from .itau_concession_return import ItauConcessionReturnBatch, _batch as _concession_batch
@@ -21,6 +21,7 @@ class ItauReturn:
     batches: tuple[ItauAccountReturnBatch | ItauPayrollReturnBatch | ItauPaymentReturnBatch |
                    ItauConcessionReturnBatch, ...]
     batch_types: tuple[str, ...]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 def _batch(number, rows, confirmed, *, generated_on, file_header, file_trailer, require_identification=False, acbr_w_compatibility=False):
@@ -82,4 +83,5 @@ def parse_itau_return(content: bytes, *, production: bool = False, require_ident
         content, production, partial(_batch, require_identification=require_identification, acbr_w_compatibility=acbr_w_compatibility),
         "retorno financeiro", file_controls=True)
     batches = _post_process(tagged) if production and version == "080" else tuple(batch for _, batch in tagged)
-    return ItauReturn(version, generated_on, batches, tuple(family for family, _ in tagged))
+    return ItauReturn(version, generated_on, batches, tuple(family for family, _ in tagged),
+                      raw_header=_raw_file_header(content))

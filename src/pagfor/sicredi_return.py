@@ -1,10 +1,10 @@
 """Leitura de retornos financeiros Sicredi com modalidades em lotes distintos."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 from ._account_return import unique_account_identities
-from ._cnab240_return import _check_duplicate_keys, _replace_typed_family as _replace_family
+from ._cnab240_return import _check_duplicate_keys, _raw_file_header, _replace_typed_family as _replace_family
 from .sicredi_account_return import SicrediAccountReturnBatch, _parse_batch as _account_batch, _read_sicredi_return
 from .sicredi_boleto_return import SicrediBoletoReturnBatch, _batch as _boleto_batch
 from .sicredi_concession_return import SicrediConcessionReturnBatch, _batch as _concession_batch
@@ -19,6 +19,7 @@ class SicrediReturn:
     file_sequence: int
     generated_on: date | None
     batches: tuple[SicrediAccountReturnBatch | SicrediBoletoReturnBatch | SicrediConcessionReturnBatch | SicrediTaxReturnBatch, ...]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 def _batch(number, rows, confirmed, *, generated_on, identity):
@@ -68,4 +69,4 @@ def parse_sicredi_return(content: bytes, *, production: bool = False) -> Sicredi
     )
     if confirmed:
         batches = _post_process(batches)
-    return SicrediReturn(version, sequence, generated_on, batches)
+    return SicrediReturn(version, sequence, generated_on, batches, raw_header=_raw_file_header(content))

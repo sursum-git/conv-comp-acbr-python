@@ -1,9 +1,9 @@
 """Retornos financeiros BB com modalidades em lotes distintos."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from ._bb_return import _read_batches
-from ._cnab240_return import _check_duplicate_keys
+from ._cnab240_return import _check_duplicate_keys, _raw_file_header
 from .bb_account_return import BBAccountReturnBatch, _parse_batch as _account_batch
 from .bb_boleto_tax_return import BBBoletoReturnPayment, BBPaymentReturnBatch, _FORMS, _parse_batch as _payment_batch
 from .bb_concession_return import BBConcessionReturnBatch, _parse_batch as _concession_batch
@@ -18,6 +18,7 @@ class BBReturn:
 
     kind: str
     batches: tuple[BBAccountReturnBatch | BBPayrollReturnBatch | BBJudicialReturnBatch | BBPixReturnBatch | BBPaymentReturnBatch | BBConcessionReturnBatch, ...]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 def parse_bb_return(content: bytes, *, require_identification: bool = False) -> BBReturn:
@@ -62,4 +63,4 @@ def parse_bb_return(content: bytes, *, require_identification: bool = False) -> 
            for payment in batch.payments):
         batches = tuple(replace(batch, payments=tuple(replace(payment, is_settled=False)
                                                        for payment in batch.payments)) for batch in batches)
-    return BBReturn(kind, batches)
+    return BBReturn(kind, batches, raw_header=_raw_file_header(content))

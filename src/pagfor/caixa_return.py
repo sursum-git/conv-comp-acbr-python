@@ -1,11 +1,11 @@
 """Retorno financeiro Caixa com modalidades em lotes distintos."""
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import partial
 
-from ._cnab240_return import _check_duplicate_keys, _replace_tagged_family
+from ._cnab240_return import _check_duplicate_keys, _raw_file_header, _replace_tagged_family
 from .caixa_account_return import CaixaAccountReturnBatch, _batch as _account_batch, _read_caixa_return
 from .caixa_boleto_return import CaixaBoletoReturnBatch, _batch as _boleto_batch
 from .caixa_concession_return import CaixaConcessionReturnBatch, _batch as _concession_batch
@@ -23,6 +23,7 @@ class CaixaReturn:
     batches: tuple[CaixaAccountReturnBatch | CaixaBoletoReturnBatch | CaixaConcessionReturnBatch |
                    CaixaOrderReturnBatch | CaixaTaxReturnBatch, ...]
     batch_types: tuple[str, ...]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 def _batch(number, rows, candidate, *, generated_on, file_header, acbr_w_compatibility=False):
@@ -96,4 +97,4 @@ def parse_caixa_return(content: bytes, *, production: bool = False,
     if candidate:
         tagged = _without_collisions(tagged)
     return CaixaReturn(version, sequence, generated_on, environment, tuple(batch for _, batch in tagged),
-                       tuple(family for family, _ in tagged))
+                       tuple(family for family, _ in tagged), raw_header=_raw_file_header(content))

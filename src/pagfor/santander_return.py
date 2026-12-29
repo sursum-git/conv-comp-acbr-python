@@ -1,12 +1,12 @@
 """Leitor unificado de retornos financeiros Santander CNAB 240."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from functools import partial
 from operator import attrgetter
 
 from ._account_return import unique_account_identities
-from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _read_lots, _replace_typed_family as _replace_family
+from ._cnab240_return import _check_bank_numbers, _check_duplicate_keys, _raw_file_header, _read_lots, _replace_typed_family as _replace_family
 from ._santander_financial_return import _financial_return_confirmed
 from .santander_account_return import (
     SantanderAccountReturnBatch, _parse_batch as _account_batch, _read_santander_file,
@@ -42,6 +42,7 @@ class SantanderReturn:
         SantanderAccountReturnBatch | SantanderBoletoReturnBatch | SantanderTaxReturnBatch | SantanderConcessionReturnBatch | SantanderOctReturnBatch,
         ...,
     ]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 def _parse_batch(number: int, rows: list[str], _ignored: bool, *, account_confirmed: bool,
@@ -133,4 +134,5 @@ def parse_santander_return(content: bytes, *, production: bool = False,
         False,
         "Esperado ao menos um lote de retorno financeiro Santander.",
     )
-    return SantanderReturn(version, sequence, generated_on, codes, _post_process(batches, account_confirmed))
+    return SantanderReturn(version, sequence, generated_on, codes, _post_process(batches, account_confirmed),
+                           raw_header=_raw_file_header(content))

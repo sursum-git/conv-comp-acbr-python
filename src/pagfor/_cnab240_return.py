@@ -16,6 +16,11 @@ _RAW_OCCURRENCES_BLANK = " " * 10
 _RAW_OCCURRENCES_CONFIRMED = "00" + " " * 8
 
 
+def _raw_file_header(content: bytes) -> str:
+    """Preserva o cabeçalho de um arquivo já validado, sem interpretar campos."""
+    return content[:240].decode("latin-1")
+
+
 def _replace_typed_family(batches, family, transform):
     """Aplica a transformação aos lotes do tipo indicado, mantendo a ordem."""
     indexes = tuple(index for index, batch in enumerate(batches) if isinstance(batch, family))

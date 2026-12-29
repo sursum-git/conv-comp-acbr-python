@@ -1,12 +1,12 @@
 """Leitor de retornos Sicoob 087 com modalidades financeiras por lote."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from operator import attrgetter
 
 from ._account_return import aligned_identifier, identifiable_text, unique_account_identities
 from ._acbr_federal_tax_return import AcbrFederalTaxReturnBatch, _SICOOB_EXTRA, _batch as _acbr_tax_batch
-from ._cnab240_return import _check_duplicate_keys, _check_duplicate_multikeys, _replace_tagged_family
+from ._cnab240_return import _check_duplicate_keys, _check_duplicate_multikeys, _raw_file_header, _replace_tagged_family
 from .sicoob_account_return import SicoobAccountReturnBatch, _parse_batch as _account_batch, _read_sicoob_return
 from .sicoob_boleto_return import SicoobBoletoReturnBatch, _batch as _boleto_batch, _commitment
 from .sicoob_concession_return import SicoobConcessionReturnBatch, _batch as _concession_batch
@@ -23,6 +23,7 @@ class SicoobReturn:
     batches: tuple[SicoobAccountReturnBatch | SicoobBoletoReturnBatch |
                    SicoobConcessionReturnBatch | SicoobTaxReturnBatch | AcbrFederalTaxReturnBatch, ...]
     batch_types: tuple[str, ...]
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 def _batch(number, rows, confirmed, *, origin, generated_on):
@@ -100,4 +101,4 @@ def parse_sicoob_return(content: bytes, *, production: bool = False) -> SicoobRe
     )
     return SicoobReturn("087", sequence, generated_on, _post_process(tagged, production),
                         tuple("payroll" if family == "account" and batch.service == "30" else family
-                              for family, batch in tagged))
+                              for family, batch in tagged), raw_header=_raw_file_header(content))
