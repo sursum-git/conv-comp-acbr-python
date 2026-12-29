@@ -559,6 +559,7 @@ def _company_fields(company: Company, *, allow_alphanumeric: bool = False) -> st
     account = company.bank_account
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Conta da empresa obrigatória.")
+    _require_account_representation(account, allowed_types=(None, "01"))
     if account.bank_code != "237":
         raise _InvalidField("bank_code", "A conta de origem deve pertencer ao Bradesco (237).")
     return "".join((
