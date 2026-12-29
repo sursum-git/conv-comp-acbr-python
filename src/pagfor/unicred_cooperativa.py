@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 
 from ._cnab240 import (
-    _InvalidField, _account, _cents, _digits, _record, _registration,
+    _InvalidField, _account, _cents, _digits, _record, _registration, _registration_alphanumeric,
     _require_account_representation, _tax_id_alphanumeric,
 )
 from ._cnab240_unit_batches import _generate_unit_batches
@@ -28,6 +28,9 @@ from .models import (
 
 
 class _UnicredBatch(_TransferBatch042):
+    def _registration_field(self, tax_id: str) -> str:
+        return _registration_alphanumeric(tax_id)
+
     def _company_fields(self, company: Company) -> str:
         fields = super()._company_fields(company)
         _require_account_representation(company.bank_account, allowed_types=(None, "01"))
@@ -98,7 +101,7 @@ def _acbr_pix_segments(
     if payment.pix_key is None:
         if not isinstance(beneficiary, Beneficiary):
             raise _InvalidField("beneficiary", "Informe um favorecido com conta bancária para o Pix por dados bancários.")
-        registration = _registration(beneficiary.tax_id)
+        registration = batch._registration_field(beneficiary.tax_id)
         destination = _pix_destination(beneficiary.bank_account)
         fields = "B05 " + registration + _transfer_txid_message_fields(
             payment, txid_width=30, message_width=65, allow_txid=True,
@@ -106,7 +109,7 @@ def _acbr_pix_segments(
     else:
         if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
             raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
-        registration = _registration(beneficiary.tax_id)
+        registration = batch._registration_field(beneficiary.tax_id)
         destination = "0" * 8 + " " + "0" * 13 + " "
         if isinstance(beneficiary, Beneficiary):
             destination = _pix_destination(beneficiary.bank_account)
@@ -125,6 +128,10 @@ class _UnimedLavrasConcessionBatch(_UnicredBatch):
     """Envelope Unicred 103/046 exclusivo do convênio Unimed Lavras."""
 
     concession_service: str = "20"
+
+    def _registration_field(self, tax_id: str) -> str:
+        # O contrato 046 tem especificação própria, anterior ao perfil ACBr 042.
+        return _registration(tax_id)
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
         return _concession_details(
