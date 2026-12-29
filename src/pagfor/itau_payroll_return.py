@@ -79,7 +79,7 @@ def _payroll_payment(sequence: int, rows: list[str], form: str, generated_on: da
             raw_complements.append(ItauReturnRawComplement(sequence, segment, row[14:], row))
         else:
             parsed_rows.append(row)
-    payment = _payment(sequence, parsed_rows, form, False, generated_on)
+    payment = _payment(sequence, parsed_rows, form, False, generated_on, service="30")
     return replace(payment, raw_complements=tuple(raw_complements), is_settled=False)
 
 

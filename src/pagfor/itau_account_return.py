@@ -1,6 +1,6 @@
 """Conciliação do retorno Itaú SISPAG de fornecedores em conta, DOC e TED."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
@@ -116,6 +116,12 @@ class ItauAccountReturnPayment:
     pix_transfer_type: str | None = None
     raw_pix_a: str | None = None
     electronic_invoice: ItauReturnElectronicInvoice | None = None
+    raw_segment_a: str = field(default="", repr=False, compare=False, kw_only=True)
+    payment_information: str | None = field(default=None, kw_only=True)
+    doc_purpose: str | None = field(default=None, kw_only=True)
+    employee_status: str | None = field(default=None, kw_only=True)
+    ted_purpose: str | None = field(default=None, kw_only=True)
+    beneficiary_notice: str | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,7 +187,7 @@ def _beneficiary(row: str, chamber: str) -> ItauReturnBeneficiary:
 
 
 def _payment(sequence: int, rows: list[str], form: str, production: bool,
-             generated_on: date | None) -> ItauAccountReturnPayment:
+             generated_on: date | None, *, service: str = "20") -> ItauAccountReturnPayment:
     row = rows[0]
     if row[13] != "A":
         raise ValueError(f"Pagamento {sequence}: esperado segmento A.")
@@ -212,6 +218,12 @@ def _payment(sequence: int, rows: list[str], form: str, production: bool,
         scheduled, amount, row[101:104], effective, paid, row[197:203], row[203:217], codes,
         beneficiary, invoices, authentication, settled if form != "32" else False,
         electronic_invoice=electronic_invoice,
+        raw_segment_a=row,
+        payment_information=row[177:197].rstrip(" ") if form != "32" else None,
+        doc_purpose=row[217:219] if service == "20" and form == "03" else None,
+        employee_status=row[217:219] if service == "30" and form == "01" else None,
+        ted_purpose=row[219:224] if service == "20" and form in ("41", "43") else None,
+        beneficiary_notice=row[229] if form != "32" else None,
     )
 
 
