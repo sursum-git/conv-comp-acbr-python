@@ -190,6 +190,27 @@ def _payment_reference(payment: object) -> str | None:
     return getattr(payment, "reference", getattr(payment, "payer_reference", None))
 
 
+def _static_qr_entry(entry: object) -> bool:
+    if isinstance(entry, SantanderScheduleInstruction):
+        entry = entry.original_payment
+    return isinstance(entry, SantanderStaticQrPixPayment)
+
+
+def _validate_pix_maintenance_profile(entry: SantanderScheduleInstruction) -> None:
+    original = entry.original_payment
+    pix = isinstance(original, (PixTransferPayment, SantanderStaticQrPixPayment)) or (
+        isinstance(original, BoletoPayment) and original.pix_key is not None
+    )
+    if entry.pix_maintenance_profile not in (None, "structural"):
+        raise _InvalidField("pix_maintenance_profile", "Informe o perfil structural ou omita-o.")
+    if pix and entry.pix_maintenance_profile != "structural":
+        raise _InvalidField("original_payment", "Manutenção de Pix exige perfil structural explícito.")
+    if not pix and entry.pix_maintenance_profile is not None:
+        raise _InvalidField("pix_maintenance_profile", "A opção aplica-se somente à manutenção Pix.")
+    if pix and entry.action not in ("block", "unblock"):
+        raise _InvalidField("action", "A manutenção Pix aceita apenas block ou unblock.")
+
+
 def _unpack_conventional_segment_b(
     entry: object,
 ) -> tuple[object, tuple[SantanderConventionalSegmentB, ...] | None]:
@@ -937,6 +958,9 @@ def _build_payroll(remittance: PaymentRemittance | None, *, credit_history_codes
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    for entry in payments:
+        if isinstance(entry, SantanderScheduleInstruction):
+            _validate_pix_maintenance_profile(entry)
     if len(payments) > 49999:
         raise _InvalidField("payments", "O lote comporta até 49999 empregados na folha Santander.")
     if credit_history_codes is not None and not isinstance(credit_history_codes, Mapping):
@@ -1084,6 +1108,9 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
     payments = remittance.payments
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe um lote com pelo menos um pagamento.")
+    for entry in payments:
+        if isinstance(entry, SantanderScheduleInstruction):
+            _validate_pix_maintenance_profile(entry)
     if any(isinstance(payment, SantanderOctPayment) for payment in payments):
         if manual_010 or not all(isinstance(payment, SantanderOctPayment) for payment in payments):
             raise _InvalidField("payments", "OCT exige lote exclusivo e não aceita o perfil federal 010.")
@@ -1155,10 +1182,10 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
     pix_batch = isinstance(first, PixTransferPayment)
     all_pix_payments = pix_batch and all(isinstance(payment, PixTransferPayment) for payment, _, _ in prepared)
     all_pix_payment_accounts = all_pix_payments and all(
-        _uses_payment_account_segment_c(payment, static_qr=isinstance(entry, SantanderStaticQrPixPayment))
+        _uses_payment_account_segment_c(payment, static_qr=_static_qr_entry(entry))
         for entry, (payment, _, _) in zip(payments, prepared)
     )
-    payment_account_batch = _uses_payment_account_segment_c(first, static_qr=isinstance(payments[0], SantanderStaticQrPixPayment))
+    payment_account_batch = _uses_payment_account_segment_c(first, static_qr=_static_qr_entry(payments[0]))
     ipva_batch = isinstance(first, IpvaPayment)
     dpvat_batch = isinstance(first, (DpvatPayment, SantanderDpvatPayment))
     licensing_batch = isinstance(first, (LicensingPayment, SantanderLicensingPayment))
@@ -1182,7 +1209,7 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
             raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
     if all_pix_payments:
         physical_details = sum(3 if _uses_payment_account_segment_c(
-            payment, static_qr=isinstance(entry, SantanderStaticQrPixPayment)) else 2
+            payment, static_qr=_static_qr_entry(entry)) else 2
             for entry, (payment, _, _) in zip(payments, prepared))
         if physical_details > 99999:
             raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
@@ -1217,7 +1244,10 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
                 reference = _payment_reference(payment)
                 error = _InvalidField("original_payment", "A manutenção Santander não aceita retenções no segmento C.")
                 raise error
-            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, (AccountPayment, BoletoPayment, ConcessionPayment)):
+            pix_instruction = isinstance(entry, SantanderScheduleInstruction) and (
+                isinstance(payment, PixTransferPayment) or (isinstance(payment, BoletoPayment) and payment.pix_key is not None)
+            )
+            if isinstance(entry, SantanderScheduleInstruction) and not isinstance(payment, (AccountPayment, PixTransferPayment, BoletoPayment, ConcessionPayment)):
                 if isinstance(payment, FGTSPayment):
                     reference = payment.payer_reference
                 raise _InvalidField("original_payment", "Informe um pagamento em conta, uma TED, boleto ou arrecadação Santander.")
@@ -1245,13 +1275,13 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
                     _account_detail_count(payment, conventional_segments_b, retentions)
                     if isinstance(payment, AccountPayment)
                     else 3 if _uses_payment_account_segment_c(
-                        payment, static_qr=isinstance(entry, SantanderStaticQrPixPayment)) else 2
+                        payment, static_qr=_static_qr_entry(entry)) else 2
                 )
                 if len(details) + physical_details > _MAX_ACCOUNT_DETAIL_RECORDS:
                     raise _InvalidField("payments", "O lote comporta até 99999 detalhes físicos.")
                 records, cents, form, entry_service = _segments(
                     payment, len(details) + 1, conventional_segments_b, retentions,
-                    static_qr=isinstance(entry, SantanderStaticQrPixPayment),
+                    static_qr=_static_qr_entry(entry),
                     special_ted=isinstance(entry, (SantanderJudicialTedPayment, SantanderFinancialInstitutionTedPayment)),
                 )
                 if isinstance(entry, SantanderJudicialTedPayment):
@@ -1267,14 +1297,15 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
                 if instruction:
                     a, *complements = records
                     bs = tuple(record for record in complements if record[13] == "B")
-                    a = _schedule_account(entry, a, bs, form, seen_numbers)
+                    a = (_schedule_account_line(entry, a, seen_numbers) if pix_instruction
+                         else _schedule_account(entry, a, bs, form, seen_numbers))
                     records = (a, *complements)
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
                 if not isinstance(first, BoletoPayment):
                     raise _InvalidField("payments", "Separe contas bancárias, boletos e arrecadação por lote.")
-                if instruction and (payment.pix_key is not None or conventional_segments_b is not None):
-                    raise _InvalidField("original_payment", "A manutenção aceita apenas boleto convencional sem segmento B adicional.")
+                if instruction and conventional_segments_b is not None:
+                    raise _InvalidField("original_payment", "A manutenção não aceita segmento B adicional.")
                 if conventional_segments_b is not None and payment.dda_linked is not False:
                     raise _InvalidField("dda_linked", "O segmento B adicional não aceita vínculo DDA sem leiaute confirmado.")
                 records, cents, form = _boleto(payment, len(details) + 1)
