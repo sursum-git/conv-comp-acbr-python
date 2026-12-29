@@ -6,7 +6,7 @@ from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _MAX_DETAIL_RECORDS, _assemble_batch, _assemble_batches, _cents, _check_digit, _collection_barcode48,
     _date_field, _digits, _finish_transfer_file, _identifier, _record, _registration, _registration_alphanumeric,
     _tax_id_alphanumeric,
-    _require_batch_remittances, _text,
+    _require_account_representation, _require_batch_remittances, _text,
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_batch_address import _batch_address_fields
@@ -58,6 +58,7 @@ def _company_fields(company: Company, *, allow_alphanumeric: bool = False) -> st
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
     account = _account_fields(company.bank_account)
+    _require_account_representation(company.bank_account, allowed_types=(None, "01"))
     if company.bank_account.bank_code != "341":
         raise _InvalidField("bank_code", "A conta da empresa deve pertencer ao Itaú (341).")
     registration = (_registration_alphanumeric if allow_alphanumeric else _registration)(company.tax_id)

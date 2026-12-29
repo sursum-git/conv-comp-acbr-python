@@ -94,6 +94,43 @@ def test_itau_group_rejects_parent_from_other_bank():
     assert result.errors[0].field == "bank_code"
 
 
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "02"}, "account_type"),
+    ({"account_type": "03"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+def test_itau_group_rejects_unrepresented_origin_in_parent_and_batches(changes, field):
+    parent, payroll, supplier = group_remittances()
+    generator = ItauPagForGenerator()
+    invalid_parent = replace(parent, bank_account=replace(parent.bank_account, **changes))
+    invalid_payroll = replace(payroll, company=replace(
+        payroll.company, bank_account=replace(payroll.company.bank_account, **changes),
+    ))
+    invalid_supplier = replace(supplier, company=replace(
+        supplier.company, bank_account=replace(supplier.company.bank_account, **changes),
+    ))
+    for layout in ("080", "081"):
+        results = (
+            generator.generate(invalid_payroll, file_layout=layout),
+            generator.generate_batches((payroll, supplier), file_company=invalid_parent, file_layout=layout),
+            generator.generate_batches((invalid_payroll, supplier), file_company=parent, file_layout=layout),
+            generator.generate_batches((payroll, invalid_supplier), file_company=parent, file_layout=layout),
+            generator.generate(replace(invalid_supplier, payments=(_itau_pix(),)), file_layout=layout),
+        )
+        assert all(result.content is None and result.errors[0].field == field for result in results)
+
+
+def test_itau_group_accepts_explicit_checking_origin():
+    parent, payroll, supplier = group_remittances()
+    def current(company):
+        return replace(company, bank_account=replace(company.bank_account, account_type="01"))
+    result = ItauPagForGenerator().generate_batches(
+        (replace(payroll, company=current(payroll.company)), replace(supplier, company=current(supplier.company))),
+        file_company=current(parent),
+    )
+    assert not result.errors
+
+
 def test_itau_group_alphanumeric_parent_obeys_each_batch_profile():
     parent, payroll, supplier = group_remittances()
     parent = replace(parent, tax_id="12ABC34501DE35")

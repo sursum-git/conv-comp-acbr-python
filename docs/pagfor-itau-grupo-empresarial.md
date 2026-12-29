@@ -27,6 +27,13 @@ ambiente. Cada lote continua sujeito às regras de sua modalidade; lotes Pix
 devem ficar em arquivo separado dos demais. Ao omitir `file_company`, a
 biblioteca mantém a exigência anterior de uma mesma empresa nos lotes.
 
+Nas empresas do arquivo e dos lotes, `account_type` aceita `None` ou `"01"`;
+outros tipos e o número específico de conta de pagamento são rejeitados para
+evitar descarte. A regra não altera as modalidades do favorecido. O SISPAG
+também descreve débito em conta investimento com finalidade própria no header
+de lote; esses valores de `account_type` não identificam esse produto e esta
+validação não comprova sua contratação ou suporte.
+
 A biblioteca não verifica se as empresas pertencem ao mesmo grupo. Confirme
 o vínculo, a contratação e a aceitação das modalidades com o Itaú e homologue
 o arquivo antes do uso. A especificação do banco distingue a empresa matriz
