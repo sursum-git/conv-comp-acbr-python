@@ -69,7 +69,9 @@ def test_pix_rejects_unrepresented_payment_account_number(remittance, pix_bankin
                       payment_account_number="12345678901234567890")
     invalid = replace(pix_banking_transfer, beneficiary=replace(pix_banking_transfer.beneficiary, bank_account=account),
                       pix_key=None if banking else "Contato@Example.com", ispb="01234567" if banking else None)
-    valid = replace(invalid, beneficiary=replace(invalid.beneficiary, bank_account=replace(account, payment_account_number=None)))
+    valid_account = replace(account, payment_account_number=None, account_type="02" if banking else None)
+    valid = replace(invalid, beneficiary=replace(invalid.beneficiary, bank_account=valid_account))
+    assert not generate(replace(remittance, payments=(valid,)), account_layout=layout).errors
     result = generate(replace(remittance, payments=(valid, invalid)), account_layout=layout)
     assert result.content is None
     assert result.errors[0].field == "payment_account_number"
@@ -862,7 +864,7 @@ def test_sicredi_current_pix_banking_data_writes_destination_and_b05(remittance,
     assert trailer[17:29] == "000001000006"
 
 
-def test_sicredi_current_pix_key_zeros_destination_even_with_beneficiary_account(remittance):
+def test_sicredi_current_pix_key_preserves_destination_when_account_is_supplied(remittance):
     payment = replace(
         pix_transfer(), beneficiary=remittance.payments[0].beneficiary, reference="pix-current-1",
     )
@@ -870,7 +872,7 @@ def test_sicredi_current_pix_key_zeros_destination_even_with_beneficiary_account
     result = generate(replace(remittance, payments=(payment,)), account_layout="current_089_045")
 
     assert result.errors == ()
-    assert result.content.decode("ascii").splitlines()[2][20:43] == "0" * 8 + " " + "0" * 13 + " "
+    assert result.content.decode("ascii").splitlines()[2][20:43] == "7480432150000000001238X"
 
 
 def test_sicredi_current_pix_rejects_reference_over_twenty_characters_atomically(remittance):

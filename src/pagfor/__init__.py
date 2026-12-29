@@ -12,6 +12,7 @@ from .banrisul_account_return import (
 )
 from .banrisul_return import BanrisulReturn, parse_banrisul_return
 from .cresol_return import CresolDuplicateReference, CresolReturn, parse_cresol_return
+from .safra_return import SafraDuplicateReference, SafraReturn, parse_safra_return
 from .banrisul_dda_return import (
     BanrisulDdaReturn, BanrisulDdaReturnBatch, BanrisulDdaReturnH, BanrisulDdaReturnParty,
     BanrisulDdaReturnPayer, BanrisulDdaReturnTitle, BanrisulDdaReturnY03, parse_banrisul_dda_return,
@@ -596,6 +597,9 @@ __all__ = [
     "CresolDuplicateReference",
     "CresolReturn",
     "parse_cresol_return",
+    "SafraDuplicateReference",
+    "SafraReturn",
+    "parse_safra_return",
     "parse_cresol_boleto_return",
     "parse_cresol_account_return",
     "parse_cresol_concession_return",

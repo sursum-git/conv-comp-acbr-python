@@ -1,0 +1,7 @@
+# Banrisul: CNPJ alfanumérico em GPS e DARF
+
+Para GPS, DARF normal ou DARF Simples com CNPJ alfanumérico do contribuinte, use `BanrisulPagForGenerator().generate(remessa, tax_profile="acbr_compatibility")`. A opção também funciona em lotes de inclusão de `generate_batches`. O formato exige 14 posições, com letras maiúsculas ASCII ou dígitos nas primeiras 12 e dígitos nas últimas duas; a biblioteca não verifica os dígitos verificadores.
+
+O perfil padrão continua exigindo identificação numérica. Para uma guia numérica, a opção de compatibilidade gera os mesmos bytes do perfil padrão. O retorno de tributos preserva o CNPJ e permanece para conferência, sem baixa automática. A exclusão de GPS, DARF e DARF Simples também aceita a opção em `generate_tax_cancellation` ou em `generate_batches(..., operations=("cancel_tax",), tax_profile="acbr_compatibility")`: a guia original é mantida no N com movimento `999`, e convênio e NSA anteriores continuam obrigatórios. Guias não federais não são aceitas na exclusão.
+
+O formato acompanha a [serialização genérica N1–N3 do ACBr](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Base/Provider/CNAB240.GravarTxtRemessa.pas), sem comprovar aceitação pelo Banrisul. O movimento de exclusão 999 segue a implementação Banrisul existente, mas a chave usada pelo banco e a aceitação com CNPJ alfanumérico precisam de confirmação. Homologue inclusão, exclusão e retorno com o convênio antes de produção. [Testes focados](../tests/test_pagfor_banrisul_federal_cnpj_alpha.py)

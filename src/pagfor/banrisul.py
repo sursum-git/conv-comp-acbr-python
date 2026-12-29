@@ -380,11 +380,12 @@ def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment, *,
     return "18", "6106"
 
 
-def _tax_batch_details(payments, *, movement: str = "000") -> tuple[list[str], str, int]:
+def _tax_batch_details(payments, *, movement: str = "000", allow_alphanumeric_cnpj: bool = False) -> tuple[list[str], str, int]:
     return _federal_tax_batch_details(
         payments, _BANK, _tax_profile, _tax_identifier,
         mixed_message="Informe um único tipo de tributo por lote Banrisul.",
         allow_thirteenth_salary=True, movement=movement, allow_darf_contributor=True,
+        allow_alphanumeric_cnpj=allow_alphanumeric_cnpj,
     )
 
 
@@ -660,8 +661,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     if darj:
         _require_acbr_darj_payments(payments, mixed_message="Informe somente guias DARJ no lote Banrisul.")
     if tax_profile:
-        if darj or concession_cancellation or transfer_cancellation or boleto_cancellation or tax_cancellation or order_maintenance or transfer_rescheduling:
-            raise _InvalidField("tax_profile", "O perfil tributário ACBr aceita somente inclusão de tributos.")
+        if darj or concession_cancellation or transfer_cancellation or boleto_cancellation or order_maintenance or transfer_rescheduling:
+            raise _InvalidField("tax_profile", "O perfil tributário ACBr aceita inclusão de tributos e exclusão de tributos federais.")
         _require_acbr_tax_payments(
             tuple(entry.payment if type(entry) is DarfContributorPayment else entry for entry in payments),
             mixed_message="Informe um único tipo de tributo por lote Banrisul.",
@@ -732,7 +733,7 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         error.reference = getattr(invalid, "reference", getattr(invalid, "payer_reference", None))
         raise error
     tax_batch = _federal_tax_entry(payments[0]) or (tax_profile and isinstance(payments[0], _ACBR_TAX_PAYMENTS))
-    if tax_cancellation and not tax_batch:
+    if tax_cancellation and not _federal_tax_entry(payments[0]):
         raise _InvalidField("payments", "O cancelamento tributário exige GPS, DARF ou DARF Simples.")
     limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch or darj else 49999
     if len(payments) > limit:
@@ -770,7 +771,8 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
         details, batch_form, total = (_acbr_tax_batch_details(
             payments, _BANK, mixed_message="Informe um único tipo de tributo por lote Banrisul."
         ) if tax_profile and not _federal_tax_entry(payments[0])
-          else _tax_batch_details(payments, movement="999" if tax_cancellation else "000"))
+          else _tax_batch_details(payments, movement="999" if tax_cancellation else "000",
+                                  allow_alphanumeric_cnpj=tax_profile))
         if tax_cancellation:
             _check_tax_cancellation_identities(details, payments, set(), set())
     else:
@@ -886,8 +888,8 @@ class BanrisulPagForGenerator:
                                   and (_federal_tax_entry(remittance.payments[0])
                                        or isinstance(remittance.payments[0], _ACBR_TAX_PAYMENTS)))
                              for remittance in remittances)
-            if tax and not any(is_tax and action == "include" for is_tax, action in zip(tax_lots, actions)):
-                raise _InvalidField("tax_profile", "O perfil tributário exige ao menos um lote de inclusão de tributos.")
+            if tax and not any(is_tax and action in ("include", "cancel_tax") for is_tax, action in zip(tax_lots, actions)):
+                raise _InvalidField("tax_profile", "O perfil tributário exige ao menos um lote de inclusão ou exclusão de tributos.")
             header = None
             batches = []
             barcodes: set[str] = set()
@@ -908,7 +910,7 @@ class BanrisulPagForGenerator:
                     tax_cancellation=action == "cancel_tax", order_maintenance=action == "maintain_order",
                     transfer_rescheduling=action == "reschedule_transfer",
                     original_agreement_code=original_agreement_code, last_file_sequence=last_file_sequence,
-                    darj=bool(darj and is_darj), tax_profile=bool(tax and is_tax and action == "include"),
+                    darj=bool(darj and is_darj), tax_profile=bool(tax and is_tax and action in ("include", "cancel_tax")),
                 )).decode("ascii").splitlines()
                 if header is None:
                     header = rows[0]
@@ -1021,12 +1023,15 @@ class BanrisulPagForGenerator:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_tax_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
-                                  last_file_sequence: int) -> GenerationResult:
+                                  last_file_sequence: int, tax_profile: str | None = None) -> GenerationResult:
         """Gera exclusões N de GPS, DARF e DARF Simples agendados."""
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
         try:
             return GenerationResult(content=_build(
                 remittance, tax_cancellation=True, original_agreement_code=original_agreement_code,
-                last_file_sequence=last_file_sequence,
+                last_file_sequence=last_file_sequence, tax_profile=tax,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

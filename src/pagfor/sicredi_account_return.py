@@ -105,7 +105,9 @@ def _parse_pix_b(row: str | None) -> SicrediPixReturn | None:
         return None
     initiation, kind, registration = row[14:16], row[17], row[18:32]
     txid = _optional_ascii(row[32:62])
-    if initiation not in ("01", "02", "03", "04", "05") or not _document(kind, registration) or txid is None:
+    document_missing = initiation in ("01", "02", "04") and kind == "0" and registration == "0" * 14
+    if (initiation not in ("01", "02", "03", "04", "05")
+            or not (_document(kind, registration) or document_missing) or txid is None):
         return None
     if initiation == "05":
         banking = row[67:91]
@@ -177,7 +179,7 @@ def _payment(rows: list[str], form: str, production: bool, generated_on: date | 
                and scheduled is not None and effective is not None and generated_on is not None
                and scheduled <= effective <= generated_on and amount is not None and amount > 0 and amount == paid
                and (form != "10" or amount <= Decimal("10000"))
-               and settlement_destination and valid_b and (form != "45" or canonical_pix_b)
+               and settlement_destination and valid_b and (form != "45" or (canonical_pix_b and b[17] in ("1", "2")))
                and z is not None and auth is not None and _identifier(auth.code) and _identifier(auth.protocol)
                and auth.occurrences in ((), ("00",)) and z[103:230] == " " * 127)
     return SicrediAccountReturnPayment(

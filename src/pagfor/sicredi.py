@@ -143,7 +143,8 @@ def _pix_destination(account: BankAccount) -> str:
     )
 
 
-def _pix_fields(payment: PixTransferPayment, *, registration_fn=_registration) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
+def _pix_fields(payment: PixTransferPayment, *, registration_fn=_registration,
+                allow_missing_tax_id: bool = False) -> tuple[IdentifiedParty | Beneficiary, str, str | None, str | None]:
     beneficiary = payment.beneficiary
     if (isinstance(beneficiary, Beneficiary) and isinstance(beneficiary.bank_account, BankAccount)
             and beneficiary.bank_account.payment_account_number is not None):
@@ -158,6 +159,9 @@ def _pix_fields(payment: PixTransferPayment, *, registration_fn=_registration) -
         return beneficiary, registration, destination, banking_block
     if not isinstance(beneficiary, (IdentifiedParty, Beneficiary)):
         raise _InvalidField("beneficiary", "Informe o favorecido da chave Pix.")
+    if allow_missing_tax_id and beneficiary.tax_id == "":
+        # O segmento B classifica e valida a chave; chave CPF/CNPJ não pode ser vazia.
+        return beneficiary, "0" * 15, None, None
     return beneficiary, registration_fn(beneficiary.tax_id), None, None
 
 
@@ -319,9 +323,15 @@ class _SicrediCurrentPixBatch(_SicrediCurrentBatch):
     """Perfil atual Sicredi 089/045 para Pix A/B por chave ou dados bancários."""
 
     def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
-        beneficiary, registration, destination, banking_block = _pix_fields(payment, registration_fn=_registration_alphanumeric)
+        beneficiary, registration, destination, banking_block = _pix_fields(
+            payment, registration_fn=_registration_alphanumeric, allow_missing_tax_id=True,
+        )
         if destination is None:
             destination = "0" * 8 + " " + "0" * 13 + " "
+            if isinstance(beneficiary, Beneficiary):
+                destination = _pix_destination(beneficiary.bank_account)
+                if beneficiary.bank_account.account_type is not None:
+                    raise _InvalidField("account_type", "O tipo de conta não é representado no Pix por chave Sicredi.")
         reference = _identifier(payment.reference, 20, "reference")
         if not aligned_identifier(reference):
             raise _InvalidField("reference", "Informe um Seu Número identificável e alinhado à esquerda.")
