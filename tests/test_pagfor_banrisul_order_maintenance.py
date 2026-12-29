@@ -27,6 +27,26 @@ def test_order_maintenance_preserves_original_fields_and_totals(remittance, orde
     assert rows[-1][17:29] == "000001000006"
 
 
+@pytest.mark.parametrize(("action", "movement"), [("cancel", "999"), ("reschedule", "519")])
+def test_order_preserves_alphanumeric_cnpj_in_inclusion_and_maintenance(remittance, order_payment, action, movement):
+    company = replace(remittance.company, tax_id="12ABC34501DE35")
+    beneficiary = replace(order_payment.beneficiary, tax_id="23DEF45602FG42")
+    payment = replace(order_payment, beneficiary=beneficiary)
+    generator = pagfor.BanrisulPagForGenerator()
+    original = generator.generate(replace(remittance, company=company, payments=(payment,)))
+    day = date(2026, 12, 18) if action == "reschedule" else None
+    entry = pagfor.BanrisulOrderScheduleInstruction(payment, action, day)
+    result = generator.generate_order_maintenance(replace(remittance, company=company, payments=(entry,)),
+                                                   original_agreement_code="0042", last_file_sequence=77)
+
+    assert not original.errors and not result.errors
+    before, after = original.content.decode("ascii").splitlines(), result.content.decode("ascii").splitlines()
+    assert before[0][17:32] == before[1][17:32] == "212ABC34501DE35"
+    assert after[0][17:32] == after[1][17:32] == "212ABC34501DE35"
+    assert before[3][17:32] == after[3][17:32] == "223DEF45602FG42"
+    assert after[2][14:17] == movement
+
+
 def test_order_maintenance_validates_actions_dates_and_identity(remittance, order_payment):
     generator = pagfor.BanrisulPagForGenerator()
     entry = pagfor.BanrisulOrderScheduleInstruction(order_payment, "cancel")

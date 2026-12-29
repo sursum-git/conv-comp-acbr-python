@@ -266,7 +266,7 @@ def _order_payment_segments(
     due_date = _order_payment_date(payment.due_date, "due_date")
     street, number, complement, neighborhood, city, postal_code, state = _required_postal_address(payment.address)
     name = _text(beneficiary.name, 30, "beneficiary.name")
-    registration = _registration(beneficiary.tax_id)
+    registration = _registration_alphanumeric(beneficiary.tax_id)
     payment_cents = _cents(payment.payment_amount, "payment_amount")
     nominal_cents = _cents(payment.nominal_amount, "nominal_amount")
     destination = _BANK + "0" + withdrawal_branch + "0" + "0" * 12 + "00"
@@ -744,9 +744,11 @@ def _build(remittance: PaymentRemittance | None, *, concession_cancellation: boo
     limit = 99999 if isinstance(payments[0], ConcessionPayment) or tax_batch or darj else 49999
     if len(payments) > limit:
         raise _InvalidField("payments", f"O lote comporta até {limit} pagamentos desta modalidade.")
-    first_payment = payments[0].original_payment if isinstance(payments[0], BanrisulTransferReschedule) else payments[0]
+    first_payment = (payments[0].original_payment if isinstance(
+        payments[0], (BanrisulTransferReschedule, BanrisulOrderScheduleInstruction),
+    ) else payments[0])
     company = _company_fields(remittance.company, allow_alphanumeric=isinstance(
-        first_payment, (AccountPayment, BoletoPayment, PixTransferPayment),
+        first_payment, (AccountPayment, BoletoPayment, PixTransferPayment, BanrisulOrderPayment),
     ))
     header = _record(
         _BANK, "00000", " " * 9, company, "BANRISUL".ljust(30), " " * 10, "1",
