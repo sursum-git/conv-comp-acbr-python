@@ -1,6 +1,6 @@
 """Leitura A/B/C/D/5/Z herdada do leitor CNAB-240 base do ACBr, para conferência."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
@@ -24,8 +24,23 @@ class AcbrAccountReturnComplement:
     sequence: int
     kind: str
     raw_fields: str
-    occurrences: tuple[str, ...]
+    occurrences: tuple[str, ...] | None
     raw_occurrences: str
+
+
+@dataclass(frozen=True, slots=True)
+class CecredAccountReturnInformationB:
+    """Leitura estrutural opt-in do B da remessa ACBr; não confirma o leiaute de retorno."""
+
+    sequence: int
+    registration_type: str
+    registration_number: str
+    information_10: str
+    information_11: str
+    information_12: str
+    government_unit_code: str
+    ispb: str
+    raw_record: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +137,7 @@ class AcbrAccountReturnPayment:
     retentions: tuple[AcbrAccountReturnRetention, ...]
     authentications: tuple[AcbrAccountReturnAuthentication, ...]
     is_settled: bool
+    cecred_information_b: tuple[CecredAccountReturnInformationB, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,6 +169,7 @@ class _Profile:
     batch_version: str
     beneficiary_name_length: int = 20
     b_has_occurrences: bool = True
+    b_information_layout: bool = False
 
 
 _CECRED = _Profile("085", "CECRED/Ailos", "088", ("01", "03", "41", "45"), "045")
@@ -182,10 +199,11 @@ def _groups(number: int, details: list[str]):
         yield group
 
 
-def _complement(row: str, profile: _Profile) -> AcbrAccountReturnComplement:
+def _complement(row: str, profile: _Profile, *, information_b: bool = False) -> AcbrAccountReturnComplement:
     return AcbrAccountReturnComplement(
         int(row[8:13]), row[13], row[14:230],
-        () if row[13] == "B" and not profile.b_has_occurrences else _occurrences(row), row[230:],
+        (None if information_b else ()) if row[13] == "B" and (information_b or not profile.b_has_occurrences)
+        else _occurrences(row), row[230:],
     )
 
 
@@ -218,11 +236,19 @@ def _authentication(row: str) -> AcbrAccountReturnAuthentication:
     )
 
 
-def _payment(group: list[str], profile: _Profile) -> AcbrAccountReturnPayment:
+def _information_b(row: str) -> CecredAccountReturnInformationB:
+    return CecredAccountReturnInformationB(
+        int(row[8:13]), row[17], row[18:32], row[32:67].rstrip(" "), row[67:127].rstrip(" "),
+        row[127:226].rstrip(" "), row[226:232], row[232:240], row,
+    )
+
+
+def _payment(group: list[str], profile: _Profile, form: str) -> AcbrAccountReturnPayment:
     row, *detail_rows = group
-    complements = tuple(_complement(detail, profile) for detail in detail_rows)
+    information_b = profile.b_information_layout and form in ("01", "03", "41")
+    complements = tuple(_complement(detail, profile, information_b=information_b) for detail in detail_rows)
     beneficiaries = tuple(
-        beneficiary for detail in detail_rows if detail[13] == "B"
+        beneficiary for detail in detail_rows if detail[13] == "B" and not information_b
         if (beneficiary := _beneficiary(detail, profile)) is not None
     )
     retentions = tuple(_retention(detail) for detail in detail_rows if detail[13] == "C")
@@ -235,6 +261,7 @@ def _payment(group: list[str], profile: _Profile) -> AcbrAccountReturnPayment:
         _read_date(row[154:162]), _read_amount(row[162:177]), row[177:217].rstrip(" "), row[217:219],
         row[219:230], _occurrences(row), row[17:230], row[230:], complements,
         beneficiaries, retentions, authentications, False,
+        tuple(_information_b(detail) for detail in detail_rows if detail[13] == "B") if information_b else (),
     )
 
 
@@ -253,7 +280,7 @@ def _batch(number: int, rows: list[str], _processing: bool, *, profile: _Profile
             f"Lote {number}: esperado retorno {profile.bank_name} C/20 de pagamentos em conta "
             "nas formas e versões compatíveis."
         )
-    payments = tuple(_payment(group, profile) for group in _groups(number, rows[1:-1]))
+    payments = tuple(_payment(group, profile, form) for group in _groups(number, rows[1:-1]))
     if not payments:
         raise ValueError(f"Lote {number}: esperado ao menos um segmento A de pagamento em conta.")
     return AcbrAccountReturnBatch(
@@ -295,9 +322,11 @@ def _parse(content: bytes, profile: _Profile) -> AcbrAccountReturn:
     )
 
 
-def parse_cecred_account_return(content: bytes) -> AcbrAccountReturn:
-    """Lê A/B/C/D/5/Z CECRED/Ailos 088/045 apenas para conferência."""
-    return _parse(content, _CECRED)
+def parse_cecred_account_return(content: bytes, *, b_layout: str = "conventional") -> AcbrAccountReturn:
+    """Lê retornos 088/045 para conferência; B ACBr informativo exige opção explícita."""
+    if b_layout not in ("conventional", "acbr_information"):
+        raise ValueError("Informe b_layout como conventional ou acbr_information.")
+    return _parse(content, replace(_CECRED, b_information_layout=b_layout == "acbr_information"))
 
 
 def parse_cresol_account_return(content: bytes) -> AcbrAccountReturn:

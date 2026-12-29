@@ -51,7 +51,7 @@ from ._acbr_concession_return import (
 )
 from ._acbr_account_return import (
     AcbrAccountReturn, AcbrAccountReturnAuthentication, AcbrAccountReturnBatch,
-    AcbrAccountReturnBeneficiary, AcbrAccountReturnComplement, AcbrAccountReturnPayment,
+    AcbrAccountReturnBeneficiary, AcbrAccountReturnComplement, AcbrAccountReturnPayment, CecredAccountReturnInformationB,
     AcbrAccountReturnRetention, parse_cecred_account_return, parse_cresol_account_return, parse_inter_legacy_account_return,
     parse_safra_account_return, parse_sicredi_legacy_account_return,
 )
@@ -556,6 +556,7 @@ __all__ = [
     "CaixaOrderReturnPayment",
     "parse_caixa_payroll_return",
     "CecredPagForGenerator",
+    "CecredAccountReturnInformationB",
     "CecredSupplierSegmentB",
     "CecredSupplierSegmentBPayment",
     "parse_cecred_boleto_return",
