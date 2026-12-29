@@ -1108,7 +1108,8 @@ def test_schedule_rejects_special_or_incomplete_original_payments(remittance, bo
     ):
         instruction = pagfor.SantanderScheduleInstruction(original, "001", "block")
         result = generate(replace(remittance, payments=(instruction,)))
-        assert result.content is None and result.errors[0].field == "original_payment"
+        expected_field = "ispb" if isinstance(original, pagfor.AccountPayment) and original.ispb is not None else "original_payment"
+        assert result.content is None and result.errors[0].field == expected_field
 
 
 def pix_transfer(remittance, key="Loja@Empresa.com", document="01234567890"):

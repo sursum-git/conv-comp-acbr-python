@@ -11,6 +11,7 @@ from .banrisul_account_return import (
     BanrisulReturnAuthentication, BanrisulReturnReplacementAccount, parse_banrisul_account_return, parse_banrisul_payroll_return,
 )
 from .banrisul_return import BanrisulReturn, parse_banrisul_return
+from .cresol_return import CresolDuplicateReference, CresolReturn, parse_cresol_return
 from .banrisul_dda_return import (
     BanrisulDdaReturn, BanrisulDdaReturnBatch, BanrisulDdaReturnH, BanrisulDdaReturnParty,
     BanrisulDdaReturnPayer, BanrisulDdaReturnTitle, BanrisulDdaReturnY03, parse_banrisul_dda_return,
@@ -592,6 +593,9 @@ __all__ = [
     "parse_caixa_order_return",
     "ConcessionPayment",
     "CresolPagForGenerator",
+    "CresolDuplicateReference",
+    "CresolReturn",
+    "parse_cresol_return",
     "parse_cresol_boleto_return",
     "parse_cresol_account_return",
     "parse_cresol_concession_return",

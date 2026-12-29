@@ -853,16 +853,29 @@ def _fgts_segments(payment: FGTSPayment, sequence: int) -> tuple[tuple[str, str]
     ), cents
 
 
-def _schedule_account(instruction: SantanderScheduleInstruction, a: str, b: str | None, form: str, seen: set[str]) -> str:
+def _schedule_account(instruction: SantanderScheduleInstruction, a: str, bs: tuple[str, ...], form: str, seen: set[str]) -> str:
     payment = instruction.original_payment
     if isinstance(payment, SantanderConventionalSegmentBPayment):
         payment = payment.payment
     account_type = payment.beneficiary.bank_account.account_type
+    b = bs[0] if bs else None
     destination = _destination(a, form, b) if b is not None else form in ("01", "03")
+    if form == "03" and payment.clearing_house_code == "888" and account_type in (None, "01", "03"):
+        # Verifica os dados convencionais com a mesma regra da TED 018; o banco 000
+        # e o ISPB são validados em _segments e preservados no A/B original.
+        destination = b is not None and _destination(a[:17] + "018001" + a[23:], form, b)
+    if form == "03" and account_type == "02":
+        account = payment.beneficiary.bank_account
+        _validate_pix_payment_account_representation(account)
+        destination = (
+            bool(bs) and bool(a[43:73].strip()) and bool(account.payment_account_number.strip("0"))
+            and all(b[17:32] == _registration_alphanumeric(payment.beneficiary.tax_id) for b in bs)
+        )
     valid_account_type = account_type in (None, "01") or (account_type == "03" and form == "03" and a[224:226] == "PP")
-    if (not valid_account_type or payment.ispb is not None or not destination
+    valid_account_type = valid_account_type or (account_type == "02" and form == "03")
+    if (not valid_account_type or not destination
             or (form == "03" and (payment.transfer_method != "TED" or a[219:224] not in _SCHEDULE_TED_PURPOSES))):
-        raise _InvalidField("original_payment", "Informe crédito em conta corrente ou TED ordinária em conta corrente ou poupança externa.")
+        raise _InvalidField("original_payment", "Informe crédito em conta corrente ou TED ordinária para conta corrente, poupança ou conta de pagamento.")
     return _schedule_account_line(instruction, a, seen)
 
 
@@ -1244,8 +1257,8 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
                     raise _InvalidField("original_payment", "O agendamento Santander não aceita crédito em poupança.")
                 if instruction:
                     a, *complements = records
-                    b = next((record for record in complements if record[13] == "B"), None)
-                    a = _schedule_account(entry, a, b, form, seen_numbers)
+                    bs = tuple(record for record in complements if record[13] == "B")
+                    a = _schedule_account(entry, a, bs, form, seen_numbers)
                     records = (a, *complements)
             elif isinstance(payment, BoletoPayment):
                 reference = payment.payer_reference
