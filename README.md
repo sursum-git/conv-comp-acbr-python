@@ -8,6 +8,8 @@ Pacote Python 3.12 ou superior para gerar arquivos de EFD ICMS/IPI, remessas de 
 
 Para selecionar o gerador pelo código do banco, use `get_pagfor_generator`. [Exemplo e configuração](docs/pagfor-selecao-banco.md)
 
+Para selecionar um leitor de retorno misto pelo banco, use `get_pagfor_mixed_return_reader`. [Perfis e limites](docs/pagfor-selecao-retorno.md)
+
 `edi_proceda` lê e gera CONEMB 3.1 em largura fixa, independente de Odoo. Consulte o [guia de integração e perfis](docs/edi-proceda-conemb31.md) antes de habilitar um parceiro EDI.
 
 ## Rastreabilidade
