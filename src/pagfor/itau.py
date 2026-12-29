@@ -124,7 +124,7 @@ def _transfer_fields(
     raise _InvalidField("transfer_method", "Para outro banco, informe TED ou DOC.")
 
 
-def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str, str, str]:
+def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str, str, str, str]:
     beneficiary = payment.beneficiary
     if not isinstance(beneficiary, Beneficiary):
         raise _InvalidField("beneficiary", "Informe o favorecido com conta bancária.")
@@ -140,6 +140,13 @@ def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str
         account = _digits(
             bank_account.payment_account_number, 20, "payment_account_number", exact=True,
         )
+        payment_branch = _digits(bank_account.branch_number, 5, "branch_number")
+        if (not isinstance(bank_account.account_number, str)
+                or bank_account.account_number.strip(" 0")):
+            raise _InvalidField("account_number", "A conta convencional não é representada no Pix para conta de pagamento.")
+        for field in ("branch_digit", "account_digit", "branch_account_digit"):
+            if getattr(bank_account, field) not in (None, "", " "):
+                raise _InvalidField(field, "O dígito convencional não é representado no Pix para conta de pagamento.")
         transfer_identifier = "PG"
     elif bank_account.account_type in ("01", "03"):
         if bank_account.payment_account_number is not None:
@@ -148,6 +155,7 @@ def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str
                 "Informe conta de pagamento somente com account_type 02.",
             )
         account = _account_fields(bank_account, pix_dict=True)
+        payment_branch = " " * 5
         transfer_identifier = bank_account.account_type
     else:
         raise _InvalidField(
@@ -160,7 +168,7 @@ def _pix_banking_data_fields(payment: PixTransferPayment) -> tuple[str, str, str
         + _transfer_txid_message_fields(payment, txid_width=30, message_width=65, allow_txid=True)
         + " " * 100
     )
-    return destination, account, registration, transfer_identifier, fields
+    return destination, account, registration, transfer_identifier, fields, payment_branch
 
 
 def _segments(
@@ -170,8 +178,9 @@ def _segments(
     beneficiary = payment.beneficiary
     pix = isinstance(payment, PixTransferPayment)
     pix_banking_data = pix and payment.pix_key is None
+    payment_branch = " " * 5
     if pix_banking_data:
-        destination, account, registration, transfer_identifier, fields = _pix_banking_data_fields(payment)
+        destination, account, registration, transfer_identifier, fields, payment_branch = _pix_banking_data_fields(payment)
     else:
         if not isinstance(beneficiary, Beneficiary) and not (pix and isinstance(beneficiary, IdentifiedParty)):
             raise _InvalidField("beneficiary", "Informe o favorecido.")
@@ -207,7 +216,7 @@ def _segments(
         prefix, "A000", chamber, destination, account, _text(beneficiary.name, 30, "name"),
         _identifier(payment.reference, 20, "reference"), _date_field(payment.payment_date, "payment_date"),
         "REA", transfer_identification, f"{cents:015d}", " " * 20, "0" * 23, " " * 20, "000000", registration[1:],
-        doc, ted, " " * 5, "0", " " * 10,
+        doc, ted, payment_branch, "0", " " * 10,
     )
     return detail, identification, form, cents
 

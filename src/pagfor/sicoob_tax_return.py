@@ -69,6 +69,7 @@ class SicoobTaxReturnBatch(AccountReturnBatch):
     payments: tuple[SicoobTaxReturnPayment, ...]
     raw_header_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
     raw_trailer_occurrences: str = field(default=_NO_OCCURRENCES, kw_only=True)
+    payment_indicator: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +165,7 @@ def _batch(number: int, rows: list[str], candidate: bool, *, origin: str,
     head, tail = rows[0], rows[-1]
     form = head[11:13]
     if (len(rows) < 3 or head[7:11] != "1C22" or form not in ("16", "17", "18", "21") or head[13:16] != "012"
-            or (form == "21" and head[222:224] != "01")
+            or (form == "21" and head[222:224] not in ("01", "02", "03"))
             or tail[7] != "5" or tail[17:23] != f"{len(rows):06d}"):
         raise ValueError(f"Lote {number}: esperado retorno Sicoob C/22 de tributos, formas 16/17/18/21, versão 012.")
     header_occurrences, trailer_occurrences = _occurrences(head), _occurrences(tail)
@@ -188,6 +189,7 @@ def _batch(number: int, rows: list[str], candidate: bool, *, origin: str,
         number, form, "012", head[18:32], head[32:52].rstrip(" "), head[52:72],
         header_occurrences, trailer_occurrences, total, payments,
         raw_header_occurrences=raw_header_occurrences, raw_trailer_occurrences=raw_trailer_occurrences,
+        payment_indicator=head[222:224],
     )
 
 

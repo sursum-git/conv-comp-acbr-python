@@ -539,33 +539,44 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file(_BANK, header, batch, details, total, batch_reserved=" " * 199)
 
 
-def _batch_header_options(row: str, message: str | None, address: PostalAddress | None) -> str:
+def _batch_header_options(row: str, message: str | None, address: PostalAddress | None,
+                          payment_indicator: str | None = None) -> str:
     if row[9:11] == "30" and message is not None:
         raise _InvalidField("batch_message", "O nome obrigatório da folha não pode ser substituído por mensagem.")
     message_field = row[102:142] if message is None else (" " * 40 if message == "" else _text(message, 40, "batch_message"))
     address_field = row[142:222] if address is None else _batch_address_fields(address)
-    return row[:102] + message_field + address_field + row[222:]
+    indicator = row[222:224]
+    if payment_indicator is not None:
+        if payment_indicator not in ("01", "02", "03"):
+            raise _InvalidField("payment_indicator", "Informe 01, 02 ou 03 para a forma de pagamento.")
+        if row[9:11] not in ("20", "22", "30") or row[11:13] in ("30", "31", "47"):
+            raise _InvalidField("payment_indicator", "A modalidade não possui campo P014 para forma de pagamento.")
+        indicator = payment_indicator
+    return row[:102] + message_field + address_field + indicator + row[224:]
 
 
-def _with_batch_header_options(content: bytes, message: str | None, address: PostalAddress | None) -> bytes:
-    if message is None and address is None:
+def _with_batch_header_options(content: bytes, message: str | None, address: PostalAddress | None,
+                               payment_indicator: str | None = None) -> bytes:
+    if message is None and address is None and payment_indicator is None:
         return content
     rows = content.decode("ascii").split("\r\n")
-    rows[1] = _batch_header_options(rows[1], message, address)
+    rows[1] = _batch_header_options(rows[1], message, address, payment_indicator)
     return "\r\n".join(rows).encode("ascii")
 
 
 def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool,
                    tax_profile: bool = False, payroll_names: dict[int, str] | None = None,
                    batch_messages: tuple[str | None, ...] | None = None,
-                   company_addresses: tuple[PostalAddress | None, ...] | None = None) -> bytes:
+                   company_addresses: tuple[PostalAddress | None, ...] | None = None,
+                   payment_indicators: tuple[str | None, ...] | None = None) -> bytes:
     remittances = _require_batch_remittances(remittances)
     if payroll_names is None:
         payroll_names = {}
     if (not isinstance(payroll_names, dict)
             or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_names)):
         raise _InvalidField("payroll_names", "Informe nomes de folha por número de lote existente, a partir de 1.")
-    for values, field in ((batch_messages, "batch_messages"), (company_addresses, "company_addresses")):
+    for values, field in ((batch_messages, "batch_messages"), (company_addresses, "company_addresses"),
+                          (payment_indicators, "payment_indicators")):
         if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
             raise _InvalidField(field, "Informe uma entrada por lote.")
     def is_darj(remittance):
@@ -590,7 +601,8 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, dda: bool, dar
     for index, rows in enumerate(files):
         message = None if batch_messages is None else batch_messages[index]
         address = None if company_addresses is None else company_addresses[index]
-        rows[1] = _batch_header_options(rows[1], message, address)
+        indicator = None if payment_indicators is None else payment_indicators[index]
+        rows[1] = _batch_header_options(rows[1], message, address, indicator)
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -603,7 +615,7 @@ class SicoobPagForGenerator:
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
         tax_profile: str | None = None, batch_message: str | None = None,
-        company_address: PostalAddress | None = None,
+        company_address: PostalAddress | None = None, payment_indicator: str | None = None,
     ) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
@@ -615,7 +627,8 @@ class SicoobPagForGenerator:
             return GenerationResult(errors=(Diagnostic("invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile"),))
         try:
             content = _build_acbr_darj(remittance, dda) if profile else _build(remittance, dda, tax_profile=tax)
-            return GenerationResult(content=_with_batch_header_options(content, batch_message, company_address))
+            return GenerationResult(content=_with_batch_header_options(content, batch_message, company_address,
+                                                                        payment_indicator))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -623,12 +636,13 @@ class SicoobPagForGenerator:
 
     def generate_payroll(
         self, remittance: PaymentRemittance | None, *, payroll_name: str, dda: bool = False,
-        company_address: PostalAddress | None = None,
+        company_address: PostalAddress | None = None, payment_indicator: str | None = None,
     ) -> GenerationResult:
         """Gera uma folha exclusiva Sicoob em ``C/30/01/045``."""
         try:
             content = _build_payroll(remittance, payroll_name, dda)
-            return GenerationResult(content=_with_batch_header_options(content, None, company_address))
+            return GenerationResult(content=_with_batch_header_options(content, None, company_address,
+                                                                        payment_indicator))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -639,6 +653,7 @@ class SicoobPagForGenerator:
         payroll_names: dict[int, str] | None = None, tax_profile: str | None = None,
         batch_messages: tuple[str | None, ...] | None = None,
         company_addresses: tuple[PostalAddress | None, ...] | None = None,
+        payment_indicators: tuple[str | None, ...] | None = None,
     ) -> GenerationResult:
         """Gera um arquivo Sicoob com lotes independentes de contexto comum."""
         profile = _resolve_acbr_darj_compatibility(darj_profile)
@@ -650,7 +665,8 @@ class SicoobPagForGenerator:
         try:
             return GenerationResult(content=_build_batches(remittances, dda=dda, darj_profile=profile,
                                                            payroll_names=payroll_names, tax_profile=tax,
-                                                           batch_messages=batch_messages, company_addresses=company_addresses))
+                                                           batch_messages=batch_messages, company_addresses=company_addresses,
+                                                           payment_indicators=payment_indicators))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

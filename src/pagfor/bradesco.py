@@ -28,7 +28,7 @@ from .diagnostics import Diagnostic, GenerationResult
 from .models import (
     AcbrSupplierSegmentB, AcbrSupplierSegmentBPayment, AccountPayment, BankAccount, Beneficiary, BoletoPayment, BradescoAuthenticatedPayment, BradescoCheckPayment, BradescoOrderPayment, BradescoRetentionPayment,
     BradescoScheduleInstruction,
-    BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
+    BradescoSegment5, BradescoSegment5Payment, BradescoTaxSegment5Data, BradescoTaxSegmentB, BradescoTaxSegmentBPayment,
     Cnab240Retention, Company, ConcessionPayment, DarfContributorPayment, DarfPayment, DarfSimplesPayment, DarjPayment, FGTSPayment, GareSpPayment,
     DpvatPayment, GpsPayment, IdentifiedParty, IpvaPayment, LicensingPayment, PaymentRemittance,
     PixTransferPayment, PostalAddress,
@@ -84,6 +84,7 @@ def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool,
         raise _InvalidField("dda", "O vínculo DDA não é suportado pelos tributos veiculares Bradesco.")
     entries = remittance.payments
     maintenance = isinstance(entries, tuple) and bool(entries) and isinstance(entries[0], BradescoScheduleInstruction)
+    segment5s = None
     if maintenance:
         if not allow_maintenance:
             raise _InvalidField("tax_reschedule_profile", "A manutenção veicular exige perfil ACBr explícito.")
@@ -92,7 +93,28 @@ def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool,
         payments = tuple(entry.original_payment for entry in entries)
         complements = tuple(() for _ in entries)
     else:
+        if isinstance(entries, tuple):
+            unpacked = []
+            segment5s = []
+            for entry in entries:
+                if isinstance(entry, BradescoSegment5Payment):
+                    if not isinstance(entry.payment, _VEHICLE_TAX_PAYMENTS):
+                        raise _InvalidField("payment", "O segmento 5 veicular exige guia sem complemento B.")
+                    segment = entry.segment_5
+                    if (not isinstance(segment, BradescoSegment5)
+                            or not isinstance(segment.tax_data, BradescoTaxSegment5Data)
+                            or segment.tax_data.serialization != "acbr_compatibility"):
+                        raise _InvalidField("tax_data.serialization", "O segmento 5 veicular exige dados no perfil acbr_compatibility.")
+                    unpacked.append(entry.payment)
+                    segment5s.append(segment)
+                else:
+                    unpacked.append(entry)
+                    segment5s.append(None)
+            entries = tuple(unpacked)
         payments, complements = _compatibility_tax_complements(entries, _VEHICLE_TAX_PAYMENTS)
+        if sum(1 + len(segments) + (segment5 is not None)
+               for segments, segment5 in zip(complements, segment5s)) > _MAX_ACCOUNT_DETAIL_RECORDS:
+            raise _InvalidField("payments", "O lote admite até 99999 registros de detalhe.")
     if not isinstance(payments, tuple) or not payments:
         raise _InvalidField("payments", "Informe uma tupla com ao menos uma guia veicular.")
     if len(payments) > 99999:
@@ -134,7 +156,7 @@ def _build_febraban_vehicle_tax(remittance: PaymentRemittance | None, dda: bool,
                 error.reference = _payment_reference(payment)
                 raise
         details = updated
-    details = _attach_compatibility_tax_complements(details, payments, complements)
+    details = _attach_compatibility_tax_complements(details, payments, complements, segment5s=segment5s, form=form)
     company = _company_fields(remittance.company)
     header = _bradesco_payment_header(remittance, company)
     batch = _bradesco_payment_batch(company, "22", form, "012", payment_indicator=True)
@@ -149,13 +171,41 @@ def _segment_5_integer(value: int, field: str, *, document_type: bool = False) -
     return f"{value:05d}"
 
 
-def _segment_5_time(value: str) -> str:
+def _segment_5_time(value: str, field: str = "debit_time") -> str:
     if value == "":
         return "000000"
-    raw = _digits(value, 6, "debit_time", exact=True)
+    raw = _digits(value, 6, field, exact=True)
     if int(raw[:2]) > 23 or int(raw[2:4]) > 59 or int(raw[4:]) > 59:
-        raise _InvalidField("debit_time", "Informe um horário HHMMSS válido.")
+        raise _InvalidField(field, "Informe um horário HHMMSS válido.")
     return raw
+
+
+def _segment_5_tax_tail(data: BradescoTaxSegment5Data) -> str:
+    if not isinstance(data, BradescoTaxSegment5Data):
+        raise _InvalidField("tax_data", "Informe os dados tributários do segmento 5 Bradesco.")
+    if data.serialization not in ("bank_numeric", "acbr_compatibility"):
+        raise _InvalidField("tax_data.serialization", "Informe bank_numeric ou acbr_compatibility.")
+    if not any((data.version, data.effective_time, data.revenue_code, data.municipality_code,
+                data.license_plate, data.aiim_number, data.active_debt, data.exercise, data.single_installment)):
+        raise _InvalidField("tax_data", "Informe ao menos um dado tributário do segmento 5.")
+    def number(value: str, width: int, field: str) -> str:
+        return "0" * width if value == "" else _digits(value, width, field)
+    def text_or_number(value: str, width: int, field: str) -> str:
+        return (_optional_identifier(value, width, field) if data.serialization == "acbr_compatibility"
+                else number(value, width, field))
+    return "".join((
+        _optional_identifier(data.version, 3, "tax_data.version"),
+        _segment_5_time(data.effective_time, "tax_data.effective_time"),
+        _optional_identifier(data.revenue_code, 6, "tax_data.revenue_code"),
+        number(data.municipality_code, 4, "tax_data.municipality_code"),
+        (_optional_identifier(data.license_plate, 7, "tax_data.license_plate")
+         if data.serialization == "acbr_compatibility" else _optional_text(data.license_plate, 7, "tax_data.license_plate")),
+        text_or_number(data.aiim_number, 9, "tax_data.aiim_number"),
+        text_or_number(data.active_debt, 13, "tax_data.active_debt"),
+        number(data.exercise, 4, "tax_data.exercise"),
+        _optional_identifier(data.single_installment, 10, "tax_data.single_installment"),
+        " " * 33,
+    ))
 
 
 def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: object, form: str) -> str:
@@ -168,14 +218,17 @@ def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: object, form
                   or (isinstance(payment, GpsPayment) and form == "17")
                   or (isinstance(payment, DarfPayment) and form == "16")
                   or (isinstance(payment, DarfSimplesPayment) and form == "18")
-                  or (isinstance(payment, GareSpPayment) and form in ("22", "23", "24")))
+                  or (isinstance(payment, GareSpPayment) and form in ("22", "23", "24"))
+                  or (isinstance(payment, IpvaPayment) and form == "25")
+                  or (isinstance(payment, DpvatPayment) and form == "27")
+                  or (isinstance(payment, LicensingPayment) and form == "26"))
     if not valid_form:
         raise _InvalidField("payment", "O segmento 5 exige modalidade e forma Bradesco compatíveis.")
     values = (
         segment_5.debit_list, segment_5.debit_time, segment_5.entry_code, segment_5.statement_second_line,
         segment_5.company_usage, segment_5.document_type, segment_5.document_number, segment_5.document_series,
         segment_5.document_issue_date, segment_5.judicial_claimant_name, segment_5.judicial_process_number,
-        segment_5.judicial_pis_pasep,
+        segment_5.judicial_pis_pasep, segment_5.tax_data,
     )
     if not any(values):
         raise _InvalidField("segment_5", "Informe ao menos um dado para o segmento 5 Bradesco.")
@@ -190,13 +243,21 @@ def _segment_5(segment_5: BradescoSegment5, sequence: int, payment: object, form
     judicial = (
         segment_5.judicial_claimant_name, segment_5.judicial_process_number, segment_5.judicial_pis_pasep,
     )
+    if segment_5.tax_data is not None:
+        if not isinstance(segment_5.tax_data, BradescoTaxSegment5Data):
+            raise _InvalidField("tax_data", "Informe os dados tributários do segmento 5 Bradesco.")
+        if not (isinstance(payment, GareSpPayment) or (
+                segment_5.tax_data.serialization == "acbr_compatibility"
+                and isinstance(payment, (GpsPayment, DarfPayment, DarfSimplesPayment,
+                                         IpvaPayment, DpvatPayment, LicensingPayment)))):
+            raise _InvalidField("tax_data", "Dados SEFAZ-SP exigem GARE-SP ou perfil ACBr em guia tributária compatível.")
     if not isinstance(payment, (AccountPayment, BradescoOrderPayment)):
         if any(judicial):
             field = next(name for name, value in zip(
                 ("judicial_claimant_name", "judicial_process_number", "judicial_pis_pasep"), judicial,
             ) if value)
             raise _InvalidField(field, "Dados judiciais são exclusivos da TED de depósito judicial.")
-        tail = " " * 95
+        tail = " " * 95 if segment_5.tax_data is None else _segment_5_tax_tail(segment_5.tax_data)
     else:
         if any(judicial) and not (
             isinstance(payment, AccountPayment) and form == "03"
@@ -376,14 +437,18 @@ def _compatibility_tax_complements(entries, allowed):
     return tuple(payment for payment, _ in unpacked), tuple(segments for _, segments in unpacked)
 
 
-def _attach_compatibility_tax_complements(details, payments, complements):
+def _attach_compatibility_tax_complements(details, payments, complements, *, segment5s=None, form=None):
     """Numera N e B fisicamente sem alterar os valores das guias."""
     result = []
-    for detail, payment, segments in zip(details, payments, complements):
+    if segment5s is None:
+        segment5s = (None,) * len(payments)
+    for detail, payment, segments, segment5 in zip(details, payments, complements, segment5s):
         sequence = len(result) + 1
         detail = detail[:8] + f"{sequence:05d}" + detail[13:]
         try:
             result.extend(_tax_segment_b_records(detail, segments, sequence))
+            if segment5 is not None:
+                result.append(_segment_5(segment5, len(result) + 1, payment, form))
         except _InvalidField as error:
             error.reference = _payment_reference(payment)
             raise

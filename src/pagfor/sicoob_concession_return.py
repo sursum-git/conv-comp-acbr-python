@@ -49,6 +49,7 @@ class SicoobConcessionReturnPayment:
 @dataclass(frozen=True, slots=True)
 class SicoobConcessionReturnBatch(AccountReturnBatch):
     payments: tuple[SicoobConcessionReturnPayment, ...]
+    payment_indicator: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +115,7 @@ def _batch(number: int, rows: list[str], production: bool, *, origin: str,
     if None in amounts or total != sum(amounts):
         payments = tuple(replace(payment, is_settled=False) for payment in payments)
     return SicoobConcessionReturnBatch(number, "11", "012", head[18:32], head[32:52].rstrip(" "), head[52:72],
-                                       head_codes, tail_codes, total, payments)
+                                       head_codes, tail_codes, total, payments, payment_indicator=head[222:224])
 
 
 def parse_sicoob_concession_return(content: bytes, *, production: bool = False) -> SicoobConcessionReturn:

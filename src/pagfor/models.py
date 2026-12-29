@@ -376,6 +376,22 @@ class BoletoPayment:
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoTaxSegment5Data:
+    """Informações opcionais SEFAZ-SP do segmento 5 Multipag Bradesco."""
+
+    version: str = ""
+    effective_time: str = ""
+    revenue_code: str = ""
+    municipality_code: str = ""
+    license_plate: str = ""
+    aiim_number: str = ""
+    active_debt: str = ""
+    exercise: str = ""
+    single_installment: str = ""
+    serialization: Literal["bank_numeric", "acbr_compatibility"] = "bank_numeric"
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoSegment5:
     """Complemento opcional do pagamento Multipag Bradesco (segmento 5)."""
 
@@ -391,13 +407,14 @@ class BradescoSegment5:
     judicial_claimant_name: str = ""
     judicial_process_number: str = ""
     judicial_pis_pasep: str = ""
+    tax_data: BradescoTaxSegment5Data | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class BradescoSegment5Payment:
     """Pagamento Bradesco acompanhado de um segmento 5 opcional."""
 
-    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | FGTSPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment"
+    payment: "AccountPayment | AcbrSupplierSegmentBPayment | BradescoOrderPayment | BoletoPayment | BradescoRetentionPayment | ConcessionPayment | FGTSPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarfContributorPayment | GareSpPayment | IpvaPayment | DpvatPayment | LicensingPayment"
     segment_5: BradescoSegment5
 
 

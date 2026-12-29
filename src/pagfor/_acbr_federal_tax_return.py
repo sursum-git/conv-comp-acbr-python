@@ -94,6 +94,7 @@ class AcbrFederalTaxReturnBatch(AccountReturnBatch):
     payments: tuple[AcbrFederalTaxReturnPayment, ...]
     raw_header_occurrences: str
     raw_trailer_occurrences: str
+    raw_header: str = field(default="", kw_only=True, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,6 +207,7 @@ def _batch(number: int, rows: list[str], _processing: bool, *, profile: _Profile
         number, form, profile.batch_version, header[18:32], header[32:52], header[52:72],
         _occurrences(header), _occurrences(trailer), _read_amount(trailer[23:41]), payments,
         header[230:], trailer[230:],
+        raw_header=header,
     )
 
 

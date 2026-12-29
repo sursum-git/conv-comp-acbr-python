@@ -1,7 +1,7 @@
 """Retorno de fornecedores Sicoob CNAB 240, arquivo 087 e lote 045."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from functools import partial
@@ -58,6 +58,7 @@ class SicoobAccountReturnBatch(AccountReturnBatch):
     payments: tuple[SicoobAccountReturnPayment, ...]
     service: str = "20"
     payroll_name: str | None = None
+    payment_indicator: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,7 +167,8 @@ def _parse_batch(number: int, rows: list[str], production: bool, *, origin: str,
     if None in amounts or total != sum(amounts):
         items = tuple(replace(item, is_settled=False) for item in items)
     return SicoobAccountReturnBatch(number, form, "045", head[18:32], head[32:52].rstrip(" "), head[52:72],
-                                    head_codes, tail_codes, total, items, service=service, payroll_name=payroll_name)
+                                    head_codes, tail_codes, total, items, service=service, payroll_name=payroll_name,
+                                    payment_indicator=head[222:224])
 
 
 def _read_sicoob_return(

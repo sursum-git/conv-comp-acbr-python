@@ -527,6 +527,8 @@ def test_itau_pix_banking_data_writes_payment_and_savings_accounts(
         pix_banking_transfer.beneficiary.bank_account,
         account_type=account_type, payment_account_number=payment_account_number,
     )
+    if account_type == "02":
+        bank_account = replace(bank_account, branch_digit=" ", account_number="", account_digit=" ")
     payment = replace(
         pix_banking_transfer,
         beneficiary=replace(pix_banking_transfer.beneficiary, bank_account=bank_account),
@@ -538,6 +540,7 @@ def test_itau_pix_banking_data_writes_payment_and_savings_accounts(
     _, _, detail, b05, _, _ = result.content.decode("ascii").splitlines()
     assert detail[17:20] == "009" and detail[20:43] == account
     assert detail[104:119] == "00000000" + ("PG" if account_type == "02" else "03") + "00000"
+    assert detail[224:229] == ("00321" if account_type == "02" else " " * 5)
     assert b05[13:17] == "B05 " and b05[17:32] == "298765432000101"
     assert b05[32:127] == "B05TXID".ljust(30) + "Mensagem B05".ljust(65)
     assert b05[127:] == " " * 113
