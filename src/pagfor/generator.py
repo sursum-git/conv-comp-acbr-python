@@ -20,14 +20,16 @@ class PagForGenerator:
 
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, cancel_concessions: bool = False,
                          cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = (),
-                         payroll_cancellation_batches: tuple[int, ...] = ()) -> GenerationResult:
+                         payroll_cancellation_batches: tuple[int, ...] = (), tax_profile: str | None = None) -> GenerationResult:
         """Gera um arquivo BB com lotes independentes do mesmo contexto."""
         return banco_do_brasil.generate_batches(
             remittances, cancel_concessions=cancel_concessions, cancel_scheduled=cancel_scheduled,
             payroll_batches=payroll_batches, payroll_cancellation_batches=payroll_cancellation_batches,
+            tax_profile=tax_profile,
         )
 
     def generate(self, remittance: PaymentRemittance | None, *, cancel_concessions: bool = False,
-                 cancel_scheduled: bool = False) -> GenerationResult:
+                 cancel_scheduled: bool = False, tax_profile: str | None = None) -> GenerationResult:
         """Gera a remessa BB. cancel_scheduled exclui agendamentos em lotes O, J/J52 ou N."""
-        return banco_do_brasil.generate(remittance, cancel_concessions=cancel_concessions, cancel_scheduled=cancel_scheduled)
+        return banco_do_brasil.generate(remittance, cancel_concessions=cancel_concessions,
+                                       cancel_scheduled=cancel_scheduled, tax_profile=tax_profile)

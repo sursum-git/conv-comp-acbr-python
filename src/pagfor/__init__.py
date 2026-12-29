@@ -91,7 +91,7 @@ from .bradesco_concession_return import (
 )
 from .bradesco_account_return import (
     BradescoAccountReturn, BradescoAccountReturnBatch, BradescoAccountReturnPayment, BradescoReturnAdditionalData,
-    BradescoReturnAuthentication, BradescoReturnDebitList, parse_bradesco_account_return,
+    BradescoPixReturn, BradescoReturnAuthentication, BradescoReturnDebitList, parse_bradesco_account_return,
 )
 from .bradesco_payroll_return import parse_bradesco_payroll_return
 from .bradesco_return import BradescoReturn, parse_bradesco_return
@@ -514,6 +514,7 @@ __all__ = [
     "BradescoReturnAdditionalData",
     "BradescoReturnAuthentication",
     "BradescoReturnDebitList",
+    "BradescoPixReturn",
     "parse_bradesco_account_return",
     "parse_bradesco_payroll_return",
     "BradescoReturn",

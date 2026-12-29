@@ -24,6 +24,8 @@ Nos retornos, Banrisul, Bradesco e Santander mantêm essas identificações para
 
 ## CNPJ alfanumérico no PagFor
 
+No BB e no Santander, GPS, DARF e DARF Simples aceitam CNPJ alfanumérico do contribuinte com `tax_profile="acbr_compatibility"`. Os campos seguem o ACBr e precisam de homologação com o banco; a baixa do retorno permanece manual. [BB](docs/pagfor-bb-cnpj-alfanumerico.md) · [Santander](docs/pagfor-santander-cnpj-alfanumerico.md)
+
 Os fluxos revisados aceitam CNPJ sem pontuação, com letras maiúsculas ou números nas 12 primeiras posições e dois dígitos numéricos ao final. A biblioteca verifica o formato nesses campos, mas não os dígitos verificadores. A alteração acompanha os escritores ACBr recentes e precisa ser homologada com cada banco.
 
 O suporte abrange remessas convencionais em conta e J52 de boleto de BB, Caixa, Itaú, Bradesco, Santander, Sicoob e Sicredi nos perfis atuais. No BB, para favorecido em conta com CNPJ com letras, envie um B: use `bb_conventional_b=True`, `AcbrSupplierSegmentBPayment` com B explícito ou a câmara 988, que gera B automaticamente. O perfil atual de conta/Pix Sicredi `089/045` também aceita o formato nos campos revisados. O J53 de DDA no Bradesco e no Sicoob também aceita o formato. Outros perfis J53, guias e modalidades podem exigir documento numérico.
@@ -243,6 +245,8 @@ Para gerar uma remessa de licenciamento, monte um `PaymentRemittance` com um lot
 No complemento N7, o gerador grava a opção fixa de pagamento `5`, a opção de retirada de uma posição e o novo RENAVAM, nessa ordem. O valor informado vai para o detalhe e compõe o total no trailer do lote. O cálculo do valor fica a cargo da integração.
 
 ## PagFor Bradesco
+
+**Retorno Pix.** O primeiro segmento B da forma `45` fica estruturado em `payment.pix`, incluindo chave, TXID, mensagem e ISPB; o conteúdo bruto é preservado e a baixa permanece manual. [Campos e limites](docs/pagfor-bradesco-retorno-pix.md)
 
 Para incluir folha em arquivo multilote, informe `payroll_batches=(2,)` para selecionar o segundo lote. Os índices começam em 1; folha e Pix não compartilham arquivo, e o vínculo DDA não pode ser solicitado nessa combinação. Homologue os lotes com o convênio.
 
@@ -529,6 +533,8 @@ Para gerar uma exclusão Pix fictícia, execute `python examples/generate_pagfor
 O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite reproduzir o leiaute histórico. [Febraban](https://portal.febraban.org.br/noticia/4069/pt-br/)
 
 ## PagFor Itaú
+
+**CPF na DARF.** O CPF da remessa de DARF e DARF Simples é alinhado à esquerda, seguido por três espaços, conforme o SISPAG. [Detalhes](docs/pagfor-itau-darf-cpf.md)
 
 **Folha: histórico e complemento.** `ItauPayrollPayment` e `ItauSalaryCardPayment` aceitam `history_code` de `HP01` a `HP14`. Na folha convencional, `ItauPayrollPayment` também aceita endereço e e-mail para o segmento B opcional. O B isolado não constitui um holerite completo; confirme a contratação e homologue o arquivo. [Manual SISPAG](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=20)
 

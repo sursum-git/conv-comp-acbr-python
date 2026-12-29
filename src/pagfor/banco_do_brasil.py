@@ -10,7 +10,7 @@ from ._cnab240 import (
 )
 from ._cnab240_boleto import _boleto_segments, _reject_unsupported_dda
 from ._cnab240_darj import _darj_segment
-from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment
+from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment, _resolve_acbr_federal_tax_compatibility
 from ._cnab240_fgts import _fgts_w1_segment
 from ._cnab240_segment_c import _segment_c
 from ._cnab240_supplier import _acbr_supplier_segment_b_record, _concession_segment
@@ -354,12 +354,13 @@ def _tax_references(payment, movement: str) -> tuple[str, str]:
 
 
 def _bb_federal_tax_segment(payment: GpsPayment | DarfPayment | DarfSimplesPayment, index: int,
-                            movement: str, contributor_override: tuple[str, str] | None = None) -> tuple[str, int]:
+                            movement: str, contributor_override: tuple[str, str] | None = None,
+                            *, allow_alphanumeric_cnpj: bool = False) -> tuple[str, int]:
     revenue_code = "6106" if isinstance(payment, DarfSimplesPayment) else payment.revenue_code
     return _federal_tax_segment(
         payment, index, "001", _digits(revenue_code, 6, "revenue_code"),
         *_tax_references(payment, movement), "0" * 10, movement=movement,
-        darf_contributor_override=contributor_override,
+        darf_contributor_override=contributor_override, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj,
     )
 
 
@@ -448,7 +449,8 @@ def _vehicle_tax_segment(
 
 
 def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_scheduled: bool,
-           payroll: bool = False, cancel_fgts: bool = False, payroll_cancellation: bool = False) -> bytes:
+           payroll: bool = False, cancel_fgts: bool = False, payroll_cancellation: bool = False,
+           allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
     if not isinstance(cancel_concessions, bool):
         raise _InvalidField("cancel_concessions", "A opção de exclusão de arrecadações deve ser booleana.")
     if not isinstance(cancel_scheduled, bool):
@@ -718,7 +720,10 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
                 )
                 details.append(detail)
             elif isinstance(payment, (DarfPayment, DarfSimplesPayment, GpsPayment)):
-                detail, cents = _bb_federal_tax_segment(payment, len(details) + 1, movement, contributor_override)
+                detail, cents = _bb_federal_tax_segment(
+                    payment, len(details) + 1, movement, contributor_override,
+                    allow_alphanumeric_cnpj=allow_alphanumeric_tax_cnpj,
+                )
                 details.append(detail)
             elif isinstance(payment, DarjPayment):
                 detail, cents = _bb_darj_segment(payment, len(details) + 1, movement)
@@ -826,12 +831,16 @@ def generate_payroll_cancellation(remittance: PaymentRemittance | None) -> Gener
 
 
 def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool = False,
-             cancel_scheduled: bool = False) -> GenerationResult:
+             cancel_scheduled: bool = False, tax_profile: str | None = None) -> GenerationResult:
+    tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+    if isinstance(tax, Diagnostic):
+        return GenerationResult(errors=(tax,))
     try:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
         return GenerationResult(content=_build(
             remittance, cancel_concessions=cancel_concessions, cancel_scheduled=cancel_scheduled,
+            allow_alphanumeric_tax_cnpj=tax,
         ))
     except _InvalidField as error:
         return GenerationResult(errors=(
@@ -843,8 +852,11 @@ def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool =
 
 def generate_batches(remittances: tuple[PaymentRemittance, ...], *, cancel_concessions: bool = False,
                      cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = (),
-                     payroll_cancellation_batches: tuple[int, ...] = ()) -> GenerationResult:
+                     payroll_cancellation_batches: tuple[int, ...] = (), tax_profile: str | None = None) -> GenerationResult:
     """Monta lotes BB com o mesmo contexto e cabeçalho, sem alterar o gerador unitário."""
+    tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+    if isinstance(tax, Diagnostic):
+        return GenerationResult(errors=(tax,))
     try:
         remittances = _require_batch_remittances(remittances)
         if (not isinstance(payroll_batches, tuple)
@@ -866,7 +878,8 @@ def generate_batches(remittances: tuple[PaymentRemittance, ...], *, cancel_conce
         for index, remittance in enumerate(remittances, 1):
             rows = _build(remittance, cancel_concessions=cancel_concessions,
                           cancel_scheduled=cancel_scheduled, payroll=index in payroll_indexes,
-                          payroll_cancellation=index in cancellation_indexes).decode("ascii").splitlines()
+                          payroll_cancellation=index in cancellation_indexes,
+                          allow_alphanumeric_tax_cnpj=tax).decode("ascii").splitlines()
             if header is None:
                 header = rows[0]
             elif rows[0] != header:

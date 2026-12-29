@@ -14,7 +14,7 @@ from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
 )
-from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment
+from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment, _resolve_acbr_federal_tax_compatibility
 from ._cnab240_fgts import _fgts_collection_barcode, _fgts_w1_segment
 from ._cnab240_gare_sp import generic_gare_sp_segment
 from ._cnab240_segment_c import _segment_c
@@ -770,8 +770,21 @@ def _santander_federal_profile(value: str | None) -> bool:
     return True
 
 
-def _santander_gps_contributor(payment: GpsPayment) -> None:
+def _santander_alphanumeric_profile(value: str | None, *, manual_010: bool, darj: bool) -> bool:
+    enabled = _resolve_acbr_federal_tax_compatibility(value)
+    if isinstance(enabled, Diagnostic):
+        raise _InvalidField("tax_profile", enabled.message)
+    if enabled and (manual_010 or darj):
+        raise _InvalidField("tax_profile", "O CNPJ alfanumérico exige o perfil federal 030 de compatibilidade ACBr.")
+    return enabled
+
+
+def _santander_gps_contributor(payment: GpsPayment, *, allow_alphanumeric_cnpj: bool = False) -> None:
     if payment.contributor_type == "CNPJ":
+        if (allow_alphanumeric_cnpj and isinstance(payment.contributor_id, str)
+                and any(char.isalpha() for char in payment.contributor_id)):
+            _tax_id_alphanumeric(payment.contributor_id, "contributor_id")
+            return
         document, cpf = _digits(payment.contributor_id, 14, "contributor_id", exact=True), False
     elif payment.contributor_type == "CPF":
         document, cpf = _digits(payment.contributor_id, 11, "contributor_id", exact=True), True
@@ -782,12 +795,13 @@ def _santander_gps_contributor(payment: GpsPayment) -> None:
 
 
 def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int,
-                 *, manual_010: bool = False, contributor: DarfContributorPayment | None = None) -> tuple[str, int, str]:
+                 *, manual_010: bool = False, contributor: DarfContributorPayment | None = None,
+                 allow_alphanumeric_cnpj: bool = False) -> tuple[str, int, str]:
     reference = _tax_identifier(payment.payer_reference, "payer_reference")
     our_number = _tax_identifier(payment.our_number, "our_number")
     if isinstance(payment, GpsPayment):
         if not manual_010 or payment.contributor_type in ("CPF", "CNPJ"):
-            _santander_gps_contributor(payment)
+            _santander_gps_contributor(payment, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
         revenue = (_digits(payment.revenue_code, 6, "revenue_code") if manual_010
                    else _digits(payment.revenue_code, 4, "revenue_code", exact=True).ljust(6))
         form = "17"
@@ -801,7 +815,8 @@ def _federal_tax(payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequenc
         revenue, form = "6106  ", "18"
     override = _darf_contributor(contributor)[1] if contributor is not None else None
     detail, cents = _federal_tax_segment(payment, sequence, "033", revenue, reference, our_number, " " * 10,
-                                         darf_contributor_override=override)
+                                         darf_contributor_override=override,
+                                         allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
     if manual_010:
         # A tabela N003 Santander inverte CPF/CNPJ em relação ao perfil ACBr.
         kind = detail[116:118]
@@ -1031,7 +1046,8 @@ def _build_santander_oct(remittance: PaymentRemittance, payments: tuple[Santande
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
-def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) -> bytes:
+def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False,
+           allow_alphanumeric_cnpj: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa.")
     if remittance.test_mode is not False:
@@ -1308,7 +1324,8 @@ def _build(remittance: PaymentRemittance | None, *, manual_010: bool = False) ->
                 if not federal_tax_batch or not isinstance(payment, type(first)):
                     raise _InvalidField("payments", "GPS, DARF e DARF Simples exigem lotes separados no Santander.")
                 segment, cents, form = _federal_tax(payment, len(details) + 1, manual_010=manual_010,
-                                                    contributor=contributors[entry_index])
+                                                    contributor=contributors[entry_index],
+                                                    allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
                 if isinstance(entry, SantanderTaxScheduleInstruction):
                     segment = _schedule_tax(entry, segment, seen_numbers)
                 records = (segment,)
@@ -1364,7 +1381,8 @@ def _build_acbr_darj(remittance: PaymentRemittance | None) -> bytes:
     return _finish_transfer_file("033", header, batch, details, total, file_reserved=" " * 211)
 
 
-def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bool = False) -> bytes:
+def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bool = False,
+                   allow_alphanumeric_cnpj: bool = False) -> bytes:
     remittances = _require_batch_remittances(remittances)
     def federal_batch(remittance: PaymentRemittance) -> bool:
         if not isinstance(remittance.payments, tuple) or not remittance.payments:
@@ -1380,7 +1398,7 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, manual_010: bo
     federal_flags = tuple(federal_batch(remittance) for remittance in remittances) if manual_010 else (False,) * len(remittances)
     if manual_010 and not any(federal_flags):
         raise _InvalidField("federal_tax_profile", "O perfil federal 010 exige ao menos um lote GPS ou DARF.")
-    files = [_build(remittance, manual_010=flag).decode("ascii").splitlines()
+    files = [_build(remittance, manual_010=flag, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj).decode("ascii").splitlines()
              for remittance, flag in zip(remittances, federal_flags)]
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
@@ -1489,25 +1507,29 @@ class SantanderPagForGenerator:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate(self, remittance: PaymentRemittance | None, *, darj_profile: str | None = None,
-                 federal_tax_profile: str | None = None) -> GenerationResult:
+                 federal_tax_profile: str | None = None, tax_profile: str | None = None) -> GenerationResult:
         profile = _resolve_acbr_darj_compatibility(darj_profile)
         if isinstance(profile, Diagnostic):
             return GenerationResult(errors=(profile,))
         try:
             manual_010 = _santander_federal_profile(federal_tax_profile)
+            alpha = _santander_alphanumeric_profile(tax_profile, manual_010=manual_010, darj=profile)
             if profile and manual_010:
                 raise _InvalidField("federal_tax_profile", "O perfil federal 010 não pode ser combinado com DARJ.")
-            return GenerationResult(content=_build_acbr_darj(remittance) if profile else _build(remittance, manual_010=manual_010))
+            return GenerationResult(content=_build_acbr_darj(remittance) if profile else _build(remittance, manual_010=manual_010, allow_alphanumeric_cnpj=alpha))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *,
-                         federal_tax_profile: str | None = None) -> GenerationResult:
+                         federal_tax_profile: str | None = None, tax_profile: str | None = None) -> GenerationResult:
         """Gera um arquivo Santander com lotes independentes de contexto comum."""
         try:
-            return GenerationResult(content=_build_batches(remittances, manual_010=_santander_federal_profile(federal_tax_profile)))
+            manual_010 = _santander_federal_profile(federal_tax_profile)
+            alpha = _santander_alphanumeric_profile(tax_profile, manual_010=manual_010, darj=False)
+            return GenerationResult(content=_build_batches(remittances, manual_010=manual_010,
+                                                           allow_alphanumeric_cnpj=alpha))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

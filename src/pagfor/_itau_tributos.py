@@ -94,14 +94,18 @@ def _gps(guide: GpsPayment) -> _DetailAmounts:
 
 def _darf(guide: DarfPayment | DarfSimplesPayment) -> _DetailAmounts:
     period = _date_field(guide.period, "period")
+    document = _document(guide)
+    if document[0] == "1":
+        # O Anexo C do SISPAG exige CPF alinhado à esquerda nas formas 16 e 18.
+        document = "1" + guide.taxpayer_tax_id.ljust(14)
     if isinstance(guide, DarfSimplesPayment):
         gross = _cents(guide.gross_revenue, "gross_revenue", allow_zero=True, integer_digits=7)
         rate = _cents(guide.percentage, "percentage", allow_zero=True, integer_digits=2)
-        fields = "036106" + _document(guide) + period + f"{gross:09d}{rate:04d}    "
+        fields = "036106" + document + period + f"{gross:09d}{rate:04d}    "
     else:
         revenue = _digits(guide.revenue_code, 4, "revenue_code")
         reference = "0" * 17 if guide.reference == "" else _digits(guide.reference, 17, "reference")
-        fields = "02" + revenue + _document(guide) + period + reference
+        fields = "02" + revenue + document + period + reference
     principal, penalty, interest, paid = _darf_amounts(guide, width=14)
     fields += _money_fields(principal, penalty, interest, paid)
     fields += _date_field(guide.due_date, "due_date") + _date_field(guide.payment_date, "payment_date") + " " * 30

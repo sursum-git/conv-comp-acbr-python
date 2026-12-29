@@ -52,6 +52,8 @@ Bradesco, Itaú, Santander e Sicoob aceitam `generate_batches((remittance_a, rem
 
 ## Conta, boleto, Pix e arrecadação
 
+O retorno de transferência Pix Bradesco expõe os campos do primeiro B em `payment.pix`, mantendo os dados brutos e a conferência manual. [Campos e limites](pagfor-bradesco-retorno-pix.md)
+
 O BB aceita FGTS Digital por QR Code dinâmico na forma `47`, com exclusão estrutural e retorno para conferência. O Santander aceita TED para instituição financeira pela câmara `810`, com retorno para conferência. As duas operações exigem homologação. [FGTS Digital BB](pagfor-bb-fgts-pix.md) · [TED Santander](pagfor-santander-ted-instituicao-financeira.md)
 
 A TED judicial Santander usa `SantanderJudicialTedPayment` com processo de 18 dígitos e CPF/CNPJ do executado; a identificação vai em A.178–217, o indicador `J` em B.232 e a finalidade é `00012`. O retorno permanece para conferência, e o formato com ISPB ou conta omitida exige homologação. [Manual Santander, G016/G029](https://cms.santander.com.br/sites/WPS/documentos/arq-layout-pagamento-fornecedores-set24/26-05-25_132828_pagamento-fornecedores-layout-cnab-240.pdf#page=45) · [Testes](../tests/test_pagfor_santander_judicial_ted.py)
@@ -576,6 +578,8 @@ O escritor Safra do ACBr usa banco `422`, arquivo `103` e lote `000` na remessa,
 A especificação de integração da Unimed Lavras descreve A/B, usa lote `046` com indicador de débito `01` em 223–224 e distingue efetivação (`00`) de agendamento (`BD`/`BE`). O manual público da Unicred cobre cobrança T/U e deixa 164–240 do cabeçalho em branco. Portanto o leitor `042` é paridade com a fonte ACBr, não confirmação do contrato de retorno de um convênio: para produção ainda são necessários arquivos anonimizados de remessa, agendamento, efetivação e rejeição e a homologação do banco. [EDI Unimed Lavras, seções 5.1, 5.3 e 5.5–5.7](https://pt.scribd.com/document/694772019/Analise-de-Negocios-Requisito-4654338) · [Manual público de retorno de cobrança Unicred](https://www.unicred.com.br/site/LayoutdeRetorno-de-Boletos-CNAB-240.pdf#page=3)
 
 ## Guias tributárias e complemento W
+
+Em GPS, DARF e DARF Simples, BB e Santander aceitam CNPJ alfanumérico do contribuinte mediante `tax_profile="acbr_compatibility"`; a baixa continua manual e o aceite bancário depende de homologação. Para DARF Itaú com CPF, a remessa segue o alinhamento à esquerda do SISPAG. [BB](pagfor-bb-cnpj-alfanumerico.md) · [Santander](pagfor-santander-cnpj-alfanumerico.md) · [Itaú](pagfor-itau-darf-cpf.md)
 
 Os perfis tributários genéricos ACBr de CECRED/Ailos, Cresol, Safra, Unicred, HSBC e Inter aceitam CNPJ alfanumérico do contribuinte em N1–N3 com `tax_profile="acbr_compatibility"`. A mudança não amplia os cabeçalhos da empresa nem valida dígitos verificadores; o retorno permanece para conferência e o aceite bancário depende de homologação. [Testes](../tests/test_pagfor_acbr_federal_cnpj_alpha.py)
 

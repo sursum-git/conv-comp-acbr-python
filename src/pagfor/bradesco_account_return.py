@@ -75,6 +75,20 @@ class BradescoReturnDebitList:
 
 
 @dataclass(frozen=True, slots=True)
+class BradescoPixReturn:
+    """Campos do primeiro segmento B Pix, preservados para conferência."""
+
+    initiation: str
+    txid: str
+    message: str
+    key: str | None
+    account_type: str | None
+    ispb: str
+    government_unit_code: str
+    raw_information_12: str
+
+
+@dataclass(frozen=True, slots=True)
 class BradescoAccountReturnPayment:
     sequence: int
     movement: str
@@ -103,6 +117,7 @@ class BradescoAccountReturnPayment:
     additional_data_items: tuple[BradescoReturnAdditionalData, ...] = ()
     raw_c_complements: tuple[str, ...] = ()
     purpose_complement: str = ""
+    pix: BradescoPixReturn | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +217,24 @@ def _read_authentication(row: str) -> BradescoReturnAuthentication:
                                         row[103:106], _occurrences(row))
 
 
+def _read_pix_b(row: str | None, form: str) -> BradescoPixReturn | None:
+    """Interpreta o B de Pix sem validar a chave nem substituir os dados brutos."""
+    if form != "45" or row is None or row[14:17] not in ("01 ", "02 ", "03 ", "04 ", "05 "):
+        return None
+    initiation = row[14:16]
+    information = row[127:226]
+    return BradescoPixReturn(
+        initiation=initiation,
+        txid=row[32:67].rstrip(" "),
+        message=row[67:127].rstrip(" "),
+        key=information.rstrip(" ") if initiation != "05" else None,
+        account_type=information[:2] if initiation == "05" else None,
+        ispb=row[232:240],
+        government_unit_code=row[226:232],
+        raw_information_12=information,
+    )
+
+
 def _payment(rows: list[str], header: str, production: bool, generated_on: date | None) -> BradescoAccountReturnPayment:
     row = rows[0]
     details = {detail[13]: detail for detail in rows[1:]}
@@ -237,6 +270,7 @@ def _payment(rows: list[str], header: str, production: bool, generated_on: date 
         ted_purpose=row[219:224], raw_b_complements=b_rows,
         additional_data_items=additional_items, raw_c_complements=c_rows,
         purpose_complement=row[224:226],
+        pix=_read_pix_b(b, header[11:13]),
     )
 
 
