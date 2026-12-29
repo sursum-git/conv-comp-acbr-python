@@ -146,6 +146,22 @@ def test_caixa_pix_qr_j52_preserves_offsets_and_occurrences_without_automatic_se
     assert not item.is_settled
 
 
+@pytest.mark.parametrize("reader", [pagfor.parse_caixa_boleto_return, pagfor.parse_caixa_return])
+def test_caixa_pix_qr_preserves_alphanumeric_parties_without_settlement(reader):
+    payer = "2012ABC34501DE35" + "EMPRESA".ljust(40)
+    beneficiary = "2012DEF34501AB35" + "LOJA DO SUL".ljust(40)
+    rows = content(batch(j(), pix_j52(payer=payer, beneficiary=beneficiary), form="47"),
+                   reserved="PIX").splitlines()
+    for index in (0, 1):
+        rows[index] = rows[index][:17] + b"212ABC34501DE35" + rows[index][32:]
+
+    item, = reader(b"\r\n".join(rows) + b"\r\n", production=True).batches[0].payments
+
+    assert item.pix_j52.payer.registration_number == "012ABC34501DE35"
+    assert item.pix_j52.beneficiary.registration_number == "012DEF34501AB35"
+    assert not item.is_settled
+
+
 @pytest.mark.parametrize("occurrence", ["00", "BF"])
 def test_caixa_pix_qr_cancellation_return_is_preserved_for_conference(occurrence):
     """J999 não implica baixa nem confirmação de exclusão na aplicação."""

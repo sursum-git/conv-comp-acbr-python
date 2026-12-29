@@ -608,6 +608,35 @@ def test_caixa_dynamic_qr_layout(remittance, qr_boleto, barcode, txid):
     assert trailer[17:29] == "000001000006"
 
 
+def test_caixa_dynamic_qr_cnpj_alphanumeric_inclusion_and_cancellation(remittance, qr_boleto):
+    document = "12ABC34501DE35"
+    company = replace(remittance.company, tax_id=document)
+    payer = replace(qr_boleto.payer, tax_id=document)
+    beneficiary = replace(qr_boleto.beneficiary, tax_id="12DEF34501AB35")
+    remittance = replace(remittance, company=company, payments=(replace(qr_boleto, payer=payer, beneficiary=beneficiary),))
+
+    inclusion = generate(remittance)
+    cancellation = cancel_boleto(remittance)
+
+    assert inclusion.errors == cancellation.errors == ()
+    header, batch, j, j52, *_ = inclusion.content.decode("ascii").splitlines()
+    cancel_j, cancel_j52 = cancellation.content.decode("ascii").splitlines()[2:4]
+    assert header[17:32] == batch[17:32] == "2" + document
+    assert j52[19:35] == "20" + document
+    assert j52[75:91] == "2012DEF34501AB35"
+    assert cancel_j[14:17] == "999" and cancel_j[17:] == j[17:]
+    assert cancel_j52 == j52
+
+
+@pytest.mark.parametrize("document", ["01234567890", "12ABC34501DE3A"])
+def test_caixa_dynamic_qr_still_requires_valid_cnpj_format_for_company(remittance, qr_boleto, document):
+    company = replace(remittance.company, tax_id=document)
+    payer = replace(qr_boleto.payer, tax_id=document)
+    result = generate(replace(remittance, company=company, payments=(replace(qr_boleto, payer=payer),)))
+    assert result.content is None
+    assert result.errors[0].field == "tax_id"
+
+
 def test_caixa_dynamic_qr_leaves_txid_blank_for_br_code_placeholder(remittance, qr_boleto):
     payment = replace(qr_boleto, pix_txid="***")
     result = generate(replace(remittance, payments=(payment,)))

@@ -633,6 +633,8 @@ A especificação de integração da Unimed Lavras descreve A/B, usa lote `046` 
 
 No QR Pix Itaú, o J52 aceita CNPJ alfanumérico do pagador e do beneficiário; o uso depende de homologação. [Detalhes](pagfor-itau-qr-cnpj-alfanumerico.md)
 
+O QR Pix Caixa aceita CNPJ alfanumérico nos cabeçalhos e no J52; a aplicação ao QR é uma interpretação sujeita à homologação. [Detalhes](pagfor-caixa-qr-cnpj-alfanumerico.md)
+
 ## Guias tributárias e complemento W
 
 Em GPS, DARF e DARF Simples, BB, Bradesco, Santander, Caixa, Sicoob e Sicredi aceitam CNPJ alfanumérico do contribuinte mediante `tax_profile="acbr_compatibility"`; a baixa continua manual e o aceite bancário depende de homologação. Para DARF Itaú com CPF, a remessa segue o alinhamento à esquerda do SISPAG. [BB](pagfor-bb-cnpj-alfanumerico.md) · [Bradesco](pagfor-bradesco-cnpj-alfanumerico.md) · [Santander](pagfor-santander-cnpj-alfanumerico.md) · [Caixa](pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](pagfor-sicredi-cnpj-alfanumerico.md) · [Itaú](pagfor-itau-darf-cpf.md)

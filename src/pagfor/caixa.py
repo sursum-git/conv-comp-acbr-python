@@ -499,7 +499,9 @@ def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company, *, move
         raise _InvalidField("sacador_avalista", "O J52 Pix Caixa não aceita sacador ou avalista.")
     if not isinstance(company, Company):
         raise _InvalidField("company", "Informe a empresa.")
-    company_document = _digits(company.tax_id, 14, "tax_id", exact=True)
+    if not isinstance(company.tax_id, str) or len(company.tax_id) != 14:
+        raise _InvalidField("tax_id", "Informe o CNPJ de 14 posições da empresa.")
+    company_document = _tax_id_alphanumeric(company.tax_id)
     payer = payment.payer
     if not isinstance(payer, IdentifiedParty):
         raise _InvalidField("payer", "Informe o nome e o CNPJ do convenente.")
@@ -510,7 +512,7 @@ def _pix_boleto(payment: BoletoPayment, sequence: int, company: Company, *, move
     records, cents = _boleto_segments(
         payment, sequence, "104", payer_reference_formatter=_boleto_reference,
         our_number_formatter=_boleto_our_number, j52_movement="  ", optional_txid=True, qr_blank_barcode=True,
-        movement=movement,
+        movement=movement, tax_id_formatter=_tax_id_alphanumeric,
     )
     return records, "47", cents
 
@@ -1027,8 +1029,7 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
             total += cents
     header, batch = _headers(remittance, config, batch_form, commitments=("01", "03"),
                              commitment_message="O compromisso deve ser 01 ou 03 para pagamentos.",
-                             account_alphanumeric=(batch_type is AccountPayment or
-                                                   (batch_type is BoletoPayment and batch_form in ("30", "31"))))
+                             account_alphanumeric=batch_type in (AccountPayment, BoletoPayment))
     return _finish_transfer_file("104", header, batch, details, total)
 
 
