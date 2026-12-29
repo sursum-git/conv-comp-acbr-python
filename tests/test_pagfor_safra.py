@@ -58,6 +58,36 @@ def generate_payroll(value):
     return pagfor.SafraPagForGenerator().generate_payroll(value)
 
 
+@pytest.mark.parametrize("field,value", [("account_type", "03"), ("payment_account_number", "123456789")])
+@pytest.mark.parametrize("owner", ["company", "employee"])
+def test_payroll_rejects_unrepresented_account_data(field, value, owner):
+    entry = payroll_payment()
+    remittance = payroll_remittance(entry)
+    if owner == "company":
+        account = replace(remittance.company.bank_account, **{field: value})
+        remittance = replace(remittance, company=replace(remittance.company, bank_account=account))
+    else:
+        beneficiary = entry.payment.beneficiary
+        account = replace(beneficiary.bank_account, **{field: value})
+        payment = replace(entry.payment, beneficiary=replace(beneficiary, bank_account=account))
+        remittance = replace(remittance, payments=(replace(entry, payment=payment),))
+
+    result = generate_payroll(remittance)
+    assert result.content is None
+    assert result.errors[0].field == field
+
+
+def test_payroll_accepts_explicit_current_account_type_without_changing_bytes():
+    entry = payroll_payment()
+    remittance = payroll_remittance(entry)
+    company = replace(remittance.company, bank_account=replace(remittance.company.bank_account, account_type="01"))
+    beneficiary = entry.payment.beneficiary
+    employee = replace(beneficiary, bank_account=replace(beneficiary.bank_account, account_type="01"))
+    updated_entry = replace(entry, payment=replace(entry.payment, beneficiary=employee))
+    updated = replace(remittance, company=company, payments=(updated_entry,))
+    assert generate_payroll(updated).content == generate_payroll(remittance).content
+
+
 def test_payroll_writes_a_b_trailers_and_final_sub():
     """Catches a supplier-layout fallback or a missing Safra EOF marker."""
     first = payroll_payment()

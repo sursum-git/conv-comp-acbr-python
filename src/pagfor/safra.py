@@ -94,6 +94,7 @@ def _payroll_account(account: BankAccount) -> str:
     """Conta Produto 590: agência e dígito combinado reservados em branco."""
     if not isinstance(account, BankAccount):
         raise _InvalidField("bank_account", "Informe a conta bancária.")
+    _require_account_representation(account, allowed_types=(None, "01"))
     if account.bank_code != _BANK:
         raise _InvalidField("bank_code", "Informe uma conta Safra (422).")
     if account.branch_digit != " ":
