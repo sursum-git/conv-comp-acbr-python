@@ -73,6 +73,8 @@ class BanrisulTaxReturn:
 
 def _payment(group: list[str], form: str) -> BanrisulTaxReturnPayment:
     row, *complements = group
+    if form in ("16", "17", "18") and row[132:134] != form:
+        raise ValueError("Forma tributária do registro N diverge do cabeçalho do lote.")
     z = next((detail for detail in complements if detail[13] == "Z"), None)
     tax_complements = tuple(
         BanrisulTaxReturnComplement(int(detail[8:13]), detail[14:], _occurrences(detail))

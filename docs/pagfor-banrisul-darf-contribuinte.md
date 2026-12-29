@@ -7,3 +7,5 @@ A inclusão usa `BanrisulPagForGenerator().generate(remessa)` e gera arquivo `04
 Para exclusão use `generate_tax_cancellation`, com a guia original, o convênio da inclusão e o NSA posterior ao último arquivo enviado. O segmento N preserva os dados e usa movimento `999`; a mesma opção pode ser selecionada com `operations=("cancel_tax", ...)` em `generate_batches`. Repetições de guia ou Nosso Número informado são rejeitadas. A chave e o total usados pelo banco para localizar a exclusão precisam de confirmação na homologação.
 
 `parse_banrisul_tax_return` preserva o tipo e o identificador; o retorno permanece para conferência (`is_settled=False`). A aceitação de remessas e retornos depende de homologação do convênio. [Manual BanriPag, N2/N3 e notas N003/N004](https://pt.scribd.com/document/806738088/Banrisul-Contas-a-Pagar-Brr-Layout-Febraban-Cnab-240-Versao-14-06-24) · [Testes](../tests/test_pagfor_banrisul_darf_contributor.py)
+
+O leitor valida o código de tributo contra o lote. [Detalhes](pagfor-banrisul-retorno-forma-tributaria.md).

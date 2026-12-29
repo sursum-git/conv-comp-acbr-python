@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from pagfor import parse_banrisul_tax_return
+from pagfor import parse_banrisul_return, parse_banrisul_tax_return
 from pagfor_bb_return_fixtures import record
 
 
@@ -102,6 +102,13 @@ def test_reads_darf_simples_n3_for_manual_conference():
     assert payment.guide.gross_revenue == Decimal("9999.99")
     assert payment.guide.percentage == Decimal("12345.67")
     assert payment.guide.principal == Decimal("120.00")
+
+
+@pytest.mark.parametrize("reader", [parse_banrisul_tax_return, parse_banrisul_return])
+@pytest.mark.parametrize("lote,registro", [("17", "16"), ("16", "18"), ("18", "17")])
+def test_rejects_federal_tax_type_incompatible_with_batch(reader, lote, registro):
+    with pytest.raises(ValueError, match="Forma tributária.*diverge"):
+        reader(content(batch(n(form=registro), form=lote)))
 
 
 def test_preserves_repeated_w_and_optional_z_without_settlement():
