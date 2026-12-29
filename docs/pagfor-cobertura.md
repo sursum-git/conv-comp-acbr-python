@@ -16,7 +16,7 @@ BB, Banrisul, Bradesco e Santander aceitam `DarfContributorPayment` com identifi
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
-Os cabeçalhos de lote de Caixa, Itaú e Santander aceitam endereço opcional da empresa; Caixa e Santander também aceitam mensagem. As opções preservam os campos anteriores quando omitidas e precisam de homologação. [Caixa](pagfor-caixa-cabecalho-lote.md) · [Itaú](pagfor-itau-endereco-lote.md) · [Santander](pagfor-santander-header-lote.md)
+Os cabeçalhos de lote de Bradesco, Caixa, Itaú, Santander e Sicoob aceitam endereço opcional da empresa; há mensagem nos perfis indicados. As opções preservam os campos anteriores quando omitidas e precisam de homologação. [Bradesco](pagfor-bradesco-cabecalho-lote.md) · [Caixa](pagfor-caixa-cabecalho-lote.md) · [Itaú](pagfor-itau-endereco-lote.md) · [Santander](pagfor-santander-header-lote.md) · [Sicoob](pagfor-sicoob-cabecalho-lote.md)
 
 No Bradesco, IPVA, DPVAT e licenciamento admitem cancelamento e reagendamento estruturais com os perfis FEBRABAN e ACBr explícitos. O manual não confirma esses movimentos para as guias veiculares; a chave e o aceite dependem de homologação. [Uso e limites](pagfor-bradesco-veicular-manutencao.md)
 

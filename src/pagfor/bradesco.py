@@ -11,6 +11,7 @@ from ._cnab240 import (
     _require_account_representation, _require_batch_remittances, _zero_padded_reference,
 )
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _acbr_vehicle_tax_batch_details
+from ._cnab240_batch_address import _batch_address_fields
 from ._cnab240_boleto import _append_j53, _boleto_segments, _conventional_boleto, _preflight_dda, _validate_dda_flag
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
@@ -1227,12 +1228,32 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, dda: bool) -> bytes:
     return _finish_transfer_file("237", header, batch, details, total)
 
 
+def _batch_header_options(row: str, message: str | None, address: PostalAddress | None) -> str:
+    """Acrescenta mensagem e endereço preservando os demais campos do lote."""
+    message_field = row[102:142] if message in (None, "") else _text(message, 40, "batch_message")
+    address_field = row[142:222] if address is None else _batch_address_fields(address)
+    return row[:102] + message_field + address_field + row[222:]
+
+
+def _single_batch_header_options(content: bytes, message: str | None, address: PostalAddress | None) -> bytes:
+    if message is None and address is None:
+        return content
+    rows = content.decode("ascii").splitlines()
+    rows[1] = _batch_header_options(rows[1], message, address)
+    return ("\r\n".join(rows) + "\r\n").encode("ascii")
+
+
 def _build_batches(
     remittances: tuple[PaymentRemittance, ...], *, dda: bool, darj_profile: bool, vehicle_tax_profile: bool,
     payroll_batches: tuple[int, ...] = (), payroll_maintenance_batches: tuple[int, ...] = (),
     allow_alphanumeric_tax_cnpj: bool = False, allow_tax_reschedule: bool = False,
+    batch_messages: tuple[str | None, ...] | None = None,
+    company_addresses: tuple[PostalAddress | None, ...] | None = None,
 ) -> bytes:
     remittances = _require_batch_remittances(remittances)
+    for values, field in ((batch_messages, "batch_messages"), (company_addresses, "company_addresses")):
+        if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
+            raise _InvalidField(field, "Informe uma entrada por lote.")
     if (not isinstance(payroll_batches, tuple)
             or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_batches)
             or len(set(payroll_batches)) != len(payroll_batches)):
@@ -1259,6 +1280,10 @@ def _build_batches(
     files = [(_build_payroll(remittance, maintenance=index in payroll_maintenance_batches, seen_numbers=seen_numbers)
               if index in selected_payroll else builder(remittance))
              .decode("ascii").splitlines() for index, remittance in enumerate(remittances, 1)]
+    for index, rows in enumerate(files):
+        message = None if batch_messages is None else batch_messages[index]
+        address = None if company_addresses is None else company_addresses[index]
+        rows[1] = _batch_header_options(rows[1], message, address)
     if allow_tax_reschedule:
         tax_instructions: set[tuple[str, str]] = set()
         for rows in files:
@@ -1285,19 +1310,25 @@ def _build_batches(
 class BradescoPagForGenerator:
     """Gera um lote Multipag de pagamentos ou instruções de manutenção."""
 
-    def generate_payroll(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate_payroll(self, remittance: PaymentRemittance | None, *, batch_message: str | None = None,
+                         company_address: PostalAddress | None = None) -> GenerationResult:
         """Gera a inclusão de folha Bradesco em ``237/089/C/30/01/045``."""
         try:
-            return GenerationResult(content=_build_payroll(remittance))
+            return GenerationResult(content=_single_batch_header_options(
+                _build_payroll(remittance), batch_message, company_address,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
-    def generate_payroll_maintenance(self, remittance: PaymentRemittance | None) -> GenerationResult:
+    def generate_payroll_maintenance(self, remittance: PaymentRemittance | None, *, batch_message: str | None = None,
+                                     company_address: PostalAddress | None = None) -> GenerationResult:
         """Gera instruções A de folha; a aceitação depende do convênio Bradesco."""
         try:
-            return GenerationResult(content=_build_payroll(remittance, maintenance=True))
+            return GenerationResult(content=_single_batch_header_options(
+                _build_payroll(remittance, maintenance=True), batch_message, company_address,
+            ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -1306,6 +1337,7 @@ class BradescoPagForGenerator:
     def generate(
         self, remittance: PaymentRemittance | None, *, dda: bool = False, darj_profile: str | None = None,
         tax_profile: str | None = None, tax_reschedule_profile: str | None = None,
+        batch_message: str | None = None, company_address: PostalAddress | None = None,
     ) -> GenerationResult:
         if tax_reschedule_profile not in (None, "acbr_compatibility"):
             return GenerationResult(errors=(Diagnostic("invalid_field", "Perfil de reagendamento tributário inválido.", "tax_reschedule_profile"),))
@@ -1332,7 +1364,7 @@ class BradescoPagForGenerator:
             else:
                 content = _build(remittance, dda, allow_alphanumeric_tax_cnpj=federal_tax,
                                  allow_tax_reschedule=tax_reschedule_profile is not None)
-            return GenerationResult(content=content)
+            return GenerationResult(content=_single_batch_header_options(content, batch_message, company_address))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
@@ -1342,6 +1374,8 @@ class BradescoPagForGenerator:
         self, remittances: tuple[PaymentRemittance, ...], *, dda: bool = False, darj_profile: str | None = None,
         tax_profile: str | None = None, payroll_batches: tuple[int, ...] = (),
         payroll_maintenance_batches: tuple[int, ...] = (), tax_reschedule_profile: str | None = None,
+        batch_messages: tuple[str | None, ...] | None = None,
+        company_addresses: tuple[PostalAddress | None, ...] | None = None,
     ) -> GenerationResult:
         """Gera um arquivo Multipag Bradesco com lotes independentes de contexto comum."""
         if tax_reschedule_profile not in (None, "acbr_compatibility"):
@@ -1364,6 +1398,7 @@ class BradescoPagForGenerator:
                 remittances, dda=dda, darj_profile=darj, vehicle_tax_profile=tax, payroll_batches=payroll_batches,
                 payroll_maintenance_batches=payroll_maintenance_batches, allow_alphanumeric_tax_cnpj=federal_tax,
                 allow_tax_reschedule=tax_reschedule_profile is not None,
+                batch_messages=batch_messages, company_addresses=company_addresses,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
