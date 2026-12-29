@@ -501,6 +501,12 @@ def _payment_group(payment: object) -> str | type[object]:
     return type(payment)
 
 
+def _allows_alphanumeric_company(payment: object) -> bool:
+    boleto = payment.payment if isinstance(payment, ItauBoletoSegmentBPayment) else payment
+    conventional_boleto = isinstance(boleto, BoletoPayment) and boleto.pix_key is None and boleto.pix_txid is None
+    return _payment_group(payment) == "account" or conventional_boleto
+
+
 def _preflight_invoice_detail_limit(payments: tuple[object, ...]) -> None:
     detail_count = 0
     for payment in payments:
@@ -696,10 +702,7 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081",
     if any(isinstance(payment, (ItauInvoicePayment, ItauAccountSegmentBPayment, ItauBoletoSegmentBPayment)) for payment in payments):
         _preflight_invoice_detail_limit(payments)
     first = payments[0]
-    first_boleto = first.payment if isinstance(first, ItauBoletoSegmentBPayment) else first
-    conventional_boleto = (isinstance(first_boleto, BoletoPayment) and first_boleto.pix_key is None and first_boleto.pix_txid is None)
-    company = _company_fields(remittance.company,
-                              allow_alphanumeric=_payment_group(first) == "account" or conventional_boleto)
+    company = _company_fields(remittance.company, allow_alphanumeric=_allows_alphanumeric_company(first))
     header = _record(
         "34100000", " " * 6, file_layout, company, "BANCO ITAU S.A.".ljust(30), " " * 10, "1",
         _date_field(generated, "generated_at"), generated.strftime("%H%M%S"), "0" * 14, " " * 69,
@@ -855,8 +858,9 @@ def _with_batch_address(content: bytes, address: PostalAddress | None) -> bytes:
 
 def _build_batches(remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081",
                    allow_alphanumeric_tax_cnpj: bool = False,
-                   batch_addresses: tuple[PostalAddress | None, ...] | None = None) -> bytes:
-    remittances = _require_batch_remittances(remittances)
+                   batch_addresses: tuple[PostalAddress | None, ...] | None = None,
+                   file_company: Company | None = None) -> bytes:
+    remittances = _require_batch_remittances(remittances, allow_different_companies=file_company is not None)
     if batch_addresses is None:
         batch_addresses = (None,) * len(remittances)
     if not isinstance(batch_addresses, tuple) or len(batch_addresses) != len(remittances):
@@ -864,8 +868,21 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, file_layout: s
     files = [_with_batch_address(
         _build(remittance, file_layout=file_layout, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj), address,
     ).decode("ascii").splitlines() for remittance, address in zip(remittances, batch_addresses)]
-    header = files[0][0]
-    if any(rows[0] != header for rows in files[1:]):
+    first_header = files[0][0]
+    if file_company is None:
+        compatible_headers = all(rows[0] == first_header for rows in files[1:])
+        header = first_header
+    else:
+        compatible_headers = all(
+            rows[0][:17] == first_header[:17] and rows[0][102:] == first_header[102:]
+            for rows in files[1:]
+        )
+        company = _company_fields(
+            file_company,
+            allow_alphanumeric=all(_allows_alphanumeric_company(remittance.payments[0]) for remittance in remittances),
+        )
+        header = first_header[:17] + company + first_header[102:]
+    if not compatible_headers:
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
     forms = [rows[1][11:13] for rows in files]
     pix_forms = {"45", "47"}
@@ -892,7 +909,8 @@ class ItauPagForGenerator:
 
     def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081",
                          tax_profile: str | None = None,
-                         batch_addresses: tuple[PostalAddress | None, ...] | None = None) -> GenerationResult:
+                         batch_addresses: tuple[PostalAddress | None, ...] | None = None,
+                         file_company: Company | None = None) -> GenerationResult:
         """Gera um arquivo SISPAG com lotes independentes de contexto comum."""
         tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
@@ -900,6 +918,7 @@ class ItauPagForGenerator:
         try:
             return GenerationResult(content=_build_batches(
                 remittances, file_layout=file_layout, allow_alphanumeric_tax_cnpj=tax, batch_addresses=batch_addresses,
+                file_company=file_company,
             ))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

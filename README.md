@@ -547,6 +547,8 @@ O processamento bancário de DOC foi encerrado em 2024. A opção DOC permite re
 
 ## PagFor Itaú
 
+Em remessas multilote para empresas do grupo, informe a empresa-mãe em `file_company` e a empresa debitada em cada lote. [Exemplo e limites](docs/pagfor-itau-grupo-empresarial.md)
+
 **CPF na DARF.** O CPF da remessa de DARF e DARF Simples é alinhado à esquerda, seguido por três espaços, conforme o SISPAG. [Detalhes](docs/pagfor-itau-darf-cpf.md)
 
 **Folha: histórico e complemento.** `ItauPayrollPayment` e `ItauSalaryCardPayment` aceitam `history_code` de `HP01` a `HP14`. Na folha convencional, `ItauPayrollPayment` também aceita endereço e e-mail para o segmento B opcional. O B isolado não constitui um holerite completo; confirme a contratação e homologue o arquivo. [Manual SISPAG](https://www.itau.com.br/media/dam/m/3b9688b3979b4016/original/Layout-de-Arquivos_CNAB-Versa-o-086_SISPAG.pdf#page=20)
