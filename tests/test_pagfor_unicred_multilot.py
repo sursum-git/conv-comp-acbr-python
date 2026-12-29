@@ -41,3 +41,23 @@ def test_rejeita_lote_invalido_e_contexto_incompativel_sem_saida(remittance):
     for options in (({},), ({}, {"unknown": True})):
         result = generator.generate_batches((remittance, remittance), batch_options=options)
         assert result.content is None and result.errors[0].field == "batch_options"
+
+
+def test_perfis_rejeitam_origem_nao_representada(remittance, boleto, concession, darj, pix):
+    generator = UnicredCooperativaPagForGenerator()
+    scenarios = (
+        (remittance.payments[0], {}),
+        (boleto, {}),
+        (pix, {"pix_profile": "acbr_compatibility"}),
+        (concession, {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}),
+        (concession, {"concession_profile": "unimed_lavras_2023", "concession_service": "22"}),
+        (_gps(), {"tax_profile": "acbr_compatibility"}),
+        (darj, {"darj_profile": "acbr_compatibility"}),
+    )
+    for payment, options in scenarios:
+        batch = replace(remittance, payments=(payment,))
+        assert generator.generate(batch, **options).errors == ()
+        origin = replace(batch.company.bank_account, payment_account_number="12345678901234567890")
+        invalid = replace(batch, company=replace(batch.company, bank_account=origin))
+        result = generator.generate(invalid, **options)
+        assert result.content is None and result.errors[0].field == "payment_account_number"

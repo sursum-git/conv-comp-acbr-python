@@ -376,6 +376,50 @@ def external(payment, method, chamber, purpose):
     )
 
 
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "03"}, "account_type"),
+    ({"account_type": "02"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_unicred_account_rejects_unrepresented_destination(remittance, changes, field, wrapped):
+    first, = remittance.payments
+    account = replace(first.beneficiary.bank_account, **changes)
+    invalid = replace(first, beneficiary=replace(first.beneficiary, bank_account=account), reference="NF-2")
+    if wrapped:
+        invalid = pagfor.AcbrSupplierSegmentCPayment(invalid, (pagfor.Cnab240Retention(),))
+    batch = replace(remittance, payments=(first, invalid))
+
+    for result in (generate(batch), pagfor.UnicredCooperativaPagForGenerator().generate_batches((batch,))):
+        assert result.content is None
+        assert (result.errors[0].field, result.errors[0].reference) == (field, "NF-2")
+
+
+@pytest.mark.parametrize(("changes", "field"), [
+    ({"account_type": "03"}, "account_type"),
+    ({"account_type": "02"}, "account_type"),
+    ({"payment_account_number": "12345678901234567890"}, "payment_account_number"),
+])
+def test_unicred_rejects_unrepresented_origin(remittance, changes, field):
+    origin = replace(remittance.company.bank_account, **changes)
+    batch = replace(remittance, company=replace(remittance.company, bank_account=origin))
+    for result in (generate(batch), pagfor.UnicredCooperativaPagForGenerator().generate_batches((batch,))):
+        assert result.content is None
+        assert result.errors[0].field == field
+
+
+@pytest.mark.parametrize("external_account", [False, True])
+def test_unicred_accepts_explicit_checking_account(remittance, external_account):
+    payment, = remittance.payments
+    if external_account:
+        payment = external(payment, "TED", "018", "00010")
+    account = replace(payment.beneficiary.bank_account, account_type="01")
+    payment = replace(payment, beneficiary=replace(payment.beneficiary, bank_account=account))
+    origin = replace(remittance.company.bank_account, account_type="01")
+    company = replace(remittance.company, bank_account=origin)
+    assert generate(replace(remittance, company=company, payments=(payment,))).errors == ()
+
+
 @pytest.fixture
 def boleto():
     return BoletoPayment(

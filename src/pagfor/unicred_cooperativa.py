@@ -23,11 +23,25 @@ from ._cnab240_transfer_042 import _TransferBatch042
 from .diagnostics import Diagnostic, GenerationResult
 from ._pix import _SISPAG_STATIC_KEY, _transfer_b_fields, _transfer_txid_message_fields
 from .models import (
-    BankAccount, Beneficiary, ConcessionPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    AccountPayment, BankAccount, Beneficiary, Company, ConcessionPayment, IdentifiedParty, PaymentRemittance, PixTransferPayment,
 )
 
 
-_GENERATOR = _TransferBatch042(
+class _UnicredBatch(_TransferBatch042):
+    def _company_fields(self, company: Company) -> str:
+        fields = super()._company_fields(company)
+        _require_account_representation(company.bank_account, allowed_types=(None, "01"))
+        return fields
+
+
+class _UnicredTransferBatch(_UnicredBatch):
+    def _segments(self, payment: AccountPayment, sequence: int, company_tax_id: str) -> tuple[str, str, str, int]:
+        if isinstance(payment.beneficiary, Beneficiary) and isinstance(payment.beneficiary.bank_account, BankAccount):
+            _require_account_representation(payment.beneficiary.bank_account, allowed_types=(None, "01"))
+        return super()._segments(payment, sequence, company_tax_id)
+
+
+_GENERATOR = _UnicredTransferBatch(
     bank_code="136", bank_name="Unicred Cooperativa", file_layout="103", reject_same_holder_ted=True,
     boleto_segments=partial(_conventional_boleto, bank="136", j52_movement="01", tax_id_formatter=_tax_id_alphanumeric), acbr_supplier_segment_c=True,
 )
@@ -107,7 +121,7 @@ def _acbr_pix_segments(
 
 
 @dataclass(frozen=True, slots=True)
-class _UnimedLavrasConcessionBatch(_TransferBatch042):
+class _UnimedLavrasConcessionBatch(_UnicredBatch):
     """Envelope Unicred 103/046 exclusivo do convênio Unimed Lavras."""
 
     concession_service: str = "20"
@@ -120,7 +134,7 @@ class _UnimedLavrasConcessionBatch(_TransferBatch042):
 
 
 @dataclass(frozen=True, slots=True)
-class _AcbrConcessionBatch(_TransferBatch042):
+class _AcbrConcessionBatch(_UnicredBatch):
     """Envelope 042 do segmento O herdado pelo ACBr."""
 
     concession_service: str = "20"
@@ -134,7 +148,7 @@ class _AcbrConcessionBatch(_TransferBatch042):
 
 
 @dataclass(frozen=True, slots=True)
-class _AcbrPixBatch(_TransferBatch042):
+class _AcbrPixBatch(_UnicredBatch):
     """Envelope 042 da transferência Pix herdado pelo ACBr."""
 
     def _batch_details(self, remittance: PaymentRemittance, dda: bool) -> tuple[list[str], str, str, int]:
@@ -148,7 +162,7 @@ class _AcbrPixBatch(_TransferBatch042):
 
 
 @dataclass(frozen=True, slots=True)
-class _AcbrTaxBatch(_TransferBatch042):
+class _AcbrTaxBatch(_UnicredBatch):
     """Envelope 042 dos segmentos N de compatibilidade herdados pelo ACBr."""
 
     def _build(self, remittance: PaymentRemittance | None, dda: bool) -> bytes:
@@ -168,7 +182,7 @@ class _AcbrTaxBatch(_TransferBatch042):
 
 
 @dataclass(frozen=True, slots=True)
-class _AcbrDarjBatch(_TransferBatch042):
+class _AcbrDarjBatch(_UnicredBatch):
     """Envelope 042 do segmento N8 herdado pelo ACBr."""
 
     def _build(self, remittance: PaymentRemittance | None, dda: bool) -> bytes:
