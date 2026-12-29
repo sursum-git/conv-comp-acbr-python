@@ -47,6 +47,19 @@ def test_pix_bank_data_preserves_account_type_and_reserved_tail():
     assert not payment.is_settled
 
 
+def test_pix_return_preserves_alphanumeric_beneficiary_for_manual_review():
+    document = "12ABC34501DE35"
+    complement = change(change(change(b(), 15, "05 "), 18, "2" + document), 128, "01")
+    data = content(batch(change(a(), 18, "009001"), complement, form="45"), marker="PIX")
+
+    payment = parse_bradesco_account_return(data, production=True).batches[0].payments[0]
+
+    assert payment.beneficiary_document_type == "2"
+    assert payment.beneficiary_document == document
+    assert payment.pix.initiation == "05"
+    assert not payment.is_settled
+
+
 def test_unknown_or_non_pix_b_is_available_without_misclassifying():
     invalid = change(b(), 15, "09 ")
     payment = parse_bradesco_account_return(

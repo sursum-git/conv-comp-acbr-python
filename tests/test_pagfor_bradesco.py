@@ -705,6 +705,49 @@ def test_pix_by_email_validates_tax_id_before_zero_bank_code(remittance, pix):
     assert (error.code, error.field, error.reference) == ("invalid_field", "tax_id", "Pedido42")
 
 
+@pytest.mark.parametrize("pix_key,kind", [("nome@example.com", "02"), (None, "05")])
+def test_pix_transfer_preserves_alphanumeric_company_and_beneficiary_cnpj(remittance, pix, pix_key, kind):
+    company_id, beneficiary_id = "12ABC34501DE35", "23DEF45602FG42"
+    company = replace(remittance.company, tax_id=company_id)
+    beneficiary = replace(pix.beneficiary, tax_id=beneficiary_id)
+    payment = replace(pix, beneficiary=beneficiary, pix_key=pix_key)
+
+    result = generate(replace(remittance, company=company, payments=(payment,)))
+
+    assert result.errors == ()
+    header, batch, a, b, _subtotal, _trailer = result.content.decode("ascii").splitlines()
+    assert header[17:32] == batch[17:32] == "2" + company_id
+    assert a[177:191] == beneficiary_id
+    assert b[14:17] == kind + " "
+    assert b[17:32] == "2" + beneficiary_id
+
+
+def test_pix_transfer_alphanumeric_document_does_not_expand_document_key(remittance, pix):
+    tax_id = "12ABC34501DE35"
+    payment = replace(pix, beneficiary=replace(pix.beneficiary, tax_id=tax_id), pix_key=tax_id)
+
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("pix_key", payment.reference)
+
+
+def test_pix_transfer_alphanumeric_cnpj_in_multiple_batches(remittance, pix):
+    from pagfor import BradescoPagForGenerator
+
+    company = replace(remittance.company, tax_id="12ABC34501DE35")
+    beneficiary = replace(pix.beneficiary, tax_id="23DEF45602FG42")
+    first = replace(pix, beneficiary=beneficiary, pix_key="nome@example.com")
+    second = replace(first, pix_key=None, reference="SEGUNDO")
+    batches = tuple(replace(remittance, company=company, payments=(payment,)) for payment in (first, second))
+
+    result = BradescoPagForGenerator().generate_batches(batches)
+
+    assert result.errors == ()
+    records = result.content.decode("ascii").splitlines()
+    assert [row[17:32] for row in records if row[13:14] == "B"] == ["223DEF45602FG42"] * 2
+
+
 @pytest.mark.parametrize("field,value", [
     ("account_type", None), ("account_type", "99"), ("bank_code", "000"),
     ("branch_number", "0"), ("account_number", "0"),

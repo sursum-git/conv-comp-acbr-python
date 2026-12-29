@@ -587,7 +587,7 @@ def _segments(
     pix_by_bank_data = pix and payment.pix_key is None
     complementary_purpose = " " * 5
     if not pix_by_bank_data:
-        registration = (_registration if pix else _registration_alphanumeric)(beneficiary.tax_id)
+        registration = _registration_alphanumeric(beneficiary.tax_id)
     if pix:
         if destination == "000":
             raise _InvalidField("bank_code", "Informe o banco de destino.")
@@ -596,7 +596,9 @@ def _segments(
         if int(account.account_number) == 0:
             raise _InvalidField("account_number", "Informe o número da conta do favorecido.")
         if pix_by_bank_data:
-            registration, banking_data = _pix_banking_data(beneficiary.tax_id, payment.ispb, account.account_type)
+            registration, banking_data = _pix_banking_data(
+                beneficiary.tax_id, payment.ispb, account.account_type, registration_fn=_registration_alphanumeric,
+            )
             ispb = banking_data[14:22]
             txid_message = _transfer_txid_message_fields(payment, txid_width=35, message_width=60, allow_txid=True)
             fields = f"B05 {registration}{txid_message}{account.account_type}" + " " * 97
@@ -1097,7 +1099,7 @@ def _build(remittance: PaymentRemittance, dda: bool, *, allow_alphanumeric_tax_c
             _preflight_boleto_details(prepared, dda)
         elif isinstance(first, (ConcessionPayment, FGTSPayment, *_TAX_SEGMENT_B_PAYMENTS)):
             _preflight_tax_segment_b_details(prepared)
-    allow_alphanumeric = isinstance(first, (AccountPayment, BoletoPayment))
+    allow_alphanumeric = isinstance(first, (AccountPayment, BoletoPayment, PixTransferPayment))
     company = _company_fields(remittance.company, allow_alphanumeric=allow_alphanumeric)
     company_registration = (_registration_alphanumeric if allow_alphanumeric else _registration)(
         remittance.company.tax_id
