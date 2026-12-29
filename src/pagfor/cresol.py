@@ -2,15 +2,20 @@
 
 from functools import partial
 
-from ._cnab240 import _InvalidField, _digits, _tax_id_alphanumeric
+from ._cnab240 import _InvalidField, _digits, _require_account_representation, _tax_id_alphanumeric
 from ._cnab240_unit_batches import _generate_unit_batches
 from ._cnab240_boleto import _conventional_boleto
-from ._cnab240_supplier import _SupplierBatch, _generate_acbr_supplier_compatibility
+from ._cnab240_supplier import _SupplierBatch, _account_fields, _generate_acbr_supplier_compatibility
 from .diagnostics import GenerationResult
-from .models import AcbrSupplierSegmentB, PaymentRemittance
+from .models import AcbrSupplierSegmentB, BankAccount, PaymentRemittance
 
 
 class _CresolBatch(_SupplierBatch):
+    @staticmethod
+    def origin_account_fields(account: BankAccount) -> str:
+        _require_account_representation(account, allowed_types=(None, "01"))
+        return _account_fields(account)
+
     @staticmethod
     def acbr_supplier_segment_b_tail(
         segment: AcbrSupplierSegmentB, form: str, government_unit: str,

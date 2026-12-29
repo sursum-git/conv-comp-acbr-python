@@ -23,6 +23,37 @@ def generate(remittance):
     return pagfor.CresolPagForGenerator().generate(remittance)
 
 
+@pytest.mark.parametrize("field,value", [("account_type", "03"), ("payment_account_number", "123456789")])
+def test_origin_account_rejects_unrepresented_data_across_payment_modes(remittance, boleto, concession, field, value):
+    account = replace(remittance.company.bank_account, **{field: value})
+    company = replace(remittance.company, bank_account=account)
+    invalid = replace(remittance, company=company)
+    generator = pagfor.CresolPagForGenerator()
+    darj = pagfor.DarjPayment(
+        "59", "01234567890", "José", "12345678", "ABC123", Decimal("10.75"), Decimal("0.22"),
+        Decimal("1.03"), Decimal("0.34"), date(2026, 12, 20), "3", date(2026, 12, 15), "DARJ-100", "",
+    )
+    variants = (
+        (invalid, {}),
+        (replace(invalid, payments=(boleto,)), {}),
+        (replace(invalid, payments=(concession,)), {"concession_profile": "acbr_compatibility", "concession_service": "22", "concession_form": "11"}),
+        (replace(invalid, payments=(darj,)), {"darj_profile": "acbr_compatibility"}),
+    )
+    for batch, options in variants:
+        result = generator.generate(batch, **options)
+        assert result.content is None
+        assert result.errors[0].field == field
+    result = generator.generate_batches((invalid, invalid))
+    assert result.content is None
+    assert result.errors[0].field == field
+
+
+def test_origin_account_explicit_current_type_preserves_bytes(remittance):
+    account = replace(remittance.company.bank_account, account_type="01")
+    updated = replace(remittance, company=replace(remittance.company, bank_account=account))
+    assert generate(updated).content == generate(remittance).content
+
+
 @pytest.fixture
 def boleto():
     return BoletoPayment(

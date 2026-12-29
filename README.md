@@ -1445,7 +1445,7 @@ Os comandos geram, na ordem, crédito em conta, boleto convencional, boleto vinc
 
 ## PagFor Cresol
 
-`CresolPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `133`, serviço `20` e arquivo `087`. Para pagamentos em conta, usa um par A/B por `AccountPayment` e a versão de lote `045`. Informe o convênio da cooperativa em `Company.agreement_code`. O convênio e a referência do pagamento em conta aceitam até 20 caracteres ASCII.
+`CresolPagForGenerator().generate(remittance)` gera um lote de fornecedores para o banco `133`, serviço `20` e arquivo `087`. Para pagamentos em conta, usa um par A/B por `AccountPayment` e a versão de lote `045`. Informe o convênio da cooperativa em `Company.agreement_code`. O convênio e a referência do pagamento em conta aceitam até 20 caracteres ASCII. [Dados da conta de origem](docs/pagfor-cresol-conta-origem.md).
 
 | Modalidade | Forma do lote | Câmara | Dados do pagamento |
 | --- | --- | --- | --- |
