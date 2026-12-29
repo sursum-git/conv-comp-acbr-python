@@ -79,6 +79,19 @@ def test_confirmed_payroll_return_uses_c30_and_exposes_the_service():
     assert lot.form == "01" and lot.payments[0].is_settled
 
 
+@pytest.mark.parametrize("service,form", [("20", "01"), ("20", "45"), ("30", "01")])
+def test_segment_a_is_preserved_for_account_pix_and_payroll(service, form):
+    detail = a((218, "XY"), (227, "ABC"), (230, "3"))
+    detail_b = pix_b() if form == "45" else b()
+    header = ((103, "FOLHA".ljust(40)),) if service == "30" else ()
+    file = contents(batch(detail, detail_b, service=service, form=form, header=header))
+    for reader in (pagfor.parse_sicoob_account_return, pagfor.parse_sicoob_return):
+        result = reader(file, production=True).batches[0].payments[0]
+        assert result.raw_segment_a == detail.decode("latin-1")
+        assert result.beneficiary_notice == "3"
+        assert result.is_settled is False
+
+
 def test_payroll_return_preserves_siape_information_for_manual_review():
     information = "12345123456789123456" + " " * 18 + "3 "
     file = contents(batch(a((178, information)), b(), service="30", header=((103, "FOLHA".ljust(40)),)))

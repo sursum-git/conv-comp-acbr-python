@@ -51,6 +51,8 @@ class SicoobAccountReturnPayment(AccountReturnPayment):
     purpose_complement: str = ""
     requires_statement_review: bool = False
     raw_information: str = ""
+    raw_segment_a: str = field(default="", repr=False, compare=False, kw_only=True)
+    beneficiary_notice: str = field(default="", kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,6 +138,8 @@ def _payment(group: list[str], form: str, company_id: str, production: bool,
         purpose_complement=a[224:226],
         requires_statement_review=service == "20" and form != "45" and "BS" in codes,
         raw_information=a[177:217],
+        raw_segment_a=a,
+        beneficiary_notice=a[229],
     )
 
 
