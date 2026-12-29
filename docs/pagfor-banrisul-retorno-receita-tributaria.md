@@ -13,3 +13,5 @@ depende de homologação bancária. A leitura de DARJ N8 não foi alterada.
 
 O [leitor-base ACBr](https://github.com/joaoduarte19/ACBr/blob/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor/Base/Provider/CNAB240.LerTxtRetorno.pas#L1048-L1182)
 lê seis posições para a receita. O [manual Banrisul BRR](https://pt.scribd.com/document/806738088/Banrisul-Contas-a-Pagar-Brr-Layout-Febraban-Cnab-240-Versao-14-06-24) também descreve seis posições para N1, N2 e N3.
+
+Para a geração de GPS e DARF, consulte [o código de receita na remessa](pagfor-banrisul-remessa-receita-tributaria.md).

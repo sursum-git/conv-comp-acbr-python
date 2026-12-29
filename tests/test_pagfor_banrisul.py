@@ -694,6 +694,39 @@ def test_federal_tax_writes_n1_n2_and_n3_complements(remittance, gps, darf, darf
     )
 
 
+@pytest.mark.parametrize("name", ["gps", "darf"])
+@pytest.mark.parametrize("revenue", ["1234", "01234", "123456"])
+def test_federal_tax_revenue_uses_six_position_field_and_survives_cancellation(remittance, request, name, revenue):
+    payment = replace(request.getfixturevalue(name), revenue_code=revenue)
+    batch = replace(remittance, payments=(payment,))
+    generator = pagfor.BanrisulPagForGenerator()
+    inclusion = generator.generate(batch)
+    cancellation = generator.generate_tax_cancellation(
+        batch, original_agreement_code="0042", last_file_sequence=77,
+    )
+
+    assert inclusion.errors == cancellation.errors == ()
+    source = inclusion.content.splitlines()[2]
+    excluded = cancellation.content.splitlines()[2]
+    assert source[110:116] == revenue.encode("ascii").ljust(6)
+    assert excluded[14:17] == b"999" and excluded[17:] == source[17:]
+    rows = inclusion.content.splitlines()
+    rows[0] = rows[0][:142] + b"2" + rows[0][143:]
+    returned = pagfor.parse_banrisul_tax_return(b"\r\n".join(rows) + b"\r\n")
+    assert returned.batches[0].payments[0].guide.revenue_code == revenue
+
+
+@pytest.mark.parametrize("name,revenue", [
+    ("gps", "00000"), ("gps", "123"), ("gps", "1234567"), ("gps", "12A456"),
+    ("darf", "000000"), ("darf", "06106"), ("darf", "006106"),
+])
+def test_federal_tax_rejects_invalid_or_simples_revenue(remittance, request, name, revenue):
+    payment = replace(request.getfixturevalue(name), revenue_code=revenue)
+    result = generate(replace(remittance, payments=(payment,)))
+
+    assert result.content is None and result.errors[0].field == "revenue_code"
+
+
 @pytest.mark.parametrize("first_name,second_name,reference", [
     ("gps", "darf", "DARF-100"),
     ("darf", "darf_simples", "DAS-100"),

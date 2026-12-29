@@ -364,18 +364,20 @@ def _tax_identifier(value: str, field: str) -> str:
     return " " * 20 if value == "" else _identifier(value, 20, field)
 
 
+def _banrisul_tax_revenue(value: str, name: str) -> str:
+    if (not isinstance(value, str) or not value.isascii() or not value.isdigit()
+            or not 4 <= len(value) <= 6 or not value.strip("0")):
+        raise _InvalidField("revenue_code", f"Informe o código de receita {name} com 4 a 6 dígitos.")
+    return value
+
+
 def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment, *,
                  contributor_override: tuple[str, str] | None = None) -> tuple[str, str]:
     if isinstance(payment, GpsPayment):
-        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
-        if revenue == "0000":
-            raise _InvalidField("revenue_code", "Informe o código de receita da GPS.")
-        return "17", revenue
+        return "17", _banrisul_tax_revenue(payment.revenue_code, "da GPS")
     if isinstance(payment, DarfPayment):
-        revenue = _digits(payment.revenue_code, 4, "revenue_code", exact=True)
-        if revenue == "0000":
-            raise _InvalidField("revenue_code", "Informe o código de receita do DARF.")
-        if revenue == "6106":
+        revenue = _banrisul_tax_revenue(payment.revenue_code, "do DARF")
+        if revenue.lstrip("0") == "6106":
             raise _InvalidField("revenue_code", "A receita 6106 identifica o DARF Simples (N3).")
         return "16", revenue
     if payment.due_date is not None:
