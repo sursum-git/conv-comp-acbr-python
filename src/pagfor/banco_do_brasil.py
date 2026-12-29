@@ -9,6 +9,7 @@ from ._cnab240 import (
     _require_batch_remittances, _tax_id, _tax_id_alphanumeric, _text, _transfer,
 )
 from ._cnab240_boleto import _boleto_segments, _reject_unsupported_dda
+from ._cnab240_batch_address import _batch_address_fields
 from ._cnab240_darj import _darj_segment
 from ._cnab240_federal_tax import _darf_contributor, _federal_tax_segment, _resolve_acbr_federal_tax_compatibility
 from ._cnab240_fgts import _fgts_w1_segment
@@ -23,7 +24,7 @@ from .models import (
     Cnab240Retention, Company, ConcessionPayment,
     DarfContributorPayment, DarfPayment, DarfSimplesPayment,
     DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment, IpvaPayment, LicensingPayment,
-    IdentifiedParty, PaymentRemittance, PixTransferPayment,
+    IdentifiedParty, PaymentRemittance, PixTransferPayment, PostalAddress,
 )
 
 
@@ -450,7 +451,12 @@ def _vehicle_tax_segment(
 
 def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_scheduled: bool,
            payroll: bool = False, cancel_fgts: bool = False, payroll_cancellation: bool = False,
-           allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
+           allow_alphanumeric_tax_cnpj: bool = False, batch_message: str | None = None,
+           company_address: PostalAddress | None = None, batch_message_profile: str | None = None) -> bytes:
+    if batch_message_profile not in (None, "acbr_compatibility"):
+        raise _InvalidField("batch_message_profile", "Informe o perfil acbr_compatibility ou omita-o.")
+    if batch_message not in (None, "") and batch_message_profile != "acbr_compatibility":
+        raise _InvalidField("batch_message_profile", "Mensagem de lote BB exige perfil acbr_compatibility.")
     if not isinstance(cancel_concessions, bool):
         raise _InvalidField("cancel_concessions", "A opção de exclusão de arrecadações deve ser booleana.")
     if not isinstance(cancel_scheduled, bool):
@@ -783,6 +789,9 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
         "00100011C", batch_service, batch_method, "003 ", company_fields,
         " " * 70, "0" * 5, " " * 35, "0" * 5, "   " if pix else "000", " " * 10, "0" * 10,
     )
+    message_field = batch_header[102:142] if batch_message in (None, "") else _text(batch_message, 40, "batch_message")
+    address_field = batch_header[142:222] if company_address is None else _batch_address_fields(company_address)
+    batch_header = batch_header[:102] + message_field + address_field + batch_header[222:]
     batch_trailer = _record(
         "00100015", " " * 9, f"{count + 2:06d}", f"{total:018d}",
         "0" * 24, " " * 165, "0" * 10,
@@ -793,37 +802,48 @@ def _build(remittance: PaymentRemittance, *, cancel_concessions: bool, cancel_sc
     return "\r\n".join((header, batch_header, *details, batch_trailer, trailer, "")).encode("ascii")
 
 
-def generate_fgts_cancellation(remittance: PaymentRemittance | None) -> GenerationResult:
+def generate_fgts_cancellation(remittance: PaymentRemittance | None, *, batch_message: str | None = None,
+                               company_address: PostalAddress | None = None,
+                               batch_message_profile: str | None = None) -> GenerationResult:
     """Gera exclusão estrutural O/W1 de FGTS; requer homologação do convênio."""
     try:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa de exclusão FGTS.")
-        return GenerationResult(content=_build(remittance, cancel_concessions=False, cancel_scheduled=False, cancel_fgts=True))
+        return GenerationResult(content=_build(remittance, cancel_concessions=False, cancel_scheduled=False, cancel_fgts=True,
+                                               batch_message=batch_message, company_address=company_address,
+                                               batch_message_profile=batch_message_profile))
     except _InvalidField as error:
         return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
     except _InvalidRecordWidth as error:
         return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
 
-def generate_payroll(remittance: PaymentRemittance | None) -> GenerationResult:
+def generate_payroll(remittance: PaymentRemittance | None, *, batch_message: str | None = None,
+                     company_address: PostalAddress | None = None,
+                     batch_message_profile: str | None = None) -> GenerationResult:
     """Gera folha BB em lote próprio, sem presumir a obrigatoriedade de B."""
     try:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa de folha.")
-        return GenerationResult(content=_build(remittance, cancel_concessions=False, cancel_scheduled=False, payroll=True))
+        return GenerationResult(content=_build(remittance, cancel_concessions=False, cancel_scheduled=False, payroll=True,
+                                               batch_message=batch_message, company_address=company_address,
+                                               batch_message_profile=batch_message_profile))
     except _InvalidField as error:
         return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
     except _InvalidRecordWidth as error:
         return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
 
-def generate_payroll_cancellation(remittance: PaymentRemittance | None) -> GenerationResult:
+def generate_payroll_cancellation(remittance: PaymentRemittance | None, *, batch_message: str | None = None,
+                                  company_address: PostalAddress | None = None,
+                                  batch_message_profile: str | None = None) -> GenerationResult:
     """Gera exclusão estrutural da folha BB, sujeita à homologação do convênio."""
     try:
         if not isinstance(remittance, PaymentRemittance):
             raise _InvalidField("remittance", "Informe a remessa de exclusão de folha.")
         return GenerationResult(content=_build(remittance, cancel_concessions=False, cancel_scheduled=False,
-                                               payroll=True, payroll_cancellation=True))
+                                               payroll=True, payroll_cancellation=True, batch_message=batch_message,
+                                               company_address=company_address, batch_message_profile=batch_message_profile))
     except _InvalidField as error:
         return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
     except _InvalidRecordWidth as error:
@@ -831,7 +851,8 @@ def generate_payroll_cancellation(remittance: PaymentRemittance | None) -> Gener
 
 
 def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool = False,
-             cancel_scheduled: bool = False, tax_profile: str | None = None) -> GenerationResult:
+             cancel_scheduled: bool = False, tax_profile: str | None = None, batch_message: str | None = None,
+             company_address: PostalAddress | None = None, batch_message_profile: str | None = None) -> GenerationResult:
     tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
     if isinstance(tax, Diagnostic):
         return GenerationResult(errors=(tax,))
@@ -840,7 +861,8 @@ def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool =
             raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
         return GenerationResult(content=_build(
             remittance, cancel_concessions=cancel_concessions, cancel_scheduled=cancel_scheduled,
-            allow_alphanumeric_tax_cnpj=tax,
+            allow_alphanumeric_tax_cnpj=tax, batch_message=batch_message, company_address=company_address,
+            batch_message_profile=batch_message_profile,
         ))
     except _InvalidField as error:
         return GenerationResult(errors=(
@@ -852,13 +874,19 @@ def generate(remittance: PaymentRemittance | None, *, cancel_concessions: bool =
 
 def generate_batches(remittances: tuple[PaymentRemittance, ...], *, cancel_concessions: bool = False,
                      cancel_scheduled: bool = False, payroll_batches: tuple[int, ...] = (),
-                     payroll_cancellation_batches: tuple[int, ...] = (), tax_profile: str | None = None) -> GenerationResult:
+                     payroll_cancellation_batches: tuple[int, ...] = (), tax_profile: str | None = None,
+                     batch_messages: tuple[str | None, ...] | None = None,
+                     company_addresses: tuple[PostalAddress | None, ...] | None = None,
+                     batch_message_profile: str | None = None) -> GenerationResult:
     """Monta lotes BB com o mesmo contexto e cabeçalho, sem alterar o gerador unitário."""
     tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
     if isinstance(tax, Diagnostic):
         return GenerationResult(errors=(tax,))
     try:
         remittances = _require_batch_remittances(remittances)
+        for values, field in ((batch_messages, "batch_messages"), (company_addresses, "company_addresses")):
+            if values is not None and (not isinstance(values, tuple) or len(values) != len(remittances)):
+                raise _InvalidField(field, "Informe uma entrada por lote.")
         if (not isinstance(payroll_batches, tuple)
                 or any(type(index) is not int or not 1 <= index <= len(remittances) for index in payroll_batches)
                 or len(set(payroll_batches)) != len(payroll_batches)):
@@ -879,7 +907,11 @@ def generate_batches(remittances: tuple[PaymentRemittance, ...], *, cancel_conce
             rows = _build(remittance, cancel_concessions=cancel_concessions,
                           cancel_scheduled=cancel_scheduled, payroll=index in payroll_indexes,
                           payroll_cancellation=index in cancellation_indexes,
-                          allow_alphanumeric_tax_cnpj=tax).decode("ascii").splitlines()
+                          allow_alphanumeric_tax_cnpj=tax,
+                          batch_message=None if batch_messages is None else batch_messages[index - 1],
+                          company_address=None if company_addresses is None else company_addresses[index - 1],
+                          batch_message_profile=batch_message_profile,
+                          ).decode("ascii").splitlines()
             if header is None:
                 header = rows[0]
             elif rows[0] != header:

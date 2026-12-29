@@ -20,7 +20,7 @@ Consulte a [matriz de cobertura do PagFor](docs/pagfor-cobertura.md) para identi
 
 Os retornos mistos expõem o cabeçalho original em `raw_header`; `extract_return_file_header` extrai a inscrição e, quando disponível, a sequência do arquivo para conferência pela integração. [Uso e limites](docs/pagfor-cabecalho-retorno.md)
 
-Bradesco, Caixa, Itaú, Santander e Sicoob aceitam endereço opcional da empresa nos cabeçalhos de lote; também há mensagem nos perfis indicados. Consulte as opções e os limites de cada banco: [Bradesco](docs/pagfor-bradesco-cabecalho-lote.md), [Caixa](docs/pagfor-caixa-cabecalho-lote.md), [Itaú](docs/pagfor-itau-endereco-lote.md), [Santander](docs/pagfor-santander-header-lote.md) e [Sicoob](docs/pagfor-sicoob-cabecalho-lote.md).
+Banco do Brasil, Bradesco, Caixa, Itaú, Santander e Sicoob aceitam endereço opcional da empresa nos cabeçalhos de lote; também há mensagem nos perfis indicados. Consulte as opções e os limites de cada banco: [Banco do Brasil](docs/pagfor-bb-cabecalho-lote.md), [Bradesco](docs/pagfor-bradesco-cabecalho-lote.md), [Caixa](docs/pagfor-caixa-cabecalho-lote.md), [Itaú](docs/pagfor-itau-endereco-lote.md), [Santander](docs/pagfor-santander-header-lote.md) e [Sicoob](docs/pagfor-sicoob-cabecalho-lote.md).
 
 O [guia CONEMB 3.1](docs/edi-proceda-conemb31.md) registra o escopo convertido do ACBrEDIConhectos, os perfis de compatibilidade e as limitações que exigem amostra homologada.
 
