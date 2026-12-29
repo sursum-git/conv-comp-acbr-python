@@ -35,6 +35,8 @@ class _SafraBatch(_SupplierBatch):
     @staticmethod
     def origin_account_fields(account: BankAccount) -> str:
         kind = _digits(account.account_type, 6, "account_type")
+        # O tipo já validado ocupa seis posições; não há campo para outra conta.
+        _require_account_representation(account, allowed_types=(account.account_type,))
         number = _digits(account.account_number, 6, "account_number")
         return _account_fields(replace(account, account_number=kind + number))
 
