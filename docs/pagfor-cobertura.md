@@ -2,7 +2,7 @@
 
 A comparação cobre os 14 escritores bancários de remessa do ACBr na revisão `2784a56` e as operações públicas do pacote Python. Os arquivos de retorno, o envio ao banco e as APIs Pix são fluxos separados. A homologação de uma remessa depende do convênio, da versão do leiaute e de uma resposta do banco. [Escritores Delphi por banco](https://github.com/frones/ACBr/tree/2784a56ad10f60b9fa412c8d172e495e9d93a0e7/Fontes/ACBrPagFor/Bancos) · [Adaptadores Python](../src/pagfor) · [Modelos de entrada](../src/pagfor/models.py)
 
-Essa matriz usa uma revisão de 2025 e não comprova paridade com o ACBr atual. Uma comparação em 28/12/2026 encontrou alterações posteriores, inclusive no tratamento de CNPJ alfanumérico. A revisão em andamento usa também o [espelho de terceiros na revisão SVN r50030](https://github.com/joaoduarte19/ACBr/tree/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor); ainda falta confirmar o estado do repositório SVN oficial. [Escopo e pendências da comparação](pagfor-auditoria-atual.md).
+Essa matriz foi iniciada com uma revisão de 2025 e não comprova paridade funcional completa com o ACBr. A comparação posterior usa também o [espelho na revisão SVN r50030](https://github.com/joaoduarte19/ACBr/tree/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor). Em 29/12/2026, os 53 arquivos de `Bancos/` e `Base/` desse espelho foram confirmados contra o SVN oficial, cuja revisão global era r50033. [Método, escopo e pendências](pagfor-auditoria-atual.md).
 
 | Estado | Como interpretar |
 | --- | --- |

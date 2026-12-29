@@ -1,6 +1,10 @@
 # PagFor: comparação com fontes recentes
 
-A matriz principal foi construída com o espelho ACBr `2784a56` de 2025. Em 28/12/2026, a comparação foi atualizada contra o [espelho de terceiros `d0cf914`](https://github.com/joaoduarte19/ACBr/tree/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor), identificado como SVN r50030. O HEAD do SVN oficial não foi confirmado; esta comparação não comprova paridade com ele.
+A matriz principal foi construída com o espelho ACBr `2784a56` de 2025. Em 28/12/2026, a comparação foi atualizada contra o [espelho de terceiros `d0cf914`](https://github.com/joaoduarte19/ACBr/tree/d0cf914c5042a9e155663ed92b38fa7f9d2ba1d9/Fontes/ACBrPagFor), identificado como SVN r50030.
+
+Em 29/12/2026, a [listagem oficial do SVN](https://svn.code.sf.net/p/acbr/code/trunk2/Fontes/ACBrPagFor/) indicou a revisão global r50033. Foram comparados recursivamente os 53 arquivos em `Bancos/` e `Base/`: os identificadores de última alteração retornados pelo SVN foram iguais nas revisões oficiais [r50030](https://svn.code.sf.net/p/acbr/code/!svn/rvr/50030/trunk2/Fontes/ACBrPagFor/) e [r50033](https://svn.code.sf.net/p/acbr/code/!svn/rvr/50033/trunk2/Fontes/ACBrPagFor/), sem arquivos adicionados ou removidos. Para cada arquivo da r50030, o conteúdo oficial também produziu o mesmo hash Git de blob registrado no espelho `d0cf914`.
+
+O procedimento compara os caminhos e a propriedade DAV `version-name` nas duas revisões oficiais, e calcula `SHA-1("blob " + tamanho + NUL + conteúdo)` para confrontar cada arquivo com o `sha` fornecido pela API GitHub Contents do espelho. O escopo não inclui as demais pastas do componente e não comprova paridade funcional nem homologação bancária.
 
 | Área examinada | Resultado e limite |
 | --- | --- |
