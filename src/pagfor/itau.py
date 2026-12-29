@@ -10,6 +10,7 @@ from ._cnab240 import (
 )
 from .diagnostics import Diagnostic, GenerationResult
 from ._cnab240_boleto import _conventional_complement, _j_amounts, _j52_segments, _our_number as _optional_identifier, _reject_unsupported_dda
+from ._cnab240_federal_tax import _resolve_acbr_federal_tax_compatibility
 from ._itau_collection import _confirmed_barcode
 from ._pix import (
     _SISPAG_STATIC_KEY, _pix_address_kind, _pix_registration, _transfer_b_fields, _transfer_txid_message_fields,
@@ -666,7 +667,8 @@ def _finish_salary_file(header: str, batch: str, details: list[str], total: int)
     )
 
 
-def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") -> bytes:
+def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081",
+           allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
     if file_layout not in ("080", "081"):
         raise _InvalidField("file_layout", "Informe 080 ou 081 para a versão do arquivo Itaú.")
     if not isinstance(remittance, PaymentRemittance):
@@ -699,7 +701,7 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
         return _assemble_batch("341", header, _batch_header(company, service, form, version), details, totals, " " * 211)
     tax_form = _tax_form(payments[0])
     if tax_form is not None:
-        details, totals = _tax_details(payments)
+        details, totals = _tax_details(payments, allow_alphanumeric_cnpj=allow_alphanumeric_tax_cnpj)
         batch = _batch_header(company, "22", tax_form, "030")
         return _assemble_batch("341", header, batch, details, totals, " " * 211)
     details = []
@@ -831,9 +833,11 @@ def _build(remittance: PaymentRemittance | None, *, file_layout: str = "081") ->
     )
 
 
-def _build_batches(remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081") -> bytes:
+def _build_batches(remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081",
+                   allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
     remittances = _require_batch_remittances(remittances)
-    files = [_build(remittance, file_layout=file_layout).decode("ascii").splitlines() for remittance in remittances]
+    files = [_build(remittance, file_layout=file_layout, allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj)
+             .decode("ascii").splitlines() for remittance in remittances]
     header = files[0][0]
     if any(rows[0] != header for rows in files[1:]):
         raise _InvalidField("remittances", "As remessas multilote devem usar o mesmo header de arquivo.")
@@ -847,18 +851,26 @@ def _build_batches(remittances: tuple[PaymentRemittance, ...], *, file_layout: s
 class ItauPagForGenerator:
     """Gera um lote SISPAG de fornecedores ou tributos."""
 
-    def generate(self, remittance: PaymentRemittance | None, *, file_layout: str = "081") -> GenerationResult:
+    def generate(self, remittance: PaymentRemittance | None, *, file_layout: str = "081",
+                 tax_profile: str | None = None) -> GenerationResult:
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
         try:
-            return GenerationResult(content=_build(remittance, file_layout=file_layout))
+            return GenerationResult(content=_build(remittance, file_layout=file_layout, allow_alphanumeric_tax_cnpj=tax))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:
             return GenerationResult(errors=(Diagnostic("invalid_record_width", str(error)),))
 
-    def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081") -> GenerationResult:
+    def generate_batches(self, remittances: tuple[PaymentRemittance, ...], *, file_layout: str = "081",
+                         tax_profile: str | None = None) -> GenerationResult:
         """Gera um arquivo SISPAG com lotes independentes de contexto comum."""
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
         try:
-            return GenerationResult(content=_build_batches(remittances, file_layout=file_layout))
+            return GenerationResult(content=_build_batches(remittances, file_layout=file_layout, allow_alphanumeric_tax_cnpj=tax))
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))
         except _InvalidRecordWidth as error:

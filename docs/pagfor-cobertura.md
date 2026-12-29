@@ -16,6 +16,8 @@ BB, Banrisul, Bradesco e Santander aceitam `DarfContributorPayment` com identifi
 
 ## Arquivos CNAB 240 com múltiplos lotes
 
+`parse_unicred_return` lê retornos mistos de conta, Pix, boleto, arrecadação e tributos Unicred, preservando a ordem e sinalizando referências repetidas para conferência. A combinação precisa de homologação. [Uso e limites](pagfor-unicred-retorno-misto.md)
+
 `CecredPagForGenerator.generate_batches` reúne lotes CECRED/Ailos com opções por lote, inclusive exclusão de boleto; o Pix `046` fica separado dos lotes legados `088`. `parse_cecred_return` lê o retorno misto `088` de conta, boleto, arrecadação e tributos para conferência. As combinações exigem homologação. [Remessa](pagfor-cecred-multilote.md) · [Retorno](pagfor-cecred-retorno-misto.md)
 
 `CresolPagForGenerator.generate_batches(remittances, batch_options=...)` reúne lotes Cresol já válidos no mesmo arquivo, preservando as opções de cada lote e recalculando a numeração e os totais de registros. Os cabeçalhos e a reserva do trailer de arquivo devem ser compatíveis; a aceitação da combinação de modalidades depende de homologação com o banco. [Uso e limitações](pagfor-cresol-multilote.md)
@@ -25,6 +27,8 @@ BB, Banrisul, Bradesco e Santander aceitam `DarfContributorPayment` com identifi
 `parse_safra_return` reúne retornos financeiros de conta, boleto, arrecadação e tributos, preservando as modalidades e sinalizando referências repetidas para conferência. A folha continua em leitor próprio e a combinação exige homologação. [Uso e limites](pagfor-safra-retorno-misto.md)
 
 No Banrisul, GPS, DARF e DARF Simples aceitam CNPJ alfanumérico do contribuinte nas inclusões e exclusões com `tax_profile="acbr_compatibility"`; o formato padrão permanece numérico e a aceitação depende de homologação. [Uso e limites](pagfor-banrisul-cnpj-alfanumerico.md)
+
+No Itaú, o mesmo perfil aceita CNPJ alfanumérico em GPS, DARF e DARF Simples e nos seus segmentos B opcionais. O retorno conserva a inscrição para conferência; a aceitação depende de homologação. [Uso e limites](pagfor-itau-cnpj-alfanumerico-tributos.md)
 
 No Pix Sicredi atual, telefone, e-mail e chave aleatória podem ser informados sem CPF/CNPJ do favorecido; o retorno correspondente permanece para conferência. [Uso e limites](pagfor-sicredi-pix-sem-documento.md)
 

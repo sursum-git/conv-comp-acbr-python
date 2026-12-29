@@ -2,7 +2,7 @@
 
 from ._cnab240 import (
     _InvalidField, _MAX_DETAIL_RECORDS, _cents, _collection_barcode48, _darf_amounts, _date_field, _digits,
-    _identifier, _record, _registration_alphanumeric, _tax_id, _text,
+    _identifier, _record, _registration_alphanumeric, _tax_id, _tax_id_alphanumeric, _text,
 )
 from .models import (
     DarfPayment, DarfSimplesPayment, DarjPayment, DpvatPayment, FGTSPayment, GareSpPayment, GpsPayment,
@@ -64,8 +64,9 @@ def _month_year(value: str, field: str, last_month: str = "12") -> str:
     return digits
 
 
-def _document(payment: DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | _VehicleGuide) -> str:
-    number = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
+def _document(payment: DarfPayment | DarfSimplesPayment | GareSpPayment | DarjPayment | _VehicleGuide, *,
+              allow_alphanumeric_cnpj: bool = False) -> str:
+    number = (_tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id)(payment.taxpayer_tax_id, "taxpayer_tax_id")
     return ("1" if len(payment.taxpayer_tax_id) == 11 else "2") + number
 
 
@@ -75,14 +76,19 @@ def _money_fields(*amounts: int) -> str:
     return "".join(f"{amount:014d}" for amount in amounts)
 
 
-def _gps(guide: GpsPayment) -> _DetailAmounts:
+def _gps(guide: GpsPayment, *, allow_alphanumeric_cnpj: bool = False) -> _DetailAmounts:
     code = _digits(guide.revenue_code, 4, "revenue_code", exact=True)
     if code not in _GPS_IDS:
         raise _InvalidField("revenue_code", "Informe um código GPS previsto no ACBr.")
     kind, width = _GPS_IDS[code]
     if guide.contributor_type != kind:
         raise _InvalidField("contributor_type", f"A GPS de código {code} exige identificação {kind}.")
-    document = _digits(guide.contributor_id, width, "contributor_id", exact=True).zfill(14)
+    if allow_alphanumeric_cnpj and kind == "CNPJ":
+        if not isinstance(guide.contributor_id, str) or len(guide.contributor_id) != 14:
+            raise _InvalidField("contributor_id", "Informe os 14 caracteres do CNPJ.")
+        document = _tax_id_alphanumeric(guide.contributor_id, "contributor_id")
+    else:
+        document = _digits(guide.contributor_id, width, "contributor_id", exact=True).zfill(14)
     competence = _month_year(guide.competence, "competence", "13")
     principal = _cents(guide.tax_amount, "tax_amount", integer_digits=12)
     other = _cents(guide.other_entities_amount, "other_entities_amount", allow_zero=True, integer_digits=12)
@@ -92,9 +98,9 @@ def _gps(guide: GpsPayment) -> _DetailAmounts:
     return fields + _date_field(guide.payment_date, "payment_date") + " " * 58, totals
 
 
-def _darf(guide: DarfPayment | DarfSimplesPayment) -> _DetailAmounts:
+def _darf(guide: DarfPayment | DarfSimplesPayment, *, allow_alphanumeric_cnpj: bool = False) -> _DetailAmounts:
     period = _date_field(guide.period, "period")
-    document = _document(guide)
+    document = _document(guide, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
     if document[0] == "1":
         # O Anexo C do SISPAG exige CPF alinhado à esquerda nas formas 16 e 18.
         document = "1" + guide.taxpayer_tax_id.ljust(14)
@@ -222,11 +228,11 @@ def _fgts(guide: FGTSPayment) -> _DetailAmounts:
     return fields, (paid, 0, 0, paid)
 
 
-def _tax_data(guide: _TaxGuide) -> _DetailAmounts:
+def _tax_data(guide: _TaxGuide, *, allow_alphanumeric_cnpj: bool = False) -> _DetailAmounts:
     if isinstance(guide, FGTSPayment):
         return _fgts(guide)
     if isinstance(guide, GpsPayment):
-        fields, totals = _gps(guide)
+        fields, totals = _gps(guide, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
         name, name_field = guide.contributor_name, "contributor_name"
     else:
         if isinstance(guide, GareSpPayment):
@@ -236,15 +242,15 @@ def _tax_data(guide: _TaxGuide) -> _DetailAmounts:
         elif isinstance(guide, (IpvaPayment, DpvatPayment, LicensingPayment)):
             fields, totals = _vehicle(guide)
         else:
-            fields, totals = _darf(guide)
+            fields, totals = _darf(guide, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
         name, name_field = guide.taxpayer_name, "taxpayer_name"
     return fields + (" " * 30 if name == "" else _identifier(name, 30, name_field)), totals
 
 
-def _tax_segment(guide: _TaxGuide, seq: int) -> _DetailAmounts:
+def _tax_segment(guide: _TaxGuide, seq: int, *, allow_alphanumeric_cnpj: bool = False) -> _DetailAmounts:
     if guide.our_number != "":
         raise _InvalidField("our_number", "Deixe o nosso número vazio na remessa Itaú.")
-    fields, totals = _tax_data(guide)
+    fields, totals = _tax_data(guide, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
     line = _record(
         "34100013", f"{seq:05d}", "N000", fields,
         " " * 20 if guide.payer_reference == "" else _identifier(guide.payer_reference, 20, "payer_reference"),
@@ -309,7 +315,7 @@ def _tax_segment_b(segment: ItauTaxSegmentB, seq: int, *, allow_alphanumeric: bo
     )
 
 
-def _tax_details(payments: tuple) -> tuple[list[str], str]:
+def _tax_details(payments: tuple, *, allow_alphanumeric_cnpj: bool = False) -> tuple[list[str], str]:
     details = []
     totals = (0, 0, 0, 0)
     try:
@@ -334,13 +340,15 @@ def _tax_details(payments: tuple) -> tuple[list[str], str]:
                 physical_records += 1
             if len(details) + physical_records > _MAX_DETAIL_RECORDS:
                 raise _InvalidField("payments", f"O lote excede {_MAX_DETAIL_RECORDS} registros de detalhe.")
-            record, amounts = _tax_segment(guide, seq)
+            record, amounts = _tax_segment(guide, seq, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
             totals = tuple(a + b for a, b in zip(totals, amounts))
             largest_total = totals[3] if standard_trailer else max(totals)
             if largest_total >= total_limit:
                 raise _InvalidField("total", "O valor acumulado excede o campo do trailer do lote.")
             details.append(record)
-            details.extend(_tax_segment_b(segment, seq) for segment in segments_b)
+            federal = isinstance(guide, (GpsPayment, DarfPayment, DarfSimplesPayment))
+            details.extend(_tax_segment_b(segment, seq, allow_alphanumeric=allow_alphanumeric_cnpj and federal)
+                           for segment in segments_b)
             if isinstance(guide, GareSpPayment) and guide.receipt_messages != ():
                 details.append(_gare_receipt_segment(guide.receipt_messages, seq))
             details.extend(informative)
