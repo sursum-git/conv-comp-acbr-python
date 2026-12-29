@@ -301,6 +301,7 @@ class BanrisulPayrollPayment:
 
     payment: AccountPayment
     purpose: str | None = None
+    address: PostalAddress | None = None
 
 
 @dataclass(frozen=True, slots=True)

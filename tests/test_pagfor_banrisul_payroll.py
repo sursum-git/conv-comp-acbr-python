@@ -23,6 +23,65 @@ def test_payroll_serializes_optional_purpose_and_multilot(remittance):
     assert [row[9:11] for row in lines if row[7] == "1"] == ["20", "30"]
 
 
+def test_payroll_preserves_alphanumeric_identification_for_manual_review(remittance):
+    company = replace(remittance.company, tax_id="12ABC34501DE35")
+    payment = remittance.payments[0]
+    payment = replace(payment, beneficiary=replace(payment.beneficiary, tax_id="23DEF45602FG42"))
+    item = pagfor.BanrisulPayrollPayment(payment, "12")
+    payroll = replace(remittance, company=company, payments=(item,))
+    generator = pagfor.BanrisulPagForGenerator()
+
+    original = generator.generate_payroll(payroll)
+    cancellation = generator.generate_payroll_cancellation(
+        replace(payroll, sequence=payroll.sequence + 1),
+        original_agreement_code=company.agreement_code, last_file_sequence=payroll.sequence,
+    )
+
+    assert not original.errors and not cancellation.errors
+    before, after = original.content.decode("ascii").splitlines(), cancellation.content.decode("ascii").splitlines()
+    assert before[0][17:32] == before[1][17:32] == "212ABC34501DE35"
+    assert before[3][17:32] == after[3][17:32] == "223DEF45602FG42"
+    assert after[2][14:17] == "999"
+    returned_b = bytearray(b())
+    returned_b[17:32] = b"223DEF45602FG42"
+    returned = batch(a(), bytes(returned_b), z(3))
+    returned[0] = returned[0][:9] + b"30" + returned[0][11:]
+    parsed = pagfor.parse_banrisul_return(content(returned), production=True, payment_file=True)
+    received = parsed.batches[0].payments[0]
+    assert received.beneficiary_document == "23DEF45602FG42"
+    assert not received.is_settled
+
+
+def test_payroll_optional_address_survives_cancellation_and_multilote(remittance):
+    address = pagfor.PostalAddress("Rua das Flores", "12", "Porto Alegre", "90010123", "RS",
+                                  complement="Sala 2", neighborhood="Centro")
+    first = pagfor.BanrisulPayrollPayment(remittance.payments[0], "12", address)
+    second = pagfor.BanrisulPayrollPayment(replace(remittance.payments[0], reference="OUTRO"))
+    payroll = replace(remittance, payments=(first, second))
+    generator = pagfor.BanrisulPagForGenerator()
+    original = generator.generate_payroll(payroll)
+    canceled = generator.generate_payroll_cancellation(
+        replace(payroll, sequence=payroll.sequence + 1), original_agreement_code="0042", last_file_sequence=78,
+    )
+    mixed = generator.generate_batches((payroll,), operations=("payroll",))
+
+    assert not original.errors and not canceled.errors and not mixed.errors
+    before, after = original.content.decode("ascii").splitlines(), canceled.content.decode("ascii").splitlines()
+    assert mixed.content == original.content
+    expected = ("RUA DAS FLORES".ljust(30) + "00012" + "SALA 2".ljust(15) + "CENTRO".ljust(15)
+                + "PORTO ALEGRE".ljust(20) + "90010123" + "RS")
+    assert before[3][32:127] == after[3][32:127] == expected
+    assert before[5][32:127] == " " * 30 + "00000" + " " * 50 + "0" * 8 + " " * 2
+
+
+def test_payroll_invalid_address_rejects_batch_with_payment_reference(remittance):
+    address = pagfor.PostalAddress("Rua", "1", "Cidade", "INVALIDO", "RS")
+    item = pagfor.BanrisulPayrollPayment(remittance.payments[0], address=address)
+    result = pagfor.BanrisulPagForGenerator().generate_payroll(replace(remittance, payments=(item,)))
+    assert result.content is None
+    assert (result.errors[0].field, result.errors[0].reference) == ("address.postal_code", item.payment.reference)
+
+
 @pytest.mark.parametrize("purpose", ["06", "02", "00", "1", "XX"])
 def test_payroll_rejects_unknown_purpose(remittance, purpose):
     item = pagfor.BanrisulPayrollPayment(remittance.payments[0], purpose)

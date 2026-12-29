@@ -17,7 +17,7 @@ from ._cnab240_federal_tax import (
     _require_acbr_tax_payments, _resolve_acbr_federal_tax_compatibility,
 )
 from ._cnab240_supplier import (
-    _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c, _concession_segment,
+    _acbr_supplier_segment_b_address, _acbr_supplier_segment_b_record, _append_acbr_supplier_segment_c, _concession_segment,
     _preflight_acbr_supplier_details, _prepare_acbr_supplier_segment_c,
 )
 from ._pix import _INTERNATIONAL_STATIC_KEY, _pix_address_kind, _transfer_b_fields
@@ -840,7 +840,7 @@ def _build_payroll(remittance: PaymentRemittance | None, *, cancellation: bool =
     entries = remittance.payments
     if not isinstance(entries, tuple) or not entries:
         raise _InvalidField("payments", "Informe os pagamentos de folha em uma tupla.")
-    payments, purposes = [], []
+    payments, purposes, addresses = [], [], []
     for entry in entries:
         if not isinstance(entry, BanrisulPayrollPayment) or not isinstance(entry.payment, AccountPayment):
             raise _InvalidField("payments", "Informe pagamentos de folha Banrisul.")
@@ -854,11 +854,13 @@ def _build_payroll(remittance: PaymentRemittance | None, *, cancellation: bool =
                 raise _InvalidField("bank_code", "Informe conta interna Banrisul para folha.")
             if payment.clearing_house_code != "000" or payment.transfer_method is not None or payment.transfer_code is not None:
                 raise _InvalidField("transfer_method", "Folha exige crédito interno com câmara 000, sem TED ou DOC.")
+            address = None if entry.address is None else _acbr_supplier_segment_b_address(entry.address)
         except _InvalidField as error:
             error.reference = payment.reference
             raise
         payments.append(payment)
         purposes.append(entry.purpose or "  ")
+        addresses.append(address)
     rows = _build(replace(remittance, payments=tuple(payments)), transfer_cancellation=cancellation,
                   original_agreement_code=original_agreement_code,
                   last_file_sequence=last_file_sequence).decode("ascii").splitlines()
@@ -868,6 +870,8 @@ def _build_payroll(remittance: PaymentRemittance | None, *, cancellation: bool =
         if row[7] == "3" and row[13] == "A":
             rows[i] = row[:224] + purposes[index] + row[226:]
             index += 1
+        elif row[7] == "3" and row[13] == "B" and addresses[index - 1] is not None:
+            rows[i] = row[:32] + "".join(addresses[index - 1]) + row[127:]
     return "\r\n".join((*rows, "")).encode("ascii")
 
 

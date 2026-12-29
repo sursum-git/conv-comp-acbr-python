@@ -8,7 +8,11 @@ verificadores. O cancelamento e a alteração de data de crédito mantêm essas
 informações nas modalidades em que já eram aceitos.
 
 A chave Pix continua com a validação própria: esta alteração não habilita CNPJ
-alfanumérico como chave de endereçamento. Folha não foi ampliada. A [ordem de pagamento](pagfor-banrisul-op-cnpj-alfanumerico.md) também aceita esse formato. No retorno, identificações alfanuméricas ficam para conferência, sem
+alfanumérico como chave de endereçamento. O gerador de folha usa os mesmos
+campos de empresa e favorecido em inclusão e exclusão, por compatibilidade
+estrutural com o ACBr; o uso de CNPJ para favorecido de folha precisa de
+confirmação do convênio. A [ordem de pagamento](pagfor-banrisul-op-cnpj-alfanumerico.md)
+também aceita esse formato. No retorno, identificações alfanuméricas ficam para conferência, sem
 baixa automática. A aceitação da inclusão, manutenção e retorno depende de
 homologação com o banco.
 
