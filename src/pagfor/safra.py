@@ -5,7 +5,7 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _assemble_batches, _finish_transfer_file, _identifier, _record, _registration, _require_batch_remittances,
+    _assemble_batches, _finish_transfer_file, _identifier, _record, _registration, _require_account_representation, _require_batch_remittances,
     _required_postal_address, _tax_id_alphanumeric, _text,
 )
 from ._cnab240_boleto import _boleto_segments, _conventional_boleto, _our_number, _payer_reference
@@ -40,6 +40,7 @@ class _SafraBatch(_SupplierBatch):
 
     @staticmethod
     def validate_account_payment(payment: AccountPayment, form: str) -> None:
+        _require_account_representation(payment.beneficiary.bank_account, allowed_types=(None, "01"))
         if form == "03" and payment.ispb is not None:
             raise _InvalidField("ispb", "A forma 03 Safra não aceita ISPB.")
 

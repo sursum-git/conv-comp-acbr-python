@@ -35,6 +35,13 @@ def generate(envelope):
     return pagfor.InterPagForGenerator().generate(envelope)
 
 
+def test_legacy_inter_rejects_unrepresented_account_ispb():
+    payment = replace(ACCOUNT, ispb="12345678")
+    result = generate(remittance(payment))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("ispb", payment.reference)]
+
+
 def pix_remittance(*payments):
     company = replace(COMPANY, bank_account=replace(ORIGIN, branch_account_digit=None))
     return replace(remittance(*payments), company=company)

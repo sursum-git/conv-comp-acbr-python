@@ -112,6 +112,20 @@ def test_cresol_layout_and_physical_totals(remittance):
     assert trailer == "13399999" + " " * 9 + "000001000008" + "0" * 6 + " " * 205
 
 
+@pytest.mark.parametrize("rich_b", [False, True])
+def test_cresol_rejects_unrepresented_payment_ispb(remittance, rich_b):
+    payment = replace(remittance.payments[0], ispb="12345678")
+    entry = payment
+    if rich_b:
+        segment = pagfor.AcbrSupplierSegmentB(
+            payment.beneficiary.tax_id, pagfor.PostalAddress("Rua", "1", "Cidade", "12345678", "SP"),
+        )
+        entry = pagfor.AcbrSupplierSegmentBPayment(payment, (segment,))
+    result = generate(replace(remittance, payments=(entry,)))
+    assert result.content is None
+    assert [(error.field, error.reference) for error in result.errors] == [("ispb", payment.reference)]
+
+
 def external(payment, method, chamber, purpose):
     account = replace(payment.beneficiary.bank_account, bank_code="341", branch_digit=" ", branch_account_digit="X")
     return replace(

@@ -1439,7 +1439,9 @@ Os comandos geram, na ordem, crédito em conta, boleto convencional, boleto vinc
 | TED para fornecedor em outro banco | `41` | `018` | Use `transfer_method="TED"` e finalidade de cinco dígitos em `transfer_code`. |
 | DOC histórico | `03` | `700` | Use `transfer_method="DOC"`, finalidade de dois dígitos e valor inferior a R$ 5.000,00. |
 
-Use uma modalidade por arquivo e `test_mode=False`. O DOC está disponível para reproduzir remessas históricas. A homologação com a Cresol está pendente.
+Use uma modalidade por arquivo e `test_mode=False`. Em pagamentos em conta, deixe `AccountPayment.ispb` ausente: este perfil não transmite ISPB e rejeita o campo preenchido. O DOC está disponível para reproduzir remessas históricas. A homologação com a Cresol está pendente.
+
+Nos perfis de conta Cresol, Safra e Inter legado, a conta do favorecido aceita `account_type=None` ou `"01"` e rejeita `payment_account_number`: os demais dados de tipo e conta de pagamento não são representados nesses leiautes.
 
 **Segmento B rico de compatibilidade ACBr.** Safra e Cresol também aceitam `AcbrSupplierSegmentBPayment(AccountPayment, segmentos_b)`. A tupla pode ser vazia (emite somente A) ou conter um ou mais `AcbrSupplierSegmentB`; cada B vem após A, recebe sequência física própria e não altera o total financeiro de A. O modelo contém CPF/CNPJ, `PostalAddress`, vencimento, valores de documento/abatimento/desconto/mora/multa, `document_code` e `government_unit_code` de até seis dígitos. Na Cresol, `beneficiary_notice` ocupa B.226 e o ISPB deve ficar ausente; na Safra, B.226 fica em branco, B.227–232 recebe a unidade gestora e B.233–240 recebe `ispb` (em branco para TED/DOC). Um `AccountPayment` sem wrapper continua gerando o B neutro anterior, byte a byte. Esta é compatibilidade posicional com o ACBr, não confirmação de aceite bancário: homologue o convênio antes de produção.
 
@@ -1535,6 +1537,8 @@ O perfil gera `136/103/C/20/45/042`, deixa P014 em branco e produz A+B por pagam
 Com `PYTHONPATH=src`, execute `python examples/generate_pagfor_unicred_cooperativa.py` para gravar `pagamentos_unicred_cooperativa.rem`. Para o exemplo de boleto, execute `python examples/generate_pagfor_unicred_cooperativa.py --boleto boletos.rem`; para o perfil contratual Unimed, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria contas.rem`; para a arrecadação de paridade ACBr, execute `python examples/generate_pagfor_unicred_cooperativa.py --concessionaria-acbr contas-acbr.rem`; para Pix de paridade ACBr, execute `python examples/generate_pagfor_unicred_cooperativa.py --pix-acbr pix-acbr.rem`; para DARJ estrutural, execute `python examples/generate_pagfor_unicred_cooperativa.py --darj-acbr darj_unicred.rem`.
 
 ## PagFor Banco Inter
+
+No perfil legado `103/000`, pagamentos em conta rejeitam `AccountPayment.ispb`, pois esse leiaute não transmite o campo. O perfil atual possui tratamento próprio para ISPB.
 
 **Folha de pagamento.** Use `InterPagForGenerator().generate_payroll(remessa)` com `InterPayrollPayment` para crédito em conta Inter. O retorno fica para conferência, sem baixa automática. TED de folha aguarda especificação; homologue a remessa e o retorno com o banco. [Uso e limites](docs/pagfor-inter-folha.md) · [Exemplo](examples/generate_pagfor_inter_payroll.py)
 

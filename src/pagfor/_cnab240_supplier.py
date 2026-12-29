@@ -6,7 +6,8 @@ from datetime import datetime
 
 from ._cnab240 import (
     _InvalidField, _InvalidRecordWidth, _account, _cents, _date_field, _digits,
-    _finish_transfer_file, _identifier, _record, _registration, _tax_id_alphanumeric, _text, _transfer, _zero_padded_reference,
+    _finish_transfer_file, _identifier, _record, _registration, _require_account_representation,
+    _tax_id_alphanumeric, _text, _transfer, _zero_padded_reference,
 )
 from ._cnab240_darj import (
     _acbr_darj_batch_details, _require_acbr_darj_payments, _resolve_acbr_darj_compatibility,
@@ -357,7 +358,9 @@ class _SupplierBatch:
 
     @staticmethod
     def validate_account_payment(payment: AccountPayment, form: str) -> None:
-        pass
+        _require_account_representation(payment.beneficiary.bank_account, allowed_types=(None, "01"))
+        if payment.ispb is not None:
+            raise _InvalidField("ispb", "Este perfil de pagamento em conta não transmite ISPB.")
 
     @staticmethod
     def validate_account_segments(payment: AccountPayment, segments: tuple[AcbrSupplierSegmentB, ...]) -> None:

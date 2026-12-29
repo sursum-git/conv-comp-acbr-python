@@ -164,6 +164,8 @@ def _gps_complement(payment: GpsPayment, allow_thirteenth_salary: bool,
     last_month = "13" if allow_thirteenth_salary else "12"
     if not "01" <= competence[:2] <= last_month:
         raise _InvalidField("competence", f"Informe a competência MMAAAA com mês de 01 a {last_month}.")
+    if competence[2:] == "0000":
+        raise _InvalidField("competence", "Informe uma competência com ano diferente de 0000.")
     tax = _cents(payment.tax_amount, "tax_amount")
     other = _cents(payment.other_entities_amount, "other_entities_amount", allow_zero=True)
     update = _cents(payment.monetary_update_amount, "monetary_update_amount", allow_zero=True)
