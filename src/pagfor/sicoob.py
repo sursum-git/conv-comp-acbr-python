@@ -235,7 +235,7 @@ def _boleto(payment: BoletoPayment, sequence: int, *, company: Company, dda: boo
     return records, "47", cents
 
 
-def _gps_registration(payment: GpsPayment) -> None:
+def _gps_registration(payment: GpsPayment, *, allow_alphanumeric_cnpj: bool = False) -> None:
     kind = payment.contributor_type
     if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
         raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para a GPS Sicoob.")
@@ -245,15 +245,20 @@ def _gps_registration(payment: GpsPayment) -> None:
             raise _InvalidField("contributor_id", "Informe uma identificação de contribuinte diferente de zero.")
         return
     cpf = kind == "CPF"
+    if (allow_alphanumeric_cnpj and not cpf and isinstance(payment.contributor_id, str)
+            and any(char.isalpha() for char in payment.contributor_id)):
+        _tax_id_alphanumeric(payment.contributor_id, "contributor_id")
+        return
     document = _digits(payment.contributor_id, 11 if cpf else 14, "contributor_id", exact=True)
     if not valid_numeric_registration(document.zfill(14), cpf=cpf):
         raise _InvalidField("contributor_id", "Informe um CPF ou CNPJ válido.")
 
 
 def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment, *,
-                 contributor_override: tuple[str, str] | None = None) -> tuple[str, str]:
+                 contributor_override: tuple[str, str] | None = None,
+                 allow_alphanumeric_cnpj: bool = False) -> tuple[str, str]:
     if isinstance(payment, GpsPayment):
-        _gps_registration(payment)
+        _gps_registration(payment, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
         competence = _digits(payment.competence, 6, "competence", exact=True)
         if competence[2:] == "0000":
             raise _InvalidField("competence", "Informe um ano válido para a competência da GPS.")
@@ -263,8 +268,11 @@ def _tax_profile(payment: GpsPayment | DarfPayment | DarfSimplesPayment, *,
         return "17", revenue
 
     if contributor_override is None:
-        document = _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id")
-        if not valid_numeric_registration(document, cpf=len(payment.taxpayer_tax_id) == 11):
+        alpha = (allow_alphanumeric_cnpj and isinstance(payment.taxpayer_tax_id, str)
+                 and any(char.isalpha() for char in payment.taxpayer_tax_id))
+        document = (_tax_id_alphanumeric(payment.taxpayer_tax_id, "taxpayer_tax_id") if alpha
+                    else _tax_id(payment.taxpayer_tax_id, "taxpayer_tax_id"))
+        if not alpha and not valid_numeric_registration(document, cpf=len(payment.taxpayer_tax_id) == 11):
             raise _InvalidField("taxpayer_tax_id", "Informe um CPF ou CNPJ válido.")
     if isinstance(payment, DarfSimplesPayment):
         if payment.due_date is not None:
@@ -281,10 +289,11 @@ def _tax_identifier(value: str, field: str) -> str:
     return " " * 20 if value == "" else _identifier(value, 20, field)
 
 
-def _tax_batch_details(payments) -> tuple[list[str], str, int]:
+def _tax_batch_details(payments, *, allow_alphanumeric_cnpj: bool = False) -> tuple[list[str], str, int]:
     return _federal_tax_batch_details(
-        payments, _BANK, _tax_profile, _tax_identifier,
+        payments, _BANK, partial(_tax_profile, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj), _tax_identifier,
         mixed_message="Informe um único tipo de tributo por lote Sicoob.", allow_darf_contributor=True,
+        allow_alphanumeric_cnpj=allow_alphanumeric_cnpj,
     )
 
 
@@ -464,7 +473,7 @@ def _build(remittance: PaymentRemittance | None, dda: bool, *, tax_profile: bool
     if tax_batch:
         details, batch_form, total = (_acbr_tax_batch_details(
             payments, _BANK, mixed_message="Informe um único tipo de tributo por lote Sicoob."
-        ) if tax_profile and type(payments[0]) is not DarfContributorPayment and not isinstance(payments[0], _FEDERAL_TAX_PAYMENTS) else _tax_batch_details(payments))
+        ) if tax_profile and type(payments[0]) is not DarfContributorPayment and not isinstance(payments[0], _FEDERAL_TAX_PAYMENTS) else _tax_batch_details(payments, allow_alphanumeric_cnpj=tax_profile))
     elif not fgts_batch:
         serialize_boleto = partial(_boleto, company=remittance.company, dda=dda)
         supplier_segments = partial(_segments, company_registration=_registration_alphanumeric(remittance.company.tax_id))

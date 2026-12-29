@@ -485,7 +485,7 @@ def _boleto(payment: BoletoPayment, sequence: int, company: Company, *, cancella
 
 def _tax_segment(
     payment: GpsPayment | DarfPayment | DarfSimplesPayment, sequence: int, *, movement: str = "000",
-    contributor: DarfContributorPayment | None = None,
+    contributor: DarfContributorPayment | None = None, allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[str, int, str]:
     if payment.our_number != "":
         raise _InvalidField("our_number", "Deixe em branco o número atribuído pela Caixa.")
@@ -498,7 +498,11 @@ def _tax_segment(
         if not isinstance(kind, str) or kind not in _GPS_CONTRIBUTOR_CODES:
             raise _InvalidField("contributor_type", "Informe um tipo de identificação aceito para a GPS Caixa.")
         cpf = (kind == "CPF") if kind in ("CPF", "CNPJ") else None
-        if cpf is None:
+        if (kind == "CNPJ" and allow_alphanumeric_cnpj and isinstance(payment.contributor_id, str)
+                and any(char.isalpha() for char in payment.contributor_id)):
+            document = _tax_id_alphanumeric(payment.contributor_id, field)
+            cpf = None
+        elif cpf is None:
             document = _digits(payment.contributor_id, 14, field)
             if not document.strip("0"):
                 raise _InvalidField(field, "Informe uma identificação de contribuinte diferente de zero.")
@@ -515,8 +519,8 @@ def _tax_segment(
         if revenue == "6106":
             raise _InvalidField("revenue_code", "A receita 6106 identifica o DARF Simples (N3).")
         if contributor is None:
-            document = _tax_id(payment.taxpayer_tax_id, field)
-            cpf = len(payment.taxpayer_tax_id) == 11
+            document = (_tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id)(payment.taxpayer_tax_id, field)
+            cpf = (None if any(char.isalpha() for char in document) else len(payment.taxpayer_tax_id) == 11)
         else:
             _, (_, document) = _darf_contributor(contributor)
             cpf = None
@@ -524,13 +528,13 @@ def _tax_segment(
         revenue, form, field = "6106", "18", "taxpayer_tax_id"
         if payment.due_date is not None:
             raise _InvalidField("due_date", "O DARF Simples N3 não possui campo de vencimento.")
-        document = _tax_id(payment.taxpayer_tax_id, field)
-        cpf = len(payment.taxpayer_tax_id) == 11
+        document = (_tax_id_alphanumeric if allow_alphanumeric_cnpj else _tax_id)(payment.taxpayer_tax_id, field)
+        cpf = (None if any(char.isalpha() for char in document) else len(payment.taxpayer_tax_id) == 11)
     if cpf is not None and not valid_numeric_registration(document, cpf=cpf):
         raise _InvalidField(field, "Informe um CPF ou CNPJ válido.")
     detail, cents = _federal_tax_segment(
         payment, sequence, "104", "  " + revenue, payment.payer_reference.ljust(20), " " * 20, " " * 10,
-        movement=movement,
+        movement=movement, allow_alphanumeric_cnpj=allow_alphanumeric_cnpj,
         darf_contributor_override=(_GPS_CONTRIBUTOR_CODES[contributor.contributor_type], document) if contributor else None,
     )
     return detail, cents, form
@@ -656,6 +660,15 @@ def _diagnostic_reference(payment: object) -> str | None:
     return getattr(original, "payer_reference", None)
 
 
+def _is_federal_tax_batch(remittance: PaymentRemittance | None) -> bool:
+    if not isinstance(remittance, PaymentRemittance) or not isinstance(remittance.payments, tuple) or not remittance.payments:
+        return False
+    entry = remittance.payments[0]
+    while isinstance(entry, (CaixaTaxPrintPayment, CaixaLinkedFundsPayment, DarfContributorPayment)):
+        entry = entry.payment
+    return isinstance(entry, (GpsPayment, DarfPayment, DarfSimplesPayment))
+
+
 def _resolve_acbr_vehicle_tax_compatibility(tax_profile: str | None) -> Diagnostic | bool:
     if tax_profile is None:
         return False
@@ -739,7 +752,7 @@ def _build_acbr_darj(remittance: PaymentRemittance | None, config: CaixaPagForCo
 
 
 def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
-           cancellation: _Cancellation | None = None) -> bytes:
+           cancellation: _Cancellation | None = None, allow_alphanumeric_tax_cnpj: bool = False) -> bytes:
     if not isinstance(remittance, PaymentRemittance):
         raise _InvalidField("remittance", "Informe a remessa de pagamentos.")
     entries = remittance.payments
@@ -880,7 +893,8 @@ def _build(remittance: PaymentRemittance | None, config: CaixaPagForConfig, *,
                     raise _InvalidField("barcode", "Separe títulos Caixa e de outros bancos em lotes distintos.")
             elif isinstance(original, (GpsPayment, DarfPayment, DarfSimplesPayment)):
                 detail, cents, form = _tax_segment(original, sequence, movement="900" if cancellation else "000",
-                                                   contributor=contributor)
+                                                   contributor=contributor,
+                                                   allow_alphanumeric_cnpj=allow_alphanumeric_tax_cnpj)
                 if beneficiary_tax_id is not None:
                     detail = _with_linked_funds_beneficiary(detail, beneficiary_tax_id)
                 records = (detail, _tax_print_segment(print_payment, sequence + 1)) if print_payment else (detail,)
@@ -1007,7 +1021,7 @@ class CaixaPagForGenerator:
     def generate(
         self, remittance: PaymentRemittance | None, *, tax_profile: str | None = None, darj_profile: str | None = None,
     ) -> GenerationResult:
-        """Gera a remessa padrão, N5--N7 ou N8 nos perfis estruturais explícitos do ACBr."""
+        """Gera a remessa padrão ou usa os perfis tributários explícitos do ACBr."""
         tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
         if isinstance(tax, Diagnostic):
             return GenerationResult(errors=(tax,))
@@ -1018,7 +1032,9 @@ class CaixaPagForGenerator:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Não combine tax_profile com darj_profile.", "tax_profile",
             ),))
-        return self._generate(remittance, acbr_vehicle_tax=tax, acbr_darj=darj)
+        federal = bool(tax and _is_federal_tax_batch(remittance))
+        return self._generate(remittance, acbr_vehicle_tax=bool(tax and not federal), acbr_darj=darj,
+                              allow_alphanumeric_tax_cnpj=federal)
 
     def generate_batches(
         self, remittances: tuple[PaymentRemittance, ...], *,
@@ -1035,8 +1051,9 @@ class CaixaPagForGenerator:
                 return GenerationResult(errors=(darj,))
             def first_payment(remittance):
                 return remittance.payments[0] if isinstance(remittance.payments, tuple) and remittance.payments else None
-            if tax and not any(isinstance(first_payment(remittance), _VEHICLE_TAX_PAYMENTS) for remittance in remittances):
-                raise _InvalidField("tax_profile", "O perfil tributário exige um lote de tributo veicular.")
+            if tax and not any(isinstance(first_payment(remittance), _VEHICLE_TAX_PAYMENTS)
+                               or _is_federal_tax_batch(remittance) for remittance in remittances):
+                raise _InvalidField("tax_profile", "O perfil tributário exige um lote de tributo federal ou veicular.")
             if darj and not any(isinstance(first_payment(remittance), DarjPayment) for remittance in remittances):
                 raise _InvalidField("darj_profile", "O perfil DARJ exige ao menos um lote DARJ.")
             header = None
@@ -1047,7 +1064,8 @@ class CaixaPagForGenerator:
                 first = first_payment(remittance)
                 result = self.generate(
                     remittance,
-                    tax_profile=tax_profile if tax and isinstance(first, _VEHICLE_TAX_PAYMENTS) else None,
+                    tax_profile=tax_profile if tax and (isinstance(first, _VEHICLE_TAX_PAYMENTS)
+                                                       or _is_federal_tax_batch(remittance)) else None,
                     darj_profile=darj_profile if darj and isinstance(first, DarjPayment) else None,
                 )
                 if result.errors:
@@ -1088,7 +1106,7 @@ class CaixaPagForGenerator:
 
     def generate_cancellation_batches(
         self, remittances: tuple[PaymentRemittance, ...], *, operations: tuple[str, ...],
-        original_agreement_code: str, last_file_sequence: int,
+        original_agreement_code: str, last_file_sequence: int, tax_profile: str | None = None,
     ) -> GenerationResult:
         """Combina lotes de exclusão, preservando os dados originais de cada modalidade."""
         try:
@@ -1107,14 +1125,22 @@ class CaixaPagForGenerator:
             if (not isinstance(operations, tuple) or len(operations) != len(remittances)
                     or any(not isinstance(operation, str) or operation not in generators for operation in operations)):
                 raise _InvalidField("operations", "Informe uma modalidade de exclusão válida por lote.")
+            tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
+            if isinstance(tax, Diagnostic):
+                return GenerationResult(errors=(tax,))
+            if tax and not any(operation == "tax" and _is_federal_tax_batch(remittance)
+                               for remittance, operation in zip(remittances, operations)):
+                raise _InvalidField("tax_profile", "O perfil tributário exige ao menos uma exclusão de tributo federal.")
             header = None
             batches = []
             record_count = 2
             keys = set()
             order_references = set()
             for remittance, operation in zip(remittances, operations):
+                options = ({"tax_profile": tax_profile}
+                           if operation == "tax" and tax and _is_federal_tax_batch(remittance) else {})
                 result = generators[operation](remittance, original_agreement_code=original_agreement_code,
-                                               last_file_sequence=last_file_sequence)
+                                               last_file_sequence=last_file_sequence, **options)
                 if result.errors:
                     return result
                 rows = result.content.decode("ascii").splitlines()
@@ -1208,11 +1234,18 @@ class CaixaPagForGenerator:
         return self._generate(remittance, cancellation=cancellation)
 
     def generate_tax_cancellation(self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
-                                  last_file_sequence: int) -> GenerationResult:
+                                  last_file_sequence: int, tax_profile: str | None = None) -> GenerationResult:
         """Exclui agendamentos N1 a N4 preservando os dados da guia original."""
+        tax = _resolve_acbr_vehicle_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
+        if tax and not _is_federal_tax_batch(remittance):
+            return GenerationResult(errors=(Diagnostic(
+                "invalid_field", "O perfil tributário exige GPS, DARF ou DARF Simples.", "tax_profile",
+            ),))
         cancellation = _Cancellation(original_agreement_code, last_file_sequence,
                                      (GpsPayment, DarfPayment, DarfSimplesPayment, GareSpPayment, DarfContributorPayment))
-        return self._generate(remittance, cancellation=cancellation)
+        return self._generate(remittance, cancellation=cancellation, allow_alphanumeric_tax_cnpj=tax)
 
     def generate_acbr_vehicle_tax_cancellation(
         self, remittance: PaymentRemittance | None, *, original_agreement_code: str,
@@ -1224,11 +1257,12 @@ class CaixaPagForGenerator:
 
     def _generate(self, remittance: PaymentRemittance | None, *,
                   cancellation: _Cancellation | None = None, acbr_vehicle_tax: bool = False,
-                  acbr_darj: bool = False) -> GenerationResult:
+                  acbr_darj: bool = False, allow_alphanumeric_tax_cnpj: bool = False) -> GenerationResult:
         try:
             content = (_build_acbr_darj(remittance, self.config) if acbr_darj
                        else _build_acbr_vehicle_tax(remittance, self.config, cancellation=cancellation) if acbr_vehicle_tax
-                       else _build(remittance, self.config, cancellation=cancellation))
+                       else _build(remittance, self.config, cancellation=cancellation,
+                                   allow_alphanumeric_tax_cnpj=allow_alphanumeric_tax_cnpj))
             return GenerationResult(content=content)
         except _InvalidField as error:
             return GenerationResult(errors=(Diagnostic("invalid_field", str(error), error.field, error.reference),))

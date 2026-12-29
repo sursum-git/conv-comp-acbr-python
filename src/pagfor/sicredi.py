@@ -12,7 +12,7 @@ from ._cnab240 import (
 )
 from ._cnab240_darj import _darj_segment
 from ._cnab240_acbr_vehicle_tax import _VEHICLE_TAX_PAYMENTS, _vehicle_tax_segment
-from ._cnab240_federal_tax import _acbr_federal_tax_profile, _darf_contributor, _federal_tax_segment
+from ._cnab240_federal_tax import _acbr_federal_tax_profile, _darf_contributor, _federal_tax_segment, _resolve_acbr_federal_tax_compatibility
 from ._cnab240_supplier import _acbr_supplier_segment_b_address, _concession_segment
 from ._cnab240_boleto import _account_or_boleto_details, _boleto_segments, _conventional_boleto, _payer_reference
 from ._pix import _CNPJ, _SISPAG_STATIC_KEY, _pix_address_kind, _pix_banking_data, _transfer_b_fields
@@ -83,6 +83,7 @@ def _underlying_tax(payment):
 def _tax_segment(
     payment: ConcessionPayment | GpsPayment | DarfPayment | DarfSimplesPayment | DarjPayment |
              IpvaPayment | DpvatPayment | LicensingPayment, sequence: int,
+    *, allow_alphanumeric_cnpj: bool = False,
 ) -> tuple[str, int]:
     contributor = None
     if type(payment) is DarfContributorPayment:
@@ -107,7 +108,8 @@ def _tax_segment(
         )
     revenue = "6106" if isinstance(payment, DarfSimplesPayment) else _digits(payment.revenue_code, 4, "revenue_code")
     segment = _federal_tax_segment(payment, sequence, "748", revenue + "  ", reference, our_number, " " * 10,
-                                  allow_thirteenth_salary=True, darf_contributor_override=contributor)
+                                  allow_thirteenth_salary=True, darf_contributor_override=contributor,
+                                  allow_alphanumeric_cnpj=allow_alphanumeric_cnpj)
     if isinstance(payment, GpsPayment):
         if payment.other_entities_amount != 0:
             raise _InvalidField("other_entities_amount", "A GPS Sicredi exige zero para outras entidades.")
@@ -115,7 +117,11 @@ def _tax_segment(
             raise _InvalidField("monetary_update_amount", "A GPS Sicredi exige atualização monetária zero.")
         for kind, width in (("CNPJ", 14), ("CPF", 11), ("NIT_PIS_PASEP", 11), ("CEI", 12)):
             if payment.contributor_type == kind:
-                _digits(payment.contributor_id, width, "contributor_id", exact=True)
+                if (allow_alphanumeric_cnpj and kind == "CNPJ" and isinstance(payment.contributor_id, str)
+                        and any(char.isalpha() for char in payment.contributor_id)):
+                    _tax_id_alphanumeric(payment.contributor_id, "contributor_id")
+                else:
+                    _digits(payment.contributor_id, width, "contributor_id", exact=True)
                 break
     return segment
 
@@ -172,6 +178,7 @@ def _pix_segment_b(payment: PixTransferPayment, sequence: int, registration: str
 @dataclass(frozen=True)
 class _SicrediBatch(_TransferBatch042):
     historical_taxes: bool = False
+    allow_alphanumeric_tax_cnpj: bool = False
 
     def _pix_segments(self, payment: PixTransferPayment, sequence: int) -> tuple[tuple[str, str], int]:
         beneficiary, registration, destination, banking_block = _pix_fields(payment)
@@ -205,7 +212,7 @@ class _SicrediBatch(_TransferBatch042):
                     details, cents = self._pix_segments(payment, sequence)
                     records.extend(details)
                 else:
-                    record, cents = _tax_segment(payment, sequence)
+                    record, cents = _tax_segment(payment, sequence, allow_alphanumeric_cnpj=self.allow_alphanumeric_tax_cnpj)
                     records.append(record)
             except _InvalidField as error:
                 original = _underlying_tax(payment)
@@ -688,8 +695,12 @@ class SicrediPagForGenerator:
                  boleto_layout: str = _LEGACY_BOLETO_LAYOUT, batch_message: str | None = None,
                  payment_messages: tuple[str, ...] | None = None,
                  beneficiary_addresses: tuple[PostalAddress | None, ...] | None = None,
-                 account_documents: tuple[SicrediAccountDocument | None, ...] | None = None) -> GenerationResult:
+                 account_documents: tuple[SicrediAccountDocument | None, ...] | None = None,
+                 tax_profile: str | None = None) -> GenerationResult:
         """Ative os perfis atuais O/N ou A/B, ou ``historical_taxes`` nos caminhos específicos."""
+        tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+        if isinstance(tax, Diagnostic):
+            return GenerationResult(errors=(tax,))
         if (batch_message is not None or payment_messages is not None) and account_layout != _CURRENT_ACCOUNT_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Mensagens exigem account_layout=current_089_045.", "account_layout",
@@ -747,13 +758,15 @@ class SicrediPagForGenerator:
                 ),))
             if (isinstance(remittance, PaymentRemittance) and remittance.payments
                     and isinstance(remittance.payments[0], _CURRENT_TAX_PAYMENTS)):
-                return _CURRENT_TAX_GENERATOR.generate(remittance, dda=dda)
+                return replace(_CURRENT_TAX_GENERATOR, allow_alphanumeric_tax_cnpj=tax).generate(remittance, dda=dda)
             return _CURRENT_CONCESSION_GENERATOR.generate(remittance, dda=dda)
         if concession_layout != _LEGACY_CONCESSION_LAYOUT:
             return GenerationResult(errors=(Diagnostic(
                 "invalid_field", "Informe concession_layout como legacy_082_042 ou current_089_012.", "concession_layout",
             ),))
         generator = _HISTORICAL_GENERATOR if historical_taxes is True else _GENERATOR
+        if tax:
+            generator = replace(generator, allow_alphanumeric_tax_cnpj=True)
         return generator.generate(remittance, dda=dda)
 
     def generate_payroll(self, remittance: PaymentRemittance | None, *, batch_message: str | None = None,
@@ -831,9 +844,13 @@ class SicrediPagForGenerator:
         payment_messages: tuple[tuple[str, ...] | None, ...] | None = None,
         beneficiary_addresses: tuple[tuple[PostalAddress | None, ...] | None, ...] | None = None,
         account_documents: tuple[tuple[SicrediAccountDocument | None, ...] | None, ...] | None = None,
+        tax_profile: str | None = None,
     ) -> GenerationResult:
         """Compõe lotes de conta, Pix, arrecadação ou tributos no arquivo Sicredi 089."""
         try:
+            tax = _resolve_acbr_federal_tax_compatibility(tax_profile)
+            if isinstance(tax, Diagnostic):
+                return GenerationResult(errors=(tax,))
             if layout != "current_089":
                 raise _InvalidField("layout", "Informe o perfil atual current_089.")
             if channel not in ("internet", "van"):
@@ -882,7 +899,7 @@ class SicrediPagForGenerator:
                         raise _InvalidField("beneficiary_addresses", "Endereços exigem um lote de pagamentos convencionais em conta.")
                     if batch_message is not None or messages is not None:
                         raise _InvalidField("payments", "As mensagens exigem um lote de pagamentos em conta ou Pix.")
-                    result = self.generate(remittance, concession_layout=_CURRENT_CONCESSION_LAYOUT)
+                    result = self.generate(remittance, concession_layout=_CURRENT_CONCESSION_LAYOUT, tax_profile=tax_profile)
                 else:
                     raise _InvalidField("payments", "O multilote atual aceita conta, Pix, boletos, arrecadação e tributos N1 a N3.")
                 if result.errors:

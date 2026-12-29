@@ -24,7 +24,7 @@ Nos retornos, Banrisul, Bradesco e Santander mantêm essas identificações para
 
 ## CNPJ alfanumérico no PagFor
 
-No BB e no Santander, GPS, DARF e DARF Simples aceitam CNPJ alfanumérico do contribuinte com `tax_profile="acbr_compatibility"`. Os campos seguem o ACBr e precisam de homologação com o banco; a baixa do retorno permanece manual. [BB](docs/pagfor-bb-cnpj-alfanumerico.md) · [Santander](docs/pagfor-santander-cnpj-alfanumerico.md)
+No BB, Santander, Caixa, Sicoob e Sicredi, GPS, DARF e DARF Simples aceitam CNPJ alfanumérico do contribuinte com `tax_profile="acbr_compatibility"`. Os campos seguem o ACBr e precisam de homologação com o banco; a baixa do retorno permanece manual. [BB](docs/pagfor-bb-cnpj-alfanumerico.md) · [Santander](docs/pagfor-santander-cnpj-alfanumerico.md) · [Caixa](docs/pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](docs/pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](docs/pagfor-sicredi-cnpj-alfanumerico.md)
 
 Os fluxos revisados aceitam CNPJ sem pontuação, com letras maiúsculas ou números nas 12 primeiras posições e dois dígitos numéricos ao final. A biblioteca verifica o formato nesses campos, mas não os dígitos verificadores. A alteração acompanha os escritores ACBr recentes e precisa ser homologada com cada banco.
 

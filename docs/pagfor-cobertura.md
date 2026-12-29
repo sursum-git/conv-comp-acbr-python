@@ -579,7 +579,7 @@ A especificação de integração da Unimed Lavras descreve A/B, usa lote `046` 
 
 ## Guias tributárias e complemento W
 
-Em GPS, DARF e DARF Simples, BB e Santander aceitam CNPJ alfanumérico do contribuinte mediante `tax_profile="acbr_compatibility"`; a baixa continua manual e o aceite bancário depende de homologação. Para DARF Itaú com CPF, a remessa segue o alinhamento à esquerda do SISPAG. [BB](pagfor-bb-cnpj-alfanumerico.md) · [Santander](pagfor-santander-cnpj-alfanumerico.md) · [Itaú](pagfor-itau-darf-cpf.md)
+Em GPS, DARF e DARF Simples, BB, Santander, Caixa, Sicoob e Sicredi aceitam CNPJ alfanumérico do contribuinte mediante `tax_profile="acbr_compatibility"`; a baixa continua manual e o aceite bancário depende de homologação. Para DARF Itaú com CPF, a remessa segue o alinhamento à esquerda do SISPAG. [BB](pagfor-bb-cnpj-alfanumerico.md) · [Santander](pagfor-santander-cnpj-alfanumerico.md) · [Caixa](pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](pagfor-sicredi-cnpj-alfanumerico.md) · [Itaú](pagfor-itau-darf-cpf.md)
 
 Os perfis tributários genéricos ACBr de CECRED/Ailos, Cresol, Safra, Unicred, HSBC e Inter aceitam CNPJ alfanumérico do contribuinte em N1–N3 com `tax_profile="acbr_compatibility"`. A mudança não amplia os cabeçalhos da empresa nem valida dígitos verificadores; o retorno permanece para conferência e o aceite bancário depende de homologação. [Testes](../tests/test_pagfor_acbr_federal_cnpj_alpha.py)
 
