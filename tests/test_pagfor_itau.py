@@ -954,6 +954,21 @@ def test_qr_itau_77_plus_32_and_zero_barcode(remittance, boleto, key, txid):
     assert j52[131:] == key.ljust(77) + (txid or "").ljust(32)
 
 
+@pytest.mark.parametrize("file_layout,key", [("081", "a@empresa.br"), ("080", "pix.example.br/cob/AbC")])
+def test_qr_itau_j52_accepts_alphanumeric_cnpj_for_both_parties(remittance, boleto, file_layout, key):
+    payer = replace(boleto.payer, tax_id="12ABC34501DE35")
+    beneficiary = replace(boleto.beneficiary, tax_id="12DEF34501AB35")
+    item = replace(boleto, barcode="", pix_key=key, payer=payer, beneficiary=beneficiary)
+
+    result = ItauPagForGenerator().generate(replace(remittance, payments=(item,)), file_layout=file_layout)
+
+    assert result.errors == ()
+    _, _, _, j52, *_ = result.content.decode("ascii").splitlines()
+    assert j52[19:35] == "20" + payer.tax_id
+    assert j52[75:91] == "20" + beneficiary.tax_id
+    assert j52[131:208] == key.ljust(77)
+
+
 @pytest.fixture
 def concession():
     return ConcessionPayment("84610000000362700060002000102000000457986595", "Agua Sul", date(2026, 12, 20),

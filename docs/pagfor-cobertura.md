@@ -631,6 +631,8 @@ O escritor Safra do ACBr usa banco `422`, arquivo `103` e lote `000` na remessa,
 
 A especificação de integração da Unimed Lavras descreve A/B, usa lote `046` com indicador de débito `01` em 223–224 e distingue efetivação (`00`) de agendamento (`BD`/`BE`). O manual público da Unicred cobre cobrança T/U e deixa 164–240 do cabeçalho em branco. Portanto o leitor `042` é paridade com a fonte ACBr, não confirmação do contrato de retorno de um convênio: para produção ainda são necessários arquivos anonimizados de remessa, agendamento, efetivação e rejeição e a homologação do banco. [EDI Unimed Lavras, seções 5.1, 5.3 e 5.5–5.7](https://pt.scribd.com/document/694772019/Analise-de-Negocios-Requisito-4654338) · [Manual público de retorno de cobrança Unicred](https://www.unicred.com.br/site/LayoutdeRetorno-de-Boletos-CNAB-240.pdf#page=3)
 
+No QR Pix Itaú, o J52 aceita CNPJ alfanumérico do pagador e do beneficiário; o uso depende de homologação. [Detalhes](pagfor-itau-qr-cnpj-alfanumerico.md)
+
 ## Guias tributárias e complemento W
 
 Em GPS, DARF e DARF Simples, BB, Bradesco, Santander, Caixa, Sicoob e Sicredi aceitam CNPJ alfanumérico do contribuinte mediante `tax_profile="acbr_compatibility"`; a baixa continua manual e o aceite bancário depende de homologação. Para DARF Itaú com CPF, a remessa segue o alinhamento à esquerda do SISPAG. [BB](pagfor-bb-cnpj-alfanumerico.md) · [Bradesco](pagfor-bradesco-cnpj-alfanumerico.md) · [Santander](pagfor-santander-cnpj-alfanumerico.md) · [Caixa](pagfor-caixa-cnpj-alfanumerico.md) · [Sicoob](pagfor-sicoob-cnpj-alfanumerico.md) · [Sicredi](pagfor-sicredi-cnpj-alfanumerico.md) · [Itaú](pagfor-itau-darf-cpf.md)

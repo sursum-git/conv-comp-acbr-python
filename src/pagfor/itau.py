@@ -586,11 +586,8 @@ def _boleto(payment: BoletoPayment, sequence: int) -> tuple[list[str], str, int]
         "34100013", f"{sequence:05d}", "J000", barcode, _text(payment.beneficiary_name, 30, "beneficiary_name"),
         amounts, _optional_identifier(payment.payer_reference, 20, "payer_reference"), " " * 38,
     )
-    if qr:
-        complement_records = _j52_segments(payment, sequence, "341", (complement,), movement_type="0")
-    else:
-        complement_records = _j52_segments(payment, sequence, "341", (complement,), movement_type="0",
-                                            tax_id_formatter=_tax_id_alphanumeric)
+    complement_records = _j52_segments(payment, sequence, "341", (complement,), movement_type="0",
+                                        tax_id_formatter=_tax_id_alphanumeric)
     return [detail, *complement_records], form, paid
 
 
